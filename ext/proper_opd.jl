@@ -216,9 +216,11 @@ end
 # Literal tuple accesses avoid boxed tails on long heterogeneous trains. Cold
 # admission bounds the generated body to at most 256 ordered optical steps.
 @generated function _step_opd_train!(workspace, inputs::I, steps::S, masks::M,
-        interpolation::P) where {I<:Tuple,S<:Tuple,M<:Tuple,P<:Tuple}
-    calls = [:( _step_opd_optic!(workspace, inputs[$i], steps[$i], masks[$i], interpolation[$i]) )
-        for i in 1:fieldcount(S)]
+        interpolation::P, check::C) where {I<:Tuple,S<:Tuple,M<:Tuple,P<:Tuple,C}
+    calls = [quote
+        _check_propagation(check)
+        _step_opd_optic!(workspace, inputs[$i], steps[$i], masks[$i], interpolation[$i])
+    end for i in 1:fieldcount(S)]
     return quote
         $(calls...)
         nothing
@@ -240,7 +242,8 @@ function _step_runtime_opd_reference!(owner::RuntimeOPDTrainOwner)
     train = owner.train
     _begin_sampled_pupil!(train, owner.entrance)
     workspace = train.workspace
-    _step_opd_train!(workspace, owner.inputs, train.plan.steps, workspace.masks, owner.interpolation)
+    check = _cpu_propagation_checkpoint(Backends.compute_device(train.output))
+    _step_opd_train!(workspace, owner.inputs, train.plan.steps, workspace.masks, owner.interpolation, check)
     _finish_optical_train!(workspace.wavefront, train.output, train.plan.output_quantity)
     return nothing
 end

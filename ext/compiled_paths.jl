@@ -176,8 +176,8 @@ end
 _check_propagation(::Nothing) = nothing
 _check_propagation(check::Function) = check()
 
-_compiled_paths_checkpoint(target) = nothing
-_compiled_paths_checkpoint(::Backends.HostComputeDevice) =
+_cpu_propagation_checkpoint(target) = nothing
+_cpu_propagation_checkpoint(::Backends.HostComputeDevice) =
     AdaptiveOpticsSim.Optics._propagation_checkpoint[]
 
 # Independent ordinary traversal: no schedule, grouping or prepared propagation.
@@ -537,7 +537,7 @@ function _compiled_paths_slow!(owner,share_prefix::Bool=true,prepared::Bool=true
     plan,w=owner.plan,owner.workspace
     include_reference = reference_sequences === nothing
     offset=0
-    check = _compiled_paths_checkpoint(plan.target)
+    check = _cpu_propagation_checkpoint(plan.target)
     for (index,path) in enumerate(plan.paths)
         _check_propagation(check)
         sharing=plan.shared_prefixes[index]
@@ -593,7 +593,7 @@ end
 
 function _compiled_paths_fast_scalar!(envelopes, sources, owner, free_ghost)
     plan, w = owner.plan, owner.workspace
-    check = _compiled_paths_checkpoint(plan.target)
+    check = _cpu_propagation_checkpoint(plan.target)
     for (k, path) in enumerate(plan.fast_paths), a in 1:plan.n_anchor
         _check_propagation(check)
         out = envelopes[_compiled_paths_slot(k, a, plan.n_anchor)]
@@ -637,7 +637,7 @@ end
 function _compiled_paths_fast!(envelopes, sources, owner, free_ghost, defocus=nothing)
     plan, fast = owner.plan, owner.workspace.fast
     _compiled_paths_defocus!(sources, owner, defocus)
-    check = _compiled_paths_checkpoint(plan.target)
+    check = _cpu_propagation_checkpoint(plan.target)
     for (k, path) in enumerate(plan.fast_paths), a in 1:plan.n_anchor
         _check_propagation(check)
         slot = _compiled_paths_slot(k, a, plan.n_anchor)
@@ -697,7 +697,7 @@ function _enqueue_compiled_paths!(owner::PreparedCompiledPaths, share_prefix::Bo
         _compiled_paths_fast_scalar!(w.only_envelopes, w.only_sources, owner, false)
     end
     _compiled_paths_open_envelopes!(plan, w)
-    check = _compiled_paths_checkpoint(plan.target)
+    check = _cpu_propagation_checkpoint(plan.target)
     for synthesis in owner.synthesis
         _check_propagation(check)
         AdaptiveOpticsSim.Optics.synthesize_spectrum!(synthesis)

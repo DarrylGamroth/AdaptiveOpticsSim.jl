@@ -185,20 +185,17 @@ function _restore_wavefront_geometry!(wf, geometry)
     return nothing
 end
 
-function _enqueue_train_prefix!(owner::OpticalTrainOwner)
+function _enqueue_train_prefix!(owner::OpticalTrainOwner, check::C) where {C}
     _begin_optical_train!(owner)
-    workspace = owner.workspace
-    foreach(owner.plan.steps, workspace.masks) do step, mask
-        _train_optic!(workspace.wavefront, step, mask, workspace.context, workspace.shifted_mask)
-    end
+    _step_train_optics!(owner.workspace, owner.plan.steps, owner.workspace.masks, check)
     return nothing
 end
 
-function _enqueue_train_prefix!(owner::RuntimeOPDTrainOwner)
+function _enqueue_train_prefix!(owner::RuntimeOPDTrainOwner, check::C) where {C}
     train = owner.train
     _begin_sampled_pupil!(train, owner.entrance)
     _step_opd_train!(train.workspace, owner.inputs, train.plan.steps,
-        train.workspace.masks, owner.interpolation)
+        train.workspace.masks, owner.interpolation, check)
     return nothing
 end
 
@@ -218,17 +215,14 @@ Base.@nospecializeinfer function _shared_train_suffix(
         interpolation=owner.interpolation[prefix_count+1:end])
 end
 
-function _enqueue_train_suffix!(branch, owner::OpticalTrainOwner)
-    workspace = owner.workspace
-    foreach(branch.steps, branch.masks) do step, mask
-        _train_optic!(workspace.wavefront, step, mask, workspace.context, workspace.shifted_mask)
-    end
+function _enqueue_train_suffix!(branch, owner::OpticalTrainOwner, check::C) where {C}
+    _step_train_optics!(owner.workspace, branch.steps, branch.masks, check)
     return nothing
 end
 
-function _enqueue_train_suffix!(branch, owner::RuntimeOPDTrainOwner)
+function _enqueue_train_suffix!(branch, owner::RuntimeOPDTrainOwner, check::C) where {C}
     _step_opd_train!(owner.train.workspace, branch.inputs, branch.steps,
-        branch.masks, branch.interpolation)
+        branch.masks, branch.interpolation, check)
     return nothing
 end
 
@@ -387,13 +381,15 @@ function _validate_shared_train_inputs!(owner)
 end
 
 function _enqueue_shared_train!(owner)
-    _enqueue_train_prefix!(owner.prefix)
-    source = _scalar_train(owner.prefix).workspace.wavefront.field
+    prefix = _scalar_train(owner.prefix)
+    check = _cpu_propagation_checkpoint(Backends.compute_device(prefix.output))
+    _enqueue_train_prefix!(owner.prefix, check)
+    source = prefix.workspace.wavefront.field
     for branch in owner.branches
         train = _scalar_train(branch.owner)
         _restore_wavefront_geometry!(train.workspace.wavefront, owner.geometry)
         Backends.copyto_backend_async!(train.workspace.wavefront.field, source)
-        _enqueue_train_suffix!(branch, branch.owner)
+        _enqueue_train_suffix!(branch, branch.owner, check)
         _finish_optical_train!(train.workspace.wavefront, train.output, train.plan.output_quantity)
     end
     return nothing
