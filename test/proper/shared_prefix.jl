@@ -84,6 +84,38 @@ shared_prefix_exposure_state(exposure) = (exposure.start_ns,exposure.covered_ns,
 shared_prefix_feed!(owner,args...;kwargs...) =
     step_external_pupil!((name,image,metadata)->nothing,owner,args...;kwargs...)
 
+@testset "CPU optical train checks for shutdown during propagation" begin
+    optics = AdaptiveOpticsSim.Optics
+    domain = ntuple(_ -> UInt8(3), 16)
+    for shared_prefix in (true, false)
+        plant = shared_prefix_test_owner(; shared_prefix, suffix_opd=true)
+        execution = AlgorithmGraphs.optical_execution_graph(plant, :scc)
+        @test (plant.propagation !== nothing) == shared_prefix
+        checkpoints = Ref(0)
+        emissions = Ref(0)
+        function check()
+            checkpoints[] += 1
+            # These trains have six shared prefix steps. Abort within a suffix.
+            checkpoints[] == 8 && throw(InterruptException())
+        end
+        emit(_, _, _) = (emissions[] += 1)
+        @test_throws InterruptException optics.with_propagation_checkpoint(check) do
+            step_external_pupil!(emit, plant, zeros(16,16), ones(16,16),
+                ModelTimestamp(0), ModelDuration(2);
+                domain, generation=UInt64(1), sequence=UInt64(1))
+        end
+        @test checkpoints[] == 8
+        @test graph_step_sequence(execution) == 0
+        @test emissions[] == 0
+        reset_external_pupil!(plant)
+        @test step_external_pupil!(emit, plant, zeros(16,16), ones(16,16),
+            ModelTimestamp(0), ModelDuration(2);
+            domain, generation=UInt64(2), sequence=UInt64(1))
+        @test emissions[] == 1
+        @test all(isfinite, graph_output(plant.graphs.llowfs, :intensity))
+    end
+end
+
 @testset "Shared branches reuse static masks and keep separate wavefronts" begin
     plant = shared_prefix_test_owner()
     graph = AlgorithmGraphs.optical_execution_graph(plant, :scc)

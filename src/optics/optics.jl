@@ -277,7 +277,7 @@ const _propagation_checkpoint = ScopedValue{Union{Nothing,Function}}(nothing)
 """
     with_propagation_checkpoint(f, checkpoint)
 
-Run `f()` with a cooperative callback between CPU compiled optical propagation
+Run `f()` with a cooperative callback between CPU optical propagation
 operations on the current task. The callback may pause or throw before the
 step publishes its products. After a throw, reset a prepared graph before
 reusing it. The callback must not access or mutate the in-flight optics.

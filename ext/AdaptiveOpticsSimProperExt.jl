@@ -480,10 +480,17 @@ function _step_optical_train_reference!(owner::OpticalTrainOwner)
     _begin_optical_train!(owner)
     plan, workspace = owner.plan, owner.workspace
     wf = workspace.wavefront
-    foreach(plan.steps, workspace.masks) do step, mask
-        _train_optic!(wf, step, mask, workspace.context, workspace.shifted_mask)
-    end
+    check = _cpu_propagation_checkpoint(Backends.compute_device(owner.output))
+    _step_train_optics!(workspace, plan.steps, workspace.masks, check)
     _finish_optical_train!(wf, owner.output, plan.output_quantity)
+    return nothing
+end
+
+function _step_train_optics!(workspace, steps, masks, check::C) where {C}
+    foreach(steps, masks) do step, mask
+        _check_propagation(check)
+        _train_optic!(workspace.wavefront, step, mask, workspace.context, workspace.shifted_mask)
+    end
     return nothing
 end
 
