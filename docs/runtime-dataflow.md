@@ -497,6 +497,13 @@ must convert these bindings into the native node's configuration ownership;
 the binding tuple does not become execution state. Detector factories use
 `(name, config, props; detector)` with the scientific selector as a keyword.
 
+The `shack_hartmann_rate_f32` node accepts
+`detector_sampling: fourier` for scalar CPU execution. This integrates a
+band-limited focal intensity over each detector pixel at the existing
+FFT resolution. The native FFT must resolve the full lenslet pupil
+autocorrelation, and the requested detector window must fit within one
+FFT period. Omit the option to use the existing `cell_overlap` method.
+
 For finite frozen-flow layers, `multilayer_atmosphere_opd_f32` accepts
 `low_frequency_completion: true`. The native screen spans three pupil
 diameters. The optional screen spans 27 native periods. It replaces up to 13 × 13

@@ -92,21 +92,107 @@ function sample_spot_stack!(style::AcceleratorStyle,
     return propagation.sampled_spot_cube
 end
 
+# Fourier integration of the pupil autocorrelation evaluates the focal-plane
+# intensity without a finer FFT. The separable matrix formulation is related
+# to Soummer et al. (2007), https://doi.org/10.1364/OE.15.015935.
+struct ShackHartmannFourierIntegration{T<:AbstractFloat}
+    weights::Matrix{T}
+end
+
+struct ShackHartmannFourierWorkspace{T<:AbstractFloat}
+    row_integrals::Matrix{T}
+    pixel_integrals::Matrix{T}
+end
+
+function _sh_fourier_pixel_weights(::Type{T}, fft_samples, pixels, bandwidth,
+    ratio) where {T}
+    weights = Matrix{T}(undef, pixels, fft_samples)
+    for j in axes(weights, 2), i in axes(weights, 1)
+        # Native samples and detector pixels have the same geometric center.
+        distance = (i - 0.5 - pixels / 2) * ratio -
+            (j - 0.5 - fft_samples / 2)
+        integral = 1.0
+        for k in 1:bandwidth
+            integral += 2 * cospi(2k * distance / fft_samples) *
+                sinc(k * ratio / fft_samples)
+        end
+        weights[i, j] = (ratio / fft_samples) * integral
+    end
+    return weights
+end
+
+@inline _prepare_sh_pixel_integration(::Val{:cell_overlap}, optics, input,
+    workspace) = (nothing, nothing)
+
+function _prepare_sh_pixel_integration(::Val{:fourier}, optics, input,
+    workspace)
+    T = eltype(workspace.intensity_stack)
+    input isa PupilFunction && optics.front_end.source isa Source &&
+        execution_style(_sh_input_storage(input)) isa ScalarCPUStyle &&
+        T in (Float32, Float64) || throw(WFSPreparationError(:wfs_optics,
+        :detector_sampling, "Fourier detector sampling requires a scalar CPU Float32 or Float64 pupil and a monochromatic natural guide star"))
+    fft_samples = size(workspace.intensity_stack, 1)
+    pixels = size(workspace.sampled_spot_cube, 2)
+    ratio = workspace.sampling_ratio
+    bandwidth = optics.front_end.layout.subap_pixels - 1
+    2bandwidth < fft_samples || throw(WFSPreparationError(:wfs_optics,
+        :detector_sampling, "the focal FFT must resolve the lenslet pupil autocorrelation for Fourier detector sampling"))
+    pixels * Float64(ratio) <= fft_samples || throw(WFSPreparationError(
+        :wfs_optics, :detector_sampling, "the detector window must fit within the native FFT period for Fourier detector sampling"))
+    weights = _sh_fourier_pixel_weights(T, fft_samples, pixels,
+        bandwidth, Float64(ratio))
+    return ShackHartmannFourierIntegration(weights),
+        ShackHartmannFourierWorkspace(Matrix{T}(undef, pixels, fft_samples),
+            Matrix{T}(undef, pixels, pixels))
+end
+
+@inline _sample_sh_detector!(style, optics, ::Nothing, ::Nothing) =
+    sample_spot_stack!(style, optics)
+
+function _sample_sh_detector!(::ScalarCPUStyle, optics,
+    integration::ShackHartmannFourierIntegration,
+    scratch::ShackHartmannFourierWorkspace)
+    propagation = microlens_propagation_workspace(optics.propagation)
+    stack = propagation.intensity_stack
+    spots = propagation.sampled_spot_cube
+    weights = integration.weights
+    mask = optics.front_end.layout.valid_mask
+    @inbounds for index in axes(spots, 1)
+        if mask[index]
+            mul!(scratch.row_integrals, weights, view(stack, :, :, index))
+            mul!(scratch.pixel_integrals, scratch.row_integrals,
+                transpose(weights))
+            for v in axes(spots, 3), u in axes(spots, 2)
+                # Suppress negative roundoff at dark pixels.
+                spots[index, u, v] = max(zero(eltype(spots)),
+                    scratch.pixel_integrals[u, v])
+            end
+        else
+            for v in axes(spots, 3), u in axes(spots, 2)
+                spots[index, u, v] = zero(eltype(spots))
+            end
+        end
+    end
+    return spots
+end
+
 """Run-immutable physical and numerical contract for one SH rate plane."""
-struct ShackHartmannOpticsPlan{M,S,T<:AbstractFloat,SS} <:
+struct ShackHartmannOpticsPlan{M,S,T<:AbstractFloat,SS,PI} <:
         AbstractWFSOpticsPlan
     microlens_array::M
     source::S
     threshold_convolution::T
     wavelength_m::T
     sampling_signature::SS
+    pixel_integration::PI
 end
 
 """Exact live owner for one prepared Shack-Hartmann optics execution."""
-struct PreparedShackHartmannOptics{P,F,W,I,O,R,L,B,D}
+struct PreparedShackHartmannOptics{P,F,W,I,O,R,L,B,D,PW}
     plan::P
     optics::F
     workspace::W
+    pixel_workspace::PW
     input::I
     output::O
     workspace_binding::R
@@ -495,7 +581,7 @@ end
 
 function _prepare_sh_optics_candidate(
     optics::ShackHartmannOptics, input,
-    output::IntensityMap)
+    output::IntensityMap; detector_sampling::Val=Val(:cell_overlap))
     validate_wfs_optical_input(input)
     validate_wfs_optical_products(output)
     _require_sh_front_end_input(optics, input)
@@ -511,17 +597,18 @@ function _prepare_sh_optics_candidate(
     _require_sh_rate_mosaic(optics, output, wavelength_m,
         pupil_diameter)
     sampling_signature = _sh_sampling_signature(optics)
-    T = eltype(microlens_propagation_workspace(
-        optics.propagation).intensity)
+    workspace = microlens_propagation_workspace(optics.propagation)
+    integration, pixel_workspace = _prepare_sh_pixel_integration(
+        detector_sampling, optics, input, workspace)
+    T = eltype(workspace.intensity)
     plan = ShackHartmannOpticsPlan(
         optics.front_end.microlens_array, optics.front_end.source,
         T(optics.front_end.threshold_convolution), T(wavelength_m),
-        sampling_signature)
-    workspace = microlens_propagation_workspace(optics.propagation)
+        sampling_signature, integration)
     _require_sh_optics_aliases(input, output, workspace,
         optics.front_end.layout)
     return PreparedShackHartmannOptics(plan, optics,
-        workspace, input, output,
+        workspace, pixel_workspace, input, output,
         _sh_microlens_workspace_binding(workspace),
         _sh_layout_storage_binding(optics.front_end.layout),
         input.metadata.backend, input.metadata.device)
@@ -542,18 +629,26 @@ function _sh_commit_optics_candidate!(
     _replace_microlens_propagation_workspace!(workspace,
         candidate.workspace)
     return PreparedShackHartmannOptics(candidate.plan, optics,
-        workspace, candidate.input, candidate.output,
+        workspace, candidate.pixel_workspace, candidate.input, candidate.output,
         _sh_microlens_workspace_binding(workspace),
         candidate.layout_binding, candidate.backend, candidate.device)
 end
 
+"""
+    prepare_wfs_optics(optics::ShackHartmannOptics, input, output;
+        detector_sampling=Val(:cell_overlap))
+
+Prepare the Shack–Hartmann rate mosaic. Use `Val(:fourier)` to integrate a
+band-limited focal-plane intensity over each detector pixel for scalar CPU
+Float32 or Float64 propagation with a monochromatic natural guide star.
+"""
 function prepare_wfs_optics(
     optics::ShackHartmannOptics, input,
-    output::IntensityMap)
+    output::IntensityMap; detector_sampling::Val=Val(:cell_overlap))
     candidate_optics = _sh_independent_optics(optics,
         optics.front_end.source)
     candidate = _prepare_sh_optics_candidate(
-        candidate_optics, input, output)
+        candidate_optics, input, output; detector_sampling)
     return _sh_commit_optics_candidate!(optics, candidate)
 end
 
@@ -780,7 +875,8 @@ end
 
 function _form_sh_explicit_stack!(::ScalarCPUStyle,
     sensor::ShackHartmannOptics, input::PupilFunction,
-    source::AbstractSource, wavelength_m)
+    source::AbstractSource, wavelength_m, integration=nothing,
+    pixel_workspace=nothing)
     workspace = microlens_propagation_workspace(sensor.propagation)
     n = input.metadata.dimensions[1]
     n_sub = n_lenslets(sensor)
@@ -809,7 +905,7 @@ function _form_sh_explicit_stack!(::ScalarCPUStyle,
         index += 1
     end
     return _finish_sh_explicit_stack!(ScalarCPUStyle(), sensor, input,
-        source)
+        source, integration, pixel_workspace)
 end
 
 function _form_sh_explicit_stack!(style::AcceleratorStyle,
@@ -964,7 +1060,8 @@ end
     wavelength_m) = _form_sh_explicit_asterism!(style, sensor, input, source)
 
 function _finish_sh_explicit_stack!(style::ExecutionStyle,
-    sensor::ShackHartmannOptics, input, source)
+    sensor::ShackHartmannOptics, input, source, integration=nothing,
+    pixel_workspace=nothing)
     workspace = microlens_propagation_workspace(sensor.propagation)
     execute_fft_plan!(workspace.fft_stack, workspace.fft_stack_plan)
     T = eltype(workspace.intensity_stack)
@@ -972,7 +1069,7 @@ function _finish_sh_explicit_stack!(style::ExecutionStyle,
     intensity_scale = sh_fft_intensity_scale(T, pad)
     _sh_stack_intensity!(style, sensor, intensity_scale, pad)
     _apply_sh_source_spot_model!(style, sensor, input, source)
-    sample_spot_stack!(style, sensor)
+    _sample_sh_detector!(style, sensor, integration, pixel_workspace)
     return workspace.sampled_spot_cube
 end
 
@@ -1107,14 +1204,25 @@ function enqueue_wfs_optical_products!(
     )
 end
 
+@inline _form_sh_prepared_stack!(style, optics, input, source, wavelength,
+    ::Nothing, ::Nothing) =
+    _form_sh_explicit_stack!(style, optics, input, source, wavelength)
+
+@inline _form_sh_prepared_stack!(style::ScalarCPUStyle, optics,
+    input::PupilFunction, source::Source, wavelength,
+    integration::ShackHartmannFourierIntegration,
+    pixel_workspace::ShackHartmannFourierWorkspace) =
+    _form_sh_explicit_stack!(style, optics, input, source, wavelength,
+        integration, pixel_workspace)
+
 function form_wfs_optical_products!(output::IntensityMap, input,
     prepared::PreparedShackHartmannOptics)
     _require_sh_optics_binding(output, input, prepared)
     optics = prepared.optics
     wavelength_m = _sh_front_end_wavelength(optics, input)
-    _form_sh_explicit_stack!(execution_style(_sh_input_storage(input)),
-        optics, input, optics.front_end.source,
-        wavelength_m)
+    _form_sh_prepared_stack!(execution_style(_sh_input_storage(input)),
+        optics, input, optics.front_end.source, wavelength_m,
+        prepared.plan.pixel_integration, prepared.pixel_workspace)
     _tile_shack_hartmann_spot_cube!(output.values,
         prepared.workspace.sampled_spot_cube, n_lenslets(optics))
     return output

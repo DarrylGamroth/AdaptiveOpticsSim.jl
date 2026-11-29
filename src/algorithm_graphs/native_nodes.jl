@@ -1647,6 +1647,7 @@ struct ShackHartmannRateNodeConfig{T<:AbstractFloat,TD,S}
     threshold_convolution::T
     half_pixel_shift::Bool
     shannon_sampling::Bool
+    detector_sampling::Symbol
     opd_schema::String
     photon_rate_schema::String
 end
@@ -1666,6 +1667,7 @@ function _shack_hartmann_rate_config(
     threshold_convolution::Real,
     half_pixel_shift::Bool,
     shannon_sampling::Bool,
+    detector_sampling::Symbol,
     source_band::Symbol,
     source_magnitude::Real,
     source_wavelength_m::Real,
@@ -1693,6 +1695,9 @@ function _shack_hartmann_rate_config(
     ))
     padding > 0 || throw(AlgorithmGraphError(
         "Shack–Hartmann diffraction_padding must be greater than zero",
+    ))
+    detector_sampling in (:cell_overlap, :fourier) || throw(AlgorithmGraphError(
+        "Shack–Hartmann detector_sampling must be cell_overlap or fourier",
     ))
     isempty(opd_schema) && throw(AlgorithmGraphError(
         "Shack–Hartmann opd_schema must not be empty",
@@ -1754,6 +1759,7 @@ function _shack_hartmann_rate_config(
         convolution_threshold,
         half_pixel_shift,
         shannon_sampling,
+        detector_sampling,
         String(opd_schema),
         String(photon_rate_schema),
     )
@@ -1765,7 +1771,9 @@ end
 Declare one complete-frame diffractive Shack–Hartmann optics node. The node
 consumes a pupil-plane OPD map and writes a cell-integrated detector-plane
 photon-rate mosaic. Detector exposure/noise and slope estimation remain
-separate graph operations.
+separate graph operations. The default `detector_sampling=:cell_overlap`
+uses native FFT cell overlap. Use `:fourier` to integrate band-limited
+intensity over detector pixels on the scalar CPU path.
 """
 function shack_hartmann_rate_node(
     name::Symbol;
@@ -1786,6 +1794,7 @@ function shack_hartmann_rate_node(
     threshold_convolution::Real=0.05,
     half_pixel_shift::Bool=false,
     shannon_sampling::Bool=true,
+    detector_sampling::Symbol=:cell_overlap,
     source_band::Symbol=:custom,
     source_magnitude::Real=0,
     source_separation_arcsec::Real=0,
@@ -1807,6 +1816,7 @@ function shack_hartmann_rate_node(
         threshold_convolution,
         half_pixel_shift,
         shannon_sampling,
+        detector_sampling,
         source_band,
         source_magnitude,
         source_wavelength_m,
@@ -1885,7 +1895,8 @@ function prepare_graph_node(
         pupil,
         outputs.photon_rate,
     )
-    prepared = prepare_wfs_optics(optics, pupil, photon_rate)
+    prepared = prepare_wfs_optics(optics, pupil, photon_rate;
+        detector_sampling=Val(config.detector_sampling))
     return _ShackHartmannRateOwner(prepared)
 end
 

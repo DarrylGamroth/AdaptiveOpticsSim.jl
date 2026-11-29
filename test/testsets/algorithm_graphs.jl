@@ -1580,6 +1580,93 @@ end
     )
 end
 
+@testset "Fourier detector sampling in the Shack–Hartmann rate node" begin
+    wfs = AdaptiveOpticsSim.WavefrontSensors
+    # Independent analytic pixel integrals of periodic, band-limited signals.
+    for (T, n) in ((Float32, 16), (Float64, 15))
+        ratio = 1.25
+        pixels = 6
+        bandwidth = (n - 1) ÷ 2
+        weights = wfs._sh_fourier_pixel_weights(T, n, pixels, bandwidth, ratio)
+        native = (collect(1:n) .- (n + 1) / 2)
+        detector = (collect(1:pixels) .- (pixels + 1) / 2) .* ratio
+        for k in (0, 1, bandwidth)
+            signal = T.(1 .+ 0.6 .* cospi.(2k .* native ./ n .+ 0.47))
+            target = ratio .* (1 .+ 0.6 * sinc(k * ratio / n) .*
+                cospi.(2k .* detector ./ n .+ 0.47))
+            @test weights * signal ≈ target rtol=5eps(T)
+        end
+    end
+
+    declaration = YAML.load("""
+        schema_version: 1
+        name: sh_fourier_pixels
+        inputs:
+          - name: pupil
+            binding: opd
+            destination: shwfs.opd
+        nodes:
+          - name: shwfs
+            type: shack_hartmann_rate_f32
+            config:
+              resolution: 16
+              telescope_diameter_m: 8.0
+              n_lenslets: 4
+              n_pix_subap: 4
+              pixel_scale_arcsec: 0.04
+              source_wavelength_m: 7.5e-7
+              source_photon_irradiance_m2_s: 1.0
+              detector_sampling: fourier
+              opd_schema: test.pupil-opd.f32
+              photon_rate_schema: test.rate.f32
+        outputs:
+          - name: rate
+            source: shwfs.photon_rate
+        """)
+    prepare_sh(document, opd) =
+        prepare_algorithm_graph(load_algorithm_graph(document; bindings=(; opd)))
+
+    first_graph = prepare_sh(declaration, zeros(Float32, 16, 16))
+    first_optics = prepared_graph_node(first_graph, Val(:shwfs)).prepared
+    step_graph!(first_graph)
+    first_rate = graph_output(first_graph, Val(:rate))
+    snapshot = copy(first_rate)
+
+    # An ideal fully illuminated lenslet with four pupil samples per axis
+    # has this exact sampled-pupil diffraction pattern. Integrate the
+    # continuous response independently on a fine angular grid.
+    center = collect(1:4) .- 2.5
+    dtheta = 0.04 / (180 * 3600 / π)
+    lenslet_pitch, wavelength = 2.0, 0.75e-6
+    subpixel = (collect(1:256) .- 128.5) ./ 256
+    signal = [sum(abs2(sum(cispi(2 * (c + q) * dtheta / wavelength *
+                          lenslet_pitch * x / 4) for x in center))
+                      for q in subpixel) for c in center]
+    expected = signal * transpose(signal)
+    spot = first_rate[5:8, 5:8]
+    @test spot ./ sum(spot) ≈ expected ./ sum(expected) rtol=3e-5
+    @test warmed_graph_step_allocation_bytes(first_graph) == 0
+
+    second_graph = prepare_sh(declaration, fill(0.2f-6, 16, 16))
+    second_optics = prepared_graph_node(second_graph, Val(:shwfs)).prepared
+    @test first_optics.plan.pixel_integration.weights !==
+        second_optics.plan.pixel_integration.weights
+    @test first_optics.pixel_workspace.row_integrals !==
+        second_optics.pixel_workspace.row_integrals
+    step_graph!(second_graph)
+    @test first_rate == snapshot
+    @test first_rate ≈ graph_output(second_graph, Val(:rate)) rtol=5e-6
+
+    config = only(declaration["nodes"])["config"]
+    config["detector_sampling"] = "unknown"
+    @test_throws AlgorithmGraphError load_algorithm_graph(declaration;
+        bindings=(opd=zeros(Float32, 16, 16),))
+    config["detector_sampling"] = "fourier"
+    config["pixel_scale_arcsec"] = 0.1
+    @test_throws AdaptiveOpticsSim.WavefrontSensors.WFSPreparationError prepare_sh(
+        declaration, zeros(Float32, 16, 16))
+end
+
 @testset "diffractive Pyramid photon-rate graph node" begin
     pupil_opd = zeros(Float32, 8, 8)
     node = pyramid_rate_node(
