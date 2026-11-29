@@ -656,6 +656,7 @@ function _shack_hartmann_rate_f32_node(
     config_fields = (
         :aperture_revision,
         :central_obstruction_ratio,
+        :detector_sampling,
         :diffraction_padding,
         :half_pixel_shift,
         :n_lenslets,
@@ -726,6 +727,9 @@ function _shack_hartmann_rate_f32_node(
     shannon_sampling = hasproperty(config, :shannon_sampling) ?
         _file_bool(config.shannon_sampling, "$context.shannon_sampling") :
         true
+    detector_sampling = hasproperty(config, :detector_sampling) ?
+        _file_identifier(config.detector_sampling, "$context.detector_sampling") :
+        :cell_overlap
     source_separation_arcsec = hasproperty(
         config,
         :source_separation_arcsec,
@@ -780,6 +784,7 @@ function _shack_hartmann_rate_f32_node(
         threshold_convolution,
         half_pixel_shift,
         shannon_sampling,
+        detector_sampling,
         source_band,
         source_magnitude,
         source_wavelength_m=_file_real(
