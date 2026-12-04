@@ -39,7 +39,7 @@ function bind_shack_hartmann_loan(optics::AdaptiveOpticsSim.WavefrontSensors.Pre
     pupil = bind_camera_opd(optics.input, opd)
     output = O.IntensityMap(optics.output.metadata, photon_rate)
     return AdaptiveOpticsSim.WavefrontSensors.PreparedShackHartmannOptics(
-        optics.plan, optics.optics, optics.workspace, pupil, output,
+        optics.plan, optics.optics, optics.workspace, optics.pixel_workspace, pupil, output,
         optics.workspace_binding, optics.layout_binding, optics.backend, optics.device,
     )
 end
