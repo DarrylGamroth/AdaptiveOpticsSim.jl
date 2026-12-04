@@ -336,6 +336,9 @@ and fitted pixel MTF as two Algorithm declarations. Load Proper, FITSIO, YAML
 and FilterGraphAlgorithms with AdaptiveOpticsSim. Select this chain explicitly
 by preparing the in-memory definition.
 
+The graph extension supports FilterGraphs 0.10 and 0.11. For the current RTC
+graph-owner releases, use FilterGraphs 0.11.2 and FilterGraphAlgorithms 0.13.9.
+
 ```julia
 using AdaptiveOpticsSim, Proper, FITSIO, YAML, FilterGraphAlgorithms, FilterGraphs
 
