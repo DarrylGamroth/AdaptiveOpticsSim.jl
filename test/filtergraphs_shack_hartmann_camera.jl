@@ -22,8 +22,9 @@ else
     target = B.HostComputeDevice()
 end
 policy = selection == "cpu" ? A.StreamGraphExecution() : A.CapturedGraphExecution()
+sampling_modes = selection == "cpu" ? (:cell_overlap, :fourier) : (:cell_overlap,)
 
-@testset "Full Shack–Hartmann CMOS camera" begin
+@testset "Full Shack–Hartmann CMOS camera ($detector_sampling)" for detector_sampling in sampling_modes
     schema = "test.shwfs/"
     pupil = A.pupil_opd_composition_node(:pupil; resolution=8,
         uncompensated_opd_schema=schema*"uncompensated/1",
@@ -32,7 +33,7 @@ policy = selection == "cpu" ? A.StreamGraphExecution() : A.CapturedGraphExecutio
         resolution=8, telescope_diameter_m=1.22, n_lenslets=2, n_pix_subap=4,
         pixel_scale_arcsec=0.1, source_wavelength_m=0.55e-6,
         source_photon_irradiance_m2_s=2e8, opd_schema=schema*"opd/1",
-        photon_rate_schema=schema*"photon-rate/1")
+        photon_rate_schema=schema*"photon-rate/1", detector_sampling)
     detector = A.cmos_detector_acquisition_node(:camera; rows=8, columns=8,
         pixel_scale_arcsec=0.1, wavelength_m=0.55e-6, exposure_duration_s=0.001,
         quantum_efficiency=0.7, gain=2, dark_current_e_per_pixel_s=0.2,
@@ -126,6 +127,11 @@ policy = selection == "cpu" ? A.StreamGraphExecution() : A.CapturedGraphExecutio
         @test second_slot[1].prepared.workspace.opd === inputs[2].opd
         @test first_slot[1].prepared.workspace.owner.prepared.workspace ===
             second_slot[1].prepared.workspace.owner.prepared.workspace
+        if detector_sampling === :fourier
+            pixel_workspace = first_slot[1].prepared.workspace.owner.prepared.pixel_workspace
+            @test pixel_workspace !== nothing
+            @test pixel_workspace === second_slot[1].prepared.workspace.owner.prepared.pixel_workspace
+        end
         @test first_slot[2].prepared === second_slot[2].prepared
         @test first_slot[1].prepared.workspace.photon_rate ===
             first_slot[2].prepared.workspace.owner.prepared.input.values
