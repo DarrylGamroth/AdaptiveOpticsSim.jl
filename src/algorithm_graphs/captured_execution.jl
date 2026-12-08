@@ -335,6 +335,7 @@ end
     contexts,
     events,
     lane::Int,
+    record_event::Bool,
 )
     return nothing
 end
@@ -345,12 +346,15 @@ end
     contexts,
     events,
     lane::Int,
+    record_event::Bool,
 )
     context = contexts[lane]
     event = events[lane]
     _with_prepared_device_execution_context(context) do
         _invoke_grouped_graph_node!(operation, first(nodes))
-        _record_prepared_device_execution_event!(event, context)
+        if record_event
+            _record_prepared_device_execution_event!(event, context)
+        end
     end
     _enqueue_grouped_graph_lanes!(
         operation,
@@ -358,6 +362,7 @@ end
         contexts,
         events,
         lane + 1,
+        true,
     )
     return nothing
 end
@@ -384,12 +389,16 @@ end
     # Submit every cross-stream wait before any lane re-records its event.
     # Each wait must see the preceding group's event generation.
     _enqueue_group_predecessor_waits!(contexts, events, previous_width, width)
+    # Only a secondary lane in the next group can wait on the primary event.
+    # The final join runs on the primary stream.
+    record_primary = length(groups) > 1 && length(groups[2]) > 1
     _enqueue_grouped_graph_lanes!(
         operation,
         nodes,
         contexts,
         events,
         1,
+        record_primary,
     )
     return _enqueue_grouped_graph_sequence!(
         operation,

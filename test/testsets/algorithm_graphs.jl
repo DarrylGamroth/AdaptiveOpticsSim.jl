@@ -824,17 +824,23 @@ Backends._wait_prepared_device_execution_event!(event::Int, lane::GraphTestStrea
     single_group = AOG._PreparedGroupedStreamGraphExecution(
         GroupedStreamGraphExecution((:source_a, :source_b)), (first(graph.execution.groups),),
         lanes, events)
+    serial_groups = AOG._PreparedGroupedStreamGraphExecution(
+        GroupedStreamGraphExecution((:source_a,), (:source_b,)),
+        map(node -> (node,), first(graph.execution.groups)), lanes, events)
     for operation in (AOG._EnqueueGroupedGraphNodes(), AOG._ResetGroupedGraphNodes())
         empty!(trace)
         AOG._enqueue_grouped_graph_nodes!(operation, traced)
         @test trace == [
             (:record, 1, 1), (:record, 2, 2),
-            (:wait, 1, 2), (:wait, 2, 1), (:record, 1, 1), (:record, 2, 2),
-            (:wait, 1, 2), (:record, 1, 1),
+            (:wait, 1, 2), (:wait, 2, 1), (:record, 2, 2),
+            (:wait, 1, 2),
         ]
         empty!(trace)
         AOG._enqueue_grouped_graph_nodes!(operation, single_group)
-        @test trace == [(:record, 1, 1), (:record, 2, 2), (:wait, 1, 2)]
+        @test trace == [(:record, 2, 2), (:wait, 1, 2)]
+        empty!(trace)
+        AOG._enqueue_grouped_graph_nodes!(operation, serial_groups)
+        @test isempty(trace)
     end
 
     @test_throws AlgorithmGraphError GroupedStreamGraphExecution()
