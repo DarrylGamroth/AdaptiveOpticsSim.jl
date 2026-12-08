@@ -202,8 +202,15 @@ For detector-only changes, use `test/runtests_cuda_detectors.jl`. Record Julia,
 CUDA.jl, toolkit, driver, and GPU versions. CUDA is manually validated but is
 not a continuously available release gate.
 
-The full CUDA target applies the same grouped two-branch parity, stream-identity,
-changed-input, and reset checks as the AMDGPU target.
+The CUDA test and benchmark projects use compatibility ranges. On Julia 1.13.4,
+CUDA.jl 6.6.0, KernelAbstractions 0.10.9, and AdaptiveOpticsCalibration 0.17.7,
+the RTX 3080 passed all 2,280 assertions, including the warmed snapshot
+allocation check. The runtime review includes both resolved manifests and the
+standalone allocation benchmark. [CUDA snapshot results and reproduction](../benchmarks/results/platform/2026-12-08-runtime-review/README.md#warmed-cuda-snapshot-allocation)
+
+The CUDA and AMDGPU targets compare grouped execution with serial execution
+on a graph with group widths `(2,1,2)`. They check distinct streams, changed
+inputs, publication of a delayed link from the final secondary lane, and reset.
 
 For the 352-square Shack-Hartmann pupil workgroup comparison:
 
@@ -317,8 +324,7 @@ blocking completion allocated 32 bytes; the existing two-node captured graph
 step failed its zero-byte gate at 96 bytes. Allocation profiling attributed the
 minimal completion's two 16-byte boxes to CUDACore's `drain_retired` callback.
 The same completed replay and graph tests passed with CUDA 6.4.2 / KA 0.9.45.
-Keep the existing environment pins until the released stack passes the original
-completion and captured-execution gates. The
+The CUDA 6.4.2 / KA 0.9.45 pins were retained for that qualification. The
 [qualification record](../benchmarks/results/platform/2026-10-26-cuda65-ka0103.toml)
 retains the exact environments, reproducer, and observations. These are
 allocation and correctness checks on a shared GPU, not latency measurements.
@@ -345,22 +351,23 @@ independently of AOS ownership. A surrounding `let`
 repairs only the empty-drain fast path; concrete counter storage also avoids
 the shared binding box on the measured execution path.
 
-For explicit local qualification, this repository carries a four-line patch
+For reproducing the CUDA 6.5.0 qualification on its recorded AOS checkout,
+this repository carries a four-line patch
 with exact pristine/patched source hashes under `deps/patches/`. Materialize it
 with `julia --startup-file=no scripts/prepare_cuda_dependency.jl`, then select
 the generated `deps/cudacore-6.5.0` in an isolated environment using
 `Pkg.develop(path=...)`. The setup checks UUID, version and complete source
 trees, preserves the vendor license, and refuses to overwrite changed source.
 It does not alter installed depot packages, replace methods during AOS loading,
-or select the patch for downstream applications. Default qualification pins
-remain unchanged. Actual resource destruction can allocate; zero-byte claims
+or select the patch for downstream applications. Actual resource destruction
+can allocate, so zero-byte claims
 apply to the warmed, retained-resource paths with the corresponding tests.
 The [ownership qualification record](../benchmarks/results/platform/2026-10-27-cuda-resource-ownership.toml)
 retains the before/after measurements, exact source environments, release-count
 tests, bootstrap checks and full CUDA 6.4/6.5 results.
 
 The expanded [CUDA stack benchmark comparison](../benchmarks/results/platform/2026-10-27-cuda-stack-benchmarks.toml)
-keeps the default pins unchanged. Three independent process runs compare
+recorded three independent process runs that compared
 reconstruction preparation, kernel and geometry cases, physical pyramid nodes,
 and the current declarative GPI2 and Classic graph/HIL paths. The candidate's
 fine GPI and Copper cases fail the unchanged zero-byte assertion in all three

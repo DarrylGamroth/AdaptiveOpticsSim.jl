@@ -43,7 +43,7 @@ graph inputs, resetting the graph, or submitting another frame.
 """
 struct GraphStepTicket{Graph<:PreparedAlgorithmGraph}
     graph::Graph
-    sequence::UInt64
+    submission_id::UInt64
 end
 
 """Return the number of graph steps committed since preparation or reset."""
@@ -56,16 +56,16 @@ end
 """Return whether a node failure has stopped this graph run."""
 @inline graph_failed(graph::PreparedAlgorithmGraph) = graph.state.failed
 
-@noinline function _throw_graph_step_pending(sequence::UInt64)
+@noinline function _throw_graph_step_pending(submission_id::UInt64)
     throw(AlgorithmGraphError(
-        "algorithm graph frame $sequence is still pending; wait for its " *
+        "algorithm graph submission $submission_id is still pending; wait for its " *
         "completion ticket before reuse",
     ))
 end
 
-@noinline function _throw_stale_graph_step_ticket(sequence::UInt64)
+@noinline function _throw_stale_graph_step_ticket(submission_id::UInt64)
     throw(AlgorithmGraphError(
-        "algorithm graph completion ticket $sequence is no longer pending",
+        "algorithm graph completion ticket $submission_id is no longer pending",
     ))
 end
 
@@ -93,7 +93,7 @@ function copyto_graph_input!(graph::PreparedAlgorithmGraph, name::Symbol, source
     state.failed && throw(AlgorithmGraphError(
         "the algorithm graph is stopped after a failed step; reset it before reuse",
     ))
-    state.pending && _throw_graph_step_pending(state.pending_sequence)
+    state.pending && _throw_graph_step_pending(state.submission_id)
     destination = graph_input(graph, name)
     size(destination) == size(source) || throw(AlgorithmGraphError(
         "prepared graph input $name shape differs from source",
@@ -143,7 +143,7 @@ graph-boundary completion, not that every admitted node is nonblocking.
 """
 function step_graph_async!(graph::PreparedAlgorithmGraph)
     _submit_graph_step!(graph)
-    return GraphStepTicket(graph, graph.state.pending_sequence)
+    return GraphStepTicket(graph, graph.state.submission_id)
 end
 
 function _submit_graph_step!(graph::PreparedAlgorithmGraph)
@@ -151,12 +151,11 @@ function _submit_graph_step!(graph::PreparedAlgorithmGraph)
     state.failed && throw(AlgorithmGraphError(
         "the algorithm graph is stopped after a failed step; reset it before reuse",
     ))
-    state.pending && _throw_graph_step_pending(state.pending_sequence)
-    state.step_sequence == typemax(UInt64) && throw(AlgorithmGraphError(
-        "algorithm graph step sequence is exhausted",
+    state.pending && _throw_graph_step_pending(state.submission_id)
+    state.submission_id == typemax(UInt64) && throw(AlgorithmGraphError(
+        "algorithm graph submission identifier is exhausted",
     ))
-    sequence = state.step_sequence + UInt64(1)
-    state.pending_sequence = sequence
+    state.submission_id += UInt64(1)
     state.pending = true
     try
         _preflight_prepared_graph_execution!(graph.execution, graph.nodes)
@@ -173,7 +172,6 @@ function _submit_graph_step!(graph::PreparedAlgorithmGraph)
         state.failed = true
         _drain_failed_graph_submission!(graph)
         state.pending = false
-        state.pending_sequence = UInt64(0)
         rethrow()
     end
     return nothing
@@ -194,25 +192,22 @@ end
 # before the graph sequence commits. Publication shares the graph's existing
 # failure boundary; it cannot leave an advanced, healthy graph after failure.
 function _wait_graph_step!(ticket::GraphStepTicket, complete)
-    _complete_graph_step!(ticket.graph, ticket.sequence, complete)
+    _complete_graph_step!(ticket.graph, ticket.submission_id, complete)
     return ticket.graph
 end
 
-function _complete_graph_step!(graph::PreparedAlgorithmGraph, sequence::UInt64, complete)
+function _complete_graph_step!(graph::PreparedAlgorithmGraph, submission_id::UInt64, complete)
     state = graph.state
-    state.pending || _throw_stale_graph_step_ticket(sequence)
-    state.pending_sequence == sequence || throw(AlgorithmGraphError(
-        "algorithm graph completion ticket $sequence does not match " *
-        "pending frame $(state.pending_sequence)",
+    state.pending || _throw_stale_graph_step_ticket(submission_id)
+    state.submission_id == submission_id || throw(AlgorithmGraphError(
+        "algorithm graph completion ticket $submission_id does not match " *
+        "pending submission $(state.submission_id)",
     ))
     return _finish_pending_graph_step!(graph, complete)
 end
 
-# A synchronous step owns the pending state throughout. Read its sequence here
-# so the number never has to cross an inferred or dynamically dispatched call.
 function _finish_pending_graph_step!(graph::PreparedAlgorithmGraph, complete)
     state = graph.state
-    sequence = state.pending_sequence
     try
         _with_prepared_device_execution_context(graph.context) do
             _synchronize_prepared_graph_execution_context!(
@@ -225,12 +220,10 @@ function _finish_pending_graph_step!(graph::PreparedAlgorithmGraph, complete)
     catch
         state.failed = true
         state.pending = false
-        state.pending_sequence = UInt64(0)
         rethrow()
     end
-    state.step_sequence = sequence
+    state.step_sequence += UInt64(1)
     state.pending = false
-    state.pending_sequence = UInt64(0)
     return nothing
 end
 
@@ -261,7 +254,7 @@ graph remains failed if any reset operation throws.
 """
 function reset_graph!(graph::PreparedAlgorithmGraph)
     state = graph.state
-    state.pending && _throw_graph_step_pending(state.pending_sequence)
+    state.pending && _throw_graph_step_pending(state.submission_id)
     state.failed = true
     _with_prepared_device_execution_context(graph.context) do
         try
@@ -286,7 +279,6 @@ function reset_graph!(graph::PreparedAlgorithmGraph)
         end
     end
     state.step_sequence = UInt64(0)
-    state.pending_sequence = UInt64(0)
     state.pending = false
     state.failed = false
     return graph

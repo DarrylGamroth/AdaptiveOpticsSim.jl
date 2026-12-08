@@ -263,27 +263,8 @@ function _propagate_slice!(::GeometricFieldAsyncStrategy,
     return slice.field
 end
 
-function _propagate_slice!(::LayeredFresnelFieldSynchronousStrategy,
-    slice::AtmosphericFieldSlice{T}, prop::AtmosphericFieldPropagation,
-    atm::AbstractTimedAtmosphere) where {T<:AbstractFloat}
-    style = execution_style(slice.field.values)
-    fill_electric_field_async!(slice.field, slice.wavefront,
-        slice.formation_plan)
-    @inbounds for k in eachindex(prop.params.layer_order)
-        idx = prop.params.layer_order[k]
-        layer = atm.layers[idx]
-        render_layer!(slice.phase_buffer, layer, slice.contexts[idx])
-        apply_phase_async!(slice.field, slice.phase_buffer,
-            slice.formation_plan; units=:opd)
-        synchronize_backend!(style)
-        local propagator = slice.propagators[k]
-        isnothing(propagator) || propagate_field!(slice.field.values,
-            slice.field, propagator)
-    end
-    return slice.field
-end
-
-function _propagate_slice!(::LayeredFresnelFieldAsyncStrategy,
+function _propagate_slice!(
+    ::Union{LayeredFresnelFieldSynchronousStrategy,LayeredFresnelFieldAsyncStrategy},
     slice::AtmosphericFieldSlice{T}, prop::AtmosphericFieldPropagation,
     atm::AbstractTimedAtmosphere) where {T<:AbstractFloat}
     style = execution_style(slice.field.values)

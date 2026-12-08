@@ -170,10 +170,18 @@ function _grouped_modal_opd_definition(
         basis_schema="test.graph.grouped-modal-basis.f32/1",
         pupil_support_schema="test.graph.grouped-pupil-support.bool/1",
     )
+    compose(name) = pupil_opd_composition_node(name; resolution=2,
+        uncompensated_opd_schema=opd_schema, surface_opd_schema=opd_schema,
+        pupil_opd_schema=opd_schema)
+    initial = similar(pupil_support, Float32)
+    fill!(initial, 0.0f0)
     return algorithm_graph(
         (
             expansion(:modal_a),
             expansion(:modal_b),
+            compose(:sum),
+            compose(:first),
+            compose(:second),
         );
         name=:gpu_grouped_modal_opd,
         inputs=(
@@ -189,9 +197,17 @@ function _grouped_modal_opd_definition(
             ),
         ),
         outputs=(
-            graph_output(:opd_a, :modal_a => :opd),
-            graph_output(:opd_b, :modal_b => :opd),
+            graph_output(:opd_a, :first => :pupil_opd),
+            graph_output(:opd_b, :second => :pupil_opd),
         ),
+        links=(
+            link(:modal_a => :opd, :sum => :uncompensated_opd),
+            link(:modal_b => :opd, :sum => :surface_opd),
+            link(:sum => :pupil_opd, :first => :uncompensated_opd),
+            link(:modal_a => :opd, :first => :surface_opd),
+            link(:sum => :pupil_opd, :second => :uncompensated_opd),
+        ),
+        delayed_links=(delayed_link(:second => :pupil_opd, :second => :surface_opd, initial),),
         parameters=(
             sparse_parameter(:modal_a => :basis, basis),
             sparse_parameter(:modal_a => :pupil_support, pupil_support),
@@ -199,6 +215,12 @@ function _grouped_modal_opd_definition(
             sparse_parameter(:modal_b => :pupil_support, pupil_support),
         ),
     )
+end
+
+function _grouped_step_host_bytes(graph, count)
+    return @allocated for _ in 1:count
+        step_graph!(graph)
+    end
 end
 
 function run_grouped_graph_execution_smoke(
@@ -227,7 +249,8 @@ function run_grouped_graph_execution_smoke(
         basis,
         pupil_support,
     )
-    policy = GroupedStreamGraphExecution((:modal_a, :modal_b))
+    Backends.synchronize_backend!(Backends.execution_style(grouped_coefficients_a))
+    policy = GroupedStreamGraphExecution((:modal_a, :modal_b), (:sum,), (:first, :second))
     grouped_graph = prepare_algorithm_graph(
         grouped_definition;
         target,
@@ -241,6 +264,8 @@ function run_grouped_graph_execution_smoke(
         getfield(grouped_graph.execution.contexts[2], :stream)
     ticket = @inferred step_graph_async!(grouped_graph)
     @test @inferred(wait_graph_step!(ticket)) === grouped_graph
+    delayed = only(grouped_graph.state.delayed_values)
+    @test Array(delayed) == Array(graph_output(grouped_graph, Val(:opd_b)))
     step_graph!(stream_graph)
     @test Array(graph_output(grouped_graph, Val(:opd_a))) ≈
         Array(graph_output(stream_graph, Val(:opd_a)))
@@ -248,12 +273,15 @@ function run_grouped_graph_execution_smoke(
         Array(graph_output(stream_graph, Val(:opd_b)))
 
     copyto!(grouped_coefficients_a, Float32[-2, 1])
-    copyto!(grouped_coefficients_b, Float32[4, -3])
+    next_coefficients_b = BackendArray(Float32[4, -3])
     copyto!(stream_coefficients_a, Float32[-2, 1])
     copyto!(stream_coefficients_b, Float32[4, -3])
     Backends.synchronize_backend!(
         Backends.execution_style(grouped_coefficients_a),
     )
+    # The copy runs on the primary stream. The first group's secondary lane
+    # consumes it without an intervening host wait.
+    AlgorithmGraphs.copyto_graph_input!(grouped_graph, :coefficients_b, next_coefficients_b)
     step_graph!(grouped_graph)
     step_graph!(stream_graph)
     @test Array(graph_output(grouped_graph, Val(:opd_a))) ≈
@@ -263,12 +291,22 @@ function run_grouped_graph_execution_smoke(
 
     reset_graph!(grouped_graph)
     reset_graph!(stream_graph)
+    @test all(iszero, Array(delayed))
     step_graph!(grouped_graph)
     step_graph!(stream_graph)
     @test Array(graph_output(grouped_graph, Val(:opd_a))) ≈
         Array(graph_output(stream_graph, Val(:opd_a)))
     @test Array(graph_output(grouped_graph, Val(:opd_b))) ≈
         Array(graph_output(stream_graph, Val(:opd_b)))
+    # Measure complete public steps, including the secondary lane's delayed
+    # publication and the primary stream's completion.
+    _grouped_step_host_bytes(grouped_graph, 20)
+    @test _grouped_step_host_bytes(grouped_graph, 256) == 0
+    # With fixed coefficients the feedback adds one copy of the first
+    # post-reset frame per step. Its values are exactly representable here.
+    feedback = Array(delayed)
+    @test feedback == (1 + 20 + 256) .* Array(graph_output(stream_graph, Val(:opd_b)))
+    @test feedback == Array(graph_output(grouped_graph, Val(:opd_b)))
     return nothing
 end
 

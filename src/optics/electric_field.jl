@@ -63,6 +63,7 @@ struct PupilFieldFormationPlan{
     T<:AbstractFloat,
     I<:OpticalPlaneMetadata,
     O<:OpticalPlaneMetadata,
+    C<:Union{Nothing,FixedSizeVector{Complex{T}}},
 }
     input_metadata::I
     output_metadata::O
@@ -71,7 +72,20 @@ struct PupilFieldFormationPlan{
     opd_to_cycles::T
     centering_phase_shift::T
     apply_centering_phase::Bool
+    cpu_centering_phases::C
 end
+
+function _cpu_centering_phases(::ScalarCPUStyle, shift::T, resolution::Int,
+    enabled::Bool) where {T<:AbstractFloat}
+    # All samples on one anti-diagonal have the same centering phase.
+    phases = FixedSizeVectorDefault{Complex{T}}(undef, enabled ? 2resolution - 1 : 0)
+    for k in eachindex(phases)
+        phases[k] = cis(shift * (k - 1))
+    end
+    return phases
+end
+
+_cpu_centering_phases(::AcceleratorStyle, shift, resolution, enabled) = nothing
 
 @inline function field_embedding_offsets(resolution::Int, padded_resolution::Int)
     return div(padded_resolution - resolution, 2), div(padded_resolution - resolution, 2)
@@ -222,9 +236,7 @@ function prepare_pupil_field(wavefront::PupilFunction, src::AbstractSource,
     isfinite(resolved_amplitude_scale) &&
         resolved_amplitude_scale >= zero(T) || throw(InvalidConfiguration(
         "pupil-field amplitude scale must be finite and non-negative after conversion to $(T)"))
-    return PupilFieldFormationPlan{
-        T,typeof(wavefront.metadata),typeof(field.metadata),
-    }(
+    return PupilFieldFormationPlan(
         wavefront.metadata,
         field.metadata,
         (ox, oy),
@@ -232,6 +244,7 @@ function prepare_pupil_field(wavefront::PupilFunction, src::AbstractSource,
         T(2) / T(wavelength(src)),
         phase_shift,
         apply_centering,
+        _cpu_centering_phases(execution_style(field.values), phase_shift, n_pad, apply_centering),
     )
 end
 
@@ -366,7 +379,7 @@ function _fill_electric_field!(::ScalarCPUStyle, field::ElectricField,
         cispi(plan.opd_to_cycles * wavefront.opd)
     if plan.apply_centering_phase
         apply_centering_phase!(ScalarCPUStyle(), out,
-            plan.centering_phase_shift)
+            something(plan.cpu_centering_phases, plan.centering_phase_shift))
     end
     return field
 end

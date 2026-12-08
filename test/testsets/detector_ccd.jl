@@ -155,6 +155,66 @@ end
     @test output_frame(prepared_detector) == valid_output
 end
 
+@testset "CCD unit-sampled frame fill" begin
+    detectors = AdaptiveOpticsSim.Detectors
+    detector = Detector(T=Float32, exposure_duration=0.9, noise=NoiseNone(),
+        sensor=CCDSensor())
+    rates = reshape(Float32.(1:6), 2, 3)
+    detectors.prepare_detector_buffers!(detector, size(rates))
+    frame = detector.products.frame
+    bin_buffer = detector.workspace.bin_buffer
+    exposure = detector.params.exposure_duration
+
+    fill!(bin_buffer, -1.0f0)
+    @test capture!(detector, rates, Xoshiro(3006)) === frame
+    @test frame == rates .* exposure
+    @test all(==(-1.0f0), bin_buffer)
+
+    wrapped_rates = @view rates[end:-1:1, :]
+    @test detectors.fill_frame!(detector, wrapped_rates) ==
+        wrapped_rates .* exposure
+    @test all(==(-1.0f0), bin_buffer)
+
+    precise_rates = fill(1.0 + 0.49 * eps(Float32), size(rates))
+    expected = Float32.(Float32.(precise_rates) .* 0.9)
+    @test expected != Float32.(precise_rates .* 0.9)
+    @test detectors.fill_frame!(detector, precise_rates, 0.9, 1.0, 1.0) ==
+        expected
+
+    copyto!(frame, rates)
+    aliased_rates = @view frame[end:-1:1, :]
+    expected = aliased_rates .* exposure
+    @test detectors.fill_frame!(detector, aliased_rates) == expected
+    @test bin_buffer == expected
+
+    # Distinct dense arrays can borrow overlapping parts of a larger allocation.
+    # Reversing the input makes a fused write destroy samples not read yet.
+    backing = Float32.(1:(length(frame) + 1))
+    GC.@preserve backing begin
+        detector.products.frame = unsafe_wrap(Array, pointer(backing), size(frame))
+        shifted = unsafe_wrap(Array, pointer(backing, 2), size(frame))
+        reversed = @view shifted[end:-1:1, :]
+        expected = reversed .* exposure
+        @test detectors.fill_frame!(detector, reversed) == expected
+        @test bin_buffer == expected
+    end
+    detector.products.frame = frame
+
+    copyto!(bin_buffer, rates)
+    @test detectors.fill_frame!(detector, bin_buffer) == rates .* exposure
+    @test bin_buffer == rates .* exposure
+
+    response_detector = Detector(T=Float32, exposure_duration=0.9,
+        noise=NoiseNone(), sensor=CCDSensor(),
+        response_model=SampledFrameResponse(fill(1.0, 1, 1)))
+    detectors.prepare_detector_buffers!(response_detector, size(rates))
+    aliased_rates = response_detector.workspace.bin_buffer
+    copyto!(aliased_rates, rates)
+    @test detectors.fill_frame!(response_detector, aliased_rates) ==
+        rates .* exposure
+    @test aliased_rates == rates .* exposure
+end
+
 @testset "Conventional CCD statistical qualification" begin
     # Each contract uses 16 independent frames of 32x32 independent pixels.
     # Six-standard-error limits are fixed before sampling.

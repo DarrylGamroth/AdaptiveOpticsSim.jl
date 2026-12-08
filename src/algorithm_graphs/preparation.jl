@@ -1068,7 +1068,7 @@ end
 mutable struct AlgorithmGraphState{DelayedValues}
     delayed_values::DelayedValues
     step_sequence::UInt64
-    pending_sequence::UInt64
+    submission_id::UInt64  # Monotonic across resets for the lifetime of the graph.
     pending::Bool
     failed::Bool
 end

@@ -55,3 +55,35 @@ end
     end
     @test quiet_window_bytes == 0
 end
+
+_grouped_wait_host_bytes(ticket) = @allocated wait_graph_step!(ticket)
+
+@testset "CUDA grouped stream handoff and pending completion" begin
+    a, b = CUDA.CuArray(Float32[1, 2]), CUDA.CuArray(Float32[3, 4])
+    definition = _grouped_modal_opd_definition(a, b, CUDA.ones(Float32, 2, 2, 2),
+        CUDA.fill(true, 2, 2))
+    graph = prepare_algorithm_graph(definition; target=compute_device(a),
+        execution=GroupedStreamGraphExecution((:modal_a, :modal_b), (:sum,), (:first, :second)))
+    scratch = CUDA.zeros(Float32, 4)
+    producer = CUDA.CuStream()
+    output = graph_output(graph, Val(:opd_b))
+    observed = similar(output)
+    CUDA.stream!(producer) do
+        _prepared_wait_regression_launch!(scratch, 1)
+        fill!(b, 1.0f0)
+        _grouped_wait_host_bytes(step_graph_async!(graph))
+        reset_graph!(graph)
+
+        # Leave a write to the secondary lane's input queued on a third stream.
+        # A warmed frame must acquire it and publish the result before reuse.
+        _prepared_wait_regression_launch!(scratch, 100_000_000)
+        fill!(b, 2.0f0)
+        ticket = step_graph_async!(graph)
+        @test !CUDA.isdone(graph.context.stream)
+        @test _grouped_wait_host_bytes(ticket) == 0
+        @test CUDA.stream() === producer
+        copyto!(observed, output)
+        @test Array(observed) == fill(7.0f0, 2, 2)
+        @test Array(only(graph.state.delayed_values)) == Array(observed)
+    end
+end

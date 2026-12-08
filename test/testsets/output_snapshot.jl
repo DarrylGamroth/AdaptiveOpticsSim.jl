@@ -2,41 +2,7 @@ using Test
 using AdaptiveOpticsSim
 using FixedSizeArrays: FixedSizeArray
 
-function snapshot_test_graph(target; execution=AdaptiveOpticsSim.AlgorithmGraphs.StreamGraphExecution())
-    graphs = AdaptiveOpticsSim.AlgorithmGraphs
-    backends = AdaptiveOpticsSim.Backends
-    first = backends.allocate_device_array(target, Float32, 8, 8)
-    second = backends.allocate_device_array(target, Float32, 8, 8)
-    fill!(first, 1.0f0)
-    fill!(second, 2.0f0)
-    schema = "test.snapshot.opd.f32/1"
-    definition = graphs.algorithm_graph((graphs.pupil_opd_composition_node(:pupil;
-        resolution=8, uncompensated_opd_schema=schema, surface_opd_schema=schema,
-        pupil_opd_schema=schema),);
-        name=:snapshot_test,
-        inputs=(graphs.graph_input(:first, :pupil => :uncompensated_opd, first),
-            graphs.graph_input(:second, :pupil => :surface_opd, second)),
-        outputs=(graphs.graph_output(:opd, :pupil => :pupil_opd),))
-    return graphs.prepare_algorithm_graph(definition; target, execution)
-end
-
-function snapshot_wait!(snapshot)
-    graphs = AdaptiveOpticsSim.AlgorithmGraphs
-    deadline = time_ns() + 5_000_000_000
-    while !graphs.poll_graph_output_snapshot!(snapshot)
-        time_ns() < deadline || error("snapshot completion timed out")
-        yield()
-    end
-    return nothing
-end
-
-function snapshot_cycle!(snapshot)
-    graphs = AdaptiveOpticsSim.AlgorithmGraphs
-    graphs.try_snapshot_graph_output!(snapshot) || error("snapshot is occupied")
-    snapshot_wait!(snapshot)
-    graphs.release_graph_output_snapshot!(snapshot)
-    return nothing
-end
+include(joinpath(@__DIR__, "..", "output_snapshot_fixture.jl"))
 
 function check_output_snapshot(target; execution=AdaptiveOpticsSim.AlgorithmGraphs.StreamGraphExecution())
     graphs = AdaptiveOpticsSim.AlgorithmGraphs
@@ -146,13 +112,58 @@ end
 
 if get(ENV, "ADAPTIVEOPTICS_TEST_SNAPSHOT_CUDA", "false") == "true"
     @eval import CUDA
+
+    function consume_cuda_snapshot!(snapshot)
+        graphs = AdaptiveOpticsSim.AlgorithmGraphs
+        snapshot_wait!(snapshot)
+        value = first(graphs.snapshot_values(snapshot))
+        sequence = graphs.snapshot_metadata(snapshot).sequence
+        graphs.release_graph_output_snapshot!(snapshot)
+        return value, sequence
+    end
+
     @testset "Prepared graph output snapshot CUDA" begin
         @test CUDA.functional()
         @test_throws AdaptiveOpticsSim.InvalidConfiguration AdaptiveOpticsSim.Backends.array_backend_selector(
                 FixedSizeArray{Float32,2,CUDA.CuArray{Float32,1,CUDA.DeviceMemory}})
-        check_output_snapshot(
-            AdaptiveOpticsSim.Backends.AcceleratorComputeDevice(
-                AdaptiveOpticsSim.Backends.CUDABackend(), 0);
+        target = AdaptiveOpticsSim.Backends.AcceleratorComputeDevice(
+            AdaptiveOpticsSim.Backends.CUDABackend(), 0)
+        check_output_snapshot(target;
             execution=AdaptiveOpticsSim.AlgorithmGraphs.CapturedGraphExecution())
+        @testset "Snapshot producer and consumer tasks" begin
+            graphs = AdaptiveOpticsSim.AlgorithmGraphs
+            graph = snapshot_test_graph(target)
+            snapshot = graphs.prepare_graph_output_snapshot(graph, Val(:opd))
+            requests = Channel{Nothing}(1)
+            consumer = Ref{Task}()
+            responses = Channel{Tuple{Float32,UInt64,Int}}(1; taskref=consumer) do responses
+                for _ in requests
+                    local sample
+                    bytes = @allocated (sample = consume_cuda_snapshot!(snapshot))
+                    put!(responses, (sample..., bytes))
+                end
+            end
+            try
+                @test snapshot.transfer.snapshot_graph.workspace === nothing
+                @test snapshot.transfer.transfer_graph.workspace === nothing
+                for i in 1:4
+                    fill!(graphs.graph_input(graph, Val(:first)), Float32(i))
+                    graphs.step_graph!(graph)
+                    @test graphs.try_snapshot_graph_output!(snapshot)
+                    put!(requests, nothing)
+                    value, sequence, bytes = take!(responses)
+                    @test value == Float32(i + 2)
+                    @test sequence == i
+                    i > 1 && @test bytes == 0
+                end
+            finally
+                close(requests)
+                try
+                    wait(consumer[])
+                finally
+                    close(snapshot)
+                end
+            end
+        end
     end
 end

@@ -201,6 +201,29 @@ function detector_output_shape(det::Detector, input_shape::Tuple{Int,Int})
     return window === nothing ? (n_out, m_out) : (length(window.rows), length(window.cols))
 end
 
+@inline _can_fill_frame_directly(frame, bin_buffer, sampled_rate, input,
+    qe, rate_scale) = false
+
+# Compare the entire dense parent conservatively. Independently wrapped,
+# partially overlapping arrays can have distinct Julia allocation identities.
+@inline _frame_storage_disjoint(buffer::Matrix, storage) = false
+@inline function _frame_storage_disjoint(buffer::Matrix, storage::Matrix)
+    a, b = UInt(pointer(buffer)), UInt(pointer(storage))
+    return a <= b ? b - a >= sizeof(buffer) : a - b >= sizeof(storage)
+end
+
+@inline function _can_fill_frame_directly(frame::Matrix{T},
+    bin_buffer::Matrix{T}, sampled_rate::StridedMatrix{T}, input::StridedMatrix,
+    qe::Real, rate_scale::Real) where {T}
+    storage = parent(sampled_rate)
+    axes(sampled_rate) == axes(frame) || return false
+    _frame_storage_disjoint(frame, storage) || return false
+    _frame_storage_disjoint(bin_buffer, storage) || return false
+    # A presampling response can redirect the source away from caller-visible
+    # bin storage that the ordinary path would still write.
+    return sampled_rate === input || _frame_storage_disjoint(bin_buffer, parent(input))
+end
+
 function fill_frame!(det::Detector,
     photon_arrival_rate::AbstractMatrix{T}, exposure_duration::Real, qe,
     rate_scale) where {T}
@@ -209,20 +232,28 @@ function fill_frame!(det::Detector,
     binning = det.params.binning
     prepare_detector_buffers!(det, (n_in, m_in))
 
-    photon_arrival_rate = presampling_response_input!(det.params.response_model,
+    sampled_rate = presampling_response_input!(det.params.response_model,
         det, photon_arrival_rate)
+    frame = det.products.frame
+    bin_buffer = det.workspace.bin_buffer
+    if sampling == 1 && binning == 1 &&
+        _can_fill_frame_directly(frame, bin_buffer, sampled_rate,
+            photon_arrival_rate, qe, rate_scale)
+        @. frame = sampled_rate * (qe * exposure_duration * rate_scale)
+        return frame
+    end
     if sampling > 1
-        bin2d!(det.workspace.bin_buffer, photon_arrival_rate, sampling)
+        bin2d!(bin_buffer, sampled_rate, sampling)
     else
-        copyto!(det.workspace.bin_buffer, photon_arrival_rate)
+        copyto!(bin_buffer, sampled_rate)
     end
-    @. det.workspace.bin_buffer *= qe * exposure_duration * rate_scale
+    @. bin_buffer *= qe * exposure_duration * rate_scale
     if binning > 1
-        bin2d!(det.products.frame, det.workspace.bin_buffer, binning)
+        bin2d!(frame, bin_buffer, binning)
     else
-        copyto!(det.products.frame, det.workspace.bin_buffer)
+        copyto!(frame, bin_buffer)
     end
-    return det.products.frame
+    return frame
 end
 
 fill_frame!(det::Detector, photon_arrival_rate::AbstractMatrix{T},

@@ -22,6 +22,14 @@ function apply_centering_phase!(::ScalarCPUStyle,
     return field
 end
 
+function apply_centering_phase!(::ScalarCPUStyle, field::AbstractMatrix{Complex{T}},
+    phases::FixedSizeVector{Complex{T}}) where {T<:AbstractFloat}
+    for (j, col) in enumerate(axes(field, 2)), (i, row) in enumerate(axes(field, 1))
+        field[row, col] *= phases[i + j - 1]
+    end
+    return field
+end
+
 function apply_centering_phase!(style::AcceleratorStyle,
     field::AbstractMatrix{Complex{T}}, phase_shift::T) where {T<:AbstractFloat}
     launch_kernel!(style, apply_centering_phase_kernel!, field, phase_shift,

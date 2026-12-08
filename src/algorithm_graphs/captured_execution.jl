@@ -307,49 +307,25 @@ struct _ResetGroupedGraphNodes end
     return nothing
 end
 
-@inline _wait_group_predecessor_events!(context, events, ::Val{0}) = nothing
-@inline function _wait_group_predecessor_events!(
-    context,
-    events,
-    ::Val{N},
-) where {N}
-    _wait_group_predecessor_events!(context, events, Val(N - 1))
-    _wait_prepared_device_execution_event!(events[N], context)
-    return nothing
-end
-
 @inline function _enqueue_group_predecessor_waits!(
-    ::Tuple{},
     contexts,
     events,
-    previous_width,
-    lane::Int,
-)
-    return nothing
-end
-
-@inline function _enqueue_group_predecessor_waits!(
-    nodes::Tuple,
-    contexts,
-    events,
-    previous_width,
-    lane::Int,
-)
-    context = contexts[lane]
-    _with_prepared_device_execution_context(context) do
-        _wait_group_predecessor_events!(
-            context,
-            events,
-            previous_width,
-        )
+    ::Val{PreviousWidth},
+    ::Val{Width},
+) where {PreviousWidth,Width}
+    PreviousWidth == 0 && return nothing
+    # Each lane's retained stream already orders its own submissions. After
+    # a singleton group, only the secondary lanes have anything to wait for.
+    first_lane = PreviousWidth == 1 ? 2 : 1
+    for lane in first_lane:Width
+        context = contexts[lane]
+        _with_prepared_device_execution_context(context) do
+            for predecessor in 1:PreviousWidth
+                predecessor == lane && continue
+                _wait_prepared_device_execution_event!(events[predecessor], context)
+            end
+        end
     end
-    _enqueue_group_predecessor_waits!(
-        Base.tail(nodes),
-        contexts,
-        events,
-        previous_width,
-        lane + 1,
-    )
     return nothing
 end
 
@@ -404,16 +380,10 @@ end
     previous_width,
 )
     nodes = first(groups)
-    # Every lane must capture the preceding event generation before any lane
-    # re-records its reusable event for this group. Keeping waits and records in
-    # separate host-submission phases preserves actual within-group overlap.
-    _enqueue_group_predecessor_waits!(
-        nodes,
-        contexts,
-        events,
-        previous_width,
-        1,
-    )
+    width = Val(length(nodes))
+    # Submit every cross-stream wait before any lane re-records its event.
+    # Each wait must see the preceding group's event generation.
+    _enqueue_group_predecessor_waits!(contexts, events, previous_width, width)
     _enqueue_grouped_graph_lanes!(
         operation,
         nodes,
@@ -426,23 +396,8 @@ end
         Base.tail(groups),
         contexts,
         events,
-        Val(length(nodes)),
+        width,
     )
-end
-
-@inline function _join_grouped_graph_lanes!(
-    execution::_PreparedGroupedStreamGraphExecution,
-    final_width,
-)
-    primary = execution.contexts[1]
-    _with_prepared_device_execution_context(primary) do
-        _wait_group_predecessor_events!(
-            primary,
-            execution.events,
-            final_width,
-        )
-    end
-    return nothing
 end
 
 @inline function _enqueue_grouped_graph_nodes!(
@@ -456,7 +411,8 @@ end
         execution.events,
         Val(0),
     )
-    _join_grouped_graph_lanes!(execution, final_width)
+    # Publish delayed links and complete the frame on the primary lane.
+    _enqueue_group_predecessor_waits!(execution.contexts, execution.events, final_width, Val(1))
     return nothing
 end
 

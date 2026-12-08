@@ -3,6 +3,32 @@ function prepared_direct_image_allocations(prepared)
     return @allocated form_direct_image!(prepared)
 end
 
+@testset "Prepared CPU pupil centering" begin
+    for T in (Float32, Float64), padding in (1, 2)
+        pupil = PupilFunction(Telescope(resolution=9, diameter=T(4), T=T))
+        src = Source(band=:custom, wavelength=T(800e-9), photon_irradiance=T(2), T=T)
+        field = ElectricField(pupil, src; zero_padding=padding)
+        centered = prepare_pupil_field(pupil, src, field)
+        plain = prepare_pupil_field(pupil, src, field; center_even_grid=false)
+        n = size(field.values, 1)
+        @test isempty(plain.cpu_centering_phases)
+        @test length(centered.cpu_centering_phases) == (iseven(n) ? 2n - 1 : 0)
+        for opd in (zero(T), T(3e-8))
+            fill!(pupil.opd, opd)
+            fill_electric_field!(field, pupil, plain)
+            expected = copy(field.values)
+            if iseven(n)
+                shift = -T(pi) * (T(n) + one(T)) / T(n)
+                for j in 1:n, i in 1:n
+                    expected[i, j] *= cis(shift * (i + j - 2))
+                end
+            end
+            fill_electric_field!(field, pupil, centered)
+            @test isequal(field.values, expected)
+        end
+    end
+end
+
 @testset "Prepared direct-science formation" begin
     tel = Telescope(resolution=16, diameter=8.0,
         central_obstruction=0.0)

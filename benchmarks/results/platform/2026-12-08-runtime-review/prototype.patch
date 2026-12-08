@@ -1,0 +1,43 @@
+--- a/src/optics/electric_field.jl
++++ b/src/optics/electric_field.jl
+@@ -71,6 +71,7 @@
+     opd_to_cycles::T
+     centering_phase_shift::T
+     apply_centering_phase::Bool
++    cpu_phases::FixedSizeVectorDefault{Complex{T}}
+ end
+
+ @inline function field_embedding_offsets(resolution::Int, padded_resolution::Int)
+@@ -232,6 +233,7 @@
+         T(2) / T(wavelength(src)),
+         phase_shift,
+         apply_centering,
++        FixedSizeVectorDefault{Complex{T}}(apply_centering && execution_style(field.values) isa ScalarCPUStyle ? [cis(phase_shift * k) for k in 0:(n_pad + m_pad - 2)] : Complex{T}[]),
+     )
+ end
+
+@@ -365,8 +367,9 @@
+     @views @. out[axes...] = plan.amplitude_scale * wavefront.amplitude *
+         cispi(plan.opd_to_cycles * wavefront.opd)
+     if plan.apply_centering_phase
+-        apply_centering_phase!(ScalarCPUStyle(), out,
+-            plan.centering_phase_shift)
++        @inbounds for j in Base.axes(out, 2), i in Base.axes(out, 1)
++            out[i, j] *= plan.cpu_phases[i + j - 1]
++        end
+     end
+     return field
+ end
+--- a/src/detectors/frame_response.jl
++++ b/src/detectors/frame_response.jl
+@@ -211,6 +211,10 @@
+
+     photon_arrival_rate = presampling_response_input!(det.params.response_model,
+         det, photon_arrival_rate)
++    if sampling == 1 && binning == 1 && eltype(det.products.frame) === T
++        @. det.products.frame = photon_arrival_rate * (qe * exposure_duration * rate_scale)
++        return det.products.frame
++    end
+     if sampling > 1
+         bin2d!(det.workspace.bin_buffer, photon_arrival_rate, sampling)
+     else

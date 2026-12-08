@@ -3,6 +3,9 @@
 import CUDA
 include("runtests_gpu_target_common.jl")
 run_gpu_backend_target(AdaptiveOpticsSim.Backends.CUDABackendTag)
+withenv("ADAPTIVEOPTICS_TEST_SNAPSHOT_CUDA" => "true") do
+    include("testsets/output_snapshot.jl")
+end
 include("cuda/captured_storage.jl")
 include("cuda/prepared_context.jl")
 include("cuda/prepared_wait.jl")

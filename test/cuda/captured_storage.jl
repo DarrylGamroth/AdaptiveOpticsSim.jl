@@ -42,11 +42,7 @@ end
         capture_allocation = () -> driver.cuMemAllocAsync(allocation, 256, stream)
         # CUDA 6.5 otherwise captures on another stream, leaving this raw
         # driver operation outside the graph under test.
-        allocation_graph = @static if Base.pkgversion(CUDA) >= v"6.5"
-            CUDA.capture(capture_allocation; stream)
-        else
-            CUDA.capture(capture_allocation)
-        end
+        allocation_graph = CUDA.capture(capture_allocation; stream)
         @test_throws InvalidConfiguration extension._require_cuda_graph_fixed_storage(
             allocation_graph)
 

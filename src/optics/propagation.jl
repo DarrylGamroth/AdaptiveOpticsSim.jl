@@ -75,8 +75,7 @@ end
 
 """Replaceable single-writer scratch and FFT resources for Fresnel propagation."""
 struct FresnelPropagationWorkspace{C<:AbstractMatrix,Pf,Pi}
-    spectrum::C
-    propagated::C
+    scratch::C
     fft_plan::Pf
     ifft_plan::Pi
 end
@@ -208,24 +207,18 @@ function _require_propagation_plan_workspace(
         "Fresnel transfer coefficients",
     )
     _require_propagation_array_contract(
-        workspace.spectrum,
+        workspace.scratch,
         plan.input_metadata,
-        "Fresnel spectrum workspace",
+        "Fresnel input scratch",
     )
     _require_propagation_array_contract(
-        workspace.propagated,
+        workspace.scratch,
         plan.output_metadata,
-        "Fresnel propagated workspace",
+        "Fresnel output scratch",
     )
-    Base.mightalias(workspace.spectrum, workspace.propagated) && throw(
+    Base.mightalias(workspace.scratch, plan.transfer) && throw(
         InvalidConfiguration(
-            "Fresnel spectrum and propagated workspaces must not alias"))
-    Base.mightalias(workspace.spectrum, plan.transfer) && throw(
-        InvalidConfiguration(
-            "Fresnel spectrum workspace and transfer coefficients must not alias"))
-    Base.mightalias(workspace.propagated, plan.transfer) && throw(
-        InvalidConfiguration(
-            "Fresnel propagated workspace and transfer coefficients must not alias"))
+            "Fresnel scratch and transfer coefficients must not alias"))
     return workspace
 end
 
@@ -277,12 +270,8 @@ function FresnelPropagation(field::ElectricField; distance_m::Real,
     field.metadata.sampling[2] == input_sampling ||
         throw(InvalidConfiguration(
             "Fresnel propagation currently requires equal axis sampling"))
-    spectrum = similar(field.values)
-    propagated = similar(field.values)
     freqs = similar(field.values, T, n)
     transfer = similar(field.values)
-    fft_plan = plan_fft_backend!(spectrum)
-    ifft_plan = plan_ifft_backend!(propagated)
     params = FresnelPropagationParams{T}(
         n,
         electric_field_wavelength(field),
@@ -290,7 +279,7 @@ function FresnelPropagation(field::ElectricField; distance_m::Real,
         input_sampling,
         T(distance_m),
     )
-    output_metadata = OpticalPlaneMetadata(output_kind, propagated;
+    output_metadata = OpticalPlaneMetadata(output_kind, transfer;
         coordinate_domain=MetricCoordinates(),
         sampling=field.metadata.sampling,
         orientation=field.metadata.orientation,
@@ -304,8 +293,7 @@ function FresnelPropagation(field::ElectricField; distance_m::Real,
         coeff)
     plan = FresnelPropagationPlan(params, field.metadata, output_metadata,
         transfer)
-    workspace = FresnelPropagationWorkspace(spectrum, propagated, fft_plan,
-        ifft_plan)
+    workspace = FresnelPropagationWorkspace(plan, field.values)
     return FresnelPropagation(plan, workspace)
 end
 
@@ -327,13 +315,11 @@ function FresnelPropagationWorkspace(
 )
     _require_propagation_array_contract(
         prototype, plan.input_metadata, "Fresnel workspace prototype")
-    spectrum = similar(prototype)
-    propagated = similar(prototype)
+    scratch = similar(prototype)
     workspace = FresnelPropagationWorkspace(
-        spectrum,
-        propagated,
-        plan_fft_backend!(spectrum),
-        plan_ifft_backend!(propagated),
+        scratch,
+        plan_fft_backend!(scratch),
+        plan_ifft_backend!(scratch),
     )
     return _require_propagation_plan_workspace(plan, workspace)
 end
@@ -402,16 +388,15 @@ function propagate_fraunhofer_field!(out::AbstractMatrix{Complex{T}}, input::Abs
 end
 
 function propagate_fresnel_field!(out::AbstractMatrix{Complex{T}}, input::AbstractMatrix{Complex{T}},
-    spectrum::AbstractMatrix{Complex{T}}, propagated::AbstractMatrix{Complex{T}}, transfer::AbstractMatrix{Complex{T}},
+    scratch::AbstractMatrix{Complex{T}}, transfer::AbstractMatrix{Complex{T}},
     fft_plan, ifft_plan) where {T<:AbstractFloat}
-    size(out) == size(input) == size(spectrum) == size(propagated) == size(transfer) ||
+    size(out) == size(input) == size(scratch) == size(transfer) ||
         _propagation_size_error(size(input, 1))
-    copyto!(spectrum, input)
-    execute_fft_plan!(spectrum, fft_plan)
-    _complex_hadamard!(execution_style(spectrum), spectrum, transfer)
-    copyto!(propagated, spectrum)
-    execute_fft_plan!(propagated, ifft_plan)
-    copyto!(out, propagated)
+    copyto!(scratch, input)
+    execute_fft_plan!(scratch, fft_plan)
+    _complex_hadamard!(execution_style(scratch), scratch, transfer)
+    execute_fft_plan!(scratch, ifft_plan)
+    copyto!(out, scratch)
     return out
 end
 
@@ -449,8 +434,7 @@ function propagate_field!(out::AbstractMatrix{Complex{T}},
     require_same_backend(out, field)
     _require_propagation_plan_workspace(plan, workspace)
     return propagate_fresnel_field!(out, field.values,
-        workspace.spectrum, workspace.propagated,
-        plan.transfer, workspace.fft_plan, workspace.ifft_plan)
+        workspace.scratch, plan.transfer, workspace.fft_plan, workspace.ifft_plan)
 end
 
 @inline propagate_field!(out::AbstractMatrix{Complex{T}},

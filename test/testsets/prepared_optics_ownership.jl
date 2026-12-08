@@ -60,6 +60,15 @@ end
     @test fresnel_plan.transfer !== first_fresnel
     @test replacement_fresnel_workspace !==
         Optics.propagation_workspace(fresnel)
+    @test count(name -> getproperty(replacement_fresnel_workspace, name) isa AbstractMatrix,
+        propertynames(replacement_fresnel_workspace)) == 1
+    @test !Base.mightalias(replacement_fresnel_workspace.scratch, fresnel.workspace.scratch)
+    in_place = ElectricField(field.metadata, copy(field.values))
+    propagate_field!(in_place.values, in_place, fresnel_plan, replacement_fresnel_workspace)
+    @test in_place.values == first_fresnel
+    aliased_workspace = Optics.FresnelPropagationWorkspace(fresnel_plan.transfer,
+        replacement_fresnel_workspace.fft_plan, replacement_fresnel_workspace.ifft_plan)
+    @test_throws InvalidConfiguration FresnelPropagation(fresnel_plan, aliased_workspace)
 
     output = IntensityMap(field, fraunhofer)
     direct = prepare_direct_imaging(pupil, src, field, output)
@@ -67,7 +76,16 @@ end
     direct_workspace = Optics.direct_imaging_workspace(direct)
     @test all(name -> !(getfield(direct_plan, name) isa AbstractArray),
         fieldnames(typeof(direct_plan)))
-    @test direct_plan.input_plan.formation === formation
+    # Separate preparations own their centering coefficients for the same grid.
+    direct_formation = direct_plan.input_plan.formation
+    @test direct_formation.input_metadata === formation.input_metadata
+    @test direct_formation.output_metadata === formation.output_metadata
+    @test direct_formation.cpu_centering_phases !== formation.cpu_centering_phases
+    @test direct_formation.cpu_centering_phases == formation.cpu_centering_phases
+    expected_field = copy(field.values)
+    fill!(field.values, NaN)
+    fill_electric_field!(field, pupil, direct_formation)
+    @test isequal(field.values, expected_field)
     @test direct_plan.field_metadata === field.metadata
     @test direct_plan.output_metadata === output.metadata
     @test direct_workspace.propagation !== direct_plan.propagation

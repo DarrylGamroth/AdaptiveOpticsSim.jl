@@ -727,9 +727,28 @@ end
     @test graph_output(graph, Val(:output)) == Float32[2, 6, 12]
     @test_throws AlgorithmGraphError wait_graph_step!(ticket)
 
+    reset_graph!(graph)
+    fresh = step_graph_async!(graph)
+    @test_throws AlgorithmGraphError wait_graph_step!(ticket)
+    @test graph_step_pending(graph)
+    @test iszero(graph_step_sequence(graph))
+    @test wait_graph_step!(fresh) === graph
+    @test isone(graph_step_sequence(graph))
+
     @test warmed_async_graph_step_allocation_bytes(graph) == 0
     @test !graph_step_pending(graph)
 end
+
+struct GraphTestStreamLane
+    index::Int
+    trace::Vector{Tuple{Symbol,Int,Int}}
+end
+
+Backends._with_prepared_device_execution_context(f, ::GraphTestStreamLane) = f()
+Backends._record_prepared_device_execution_event!(event::Int, lane::GraphTestStreamLane) =
+    push!(lane.trace, (:record, lane.index, event))
+Backends._wait_prepared_device_execution_event!(event::Int, lane::GraphTestStreamLane) =
+    push!(lane.trace, (:wait, lane.index, event))
 
 @testset "bounded grouped stream graph execution" begin
     schema = "test.graph.signal.f32/1"
@@ -796,6 +815,27 @@ end
     @test iszero(graph_step_sequence(graph))
     @test step_graph!(graph) === graph
     @test graph_output(graph, Val(:result)) == fill(11.0f0, 3)
+
+    trace = Tuple{Symbol,Int,Int}[]
+    lanes = FixedSizeVector([GraphTestStreamLane(i, trace) for i in 1:2])
+    events = FixedSizeVector([1, 2])
+    traced = AOG._PreparedGroupedStreamGraphExecution(execution, graph.execution.groups,
+        lanes, events)
+    single_group = AOG._PreparedGroupedStreamGraphExecution(
+        GroupedStreamGraphExecution((:source_a, :source_b)), (first(graph.execution.groups),),
+        lanes, events)
+    for operation in (AOG._EnqueueGroupedGraphNodes(), AOG._ResetGroupedGraphNodes())
+        empty!(trace)
+        AOG._enqueue_grouped_graph_nodes!(operation, traced)
+        @test trace == [
+            (:record, 1, 1), (:record, 2, 2),
+            (:wait, 1, 2), (:wait, 2, 1), (:record, 1, 1), (:record, 2, 2),
+            (:wait, 1, 2), (:record, 1, 1),
+        ]
+        empty!(trace)
+        AOG._enqueue_grouped_graph_nodes!(operation, single_group)
+        @test trace == [(:record, 1, 1), (:record, 2, 2), (:wait, 1, 2)]
+    end
 
     @test_throws AlgorithmGraphError GroupedStreamGraphExecution()
     @test_throws AlgorithmGraphError GroupedStreamGraphExecution(())

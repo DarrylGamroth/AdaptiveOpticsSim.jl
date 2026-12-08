@@ -2770,6 +2770,7 @@ end
 
 function run_optional_atmospheric_field_plan_checks(tel, pupil, src, backend)
     T = Float32
+    altitude = T(1200)
     atm = MultiLayerAtmosphere(tel;
         r0=T(0.2),
         reference_wavelength_m=T(500e-9),
@@ -2777,7 +2778,7 @@ function run_optional_atmospheric_field_plan_checks(tel, pupil, src, backend)
         fractional_cn2=T[1.0],
         wind_speed=T[0.0],
         wind_direction_deg=T[0.0],
-        altitude=T[0.0],
+        altitude=T[altitude],
         T=T,
         backend=backend,
     )
@@ -2797,6 +2798,12 @@ function run_optional_atmospheric_field_plan_checks(tel, pupil, src, backend)
         AdaptiveOpticsSim.Backends.execution_style(first(fresnel_prop.state.slices).field.values),
         fresnel_prop.params.model,
     ) isa AdaptiveOpticsSim.Atmospheres.LayeredFresnelFieldAsyncStrategy
+    epoch = advance_by!(atm, T(1e-3); rng=MersenneTwister(12))
+    incident = propagate_atmosphere_field!(geom_prop, atm, epoch)
+    expected = similar(incident.values)
+    propagate_field!(expected, incident, FresnelPropagation(incident; distance_m=altitude))
+    actual = propagate_atmosphere_field!(fresnel_prop, atm, epoch)
+    @test Array(actual.values) ≈ Array(expected) rtol=10eps(T)
     return nothing
 end
 

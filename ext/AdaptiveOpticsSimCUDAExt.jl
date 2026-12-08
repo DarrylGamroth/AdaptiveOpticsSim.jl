@@ -1,7 +1,7 @@
 module AdaptiveOpticsSimCUDAExt
 
 import AdaptiveOpticsSim
-import AdaptiveOpticsSim: Backends, WavefrontSensors, Optics
+import AdaptiveOpticsSim: AlgorithmGraphs, Backends, Calibration, WavefrontSensors, Optics
 using CUDA
 using LinearAlgebra
 
@@ -299,11 +299,51 @@ struct CUDAPreparedDeviceExecutionContext{
     compute_device::D
 end
 
-struct CUDAPreparedDeviceGraph{Graph,Executable}
+# These graph kernels write a packed array and keep all managed storage in their
+# arguments. Convert once with CUDA's reusable buffer so KA's argument-type
+# discovery sees device views. Keep the host owners alive and use CUDA's normal
+# ordered acquisition across the actual launch, including during graph capture.
+const _PackedGraphKernel = Union{
+    typeof(Calibration.combine_basis_kernel!),
+    typeof(Backends._copy_packed_array_kernel!),
+}
+
+function Backends.launch_kernel_async!(
+    style::Backends.AcceleratorStyle{CUDA.CUDABackend},
+    kernel::K,
+    destination::CUDA.CuArray,
+    args::Vararg{Any,N};
+    ndrange,
+) where {K<:_PackedGraphKernel,N}
+    tls, managed = CUDA.CUDACore.take_managed_buffer!()
+    try
+        GC.@preserve destination args begin
+            device_args = map(arg -> CUDA.cudaconvert(arg, managed), (destination, args...))
+            CUDA.CUDACore.with_ordered_managed(CUDA.CUDACore.locking_order!(managed)) do
+                Backends.launch_kernel_async!(style, kernel, device_args...; ndrange)
+            end
+        end
+    finally
+        CUDA.CUDACore.recycle_managed_buffer!(tls, managed)
+    end
+    return nothing
+end
+
+@inline function AlgorithmGraphs.enqueue_graph_node!(
+    owner::AlgorithmGraphs._PupilOPDCompositionOwner{<:CUDA.CuArray,<:CUDA.CuArray,<:CUDA.CuArray},
+)
+    values = Base.Broadcast.instantiate(
+        Base.broadcasted(+, owner.uncompensated_opd, owner.surface_opd),
+    )
+    Backends.copyto_backend_async!(owner.pupil_opd, values)
+    return nothing
+end
+
+struct CUDAPreparedDeviceGraph{Graph,Executable,Workspace}
     graph::Graph
     executable::Executable
     # cuBLAS kernels recorded into the graph can retain this scratch address.
-    workspace::CUDA.CuArray{UInt8,1,CUDA.DeviceMemory}
+    workspace::Workspace
 end
 
 function Backends._prepare_device_execution_context(
@@ -343,7 +383,7 @@ end
 @inline function Backends._with_prepared_device_execution_context(
     f::F,
     context::CUDAPreparedDeviceExecutionContext,
-) where {F}
+) where {F<:Function}
     # Retain the exact context that owns the stream. Resolving it from the
     # device again also enters CUDA's context cache on every execution.
     target_context = context.context
@@ -352,12 +392,19 @@ end
             "the prepared CUDA context is no longer valid",
         ),
     )
+    # Keep grouped lane submissions in their concrete stream scope. Enter the
+    # context-switching callback only when CUDA needs to bind or restore a context.
+    state = CUDA.CUDACore.task_local_state()
+    if state !== nothing && state.context == target_context
+        return CUDA.stream!(f, context.stream)
+    end
     return CUDA.context!(target_context) do
-        CUDA.stream!(context.stream) do
-            f()
-        end
+        CUDA.stream!(f, context.stream)
     end
 end
+
+@inline Backends._with_prepared_device_execution_context(f, context::CUDAPreparedDeviceExecutionContext) =
+    Backends._with_prepared_device_execution_context(() -> f(), context)
 
 @inline function Backends._synchronize_prepared_device_execution_context!(
     context::CUDAPreparedDeviceExecutionContext,
@@ -390,47 +437,90 @@ function Backends._copy_prepared_device_buffer!(
     return destination
 end
 
-# The prepared captured stream has one submission owner and no host callbacks.
 # Observe completion cooperatively before the public synchronization call.
-# CUDA 6.4.2's cooperative wait allocates even for an already-complete stream.
-# CUDA 6.5 has a completed-stream fast path that avoids pre-wait GC/statistics
-# work. Both public paths retain resource bookkeeping and kernel error checks.
-# Other CUDA policies retain semantics but need allocation qualification.
+# CUDA.synchronize's completed-stream path preserves resource bookkeeping and
+# kernel error checks without allocating.
 # Keep safepoints while waiting; ordinary Julia GC remains enabled.
-@inline function Backends._synchronize_prepared_device_execution_context_blocking!(
-    context::CUDAPreparedDeviceExecutionContext,
-)
-    while !CUDA.isdone(context.stream)
+@inline function _wait_prepared_cuda_stream!(stream::CUDA.CuStream)
+    while !CUDA.isdone(stream)
         GC.safepoint()
         yield()
     end
-    @static if Base.pkgversion(CUDA) >= v"6.5"
-        CUDA.synchronize(context.stream; blocking=false)
-    else
-        CUDA.synchronize(context.stream; blocking=true)
+    CUDA.synchronize(stream; blocking=false)
+    return nothing
+end
+
+@inline Backends._synchronize_prepared_device_execution_context_blocking!(
+    context::CUDAPreparedDeviceExecutionContext,
+) = _wait_prepared_cuda_stream!(context.stream)
+
+@inline function AlgorithmGraphs._synchronize_prepared_graph_execution_context!(
+    ::AlgorithmGraphs._PreparedGroupedStreamGraphExecution,
+    context::CUDAPreparedDeviceExecutionContext,
+)
+    # The primary stream already waits for the final group. Use the same
+    # cooperative polling path for a pending grouped frame as for a captured one.
+    return _wait_prepared_cuda_stream!(context.stream)
+end
+
+# A grouped lane has a fixed recording stream and a single submission owner.
+# Store its changing epoch inline. CuEvent's general (source, epoch) field
+# allocates a tuple each time an owned event is recorded.
+mutable struct CUDAGroupedEvent
+    const event::CUDA.CuEvent
+    const source::CUDA.CUDACore.StreamOrder
+    epoch::Union{Nothing,UInt64}
+end
+
+function Backends._prepare_device_execution_event(context::CUDAPreparedDeviceExecutionContext)
+    return CUDAGroupedEvent(
+        CUDA.CuEvent(CUDA.EVENT_DISABLE_TIMING), context.stream.order, nothing,
+    )
+end
+
+@inline function Backends._record_prepared_device_execution_event!(
+    event::CUDAGroupedEvent,
+    context::CUDAPreparedDeviceExecutionContext,
+)
+    stream = context.stream
+    CUDA.CUDACore.capture_submission(stream) do
+        epoch = CUDA.CUDACore.is_capturing(stream) ? nothing :
+            CUDA.CUDACore.close_epoch!(event.source)
+        event.epoch = nothing
+        CUDA.CUDACore.cuEventRecord(event.event, stream)
+        event.epoch = epoch
     end
     return nothing
 end
 
-@inline function Backends._prepare_device_execution_event(
-    ::CUDAPreparedDeviceExecutionContext,
-)
-    return CUDA.CuEvent(CUDA.EVENT_DISABLE_TIMING)
-end
-
-@inline function Backends._record_prepared_device_execution_event!(
-    event::CUDA.CuEvent,
-    context::CUDAPreparedDeviceExecutionContext,
-)
-    CUDA.record(event, context.stream)
+# CUDA's managed-array handoff consults this weak dictionary. Update an
+# existing value under its lock without boxing the WeakRef's hash. Register
+# new weak keys through WeakKeyDict so their finalizers still clean them up.
+function _mark_grouped_stream_order!(order, source, epoch::UInt64)
+    waited = order.waited
+    Base.@lock waited begin
+        index = Base.ht_keyindex(waited.ht, source)
+        if index > 0
+            waited.ht.vals[index] = max(waited.ht.vals[index], epoch)
+        else
+            waited[source] = epoch
+        end
+    end
     return nothing
 end
 
 @inline function Backends._wait_prepared_device_execution_event!(
-    event::CUDA.CuEvent,
+    event::CUDAGroupedEvent,
     context::CUDAPreparedDeviceExecutionContext,
 )
-    CUDA.wait(event, context.stream)
+    stream = context.stream
+    CUDA.CUDACore.capture_submission(stream) do
+        CUDA.CUDACore.cuStreamWaitEvent(stream, event.event, 0)
+        epoch = event.epoch
+        if epoch !== nothing && !CUDA.CUDACore.is_capturing(stream)
+            _mark_grouped_stream_order!(stream.order, event.source, epoch)
+        end
+    end
     return nothing
 end
 
@@ -494,13 +584,8 @@ function Backends._capture_prepared_device_graph(
         undef, CUDA.capability(context.device) >= v"9.0" ? 32 << 20 : 4 << 20,
     )
     graph = _with_prepared_cublas_workspace(context, workspace) do
-        # CUDA 6.5 otherwise creates a separate capture stream. Keep capture
-        # on the stream whose cuBLAS handle owns the retained workspace.
-        @static if Base.pkgversion(CUDA) >= v"6.5"
-            CUDA.capture(f; stream=context.stream)
-        else
-            CUDA.capture(f)
-        end
+        # Keep capture on the stream whose cuBLAS handle owns the workspace.
+        CUDA.capture(f; stream=context.stream)
     end
     _require_cuda_graph_fixed_storage(graph)
     executable = CUDA.instantiate(graph)
@@ -515,27 +600,22 @@ end
     return nothing
 end
 
-function Backends._capture_prepared_device_kernel_graph(
+function _capture_prepared_cuda_graph_without_workspace(
     f::F, context::CUDAPreparedDeviceExecutionContext,
 ) where {F}
-    graph = @static if Base.pkgversion(CUDA) >= v"6.5"
-        CUDA.capture(f; stream=context.stream)
-    else
-        CUDA.capture(f)
-    end
+    graph = CUDA.capture(f; stream=context.stream)
     _require_cuda_graph_fixed_storage(graph)
-    return CUDAPreparedDeviceGraph(graph, CUDA.instantiate(graph),
-        CUDA.CuArray{UInt8,1,CUDA.DeviceMemory}(undef, 0))
+    return CUDAPreparedDeviceGraph(graph, CUDA.instantiate(graph), nothing)
 end
+
+Backends._capture_prepared_device_kernel_graph(
+    f, context::CUDAPreparedDeviceExecutionContext,
+) = _capture_prepared_cuda_graph_without_workspace(f, context)
 
 function Backends._launch_prepared_device_graph!(captured::CUDAPreparedDeviceGraph,
         context::CUDAPreparedDeviceExecutionContext,arrays::Tuple)
     GC.@preserve arrays begin
-        # CUDA 6.5 captures array ownership with the kernel and transfers it
-        # on launch. Older releases require the public pointer handoff.
-        @static if Base.pkgversion(CUDA) < v"6.5"
-            foreach(pointer, arrays)
-        end
+        # CUDA.launch transfers ownership of the memory captured with the kernel.
         Backends._launch_prepared_device_graph!(captured,context)
     end
     return nothing
@@ -550,17 +630,14 @@ struct CUDAOutputSnapshot{D,H,V,C,S,T}
     snapshot_graph::S
     transfer_graph::T
     ready::CUDA.CuEvent
-    complete::CUDA.CuEvent
 end
 
 function _capture_output_copy(destination, source, context)
     return Backends._with_prepared_device_execution_context(context) do
-        # Array APIs establish and compile their exact storage bindings cold.
-        # Replay only launches retained commands, so CuArray cross-stream
-        # bookkeeping cannot introduce a source-side wait on the consumer.
+        # Establish and compile the exact storage bindings before capture.
         copyto!(destination, source)
         Backends._synchronize_prepared_device_execution_context!(context)
-        Backends._capture_prepared_device_graph(context) do
+        _capture_prepared_cuda_graph_without_workspace(context) do
             copyto!(destination, source)
             nothing
         end
@@ -571,6 +648,10 @@ function Backends._prepare_output_snapshot(source::CUDA.CuArray{T,N},
     source_context::CUDAPreparedDeviceExecutionContext) where {T,N}
     return Backends._with_prepared_device_execution_context(source_context) do
         device_values = similar(source)
+        # Only these two streams access this private buffer. The ready event
+        # orders the read, and the slot is released only after that read finishes.
+        # An implicit handoff at poll time could also wait for later plant work.
+        CUDA.enable_synchronization!(device_values, false)
         host_owner = CUDA.CuArray{T,N,CUDA.HostMemory}(undef, size(source))
         # This public array-to-array wrap creates a host view without exposing
         # addresses. The retained host_owner must outlive every view reader.
@@ -579,40 +660,48 @@ function Backends._prepare_output_snapshot(source::CUDA.CuArray{T,N},
         transfer_context = Backends._prepare_device_execution_context(
             source_context.compute_device)
         ready = CUDA.CuEvent(CUDA.EVENT_DISABLE_TIMING)
-        complete = CUDA.CuEvent(CUDA.EVENT_DISABLE_TIMING)
         snapshot_graph = _capture_output_copy(device_values, source, source_context)
         transfer_graph = _capture_output_copy(host_owner, device_values, transfer_context)
         CUDAOutputSnapshot(device_values, host_owner, values, source_context,
-            transfer_context, snapshot_graph, transfer_graph, ready, complete)
+            transfer_context, snapshot_graph, transfer_graph, ready)
     end
 end
 
+@inline function _with_snapshot_context(f::F, context::CUDAPreparedDeviceExecutionContext) where {F}
+    # Each participant keeps its own CUDA task state after first use. A scoped
+    # context! on an uninitialized task discards that state on every exit.
+    CUDA.context()
+    return Backends._with_prepared_device_execution_context(f, context)
+end
+
 @inline function Backends._submit_output_snapshot!(transfer::CUDAOutputSnapshot, source)
-    Backends._with_prepared_device_execution_context(transfer.source_context) do
+    _with_snapshot_context(transfer.source_context) do
         Backends._launch_prepared_device_graph!(transfer.snapshot_graph, transfer.source_context)
-        CUDA.record(transfer.ready, transfer.source_context.stream)
+        # This event orders only our private copies. Record the driver event
+        # directly so CUDA.jl need not store a managed-memory epoch per sample.
+        CUDA.CUDACore.cuEventRecord(transfer.ready, transfer.source_context.stream)
     end
     return nothing
 end
 
 @inline function Backends._start_output_snapshot_transfer!(transfer::CUDAOutputSnapshot)
-    Backends._with_prepared_device_execution_context(transfer.transfer_context) do
+    _with_snapshot_context(transfer.transfer_context) do
         CUDA.wait(transfer.ready, transfer.transfer_context.stream)
         Backends._launch_prepared_device_graph!(transfer.transfer_graph, transfer.transfer_context)
-        CUDA.record(transfer.complete, transfer.transfer_context.stream)
     end
     return nothing
 end
 
 @inline function Backends._poll_output_snapshot_transfer!(transfer::CUDAOutputSnapshot)
-    return Backends._with_prepared_device_execution_context(transfer.transfer_context) do
-        CUDA.isdone(transfer.complete)
+    return _with_snapshot_context(transfer.transfer_context) do
+        # This stream has exactly one consumer and one host copy in flight.
+        CUDA.isdone(transfer.transfer_context.stream)
     end
 end
 
 function Backends._drain_output_snapshot!(transfer::CUDAOutputSnapshot)
     # Cold shutdown/reset only, after joining the consumer. Drain both streams
-    # even when submission failed before recording either completion event.
+    # even when submission failed before recording readiness or starting the copy.
     try
         Backends._with_prepared_device_execution_context(transfer.source_context) do
             Backends._synchronize_prepared_device_execution_context_blocking!(
