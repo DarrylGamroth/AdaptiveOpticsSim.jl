@@ -172,11 +172,11 @@ The timing comparison uses four paired blocks of 240 single-image calls per prec
 | Radeon gfx1030 | Float32 | 161.65 | 128.53 | 20.5% |
 | Radeon gfx1030 | Float64 | 331.66 | 256.46 | 22.7% |
 
-Host allocation per complete benchmark sample stayed at zero on CPU and 64 bytes on AMDGPU. CUDA dropped from 592 bytes in 16 allocations to 432 bytes in 12 allocations per image.
+BenchmarkTools reports the minimum host bytes and allocation count observed in each block. In every complete measured block, these minima were zero on CPU and 64 bytes and two allocations on AMDGPU. On CUDA they fell from 592 bytes and 16 allocations to 432 bytes and 12 allocations per image.
 
 On Radeon Float64, two baseline blocks exhausted the 10-second budget with one sample each, at 19.4 s and 26.7 s. A discarded warmup on the fused implementation also stalled for 46.8 s. The first baseline process was stopped after it had emitted all timings and stalled during shutdown. Repeating the pair with a 120-second budget yielded 240 samples per revision and clean process exits. The CSV retains the incomplete blocks and warmups. The cause of these stalls is unresolved.
 
-To reproduce one revision, make `AdaptiveOpticsSim` from that checkout, `BenchmarkTools`, and the selected GPU package available in the Julia environment. Run the same fixture from this results directory against each checkout. The backend argument accepts `cpu`, `cuda`, or `amdgpu`.
+To reproduce one revision, make `AdaptiveOpticsSim` from that checkout, `BenchmarkTools`, and the selected GPU package available in the Julia environment. Run the same fixture from this results directory against each checkout. The backend argument accepts `cpu`, `cuda`, or `amdgpu`. The default budget is 10 seconds per block. Set `AOS_FRAUNHOFER_BENCH_SECONDS=120` to use the extended Radeon budget.
 
 ```sh
 OPENBLAS_NUM_THREADS=1 julia --startup-file=no -t1 --project="$benchmark_env" fraunhofer_intensity.jl cuda

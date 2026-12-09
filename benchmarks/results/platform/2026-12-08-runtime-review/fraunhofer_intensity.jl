@@ -2,6 +2,8 @@ using AdaptiveOpticsSim, AdaptiveOpticsSim.Optics, AdaptiveOpticsSim.Backends
 using BenchmarkTools, LinearAlgebra, Random, SHA, Statistics
 
 const target = only(ARGS)
+const block_seconds = parse(Int, get(ENV, "AOS_FRAUNHOFER_BENCH_SECONDS", "10"))
+block_seconds > 0 || throw(ArgumentError("AOS_FRAUNHOFER_BENCH_SECONDS must be positive"))
 if target == "cuda"
     import CUDA
     @assert CUDA.functional()
@@ -40,7 +42,7 @@ function verify(stage)
 end
 
 function measure(stage, block)
-    trial = @benchmark form_direct_image!($stage) samples=240 evals=1 seconds=10
+    trial = @benchmark form_direct_image!($stage) samples=240 evals=1 seconds=block_seconds
     println("image ", eltype(stage.output.values), " ", block,
         " median_us=", median(trial).time / 1000, " samples=", length(trial.times),
         " host_bytes=", trial.memory, " allocs=", trial.allocs)

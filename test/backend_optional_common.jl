@@ -1448,7 +1448,6 @@ function run_optional_plane_product_checks(tel::Telescope,
     src::AdaptiveOpticsSim.Optics.AbstractSource,
     selector::AdaptiveOpticsSim.Backends.AbstractArrayBackend, BackendArray,
     ::Type{T}) where {T<:AbstractFloat}
-    test_fraunhofer_normalization(selector, T)
     wavefront = PupilFunction(tel; T=T, backend=selector)
     field = ElectricField(wavefront, src; zero_padding=2, T=T)
     formation = prepare_pupil_field(wavefront, src, field)
@@ -3409,6 +3408,7 @@ function run_optional_backend_smoke(::Type{B}) where {B<:AdaptiveOpticsSim.Backe
     run_optional_exact_compute_device_checks(B, backend)
     run_optional_backend_selector_smoke(B, backend)
     run_optional_lgs_convolution_normalization(B)
+    test_fraunhofer_normalization(backend_selector(B))
     run_optional_sodium_layer_profile_wfs(B, backend)
     run_optional_generic_wfs_acquisition_checks(B, backend)
     run_optional_wfs_stage_contracts(B, backend)
