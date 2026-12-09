@@ -252,6 +252,9 @@ end
         workspace.ifft_stack_plan,
         workspace.elongation_kernel,
         workspace.lgs_kernel_fft,
+        workspace.lgs_fft_stack,
+        workspace.lgs_fft_plan,
+        workspace.lgs_ifft_plan,
         workspace.fft_asterism_stack,
         workspace.fft_asterism_plan,
         workspace.amp_scales,
@@ -1111,9 +1114,9 @@ function _apply_sh_lgs_spot_model!(::SampledSodiumLayerProfileStyle,
         _sh_pupil_diameter(metadata), metadata.sampling, metadata.origin,
         wavelength_m)
     workspace = microlens_propagation_workspace(sensor.propagation)
-    apply_lgs_convolution_stack!(workspace.intensity_stack,
-        workspace.lgs_kernel_fft, workspace.fft_stack,
-        workspace.fft_stack_plan, workspace.ifft_stack_plan)
+    _apply_sh_lgs_convolution!(execution_style(workspace.intensity_stack),
+        workspace.intensity_stack, workspace.lgs_kernel_fft, workspace.lgs_fft_stack,
+        workspace.lgs_fft_plan, workspace.lgs_ifft_plan)
     return nothing
 end
 

@@ -114,6 +114,9 @@ mutable struct MicrolensPropagationWorkspace{T<:AbstractFloat,
     ifft_stack_plan::PSi
     elongation_kernel::K
     lgs_kernel_fft::KF
+    lgs_fft_stack::CC
+    lgs_fft_plan::PS
+    lgs_ifft_plan::PSi
     lgs_kernel_tag::UInt
     effective_padding::Int
     sampling_ratio::T
@@ -227,7 +230,8 @@ function _build_microlens_propagation(array_source, ::Type{T},
         fft_stack, intensity, intensity_stack, intensity_tmp_stack, temp,
         bin_buffer, spot, sampled_spot_cube, spot_cube_accum, fft_plan,
         fft_stack_plan, ifft_plan, ifft_stack_plan, elongation_kernel,
-        lgs_kernel_fft, UInt(0), mla.params.diffraction_padding, one(T), sub,
+        lgs_kernel_fft, similar(fft_stack, 0, 0, 0), fft_stack_plan, ifft_stack_plan,
+        UInt(0), mla.params.diffraction_padding, one(T), sub,
         T(NaN), fft_asterism_stack, fft_asterism_plan, 1, amp_scales,
         amp_scales_host, opd_to_cycles, opd_to_cycles_host)
     return PreparedMicrolensPropagation(plan, workspace)
@@ -273,6 +277,9 @@ function _replace_microlens_propagation_workspace!(
     destination.ifft_stack_plan = source.ifft_stack_plan
     destination.elongation_kernel = source.elongation_kernel
     destination.lgs_kernel_fft = source.lgs_kernel_fft
+    destination.lgs_fft_stack = source.lgs_fft_stack
+    destination.lgs_fft_plan = source.lgs_fft_plan
+    destination.lgs_ifft_plan = source.lgs_ifft_plan
     destination.lgs_kernel_tag = source.lgs_kernel_tag
     destination.effective_padding = source.effective_padding
     destination.sampling_ratio = source.sampling_ratio

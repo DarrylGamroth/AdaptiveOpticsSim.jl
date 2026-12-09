@@ -1378,6 +1378,27 @@ end
             vec(sum(expected_lgs_stack; dims=(1, 2))))
     end
 
+    @testset "Shack-Hartmann LGS padded convolution" begin
+        intensity = reshape(collect(1.0:18.0), 3, 3, 2)
+        expected = zeros(size(intensity))
+        expected[2:end, :, 1] .= intensity[1:end-1, :, 1]
+        expected[:, 2:end, 2] .= intensity[:, 1:end-1, 2]
+
+        # Shift each lenslet by one sample along a different axis.
+        kernels = zeros(ComplexF64, 6, 6, 2)
+        kernels[2, 1, 1] = 1
+        kernels[1, 2, 2] = 1
+        Backends.execute_fft_plan!(kernels, Backends.plan_fft_backend!(kernels, (1, 2)))
+        stack = similar(kernels)
+        fft_plan = Backends.plan_fft_backend!(stack, (1, 2))
+        ifft_plan = Backends.plan_ifft_backend!(stack, (1, 2))
+        fill!(stack, ComplexF64(NaN, NaN))
+        WavefrontSensors._apply_sh_lgs_convolution!(KA_CPU_STYLE,
+            intensity, kernels, stack, fft_plan, ifft_plan)
+        @test ka_cpu_close(intensity, expected)
+        mark_ka_cpu_kernel!(:_sh_pad_lgs_intensity!, :_sh_crop_lgs_intensity!)
+    end
+
     @testset "Ideal pupil relay and Pyramid input field kernels" begin
         for T in (Float32, Float64), permutation in ((1, 2), (2, 1))
             input = Complex{T}[complex(10i + j, i - 2j) for i in 1:8, j in 1:10]

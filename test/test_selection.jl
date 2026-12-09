@@ -194,7 +194,7 @@ const TEST_SUITE_SPECS = (
     TestSuiteSpec(
         "wfs-pyramid-bi-o-edge",
         "testsets/pyramid_bi_o_edge_and_lgs.jl",
-        fixtures=("ka_cpu_style_fixture.jl",),
+        fixtures=("ka_cpu_style_fixture.jl", "sodium_layer_profile_wfs.jl"),
     ),
     TestSuiteSpec(
         "wfs-zernike-curvature",
