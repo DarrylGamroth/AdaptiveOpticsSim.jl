@@ -1,9 +1,9 @@
-# Normally all weighting happens after interpolation. Split extreme attenuation
-# across interpolation and intensity formation when the weight loses precision.
+# In exact arithmetic, photon fraction × response = anchor_scale² × residual_power,
+# with residual_amplitude = √residual_power. Normally anchor_scale is one.
 struct _SpectralChannelWeight{T}
-    input_scale::T
-    power::T
-    amplitude::T
+    anchor_scale::T
+    residual_power::T
+    residual_amplitude::T
     interpolation_limit::T
 end
 
@@ -12,6 +12,7 @@ function _spectral_channel_weight(fraction::T, response::T) where {T}
     isfinite(power) || throw(InvalidConfiguration(
         "spectral synthesis weighted response overflows output precision"))
     if !iszero(fraction) && !iszero(response) && power < floatmin(T)
+        # Keep both nonzero factors when their product loses precision or rounds to zero.
         residual = max(fraction, response)
         return _SpectralChannelWeight(sqrt(min(fraction, response)), residual, sqrt(residual), zero(T))
     end
@@ -20,11 +21,6 @@ function _spectral_channel_weight(fraction::T, response::T) where {T}
     # still bring its weighted power back into range.
     limit = iszero(power) ? zero(T) : inv(sqrt(floatmax(T))) / amplitude
     return _SpectralChannelWeight(one(T), power, amplitude, limit)
-end
-
-@inline function _scale_spectral_anchors(weight, coefficient)
-    return !isone(weight.input_scale) ||
-        max(abs(real(coefficient)), abs(imag(coefficient))) <= weight.interpolation_limit
 end
 
 """Run-immutable channel quadrature, interpolation, and path-coherence calibration."""
@@ -187,20 +183,15 @@ accelerator copies when needed, and must remain finite at output precision. It
 must not alias any bound matrix.
 
 `summation=:coherent_modes` is the default. Preparation factors each coherence
-matrix in Float64 as `V ≈ F * F'` and freezes factors at output precision,
-projecting only eigenvalues admitted as negative roundoff
-within the PSD tolerance to zero. Execution forms each coherent mode as
-`sum(field[k] * F[k, mode])`, scales its amplitude by the square root of the
-channel weight and response, and adds its squared magnitude. Attenuation is
-applied to each path before summing a mode, and gain is applied after summation.
-Contributions are nonnegative by construction. The effective coherence matrix
-can differ from the supplied matrix by the tolerated eigenvalue projection and factorization
-roundoff. `summation=:path_pairs` preserves the supplied diagonal/pair arithmetic
-and termwise division for uniform channel weights and unit response. It scales
-the field operands first when an intermediate would lose the weighted term. That
-reference policy can produce small negative intensities at destructive
-interference because signed terms cancel at finite precision. Neither policy
-clamps the final intensity.
+matrix in Float64 as `V ≈ F * F'`, projects eigenvalues within the negative
+roundoff tolerance to zero, and stores the factors at output precision. Summing
+squared mode amplitudes gives nonnegative contributions. The effective coherence
+matrix can differ from the supplied matrix by the projection and factorization
+roundoff. `summation=:path_pairs` uses the supplied diagonal and cross terms
+directly. For uniform photon fractions and unit response, it divides each term
+by the channel count. Signed terms can cancel at destructive interference and
+produce small negative intensities. See [`synthesize_spectrum!`](@ref) for the
+field and intensity equations. Both policies return the unclamped intensity.
 
 `channels` is a `SpectralBundle` whose normalized weights are photon-number
 fractions. `response` is finite nonnegative multiplicative throughput or quantum
@@ -218,8 +209,8 @@ boundary; the caller owns completion before reading output or changing inputs.
 Accelerators pack the live envelopes each call, interpolate all path/channel
 fields, then accumulate channels and coherent modes or path pairs in their
 original order. Packed scratch adds `length(output) * n_path *
-(n_anchor + length(channels))` complex elements. CPU execution keeps the original
-per-path scratch and independent broadcast arithmetic.
+(n_anchor + length(channels))` complex elements. CPU execution broadcasts the
+same scalar arithmetic over per-path matrices.
 """
 function prepare_spectral_synthesis(envelopes::AbstractVector{<:AbstractMatrix},
         basis::AbstractMatrix, coefficients::AbstractMatrix,
@@ -344,6 +335,29 @@ Synthesize the bound path envelopes into `owner.products.output`, returning that
 exact matrix. Accelerator work is submitted on the caller's current stream on
 the prepared device without synchronization or host observation. Warmed CPU
 execution allocates no heap storage. All bindings and calibration stay fixed.
+
+At one detector pixel, let `E[k,a]` be the complex envelope of path `k` at
+wavelength anchor `a`. In channel `c`, `B[c,a]` is the real interpolation
+basis and `C[c,k]` is the complex path coefficient. The path field and the
+channel's intensity weight are
+
+```text
+H[c,k] = C[c,k] Σₐ B[c,a] E[k,a]
+w[c]   = photon_fraction[c] × response[c]
+```
+
+Write `V_c` for the supplied visibility matrix and `F_c` for its prepared
+mode factor (`V_c ≈ F_c F_cᴴ`). The two summation policies evaluate
+
+```text
+coherent_modes   I = Σ_c w[c] Σ_m |Σ_k H[c,k] F_c[k,m]|²
+path_pairs       I = Σ_c w[c] (Σ_k Re(V_c[k,k]) |H[c,k]|²
+                            + 2 Σ_{k<l} Re(H[c,k] V_c[k,l] conj(H[c,l])))
+```
+
+Both policies apply the path coefficient once and the channel weight once.
+The implementation can apply factors earlier to keep intermediate fields and
+powers representable.
 """
 function synthesize_spectrum!(owner::PreparedSpectralSynthesis)
     return _synthesize_spectrum!(execution_style(owner.products.output), owner)
@@ -351,8 +365,8 @@ end
 
 _synthesize_spectrum!(::ScalarCPUStyle, owner) = _synthesize_spectrum_reference!(owner)
 
-# Keep the original broadcast executor callable on either backend as an independent
-# arithmetic and performance reference. It uses only the original per-path scratch.
+# The broadcast reference and the packed GPU kernels share the scalar arithmetic.
+# The reference uses per-path matrices and can also run on accelerator arrays.
 function _synthesize_spectrum_reference!(owner::PreparedSpectralSynthesis)
     plan = owner.plan
     fields = owner.workspace.channel_fields
@@ -360,51 +374,44 @@ function _synthesize_spectrum_reference!(owner::PreparedSpectralSynthesis)
     fill!(out, zero(eltype(out)))
     for c in eachindex(plan.channels)
         weight = plan.weights[c]
-        scale = weight.amplitude
-        iszero(scale) && continue
-        attenuation = plan.summation === :coherent_modes ? min(one(scale), scale) : one(scale)
+        iszero(weight.residual_amplitude) && continue
+        attenuation = _spectral_path_attenuation(weight, plan.summation === :coherent_modes)
         for k in 1:plan.n_path
             field = fields[k]
             fill!(field, zero(eltype(field)))
             coefficient = plan.coefficients[c, k]
-            scale_anchors = _scale_spectral_anchors(weight, coefficient)
+            at_anchors = _coefficient_at_anchors(weight, coefficient)
             for a in 1:plan.n_anchor
                 basis = plan.basis[c, a]
                 envelope = owner.envelopes[(k - 1) * plan.n_anchor + a]
-                if scale_anchors
-                    @. field += _attenuated_spectral_anchor(basis, envelope, coefficient, weight.input_scale)
-                else
-                    @. field += basis * envelope
-                end
+                @. field += _spectral_anchor(basis, envelope, coefficient, weight.anchor_scale, at_anchors)
             end
-            path_coefficient = scale_anchors ? one(coefficient) : coefficient
-            @. field = _spectral_path_field(field, path_coefficient, attenuation)
+            @. field = _spectral_path_field(field, coefficient, at_anchors, attenuation)
         end
-        divisor = plan.channel_count
         if plan.summation === :coherent_modes
-            gain = max(one(scale), scale)
             coherent_field = owner.workspace.coherent_field
             factor = plan.mode_factors[c]
             for mode in 1:plan.n_path
                 fill!(coherent_field, zero(eltype(coherent_field)))
                 for k in 1:plan.n_path
                     field = fields[k]
-                    coefficient = factor[k, mode]
-                    @. coherent_field += field * coefficient
+                    mode_factor = factor[k, mode]
+                    @. coherent_field += field * mode_factor
                 end
-                @. out += abs2(coherent_field * gain)
+                @. out += _spectral_mode_power(coherent_field, weight.residual_amplitude)
             end
             continue
         end
+        channel_weight = Ref(weight)
         for k in 1:plan.n_path
             field = fields[k]
             diagonal = real(plan.visibility[c][k, k])
-            @. out += _weighted_path_term(weight.power, scale, divisor, plan.uniform_average,
+            @. out += _weighted_path_term(channel_weight, plan.channel_count, plan.uniform_average,
                 diagonal, field)
             for l in (k + 1):plan.n_path
                 other = fields[l]
                 cross = plan.visibility[c][k, l]
-                @. out += _weighted_path_term(weight.power, scale, divisor, plan.uniform_average,
+                @. out += _weighted_path_term(channel_weight, plan.channel_count, plan.uniform_average,
                     cross, field, other)
             end
         end
@@ -421,14 +428,22 @@ end
     end
 end
 
-# Extreme calibration and field amplitudes can have opposing exponents.
-# Combine their exponents before restoring scale.
-@inline function _attenuated_spectral_anchor(basis, field, coefficient, scale)
+# Normally C[c,k] multiplies the completed interpolation. With a split channel
+# weight or a sufficiently small C, applying C to each anchor can keep the sum
+# representable. Use unity after the sum when the anchors already contain C.
+@inline function _coefficient_at_anchors(weight, coefficient)
+    return !isone(weight.anchor_scale) ||
+        max(abs(real(coefficient)), abs(imag(coefficient))) <= weight.interpolation_limit
+end
+
+@inline function _spectral_anchor(basis, field, coefficient, anchor_scale, at_anchors)
+    at_anchors || return basis * field
+    # Evaluate B × E × C × anchor_scale by combining exponents before restoring scale.
     iszero(coefficient) && return zero(field)
     _, ef = frexp(max(abs(real(field)), abs(imag(field))))
     _, ec = frexp(max(abs(real(coefficient)), abs(imag(coefficient))))
     b, eb = frexp(basis)
-    m, es = frexp(scale)
+    m, es = frexp(anchor_scale)
     f = complex(ldexp(real(field), -ef), ldexp(imag(field), -ef))
     c = complex(ldexp(real(coefficient), -ec), ldexp(imag(coefficient), -ec))
     z = (f * c) * (b * m)
@@ -436,75 +451,76 @@ end
     return complex(ldexp(real(z), exponent), ldexp(imag(z), exponent))
 end
 
-# Attenuate before coherent summation so finite paths cannot overflow their mode
-# merely because the detector response has yet to be applied.
-@inline function _spectral_path_field(field, coefficient, attenuation)
-    path = field * coefficient
+# In a coherent mode, attenuate each path before summation and apply any gain
+# to the summed field before squaring. Path pairs take the residual weight per term.
+@inline _spectral_path_attenuation(weight, coherent_modes) = coherent_modes ?
+    min(one(weight.residual_amplitude), weight.residual_amplitude) : one(weight.residual_amplitude)
+@inline _spectral_mode_power(field, amplitude) = abs2(field * max(one(amplitude), amplitude))
+
+@inline function _spectral_path_field(field, coefficient, at_anchors, attenuation)
+    after_sum = at_anchors ? one(coefficient) : coefficient
+    path = field * after_sum
     isone(attenuation) && return path
-    return isfinite(path) ? path * attenuation : (field * attenuation) * coefficient
+    return isfinite(path) ? path * attenuation : (field * attenuation) * after_sum
 end
 
 @kernel function _spectral_synthesis_fields_kernel!(fields, envelopes, basis,
         coefficients, weights, n_anchor, coherent_modes)
     pixel, path, channel = @index(Global, NTuple)
     if pixel <= size(fields, 1) && path <= size(fields, 2) && channel <= size(fields, 3) &&
-            !iszero(weights[channel].amplitude)
+            !iszero(weights[channel].residual_amplitude)
         field = zero(eltype(fields))
         weight = weights[channel]
         coefficient = coefficients[channel, path]
-        scale_anchors = _scale_spectral_anchors(weight, coefficient)
+        at_anchors = _coefficient_at_anchors(weight, coefficient)
         for anchor in 1:n_anchor
             b = basis[channel, anchor]
             envelope = envelopes[pixel, (path - 1) * n_anchor + anchor]
-            field += scale_anchors ?
-                _attenuated_spectral_anchor(b, envelope, coefficient, weight.input_scale) : b * envelope
+            field += _spectral_anchor(b, envelope, coefficient, weight.anchor_scale, at_anchors)
         end
-        scale = weight.amplitude
-        attenuation = coherent_modes ? min(one(scale), scale) : one(scale)
-        path_coefficient = scale_anchors ? one(coefficient) : coefficient
-        fields[pixel, path, channel] = _spectral_path_field(field, path_coefficient, attenuation)
+        attenuation = _spectral_path_attenuation(weight, coherent_modes)
+        fields[pixel, path, channel] = _spectral_path_field(field, coefficient, at_anchors, attenuation)
     end
 end
 
 @inline _spectral_path_term(diagonal, field) = diagonal * abs2(field)
 @inline _spectral_path_term(cross, field, other) = 2 * real(field * cross * conj(other))
 
-@inline function _weighted_path_term(weight::T, scale, divisor, uniform, coefficient,
-        fields::Vararg{Complex{T},N}) where {T,N}
-    power = _spectral_path_term(coefficient, fields...)
-    # Keep the reference arithmetic, including division for uniform channels.
-    # Rescale the operands if a range-limited intermediate would lose the term.
-    if isfinite(power) && weight >= floatmin(T) &&
-            (weight <= one(T) || abs(power) >= floatmin(T))
-        return uniform ? power / divisor : power * weight
+@inline function _weighted_path_term(weight::_SpectralChannelWeight{T}, channel_count,
+        uniform_average, visibility, fields::Vararg{Complex{T},N}) where {T,N}
+    power = _spectral_path_term(visibility, fields...)
+    # Uniform photon fractions with unit response use termwise division. If the
+    # intermediate power or weight would lose the term, weight the two field factors instead.
+    if isfinite(power) && weight.residual_power >= floatmin(T) &&
+            (weight.residual_power <= one(T) || abs(power) >= floatmin(T))
+        return uniform_average ? power / channel_count : power * weight.residual_power
     end
-    scaled = map(field -> field * scale, fields)
-    return _spectral_path_term(coefficient, scaled...)
+    scaled = map(field -> field * weight.residual_amplitude, fields)
+    return _spectral_path_term(visibility, scaled...)
 end
 
 @inline function _spectral_synthesis_accumulate(intensity, fields, factors,
-        pixel, channel, weight, scale, divisor, uniform_average, ::Val{:coherent_modes})
-    gain = max(one(scale), scale)
+        pixel, channel, weight, divisor, uniform_average, ::Val{:coherent_modes})
     for mode in axes(fields, 2)
         coherent = zero(eltype(fields))
         for path in axes(fields, 2)
             coherent += fields[pixel, path, channel] * factors[path, mode, channel]
         end
-        intensity += abs2(coherent * gain)
+        intensity += _spectral_mode_power(coherent, weight.residual_amplitude)
     end
     return intensity
 end
 
 @inline function _spectral_synthesis_accumulate(intensity, fields, visibility,
-        pixel, channel, weight, scale, divisor, uniform_average, ::Val{:path_pairs})
+        pixel, channel, weight, divisor, uniform_average, ::Val{:path_pairs})
     for path in axes(fields, 2)
         field = fields[pixel, path, channel]
         diagonal = real(visibility[path, path, channel])
-        intensity += _weighted_path_term(weight, scale, divisor, uniform_average, diagonal, field)
+        intensity += _weighted_path_term(weight, divisor, uniform_average, diagonal, field)
         for other_path in (path + 1):size(fields, 2)
             other = fields[pixel, other_path, channel]
             cross = visibility[path, other_path, channel]
-            intensity += _weighted_path_term(weight, scale, divisor, uniform_average,
+            intensity += _weighted_path_term(weight, divisor, uniform_average,
                 cross, field, other)
         end
     end
@@ -518,10 +534,9 @@ end
         intensity = zero(eltype(output))
         for channel in axes(fields, 3)
             weight = weights[channel]
-            scale = weight.amplitude
-            iszero(scale) && continue
+            iszero(weight.residual_amplitude) && continue
             intensity = _spectral_synthesis_accumulate(intensity, fields, coherence,
-                pixel, channel, weight.power, scale, divisor, uniform_average, summation)
+                pixel, channel, weight, divisor, uniform_average, summation)
         end
         output[pixel] = intensity
     end
