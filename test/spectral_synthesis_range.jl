@@ -53,6 +53,16 @@ function test_spectral_synthesis_range(storage)
             expected = T((BigFloat(envelope) * basis_value * coefficient)^2 * response)
             @test only(Array(Optics.synthesize_spectrum!(owner))) ≈ expected rtol=16eps(T)
         end
+        # Even a normal throughput can rescue overflowing interpolation when
+        # the path coefficient attenuates the field as well.
+        for (response_value, coefficient) in ((floatmin(T), T(0.25)),
+                (one(T), T(0.25) / sqrt(floatmax(T))), (one(T), zero(T)))
+            owner = Optics.prepare_spectral_synthesis([storage(fill(complex(a), 1, 1))],
+                fill(T(2), 1, 1), fill(complex(coefficient), 1, 1),
+                [ones(Complex{T}, 1, 1)], channels; response=T[response_value], summation)
+            expected = T((BigFloat(a) * 2 * coefficient)^2 * response_value)
+            @test only(Array(Optics.synthesize_spectrum!(owner))) ≈ expected rtol=16eps(T)
+        end
         inputs = [storage(fill(complex(a), 1, 1)) for _ in 1:2]
         owner = Optics.prepare_spectral_synthesis(inputs, ones(T, 1, 1),
             ones(Complex{T}, 1, 2), [ones(Complex{T}, 2, 2)], channels;

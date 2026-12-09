@@ -4,6 +4,7 @@ struct _SpectralChannelWeight{T}
     input_scale::T
     power::T
     amplitude::T
+    interpolation_limit::T
 end
 
 function _spectral_channel_weight(fraction::T, response::T) where {T}
@@ -12,9 +13,18 @@ function _spectral_channel_weight(fraction::T, response::T) where {T}
         "spectral synthesis weighted response overflows output precision"))
     if !iszero(fraction) && !iszero(response) && power < floatmin(T)
         residual = max(fraction, response)
-        return _SpectralChannelWeight(sqrt(min(fraction, response)), residual, sqrt(residual))
+        return _SpectralChannelWeight(sqrt(min(fraction, response)), residual, sqrt(residual), zero(T))
     end
-    return _SpectralChannelWeight(one(T), power, sqrt(power))
+    amplitude = sqrt(power)
+    # If the interpolation reaches floatmax, a coefficient this small can
+    # still bring its weighted power back into range.
+    limit = iszero(power) ? zero(T) : inv(sqrt(floatmax(T))) / amplitude
+    return _SpectralChannelWeight(one(T), power, amplitude, limit)
+end
+
+@inline function _scale_spectral_anchors(weight, coefficient)
+    return !isone(weight.input_scale) ||
+        max(abs(real(coefficient)), abs(imag(coefficient))) <= weight.interpolation_limit
 end
 
 """Run-immutable channel quadrature, interpolation, and path-coherence calibration."""
@@ -357,16 +367,17 @@ function _synthesize_spectrum_reference!(owner::PreparedSpectralSynthesis)
             field = fields[k]
             fill!(field, zero(eltype(field)))
             coefficient = plan.coefficients[c, k]
+            scale_anchors = _scale_spectral_anchors(weight, coefficient)
             for a in 1:plan.n_anchor
                 basis = plan.basis[c, a]
                 envelope = owner.envelopes[(k - 1) * plan.n_anchor + a]
-                if isone(weight.input_scale)
-                    @. field += basis * envelope
-                else
+                if scale_anchors
                     @. field += _attenuated_spectral_anchor(basis, envelope, coefficient, weight.input_scale)
+                else
+                    @. field += basis * envelope
                 end
             end
-            path_coefficient = isone(weight.input_scale) ? coefficient : one(coefficient)
+            path_coefficient = scale_anchors ? one(coefficient) : coefficient
             @. field = _spectral_path_field(field, path_coefficient, attenuation)
         end
         divisor = plan.channel_count
@@ -410,9 +421,10 @@ end
     end
 end
 
-# For a subnormal channel weight, the field, basis and path coefficient may
-# span the whole exponent range. Combine their exponents before restoring scale.
+# Extreme calibration and field amplitudes can have opposing exponents.
+# Combine their exponents before restoring scale.
 @inline function _attenuated_spectral_anchor(basis, field, coefficient, scale)
+    iszero(coefficient) && return zero(field)
     _, ef = frexp(max(abs(real(field)), abs(imag(field))))
     _, ec = frexp(max(abs(real(coefficient)), abs(imag(coefficient))))
     b, eb = frexp(basis)
@@ -440,15 +452,16 @@ end
         field = zero(eltype(fields))
         weight = weights[channel]
         coefficient = coefficients[channel, path]
+        scale_anchors = _scale_spectral_anchors(weight, coefficient)
         for anchor in 1:n_anchor
             b = basis[channel, anchor]
             envelope = envelopes[pixel, (path - 1) * n_anchor + anchor]
-            field += isone(weight.input_scale) ? b * envelope :
-                _attenuated_spectral_anchor(b, envelope, coefficient, weight.input_scale)
+            field += scale_anchors ?
+                _attenuated_spectral_anchor(b, envelope, coefficient, weight.input_scale) : b * envelope
         end
         scale = weight.amplitude
         attenuation = coherent_modes ? min(one(scale), scale) : one(scale)
-        path_coefficient = isone(weight.input_scale) ? coefficient : one(coefficient)
+        path_coefficient = scale_anchors ? one(coefficient) : coefficient
         fields[pixel, path, channel] = _spectral_path_field(field, path_coefficient, attenuation)
     end
 end
