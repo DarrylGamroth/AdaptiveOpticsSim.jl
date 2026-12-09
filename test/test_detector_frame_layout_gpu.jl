@@ -10,11 +10,13 @@ if only(ARGS) == "cuda"
     CUDA.allowscalar(false)
     const AdapterGPUArray = CUDA.CuArray
     adapter_gpu_synchronize() = CUDA.synchronize()
+    const get_layout_nodes = CUDA.CUDACore.cuGraphGetNodes
 elseif only(ARGS) == "amdgpu"
     using AMDGPU
     AMDGPU.allowscalar(false)
     const AdapterGPUArray = AMDGPU.ROCArray
     adapter_gpu_synchronize() = AMDGPU.synchronize()
+    const get_layout_nodes = AMDGPU.HIP.hipGraphGetNodes
 else
     error("select cuda or amdgpu")
 end
@@ -61,15 +63,27 @@ function gpu_layout_definition(
     )
 end
 
+function repeat_layout_steps!(graph, n)
+    for _ in 1:n
+        step_graph!(graph)
+    end
+    return nothing
+end
+
 @testset "Accelerator detector layout stream and capture" begin
     first = reshape(Float32[0, 0.5, 1, -1, 8191.25, 10000], 2, 3)
     second = reverse(first; dims = 2)
+    limits = reshape(
+        Float32[-Inf, Inf, 32766.5, 32767, prevfloat(1.0f0, 2), nextfloat(1.0f0)], 2, 3
+    )
     for options in (
         (;),
         (; range = [0, 16383]),
         (; range = [0, 16383], rounding = "nearest_even"),
         (; range = [0, 16383], rounding = "nearest_even", output_element_type = "uint16"),
+        (; range = [1, 65535], rounding = "nearest_even", output_element_type = "uint16"),
     )
+        cpu = prepare_algorithm_graph(gpu_layout_definition(copy(first); options...))
         input = AdapterGPUArray(first)
         target = AdaptiveOpticsSim.Backends.compute_device(input)
         definition = gpu_layout_definition(input; options...)
@@ -83,36 +97,79 @@ end
         @test typeof(AlgorithmGraphs.graph_node_capture_capability(owner)) ===
             AlgorithmGraphs.GraphNodeCaptureSafe
         @test captured_graph_node_count(captured) == 1
+        count = Ref{Csize_t}(0)
+        get_layout_nodes(captured.execution.captured.graph, C_NULL, count)
+        @test count[] == 1
         @test all(isconcretetype, fieldtypes(typeof(owner)))
         addresses = (pointer(owner.detector_frame), pointer(owner.frame))
         first_result = nothing
-        for source in (first, second)
+        T = get(options, :output_element_type, "float32") == "uint16" ? UInt16 : Float32
+        @test eltype(owner.frame) === T
+        sources = T === UInt16 ? (first, second, limits) : (first, second, limits, fill(NaN32, size(first)))
+        for source in sources
+            AlgorithmGraphs.copyto_graph_input!(cpu, :detector_frame, source)
             copyto!(input, source)
-            fill!(graph_output(captured, Val(:frame)), 99.0f0)
+            fill!(graph_output(stream, Val(:frame)), 99)
+            fill!(graph_output(captured, Val(:frame)), 99)
             adapter_gpu_synchronize() # Publish caller input before retained execution contexts read it.
+            step_graph!(cpu)
             step_graph!(stream)
             step_graph!(captured)
-            T = get(options, :output_element_type, "float32") == "uint16" ? UInt16 : Float32
             expected = zeros(T, 5, 7)
-            @test eltype(graph_output(captured, Val(:frame))) === T
             values = source .* 2.0f0 .+ 0.5f0
-            haskey(options, :range) && (values = clamp.(values, 0.0f0, 16383.0f0))
+            haskey(options, :range) && (values = clamp.(values, options.range...))
             get(options, :rounding, "none") == "nearest_even" &&
                 (values = round.(values, RoundNearest))
             expected[2:3, 3:5] .= values
             actual = Array(graph_output(captured, Val(:frame)))
-            @test actual == expected
-            @test actual == Array(graph_output(stream, Val(:frame)))
-            @test all(iszero, actual[[1, 4, 5], :])
+            @test isequal(actual, expected)
+            @test isequal(actual, graph_output(cpu, Val(:frame)))
+            @test isequal(actual, Array(graph_output(stream, Val(:frame))))
             isnothing(first_result) && (first_result = actual)
         end
-        reset_graph!(captured)
-        @test all(iszero, Array(graph_output(captured, Val(:frame))))
+        for graph in (cpu, stream, captured)
+            reset_graph!(graph)
+            @test graph_step_sequence(graph) == 0
+            @test all(iszero, Array(graph_output(graph, Val(:frame))))
+        end
         @test (pointer(owner.detector_frame), pointer(owner.frame)) == addresses
+        AlgorithmGraphs.copyto_graph_input!(cpu, :detector_frame, first)
         copyto!(input, first)
         adapter_gpu_synchronize()
-        step_graph!(captured)
-        @test Array(graph_output(captured, Val(:frame))) == first_result
+        for graph in (cpu, stream, captured)
+            step_graph!(graph)
+            @test Array(graph_output(graph, Val(:frame))) == first_result
+        end
         @test (pointer(owner.detector_frame), pointer(owner.frame)) == addresses
+        for graph in (stream, captured)
+            repeat_layout_steps!(graph, 32)
+            @test (@allocated repeat_layout_steps!(graph, 256)) == 0
+        end
     end
+end
+
+@testset "Detector layout on strided device buffers" begin
+    source = Float32[-Inf 0.5 2; Inf 1 1.5]
+    input = view(AdapterGPUArray(zeros(Float32, 4, 9)), 1:2:4, 2:3:9)
+    copyto!(input, source)
+    guard = typemax(UInt16)
+    storage = AdapterGPUArray(fill(guard, 10, 14))
+    rows, columns = 1:2:10, 2:2:14
+    frame = view(storage, rows, columns)
+    node = only(gpu_layout_definition(input; range=[1, 16383], rounding="nearest_even",
+        output_element_type="uint16").nodes)
+    target = AdaptiveOpticsSim.Backends.compute_device(frame)
+    owner = AlgorithmGraphs.prepare_graph_node(AlgorithmGraphs.DetectorFrameLayoutNode,
+        node.config, node.props, (; detector_frame=input), (; frame), (;), target)
+    expected = fill(guard, size(storage))
+    visible = view(expected, rows, columns)
+    fill!(visible, 0)
+    visible[2:3, 3:5] .= UInt16[1 2 4; 16383 2 4]
+    AlgorithmGraphs.step_graph_node!(owner)
+    adapter_gpu_synchronize()
+    @test Array(storage) == expected
+    AlgorithmGraphs.reset_graph_node!(owner)
+    adapter_gpu_synchronize()
+    fill!(visible, 0)
+    @test Array(storage) == expected
 end

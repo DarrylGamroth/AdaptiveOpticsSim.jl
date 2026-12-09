@@ -1499,6 +1499,19 @@ end
         mark_ka_cpu_kernel!(:_pixel_integration_kernel!, :_validate_pixel_integration_kernel!)
     end
 
+    @testset "Detector frame layout" begin
+        input = Float32[-Inf 0.5 2; Inf 1 1.5]
+        frame = fill(typemax(UInt16), 5, 7)
+        rows, columns = 2:3, 3:5
+        Backends.launch_kernel!(KA_CPU_STYLE, AlgorithmGraphs._detector_frame_layout_kernel!,
+            frame, input, rows, columns, 2.0f0, 0.5f0, (1.0f0, 65535.0f0), RoundNearest;
+            ndrange=size(frame))
+        expected = zeros(UInt16, size(frame))
+        expected[rows, columns] .= UInt16[1 2 4; 65535 2 4]
+        @test frame == expected
+        mark_ka_cpu_kernel!(:_detector_frame_layout_kernel!)
+    end
+
     @testset "KA CPU kernel inventory" begin
         # Deferred kernels are still accounted for: most require larger
         # end-to-end wfs/tomography fixtures. Accelerator-only publication,

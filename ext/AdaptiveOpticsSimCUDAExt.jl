@@ -306,6 +306,7 @@ end
 const _PackedGraphKernel = Union{
     typeof(Calibration.combine_basis_kernel!),
     typeof(Backends._copy_packed_array_kernel!),
+    typeof(AlgorithmGraphs._detector_frame_layout_kernel!),
 }
 
 function Backends.launch_kernel_async!(

@@ -16,10 +16,11 @@ struct DetectorFrameLayoutConfig{T,R,Q}
     input_schema::String
     output_schema::String
 end
-struct DetectorFrameLayoutOwner{I,S,O,R,Q}
+struct DetectorFrameLayoutOwner{I,O,R,Q}
     detector_frame::I
-    science::S
     frame::O
+    rows::UnitRange{Int}
+    columns::UnitRange{Int}
     scale::Float32
     bias::Float32
     range::R
@@ -248,8 +249,9 @@ function prepare_graph_node(
     columns = (config.origin[2]+1):(config.origin[2]+config.input_size[2])
     return DetectorFrameLayoutOwner(
         detector_frame,
-        view(frame, rows, columns),
         frame,
+        rows,
+        columns,
         config.scale,
         config.bias,
         config.range,
@@ -257,8 +259,7 @@ function prepare_graph_node(
     )
 end
 
-# Device fill and fused broadcast retain input/output addresses and enqueue on
-# the graph's prepared context, without host scientific-state updates or waits.
+# The layout kernel enqueues on the prepared context and uses fixed input/output addresses.
 _detector_layout_capture_capability(::Backends.AbstractComputeDevice) =
     GraphNodeCaptureUnsupported()
 _detector_layout_capture_capability(
@@ -277,13 +278,38 @@ _layout_round(value, rounding::typeof(RoundNearest)) = round(value, rounding)
 _layout_value(value, scale, bias, range, rounding) =
     _layout_round(_layout_value(value, scale, bias, range), rounding)
 
-function step_graph_node!(owner::DetectorFrameLayoutOwner)
+function _write_detector_layout!(::ScalarCPUStyle, owner)
     fill!(owner.frame, zero(eltype(owner.frame)))
-    owner.science .= _layout_value.(
+    view(owner.frame, owner.rows, owner.columns) .= _layout_value.(
         owner.detector_frame, owner.scale, owner.bias, Ref(owner.range), Ref(owner.rounding)
     )
     return nothing
 end
+
+@kernel function _detector_frame_layout_kernel!(
+    frame, input, rows, columns, scale, bias, range, rounding
+)
+    row, column = @index(Global, NTuple)
+    if row in rows && column in columns
+        @inbounds value = input[row - first(rows) + 1, column - first(columns) + 1]
+        @inbounds frame[row, column] = _layout_value(value, scale, bias, range, rounding)
+    else
+        @inbounds frame[row, column] = zero(eltype(frame))
+    end
+end
+
+function _write_detector_layout!(style::AcceleratorStyle, owner)
+    launch_kernel_async!(
+        style, _detector_frame_layout_kernel!, owner.frame, owner.detector_frame,
+        owner.rows, owner.columns, owner.scale, owner.bias, owner.range, owner.rounding;
+        ndrange = size(owner.frame),
+    )
+    return nothing
+end
+
+step_graph_node!(owner::DetectorFrameLayoutOwner) =
+    _write_detector_layout!(execution_style(owner.frame), owner)
+
 function reset_graph_node!(owner::DetectorFrameLayoutOwner)
     fill!(owner.frame, zero(eltype(owner.frame)))
     return nothing
