@@ -23,6 +23,9 @@ if !isdefined(@__MODULE__, :ContractRateModel)
     include(joinpath(@__DIR__, "wfs_stage_contract_fixtures.jl"))
 end
 
+if !isdefined(@__MODULE__, :test_spectral_synthesis_range)
+    include(joinpath(@__DIR__, "spectral_synthesis_range.jl"))
+end
 if !isdefined(@__MODULE__, :test_fraunhofer_normalization)
     include(joinpath(@__DIR__, "fraunhofer_intensity.jl"))
 end
@@ -3412,6 +3415,7 @@ function run_optional_backend_smoke(::Type{B}) where {B<:AdaptiveOpticsSim.Backe
     run_optional_exact_compute_device_checks(B, backend)
     run_optional_backend_selector_smoke(B, backend)
     run_optional_lgs_convolution_normalization(B)
+    test_spectral_synthesis_range(backend)
     test_fraunhofer_normalization(backend_selector(B))
     run_optional_sodium_layer_profile_wfs(B, backend)
     check_sodium_layer_profile_wfs(backend_selector(B), Float32)

@@ -1,3 +1,22 @@
+# Normally all weighting happens after interpolation. Split extreme attenuation
+# across interpolation and intensity formation when the weight loses precision.
+struct _SpectralChannelWeight{T}
+    input_scale::T
+    power::T
+    amplitude::T
+end
+
+function _spectral_channel_weight(fraction::T, response::T) where {T}
+    power = fraction * response
+    isfinite(power) || throw(InvalidConfiguration(
+        "spectral synthesis weighted response overflows output precision"))
+    if !iszero(fraction) && !iszero(response) && power < floatmin(T)
+        residual = max(fraction, response)
+        return _SpectralChannelWeight(sqrt(min(fraction, response)), residual, sqrt(residual))
+    end
+    return _SpectralChannelWeight(one(T), power, sqrt(power))
+end
+
 """Run-immutable channel quadrature, interpolation, and path-coherence calibration."""
 struct SpectralSynthesisPlan{T,B,C,V,M,S,R,W,D,E,K}
     shape::Tuple{Int,Int}
@@ -161,18 +180,22 @@ must not alias any bound matrix.
 matrix in Float64 as `V ≈ F * F'` and freezes factors at output precision,
 projecting only eigenvalues admitted as negative roundoff
 within the PSD tolerance to zero. Execution forms each coherent mode as
-`sum(field[k] * F[k, mode])` and adds its squared magnitude. Contributions are
-nonnegative by construction; the effective coherence matrix can differ from
-the supplied matrix by the tolerated eigenvalue projection and factorization
+`sum(field[k] * F[k, mode])`, scales its amplitude by the square root of the
+channel weight and response, and adds its squared magnitude. Attenuation is
+applied to each path before summing a mode, and gain is applied after summation.
+Contributions are nonnegative by construction. The effective coherence matrix
+can differ from the supplied matrix by the tolerated eigenvalue projection and factorization
 roundoff. `summation=:path_pairs` preserves the supplied diagonal/pair arithmetic
-and termwise division for uniform channel weights and unit response. That
+and termwise division for uniform channel weights and unit response. It scales
+the field operands first when an intermediate would lose the weighted term. That
 reference policy can produce small negative intensities at destructive
 interference because signed terms cancel at finite precision. Neither policy
 clamps the final intensity.
 
 `channels` is a `SpectralBundle` whose normalized weights are photon-number
 fractions. `response` is finite nonnegative multiplicative throughput or quantum
-efficiency per channel, and is not renormalized. Each channel combines path
+efficiency per channel, and is not renormalized. Channels with zero weight or
+zero response contribute exactly zero. Each channel combines path
 fields according to its coherence before incoherent addition across channels.
 The result has
 units of squared input amplitude times channel weights and response. The caller
@@ -270,9 +293,8 @@ function prepare_spectral_synthesis(envelopes::AbstractVector{<:AbstractMatrix},
     isapprox(sum(sample.weight for sample in host_channels), one(T);
         atol=sqrt(eps(T)), rtol=sqrt(eps(T))) || throw(InvalidConfiguration(
             "spectral synthesis photon-number weights must sum to one"))
-    weights = [host_channels[c].weight * host_response[c] for c in 1:n_channel]
-    all(isfinite, weights) || throw(InvalidConfiguration(
-        "spectral synthesis weighted response overflows output precision"))
+    weights = [_spectral_channel_weight(host_channels[c].weight, host_response[c])
+        for c in 1:n_channel]
     coherence = [_spectral_synthesis_visibility(v, T, n_path) for v in visibility]
     host_visibility = [value.visibility for value in coherence]
     mode_factors = [value.mode_factor for value in coherence]
@@ -293,7 +315,7 @@ function prepare_spectral_synthesis(envelopes::AbstractVector{<:AbstractMatrix},
         FixedSizeVectorDefault{eltype(host_visibility)}(host_visibility),
         FixedSizeVectorDefault{eltype(mode_factors)}(mode_factors), summation,
         FixedSizeVectorDefault{SpectralSample{T}}(host_channels),
-        FixedSizeVectorDefault{T}(host_response), FixedSizeVectorDefault{T}(weights),
+        FixedSizeVectorDefault{T}(host_response), FixedSizeVectorDefault{eltype(weights)}(weights),
         uniform_average, T(n_channel), backend(output), device, resident_calibration)
     fields, coherent_field = _with_compute_device(device) do
         return [similar(first(envelopes)) for _ in 1:n_path], similar(first(envelopes))
@@ -327,20 +349,29 @@ function _synthesize_spectrum_reference!(owner::PreparedSpectralSynthesis)
     out = owner.products.output
     fill!(out, zero(eltype(out)))
     for c in eachindex(plan.channels)
+        weight = plan.weights[c]
+        scale = weight.amplitude
+        iszero(scale) && continue
+        attenuation = plan.summation === :coherent_modes ? min(one(scale), scale) : one(scale)
         for k in 1:plan.n_path
             field = fields[k]
             fill!(field, zero(eltype(field)))
+            coefficient = plan.coefficients[c, k]
             for a in 1:plan.n_anchor
                 basis = plan.basis[c, a]
                 envelope = owner.envelopes[(k - 1) * plan.n_anchor + a]
-                @. field += basis * envelope
+                if isone(weight.input_scale)
+                    @. field += basis * envelope
+                else
+                    @. field += _attenuated_spectral_anchor(basis, envelope, coefficient, weight.input_scale)
+                end
             end
-            coefficient = plan.coefficients[c, k]
-            field .*= coefficient
+            path_coefficient = isone(weight.input_scale) ? coefficient : one(coefficient)
+            @. field = _spectral_path_field(field, path_coefficient, attenuation)
         end
-        weight = plan.weights[c]
         divisor = plan.channel_count
         if plan.summation === :coherent_modes
+            gain = max(one(scale), scale)
             coherent_field = owner.workspace.coherent_field
             factor = plan.mode_factors[c]
             for mode in 1:plan.n_path
@@ -350,30 +381,20 @@ function _synthesize_spectrum_reference!(owner::PreparedSpectralSynthesis)
                     coefficient = factor[k, mode]
                     @. coherent_field += field * coefficient
                 end
-                if plan.uniform_average
-                    @. out += abs2(coherent_field) / divisor
-                else
-                    @. out += abs2(coherent_field) * weight
-                end
+                @. out += abs2(coherent_field * gain)
             end
             continue
         end
         for k in 1:plan.n_path
             field = fields[k]
             diagonal = real(plan.visibility[c][k, k])
-            if plan.uniform_average
-                @. out += diagonal * abs2(field) / divisor
-            else
-                @. out += diagonal * abs2(field) * weight
-            end
+            @. out += _weighted_path_term(weight.power, scale, divisor, plan.uniform_average,
+                diagonal, field)
             for l in (k + 1):plan.n_path
                 other = fields[l]
                 cross = plan.visibility[c][k, l]
-                if plan.uniform_average
-                    @. out += 2 * real(field * cross * conj(other)) / divisor
-                else
-                    @. out += 2 * real(field * cross * conj(other)) * weight
-                end
+                @. out += _weighted_path_term(weight.power, scale, divisor, plan.uniform_average,
+                    cross, field, other)
             end
         end
     end
@@ -389,53 +410,89 @@ end
     end
 end
 
+# For a subnormal channel weight, the field, basis and path coefficient may
+# span the whole exponent range. Combine their exponents before restoring scale.
+@inline function _attenuated_spectral_anchor(basis, field, coefficient, scale)
+    _, ef = frexp(max(abs(real(field)), abs(imag(field))))
+    _, ec = frexp(max(abs(real(coefficient)), abs(imag(coefficient))))
+    b, eb = frexp(basis)
+    m, es = frexp(scale)
+    f = complex(ldexp(real(field), -ef), ldexp(imag(field), -ef))
+    c = complex(ldexp(real(coefficient), -ec), ldexp(imag(coefficient), -ec))
+    z = (f * c) * (b * m)
+    exponent = ef + ec + eb + es
+    return complex(ldexp(real(z), exponent), ldexp(imag(z), exponent))
+end
+
+# Attenuate before coherent summation so finite paths cannot overflow their mode
+# merely because the detector response has yet to be applied.
+@inline function _spectral_path_field(field, coefficient, attenuation)
+    path = field * coefficient
+    isone(attenuation) && return path
+    return isfinite(path) ? path * attenuation : (field * attenuation) * coefficient
+end
+
 @kernel function _spectral_synthesis_fields_kernel!(fields, envelopes, basis,
-        coefficients, n_anchor)
+        coefficients, weights, n_anchor, coherent_modes)
     pixel, path, channel = @index(Global, NTuple)
-    if pixel <= size(fields, 1) && path <= size(fields, 2) && channel <= size(fields, 3)
+    if pixel <= size(fields, 1) && path <= size(fields, 2) && channel <= size(fields, 3) &&
+            !iszero(weights[channel].amplitude)
         field = zero(eltype(fields))
+        weight = weights[channel]
+        coefficient = coefficients[channel, path]
         for anchor in 1:n_anchor
-            field += basis[channel, anchor] *
-                envelopes[pixel, (path - 1) * n_anchor + anchor]
+            b = basis[channel, anchor]
+            envelope = envelopes[pixel, (path - 1) * n_anchor + anchor]
+            field += isone(weight.input_scale) ? b * envelope :
+                _attenuated_spectral_anchor(b, envelope, coefficient, weight.input_scale)
         end
-        fields[pixel, path, channel] = field * coefficients[channel, path]
+        scale = weight.amplitude
+        attenuation = coherent_modes ? min(one(scale), scale) : one(scale)
+        path_coefficient = isone(weight.input_scale) ? coefficient : one(coefficient)
+        fields[pixel, path, channel] = _spectral_path_field(field, path_coefficient, attenuation)
     end
 end
 
-@inline function _spectral_synthesis_channel(intensity, field_power, weight,
-        divisor, uniform_average)
-    if uniform_average
-        return intensity + field_power / divisor
+@inline _spectral_path_term(diagonal, field) = diagonal * abs2(field)
+@inline _spectral_path_term(cross, field, other) = 2 * real(field * cross * conj(other))
+
+@inline function _weighted_path_term(weight::T, scale, divisor, uniform, coefficient,
+        fields::Vararg{Complex{T},N}) where {T,N}
+    power = _spectral_path_term(coefficient, fields...)
+    # Keep the reference arithmetic, including division for uniform channels.
+    # Rescale the operands if a range-limited intermediate would lose the term.
+    if isfinite(power) && weight >= floatmin(T) &&
+            (weight <= one(T) || abs(power) >= floatmin(T))
+        return uniform ? power / divisor : power * weight
     end
-    return intensity + field_power * weight
+    scaled = map(field -> field * scale, fields)
+    return _spectral_path_term(coefficient, scaled...)
 end
 
 @inline function _spectral_synthesis_accumulate(intensity, fields, factors,
-        pixel, channel, weight, divisor, uniform_average, ::Val{:coherent_modes})
+        pixel, channel, weight, scale, divisor, uniform_average, ::Val{:coherent_modes})
+    gain = max(one(scale), scale)
     for mode in axes(fields, 2)
         coherent = zero(eltype(fields))
         for path in axes(fields, 2)
             coherent += fields[pixel, path, channel] * factors[path, mode, channel]
         end
-        intensity = _spectral_synthesis_channel(intensity, abs2(coherent),
-            weight, divisor, uniform_average)
+        intensity += abs2(coherent * gain)
     end
     return intensity
 end
 
 @inline function _spectral_synthesis_accumulate(intensity, fields, visibility,
-        pixel, channel, weight, divisor, uniform_average, ::Val{:path_pairs})
+        pixel, channel, weight, scale, divisor, uniform_average, ::Val{:path_pairs})
     for path in axes(fields, 2)
         field = fields[pixel, path, channel]
         diagonal = real(visibility[path, path, channel])
-        intensity = _spectral_synthesis_channel(intensity, diagonal * abs2(field),
-            weight, divisor, uniform_average)
+        intensity += _weighted_path_term(weight, scale, divisor, uniform_average, diagonal, field)
         for other_path in (path + 1):size(fields, 2)
             other = fields[pixel, other_path, channel]
             cross = visibility[path, other_path, channel]
-            intensity = _spectral_synthesis_channel(intensity,
-                2 * real(field * cross * conj(other)), weight, divisor,
-                uniform_average)
+            intensity += _weighted_path_term(weight, scale, divisor, uniform_average,
+                cross, field, other)
         end
     end
     return intensity
@@ -447,8 +504,11 @@ end
     if pixel <= length(output)
         intensity = zero(eltype(output))
         for channel in axes(fields, 3)
+            weight = weights[channel]
+            scale = weight.amplitude
+            iszero(scale) && continue
             intensity = _spectral_synthesis_accumulate(intensity, fields, coherence,
-                pixel, channel, weights[channel], divisor, uniform_average, summation)
+                pixel, channel, weight.power, scale, divisor, uniform_average, summation)
         end
         output[pixel] = intensity
     end
@@ -469,22 +529,23 @@ function _synthesize_spectrum!(style::AcceleratorStyle, owner, calibration,
     end
     launch_kernel_async!(style, _spectral_synthesis_fields_kernel!, fields,
         packed_envelopes, calibration.basis, calibration.coefficients,
-        plan.n_anchor; ndrange=size(fields))
+        calibration.weights, plan.n_anchor, plan.summation === :coherent_modes;
+        ndrange=size(fields))
     if plan.summation === :coherent_modes
         _spectral_synthesis_accumulate!(style, owner, fields, calibration.mode_factors,
-            calibration.weights, Val(:coherent_modes))
+            calibration, Val(:coherent_modes))
     else
         _spectral_synthesis_accumulate!(style, owner, fields, calibration.visibility,
-            calibration.weights, Val(:path_pairs))
+            calibration, Val(:path_pairs))
     end
     return owner.products.output
 end
 
-function _spectral_synthesis_accumulate!(style, owner, fields, coherence, weights,
+function _spectral_synthesis_accumulate!(style, owner, fields, coherence, calibration,
         summation)
     plan = owner.plan
     launch_kernel_async!(style, _spectral_synthesis_accumulate_kernel!,
-        owner.products.output, fields, coherence, weights,
+        owner.products.output, fields, coherence, calibration.weights,
         plan.channel_count, plan.uniform_average,
         summation; ndrange=length(owner.products.output))
     return nothing

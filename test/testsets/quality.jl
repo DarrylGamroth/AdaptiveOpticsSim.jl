@@ -187,6 +187,7 @@ end
         joinpath(dirname(@__DIR__), "fraunhofer_intensity.jl"),
         joinpath(dirname(@__DIR__), "ka_cpu_style_fixture.jl"),
         joinpath(dirname(@__DIR__), "sodium_layer_profile_wfs.jl"),
+        joinpath(dirname(@__DIR__), "spectral_synthesis_range.jl"),
         joinpath(
             dirname(@__DIR__),
             "wfs_four_pupil_interface_conformance.jl",
@@ -198,6 +199,7 @@ end
     @test fixture_users == (
         "ka-cpu",
         "prepared-execution-interfaces",
+        "spectral-synthesis",
         "direct-science",
         "direct-imaging-batch",
         "atmosphere",
