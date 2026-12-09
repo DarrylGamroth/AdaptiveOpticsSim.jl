@@ -1487,6 +1487,7 @@ function run_optional_plane_product_checks(tel::Telescope,
 
     prepared = prepare_direct_imaging(wavefront, src; zero_padding=2)
     formed = form_direct_image!(prepared)
+    @test isnothing(prepared.workspace.unshifted_intensity)
     @test formed.values isa BackendArray
     @test formed.metadata.device == wavefront.metadata.device
     @test sum(Array(formed.values)) ≈
@@ -1496,6 +1497,7 @@ function run_optional_plane_product_checks(tel::Telescope,
         separation_arcsec=T(0.08), position_angle_deg=T(90), T=T)
     off_axis = prepare_direct_imaging(wavefront, off_axis_src; zero_padding=2)
     off_axis_map = form_direct_image!(off_axis)
+    @test off_axis.workspace.unshifted_intensity isa BackendArray
     @test off_axis_map.values isa BackendArray
     @test off_axis_map.metadata.device == formed.metadata.device
     @test off_axis.plan.shift_samples isa NTuple{2,Int}

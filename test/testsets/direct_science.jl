@@ -118,6 +118,11 @@ end
         zero_padding=2)
     y_shifted = prepare_direct_imaging(pupil, positive_y;
         zero_padding=2)
+    @test isnothing(on_axis.workspace.unshifted_intensity)
+    @test size(x_shifted.workspace.unshifted_intensity) == size(output.values)
+    @test typeof(on_axis) === typeof(x_shifted)
+    @test_throws InvalidConfiguration Optics._require_prepared_direct_workspace(
+        on_axis.workspace, x_shifted.plan)
     on_axis_values = copy(intensity_values(form_direct_image!(on_axis)))
     x_values = intensity_values(form_direct_image!(x_shifted))
     y_values = intensity_values(form_direct_image!(y_shifted))

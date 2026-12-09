@@ -1430,7 +1430,8 @@ end
             leaf.plan.propagation,
             leaf.field.values,
         ),
-        copy(leaf.workspace.unshifted_intensity),
+        leaf.output.values,
+        leaf.plan.shift_samples,
     )
     replacement_owner = optics.PreparedDirectImaging(
         optics._PREPARED_DIRECT_IMAGING_TOKEN,

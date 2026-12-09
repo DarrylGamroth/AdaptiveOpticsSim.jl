@@ -71,7 +71,15 @@ struct DirectImagingWorkspace{
     R<:AbstractMatrix,
 }
     propagation::P
-    unshifted_intensity::R
+    # Keep mixed shifts in a composition in one concrete workspace type.
+    unshifted_intensity::Union{Nothing,R}
+end
+
+function DirectImagingWorkspace(propagation::P, output::R, shift_samples::NTuple{2,Int}) where {
+    P<:FraunhoferPropagationWorkspace, R<:AbstractMatrix,
+}
+    shift_samples == (0, 0) && return DirectImagingWorkspace{P,R}(propagation, nothing)
+    return DirectImagingWorkspace(propagation, similar(output))
 end
 
 struct _PreparedDirectImagingToken end
@@ -364,8 +372,6 @@ function _prepare_direct_imaging(
         InvalidConfiguration(
             "direct-imaging field and output storage must not alias"))
     shift_samples = _direct_imaging_shift(output, src)
-    unshifted = similar(output.values)
-    fill!(unshifted, zero(eltype(unshifted)))
     plan = DirectImagingPlan{
         typeof(input_plan),typeof(field.metadata),typeof(output.metadata),
         typeof(propagation.plan),
@@ -376,7 +382,7 @@ function _prepare_direct_imaging(
         propagation.plan,
         shift_samples,
     )
-    workspace = DirectImagingWorkspace(propagation.workspace, unshifted)
+    workspace = DirectImagingWorkspace(propagation.workspace, output.values, shift_samples)
     return (; plan, workspace)
 end
 
@@ -478,18 +484,14 @@ function _require_prepared_direct_workspace(
     workspace::DirectImagingWorkspace, plan::DirectImagingPlan)
     _require_propagation_plan_workspace(plan.propagation,
         workspace.propagation)
-    size(workspace.unshifted_intensity) ==
-        plan.output_metadata.dimensions || throw(DimensionMismatchError(
-        "direct-imaging scratch dimensions do not match its prepared plan"))
-    eltype(workspace.unshifted_intensity) ===
-        plan.output_metadata.numeric_type || throw(InvalidConfiguration(
-        "direct-imaging scratch numeric type does not match its prepared plan"))
-    compute_device(workspace.unshifted_intensity) ==
-        plan.output_metadata.device || throw(InvalidConfiguration(
-        "direct-imaging scratch device does not match its prepared plan"))
-    typeof(backend(workspace.unshifted_intensity)) ===
-        typeof(plan.output_metadata.backend) || throw(InvalidConfiguration(
-        "direct-imaging scratch backend does not match its prepared plan"))
+    scratch = workspace.unshifted_intensity
+    if isnothing(scratch)
+        plan.shift_samples == (0, 0) || throw(InvalidConfiguration(
+            "shifted direct imaging requires an unshifted intensity scratch plane"))
+    else
+        validate_plane_storage(plan.output_metadata, scratch;
+            label="direct-imaging unshifted intensity scratch")
+    end
     return nothing
 end
 
@@ -651,13 +653,8 @@ function _require_exact_direct_imaging_target(
     prepared::PreparedDirectImaging,
     target::AbstractComputeDevice,
 )
-    _require_prepared_direct_bindings(prepared, prepared.input,
+    _require_prepared_direct_execution(prepared, prepared.input,
         prepared.field, prepared.output, prepared.workspace)
-    _require_prepared_direct_input(
-        prepared.input, prepared.field, prepared.plan.input_plan)
-    _require_prepared_direct_field(prepared.field, prepared.plan)
-    _require_prepared_direct_output(prepared.output, prepared.plan)
-    _require_prepared_direct_workspace(prepared.workspace, prepared.plan)
     _require_exact_direct_imaging_target(prepared.plan, target)
     _require_exact_direct_imaging_owner_input_target(prepared.input, target)
     _require_exact_direct_imaging_owner_input_target(prepared.field, target)
@@ -669,11 +666,6 @@ function _require_exact_direct_imaging_target(
         prepared.workspace.propagation.scratch,
         target,
         "direct-imaging propagation scratch",
-    )
-    _require_exact_direct_imaging_array_target(
-        prepared.workspace.unshifted_intensity,
-        target,
-        "direct-imaging unshifted intensity scratch",
     )
     return prepared
 end
@@ -765,16 +757,10 @@ end
 
 function _form_direct_image!(output::IntensityMap, field::ElectricField,
     plan::DirectImagingPlan, workspace::DirectImagingWorkspace)
-    shifts = plan.shift_samples
-    if iszero(shifts[1]) && iszero(shifts[2])
-        fraunhofer_intensity_from_field!(output.values, field,
-            plan.propagation, workspace.propagation)
-    else
-        fraunhofer_intensity_from_field!(workspace.unshifted_intensity,
-            field, plan.propagation, workspace.propagation)
-        shift_direct_image!(output.values, workspace.unshifted_intensity,
-            shifts)
-    end
+    shifted = plan.shift_samples != (0, 0)
+    destination = shifted ? something(workspace.unshifted_intensity) : output.values
+    fraunhofer_intensity_from_field!(destination, field, plan.propagation, workspace.propagation)
+    shifted && shift_direct_image!(output.values, destination, plan.shift_samples)
     return output
 end
 
