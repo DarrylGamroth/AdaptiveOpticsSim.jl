@@ -269,12 +269,18 @@ end
     joint = AlgorithmGraphs.optical_execution_graph(shared,:scc)
     domain = ntuple(_->UInt8(4),16)
     for sequence in 1:3
+        opd = [2e-8sin(i - j + sequence) for i in 1:16, j in 1:16]
+        amplitude = [0.6 + 0.2cos(i + j - sequence) for i in 1:16, j in 1:16]
         for owner in (shared,independent)
             dm = graph_input(owner.graphs.llowfs,:dm_opd)
             dm[3,4] = sequence == 2 ? 1e-8 : 0
-            @test shared_prefix_feed!(owner,zeros(16,16),ones(16,16),
+            @test shared_prefix_feed!(owner,opd,amplitude,
                 ModelTimestamp(sequence-1),ModelDuration(1);domain,
                 generation=UInt64(1),sequence=UInt64(sequence))
+        end
+        for graph in shared_prefix_branches(shared)
+            @test graph_input(graph, :pupil_opd) == opd
+            @test graph_input(graph, :pupil_amplitude) == amplitude
         end
         expected = sequence == 2 ? shared.graphs.scc : joint
         @test AlgorithmGraphs.optical_execution_graph(shared,:scc) === expected

@@ -820,7 +820,9 @@ function _validate_observation!(prepared, graph, observation, execution, shared,
     # Warmup resets the step sequence before the first sample and enables reuse
     # only for an unchanged pupil. Each variant commits its own first intensity.
     if !(shared || (Reuse && graph_step_sequence(graph) > 0))
-        _stage_external_pupil!(graph, prepared)
+        # A coordinated owner has already staged every branch, including
+        # branches that fall back to independent execution on this sample.
+        prepared.propagation === nothing && _stage_external_pupil!(graph, prepared)
         _step_graph!(graph)
     end
     intensity = graph_output(graph, observation.output)
