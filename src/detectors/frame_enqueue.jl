@@ -10,14 +10,10 @@
     end
 end
 
-@kernel function _fill_enqueued_detector_scratch_kernel!(
-    scratch,
-    value,
-    count::Int,
-)
+@kernel function _add_detector_poisson_rate_kernel!(frame, rate, seed, draw_sequence)
     index = @index(Global, Linear)
-    if index <= count
-        @inbounds scratch[index] = value
+    if index <= length(frame)
+        @inbounds frame[index] += _counter_poisson_sample(rate, seed, draw_sequence, index)
     end
 end
 
@@ -239,24 +235,15 @@ end
 )
     frame = detector.products.frame
     value = eltype(frame)(rate)
-    value <= zero(value) && return frame
-    scratch = detector.workspace.noise_buffer
+    (value <= zero(value) || isempty(frame)) && return frame
+    _queue_counter_draw!(style, rng)
     launch_kernel_async!(
         style,
-        _fill_enqueued_detector_scratch_kernel!,
-        scratch,
-        value,
-        length(scratch);
-        ndrange=length(scratch),
-    )
-    poisson_noise_async!(style, rng, scratch)
-    launch_kernel_async!(
-        style,
-        _add_enqueued_detector_scratch_kernel!,
+        _add_detector_poisson_rate_kernel!,
         frame,
-        scratch,
-        one(value),
-        length(frame);
+        value,
+        rng.plan.seed,
+        rng.state.draw_sequence;
         ndrange=length(frame),
     )
     return frame

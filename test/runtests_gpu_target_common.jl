@@ -142,6 +142,7 @@ function run_gpu_backend_target(::Type{B}) where {B<:Backends.GPUBackendTag}
         run_captured_wfs_replay_smoke(B)
         run_shack_hartmann_sampling_parity(B)
         run_captured_detector_replay_smoke(B)
+        run_constant_poisson_frame_checks(Backends.gpu_backend_array_type(B))
         run_algorithm_graph_backend_smoke(B)
         run_grouped_graph_execution_smoke(B)
         run_graph_rng_capture_replay(B)
@@ -462,6 +463,61 @@ function _compare_captured_detector_replay!(definition, target)
         Array(graph_output(stream_graph, Val(:frame))) rtol = 2.0f-5 atol = 1.0f-6
     @test replayed_frame == first_frame
     return nothing
+end
+
+function run_constant_poisson_frame_checks(BackendArray)
+    seed = UInt64(0x1812)
+    @testset "Seeded Poisson frame ($T, $sensor, dark=$dark, sensor rate=$sensor_rate)" for
+            T in (Float32, Float64), sensor in (:emccd, :ingaas),
+            dark in (0, 1.75), sensor_rate in (0, 32)
+        # Unity gain, QE and exposure leave the fractional input plus the two
+        # Poisson samples. The active rates exercise both sampler branches.
+        input = reshape(T.(1:85) ./ 8, 5, 17)
+        rate = BackendArray(input)
+        config = (; rows=5, columns=17, exposure_duration_s=1,
+            quantum_efficiency=1, photon_noise=false, dark_current_e_per_pixel_s=dark,
+            rng_seed=seed, T, photon_rate_schema="test.poisson.rate/1", frame_schema="test.poisson.frame/1")
+        node = if sensor === :emccd
+            emccd_detector_acquisition_node(:detector; config..., normalized_pupil_sampling=0.125,
+                wavelength_m=0.55e-6, clock_induced_charge_e_per_pixel_frame=sensor_rate)
+        else
+            ingaas_detector_acquisition_node(:detector; config..., pixel_sampling_m=(12e-6, 14e-6),
+                spectral_channel=:infrared, glow_e_per_pixel_s=sensor_rate)
+        end
+        definition = algorithm_graph((node,); name=:poisson_frame,
+            inputs=(graph_input(:rate, :detector => :photon_rate, rate),),
+            outputs=(graph_output(:frame, :detector => :frame),))
+        target = compute_device(rate)
+        graph = prepare_algorithm_graph(definition; target, execution=CapturedGraphExecution())
+        rng = AlgorithmGraphs.prepared_graph_node(graph, Val(:detector)).rng
+        reference_rng = Backends._prepare_counter_rng(target, seed)
+        style = Backends.execution_style(rate)
+        samples = similar(rate)
+        next_draw = similar(rate)
+        for pass in 1:2
+            if pass == 2
+                reset_graph!(graph)
+                Backends._reset_graph_rng!(reference_rng, seed)
+                @test all(iszero, Array(graph_output(graph, Val(:frame))))
+                @test only(Array(rng.state.draw_sequence)) == 0
+            end
+            for step in 1:2
+                step_graph!(graph)
+                expected = copy(input)
+                for mean in (dark, sensor_rate)
+                    iszero(mean) && continue
+                    fill!(samples, T(mean))
+                    Backends.poisson_noise_async!(style, reference_rng, samples)
+                    expected .+= Array(samples)
+                end
+                @test Array(graph_output(graph, Val(:frame))) == expected
+                @test only(Array(rng.state.draw_sequence)) == step * ((dark > 0) + (sensor_rate > 0))
+            end
+            Backends.randn_backend_async!(style, rng, next_draw)
+            Backends.randn_backend_async!(style, reference_rng, samples)
+            @test Array(next_draw) == Array(samples)
+        end
+    end
 end
 
 function run_captured_detector_replay_smoke(
@@ -1519,6 +1575,7 @@ function run_gpu_detector_target(::Type{B}) where {B<:Backends.GPUBackendTag}
     @test BackendArray !== nothing
 
     @testset "$(backend_label(B)) detector hardware target" begin
+        run_constant_poisson_frame_checks(BackendArray)
         run_optional_cmos_family_checks(B, BackendArray)
         run_optional_shared_detector_ipc_checks(B, BackendArray)
         run_optional_avalanche_detector_parity(B, BackendArray)

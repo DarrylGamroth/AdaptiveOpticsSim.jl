@@ -1,0 +1,85 @@
+baseline_commit = "0040738fe8a1bde541533d2dc04107088c1b82fc"
+blocks = 4
+frames_per_pair = 64
+pairs_per_block = 100
+warmup_frames = 256
+
+[captures.baseline.both]
+native_nodes = ["CU_GRAPH_NODE_TYPE_KERNEL", "CU_GRAPH_NODE_TYPE_KERNEL", "CU_GRAPH_NODE_TYPE_KERNEL", "CU_GRAPH_NODE_TYPE_KERNEL", "CU_GRAPH_NODE_TYPE_KERNEL", "CU_GRAPH_NODE_TYPE_KERNEL", "CU_GRAPH_NODE_TYPE_KERNEL", "CU_GRAPH_NODE_TYPE_KERNEL", "CU_GRAPH_NODE_TYPE_KERNEL", "CU_GRAPH_NODE_TYPE_KERNEL", "CU_GRAPH_NODE_TYPE_KERNEL", "CU_GRAPH_NODE_TYPE_KERNEL"]
+
+    [captures.baseline.both.after_reset]
+    draw_sequence = 0x03
+    frame_sha256 = "7ffd9e85ff4e422572449c09e87f4ce4eec6fd4fcd9f343d67ce4b79b8ebfe0c"
+
+    [[captures.baseline.both.frames]]
+    draw_sequence = 0x03
+    frame_sha256 = "7ffd9e85ff4e422572449c09e87f4ce4eec6fd4fcd9f343d67ce4b79b8ebfe0c"
+    [[captures.baseline.both.frames]]
+    draw_sequence = 0x06
+    frame_sha256 = "714d62bde9648bb42705f31ecdde2145d95f56b249780a27520a290c88c09abb"
+    [[captures.baseline.both.frames]]
+    draw_sequence = 0x09
+    frame_sha256 = "2b93a3e685bf8ae92debf75aa95419d15ea3b73adb56c349b15135ec43fbe4de"
+    [[captures.baseline.both.frames]]
+    draw_sequence = 0x0c
+    frame_sha256 = "f80c804bc1aa0eada62a4df910e19efaa980b61d386d0ed3e932df145c1a4df4"
+
+[captures.baseline.neither]
+native_nodes = ["CU_GRAPH_NODE_TYPE_KERNEL", "CU_GRAPH_NODE_TYPE_KERNEL", "CU_GRAPH_NODE_TYPE_KERNEL", "CU_GRAPH_NODE_TYPE_KERNEL"]
+
+    [captures.baseline.neither.after_reset]
+    draw_sequence = 0x01
+    frame_sha256 = "745bbf6289cc57206c62be6dd817e9d4930c0e5ee894ccb9c6f553406d76da68"
+
+    [[captures.baseline.neither.frames]]
+    draw_sequence = 0x01
+    frame_sha256 = "745bbf6289cc57206c62be6dd817e9d4930c0e5ee894ccb9c6f553406d76da68"
+    [[captures.baseline.neither.frames]]
+    draw_sequence = 0x02
+    frame_sha256 = "416e755228a9d3faf8c58bce68c6ed00f3c08c39da014cc669be0703fe7e0a06"
+    [[captures.baseline.neither.frames]]
+    draw_sequence = 0x03
+    frame_sha256 = "f85b8f2b05b35a03e817ab51d9230fc779dea33535215c20c1d9b58eddf0ecbd"
+    [[captures.baseline.neither.frames]]
+    draw_sequence = 0x04
+    frame_sha256 = "0e45f7ebf96cbabfc758eb8429847f1fed0c4abf41dbe512f3fddae4e3bd20b4"
+
+[captures.optimized.both]
+native_nodes = ["CU_GRAPH_NODE_TYPE_KERNEL", "CU_GRAPH_NODE_TYPE_KERNEL", "CU_GRAPH_NODE_TYPE_KERNEL", "CU_GRAPH_NODE_TYPE_KERNEL", "CU_GRAPH_NODE_TYPE_KERNEL", "CU_GRAPH_NODE_TYPE_KERNEL", "CU_GRAPH_NODE_TYPE_KERNEL", "CU_GRAPH_NODE_TYPE_KERNEL"]
+
+    [captures.optimized.both.after_reset]
+    draw_sequence = 0x03
+    frame_sha256 = "7ffd9e85ff4e422572449c09e87f4ce4eec6fd4fcd9f343d67ce4b79b8ebfe0c"
+
+    [[captures.optimized.both.frames]]
+    draw_sequence = 0x03
+    frame_sha256 = "7ffd9e85ff4e422572449c09e87f4ce4eec6fd4fcd9f343d67ce4b79b8ebfe0c"
+    [[captures.optimized.both.frames]]
+    draw_sequence = 0x06
+    frame_sha256 = "714d62bde9648bb42705f31ecdde2145d95f56b249780a27520a290c88c09abb"
+    [[captures.optimized.both.frames]]
+    draw_sequence = 0x09
+    frame_sha256 = "2b93a3e685bf8ae92debf75aa95419d15ea3b73adb56c349b15135ec43fbe4de"
+    [[captures.optimized.both.frames]]
+    draw_sequence = 0x0c
+    frame_sha256 = "f80c804bc1aa0eada62a4df910e19efaa980b61d386d0ed3e932df145c1a4df4"
+
+[captures.optimized.neither]
+native_nodes = ["CU_GRAPH_NODE_TYPE_KERNEL", "CU_GRAPH_NODE_TYPE_KERNEL", "CU_GRAPH_NODE_TYPE_KERNEL", "CU_GRAPH_NODE_TYPE_KERNEL"]
+
+    [captures.optimized.neither.after_reset]
+    draw_sequence = 0x01
+    frame_sha256 = "745bbf6289cc57206c62be6dd817e9d4930c0e5ee894ccb9c6f553406d76da68"
+
+    [[captures.optimized.neither.frames]]
+    draw_sequence = 0x01
+    frame_sha256 = "745bbf6289cc57206c62be6dd817e9d4930c0e5ee894ccb9c6f553406d76da68"
+    [[captures.optimized.neither.frames]]
+    draw_sequence = 0x02
+    frame_sha256 = "416e755228a9d3faf8c58bce68c6ed00f3c08c39da014cc669be0703fe7e0a06"
+    [[captures.optimized.neither.frames]]
+    draw_sequence = 0x03
+    frame_sha256 = "f85b8f2b05b35a03e817ab51d9230fc779dea33535215c20c1d9b58eddf0ecbd"
+    [[captures.optimized.neither.frames]]
+    draw_sequence = 0x04
+    frame_sha256 = "0e45f7ebf96cbabfc758eb8429847f1fed0c4abf41dbe512f3fddae4e3bd20b4"

@@ -145,6 +145,12 @@ end
     end
 end
 
+@inline function _counter_poisson_sample(λ::T, seed, draw_sequence, index) where {T<:AbstractFloat}
+    λ <= zero(T) && return zero(T)
+    draw_key = _counter_draw_key(seed, @inbounds(draw_sequence[1]), _RANDOM_DOMAIN_POISSON)
+    return _poisson_sample_from_key(T, λ, _counter_element_key(draw_key, index))
+end
+
 @kernel function _counter_poisson_noise_kernel!(
     img,
     draw_sequence,
@@ -153,19 +159,7 @@ end
 )
     i = @index(Global, Linear)
     if i <= n
-        T = eltype(img)
-        λ = @inbounds img[i]
-        if λ <= zero(T)
-            @inbounds img[i] = zero(T)
-        else
-            draw_key = _counter_draw_key(
-                seed,
-                @inbounds(draw_sequence[1]),
-                _RANDOM_DOMAIN_POISSON,
-            )
-            element_key = _counter_element_key(draw_key, i)
-            @inbounds img[i] = _poisson_sample_from_key(T, λ, element_key)
-        end
+        @inbounds img[i] = _counter_poisson_sample(img[i], seed, draw_sequence, i)
     end
 end
 

@@ -142,6 +142,12 @@ end
         Backends.synchronize_backend!(KA_CPU_STYLE)
         @test all(x -> x >= 0 && isinteger(x), poisson_draw)
 
+        # The same sequence and element keys must add the same variates to a frame.
+        frame = fill(0.5f0, size(poisson_draw))
+        Backends.launch_kernel!(KA_CPU_STYLE, Detectors._add_detector_poisson_rate_kernel!,
+            frame, 8.0f0, counter_rng.plan.seed, counter_state.draw_sequence; ndrange=length(frame))
+        @test frame == 0.5f0 .+ poisson_draw
+
         Backends.launch_kernel!(
             KA_CPU_STYLE,
             Backends._reset_random_draw_kernel!,
@@ -155,6 +161,7 @@ end
             :_counter_randn_fill_kernel!,
             :_counter_uniform_fill_kernel!,
             :_counter_poisson_noise_kernel!,
+            :_add_detector_poisson_rate_kernel!,
         )
 
         scalar_clamped = [-1.0, 0.5, 2.0]
@@ -1533,7 +1540,6 @@ end
             :_add_enqueued_detector_scratch_kernel!,
             :_clamp_enqueued_detector_frame_kernel!,
             :_count_nonfinite_graph_values_kernel!,
-            :_fill_enqueued_detector_scratch_kernel!,
             :_multiply_enqueued_emccd_frame_kernel!,
             :_prepare_enqueued_detector_frame_kernel!,
             :_quantize_enqueued_detector_frame_kernel!,

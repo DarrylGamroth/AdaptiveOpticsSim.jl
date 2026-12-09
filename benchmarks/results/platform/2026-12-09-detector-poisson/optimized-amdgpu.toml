@@ -1,0 +1,186 @@
+aos_commit = "0040738fe8a1bde541533d2dc04107088c1b82fc"
+aos_source = "/home/dgamroth/workspaces/codex/AdaptiveOpticsSim.jl"
+backend = "amdgpu"
+backend_version = "2.9.2"
+blocks = 4
+exposure_s = 0.009999999776482582
+height = 352
+julia = "1.13.4"
+julia_threads = 1
+ka_version = "0.10.1"
+sample_frames_per_block = 2000
+seed = 6160
+warmup_frames = 256
+width = 352
+
+[cases.both]
+cic_e_per_pixel_frame = 0.10000000149011612
+dark_current_e_per_pixel_s = 50.0
+native_nodes = ["hipGraphNodeTypeKernel", "hipGraphNodeTypeKernel", "hipGraphNodeTypeKernel", "hipGraphNodeTypeKernel", "hipGraphNodeTypeKernel", "hipGraphNodeTypeKernel", "hipGraphNodeTypeKernel", "hipGraphNodeTypeKernel"]
+
+    [cases.both.after_reset]
+    draw_sequence = 0x03
+    frame_sha256 = "7ffd9e85ff4e422572449c09e87f4ce4eec6fd4fcd9f343d67ce4b79b8ebfe0c"
+
+    [[cases.both.blocks]]
+    allocation_frames = 256
+    device_used_after = 18337840
+    device_used_before = 18337840
+    host_bytes = 0
+    [[cases.both.blocks]]
+    allocation_frames = 256
+    device_used_after = 18337840
+    device_used_before = 18337840
+    host_bytes = 0
+    [[cases.both.blocks]]
+    allocation_frames = 256
+    device_used_after = 18337840
+    device_used_before = 18337840
+    host_bytes = 0
+    [[cases.both.blocks]]
+    allocation_frames = 256
+    device_used_after = 18337840
+    device_used_before = 18337840
+    host_bytes = 0
+
+    [[cases.both.frames]]
+    draw_sequence = 0x03
+    frame_sha256 = "7ffd9e85ff4e422572449c09e87f4ce4eec6fd4fcd9f343d67ce4b79b8ebfe0c"
+    [[cases.both.frames]]
+    draw_sequence = 0x06
+    frame_sha256 = "714d62bde9648bb42705f31ecdde2145d95f56b249780a27520a290c88c09abb"
+    [[cases.both.frames]]
+    draw_sequence = 0x09
+    frame_sha256 = "2b93a3e685bf8ae92debf75aa95419d15ea3b73adb56c349b15135ec43fbe4de"
+    [[cases.both.frames]]
+    draw_sequence = 0x0c
+    frame_sha256 = "f80c804bc1aa0eada62a4df910e19efaa980b61d386d0ed3e932df145c1a4df4"
+
+[cases.cic_only]
+cic_e_per_pixel_frame = 0.10000000149011612
+dark_current_e_per_pixel_s = 0.0
+native_nodes = ["hipGraphNodeTypeKernel", "hipGraphNodeTypeKernel", "hipGraphNodeTypeKernel", "hipGraphNodeTypeKernel", "hipGraphNodeTypeKernel", "hipGraphNodeTypeKernel"]
+
+    [cases.cic_only.after_reset]
+    draw_sequence = 0x02
+    frame_sha256 = "e5c2607714c9f1fea75e9d14009429855a79765e90086c172fa241488bd4c544"
+
+    [[cases.cic_only.blocks]]
+    allocation_frames = 256
+    device_used_after = 18337840
+    device_used_before = 18337840
+    host_bytes = 0
+    [[cases.cic_only.blocks]]
+    allocation_frames = 256
+    device_used_after = 18337840
+    device_used_before = 18337840
+    host_bytes = 0
+    [[cases.cic_only.blocks]]
+    allocation_frames = 256
+    device_used_after = 18337840
+    device_used_before = 18337840
+    host_bytes = 0
+    [[cases.cic_only.blocks]]
+    allocation_frames = 256
+    device_used_after = 18337840
+    device_used_before = 18337840
+    host_bytes = 0
+
+    [[cases.cic_only.frames]]
+    draw_sequence = 0x02
+    frame_sha256 = "e5c2607714c9f1fea75e9d14009429855a79765e90086c172fa241488bd4c544"
+    [[cases.cic_only.frames]]
+    draw_sequence = 0x04
+    frame_sha256 = "4dacc50176e0bd4be2378644b88ee8489df72dd7302a3399dfe0faa1e9f2d6dc"
+    [[cases.cic_only.frames]]
+    draw_sequence = 0x06
+    frame_sha256 = "69d87546bbe77d76c325431e34d2b184999ee6813f15e3264743c5dfd72fe8d4"
+    [[cases.cic_only.frames]]
+    draw_sequence = 0x08
+    frame_sha256 = "91431a8ed51b2ff654dfa0f62369789dbfe857f6aaf5cef7d9fb6972f47aeee6"
+
+[cases.dark_only]
+cic_e_per_pixel_frame = 0.0
+dark_current_e_per_pixel_s = 50.0
+native_nodes = ["hipGraphNodeTypeKernel", "hipGraphNodeTypeKernel", "hipGraphNodeTypeKernel", "hipGraphNodeTypeKernel", "hipGraphNodeTypeKernel", "hipGraphNodeTypeKernel"]
+
+    [cases.dark_only.after_reset]
+    draw_sequence = 0x02
+    frame_sha256 = "8675c7a4922cda6e3b2cc4e9409289047b04fda920d8e7b6eed8e866d26ddea5"
+
+    [[cases.dark_only.blocks]]
+    allocation_frames = 256
+    device_used_after = 18337840
+    device_used_before = 18337840
+    host_bytes = 0
+    [[cases.dark_only.blocks]]
+    allocation_frames = 256
+    device_used_after = 18337840
+    device_used_before = 18337840
+    host_bytes = 0
+    [[cases.dark_only.blocks]]
+    allocation_frames = 256
+    device_used_after = 18337840
+    device_used_before = 18337840
+    host_bytes = 0
+    [[cases.dark_only.blocks]]
+    allocation_frames = 256
+    device_used_after = 18337840
+    device_used_before = 18337840
+    host_bytes = 0
+
+    [[cases.dark_only.frames]]
+    draw_sequence = 0x02
+    frame_sha256 = "8675c7a4922cda6e3b2cc4e9409289047b04fda920d8e7b6eed8e866d26ddea5"
+    [[cases.dark_only.frames]]
+    draw_sequence = 0x04
+    frame_sha256 = "a2879be36d533c0ed41f8c8b301d594e25d0126971d26b4c24c5241915e5609b"
+    [[cases.dark_only.frames]]
+    draw_sequence = 0x06
+    frame_sha256 = "0be9d6fe157ed332886a516a8dd45748f45df00a24259f2234e1e4f1a118c60b"
+    [[cases.dark_only.frames]]
+    draw_sequence = 0x08
+    frame_sha256 = "9025e1ce527a146846b5076342a5872857c46345211597a140041a1416be6706"
+
+[cases.neither]
+cic_e_per_pixel_frame = 0.0
+dark_current_e_per_pixel_s = 0.0
+native_nodes = ["hipGraphNodeTypeKernel", "hipGraphNodeTypeKernel", "hipGraphNodeTypeKernel", "hipGraphNodeTypeKernel"]
+
+    [cases.neither.after_reset]
+    draw_sequence = 0x01
+    frame_sha256 = "745bbf6289cc57206c62be6dd817e9d4930c0e5ee894ccb9c6f553406d76da68"
+
+    [[cases.neither.blocks]]
+    allocation_frames = 256
+    device_used_after = 18337840
+    device_used_before = 18337840
+    host_bytes = 0
+    [[cases.neither.blocks]]
+    allocation_frames = 256
+    device_used_after = 18337840
+    device_used_before = 18337840
+    host_bytes = 0
+    [[cases.neither.blocks]]
+    allocation_frames = 256
+    device_used_after = 18337840
+    device_used_before = 18337840
+    host_bytes = 0
+    [[cases.neither.blocks]]
+    allocation_frames = 256
+    device_used_after = 18337840
+    device_used_before = 18337840
+    host_bytes = 0
+
+    [[cases.neither.frames]]
+    draw_sequence = 0x01
+    frame_sha256 = "745bbf6289cc57206c62be6dd817e9d4930c0e5ee894ccb9c6f553406d76da68"
+    [[cases.neither.frames]]
+    draw_sequence = 0x02
+    frame_sha256 = "416e755228a9d3faf8c58bce68c6ed00f3c08c39da014cc669be0703fe7e0a06"
+    [[cases.neither.frames]]
+    draw_sequence = 0x03
+    frame_sha256 = "f85b8f2b05b35a03e817ab51d9230fc779dea33535215c20c1d9b58eddf0ecbd"
+    [[cases.neither.frames]]
+    draw_sequence = 0x04
+    frame_sha256 = "0e45f7ebf96cbabfc758eb8429847f1fed0c4abf41dbe512f3fddae4e3bd20b4"

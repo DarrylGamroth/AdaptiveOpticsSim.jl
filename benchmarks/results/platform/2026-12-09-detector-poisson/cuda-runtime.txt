@@ -1,0 +1,32 @@
+CUDA toolchain:
+- runtime 13.5.0, artifact installation
+- driver 620.70.6 for CUDA 13.5
+- compiler 13.5.37, artifact installation
+
+CUDA libraries:
+- cuBLAS: 13.10.0
+- cuSPARSE: 12.9.4
+- cuSOLVER: 12.4.1
+- cuFFT: 12.5.0
+- cuRAND: 10.4.5
+- CUPTI: 2026.4.0 (API 13.5.0)
+- NVML: 13.0.0+620.70.6
+
+Julia packages:
+- CUDACore: 6.6.0
+- GPUArrays: 12.4.0
+- GPUCompiler: 2.26.0
+- KernelInterface: 0.4.7
+- CUDA_Driver_jll: 13.5.0+1
+- CUDA_Compiler_jll: 0.6.8+0
+- CUDA_Runtime_jll: 0.26.1+0
+- NVPTX_LLVM_Backend_jll: 23.1.2+3
+- KernelAbstractions: 0.10.9
+
+Toolchain:
+- Julia: 1.13.4
+- LLVM: 20.1.8
+
+1 device:
+  0: NVIDIA GeForce RTX 3080 (sm_86, 9.660 GiB / 10.000 GiB available)
+     compiles to sm_86 / PTX 9.5 (LLVM: sm_86 / PTX 9.2)
