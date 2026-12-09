@@ -23,12 +23,16 @@ def main():
     p.add_argument('--workers',type=int,default=1)
     p.add_argument('--capture',action='store_true')
     p.add_argument('--native',action='store_true')
+    p.add_argument('--native-prism',action='store_true',
+                   help='use native SPECULA prism arithmetic under the common prescription')
     p.add_argument('--sources',type=Path,required=True)
     p.add_argument('--fixture',type=Path,required=True)
     p.add_argument('--output',type=Path,required=True)
     p.add_argument('--mode',choices=('preflight','validate','benchmark'),default='preflight')
     p.add_argument('--round',type=int,default=0)
     args=p.parse_args()
+    if args.native_prism and (args.engine != 'specula' or args.native):
+        p.error('--native-prism requires the matched SPECULA prescription')
     if args.output.exists() and any(args.output.iterdir()):
         raise ValueError('Output must be empty')
     args.output.mkdir(parents=True,exist_ok=True)
@@ -57,7 +61,8 @@ def main():
         from specula_adapter import CopperSpeculaRunner
         make=lambda:CopperSpeculaRunner(contract,arrays['amplitude'],probes[:,:,0],
                                         target_device_idx=0 if gpu else -1,precision=1,
-                                        matched=not args.native,capture=args.capture)
+                                        matched=not args.native,capture=args.capture,
+                                        native_prism=args.native_prism)
     if gpu:
         import cupy as cp
         wait=lambda:cp.cuda.runtime.deviceSynchronize()
@@ -94,6 +99,8 @@ def main():
                 source_sha256={f:hashlib.sha256((Path(__file__).parent/f).read_bytes()).hexdigest() for f in files},
                 fixture_sha256=hashlib.sha256((args.fixture/'fixture.toml').read_bytes()).hexdigest(),
                 rates=save_array(args.output,'rates',rates),boundary=protocol['scope'],arrival=protocol['arrival'])
+    if args.capture and not record['metadata']['cuda_graph']:
+        raise RuntimeError('Requested CUDA graph was not used')
     if gpu:
         config=io.StringIO()
         with redirect_stdout(config):cp.show_config()
