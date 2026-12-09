@@ -21,7 +21,7 @@ end
 
 @testset "CUDA prepared blocking wait allocation" begin
     # Qualified public completion after polling, including the quiet-window
-    # check below. CUDA 6.5 can use its completed-stream cooperative fast path.
+    # check below. CUDA 6.6 can use its completed-stream cooperative fast path.
     # Other CUDA.jl synchronization policies need separate allocation qualification.
     rounds = 20_000_000
     output = CUDA.zeros(Float32, 4)
@@ -32,6 +32,8 @@ end
         _prepared_wait_regression_launch!(output, rounds)
         Backends._synchronize_prepared_device_execution_context_blocking!(context)
         @test all(isfinite, Array(output))
+        # CUDA synchronization can also drain resources retired by earlier tests.
+        CUDA.reclaim()
         @test _prepared_wait_regression_allocation(context) == 0
 
         # Warm the pending-kernel path, then submit another long-running tiny
@@ -73,6 +75,8 @@ _grouped_wait_host_bytes(ticket) = @allocated wait_graph_step!(ticket)
         fill!(b, 1.0f0)
         _grouped_wait_host_bytes(step_graph_async!(graph))
         reset_graph!(graph)
+        # Finish unrelated CUDA resource retirement before the measured frame.
+        CUDA.reclaim()
 
         # Leave a write to the secondary lane's input queued on a third stream.
         # A warmed frame must acquire it and publish the result before reuse.
