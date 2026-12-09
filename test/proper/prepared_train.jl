@@ -76,7 +76,7 @@ function check_prepared_train(array,target;captured=false)
                 backend._synchronize_prepared_device_execution_context!(candidate_graph.context)
                 backend._with_prepared_device_execution_context(reference_graph.context) do
                     fill!(reference.train.workspace.wavefront.field,Complex{T}(NaN))
-                    ext._step_runtime_opd_reference!(reference)
+                    ext._step_train_execution!(reference, nothing)
                     backend._synchronize_prepared_device_execution_context!(reference_graph.context)
                 end
                 backend._with_prepared_device_execution_context(candidate_graph.context) do
@@ -101,7 +101,7 @@ function check_prepared_train(array,target;captured=false)
             end
             @test disabled===nothing
             backend._with_prepared_device_execution_context(reference_graph.context) do
-                ext._step_runtime_opd_reference!(reference)
+                ext._step_train_execution!(reference, nothing)
                 backend._synchronize_prepared_device_execution_context!(reference_graph.context)
             end
             @test Array(reference.train.output)≈first_images rtol=(T===Float32 ? 1e-5 : 1e-11)

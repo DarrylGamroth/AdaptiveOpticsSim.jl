@@ -283,6 +283,9 @@ struct OpticalTrainOwner{P,W,D,A,O,S}
     surfaces::S
 end
 
+_scalar_train(owner::OpticalTrainOwner) = owner
+_train_checkpoint(owner) = _cpu_propagation_checkpoint(Backends.compute_device(_scalar_train(owner).output))
+
 function _mask_sample(step, row, col)
     if 1 <= row <= size(step.amplitude, 1) && 1 <= col <= size(step.amplitude, 2)
         amplitude = step.amplitude[row, col]
@@ -476,13 +479,10 @@ function _begin_optical_train!(owner::OpticalTrainOwner,phase=nothing)
     return nothing
 end
 
-function _step_optical_train_reference!(owner::OpticalTrainOwner)
+function _propagate_train_field!(owner::OpticalTrainOwner, ::Nothing,
+        check::C=_train_checkpoint(owner)) where {C}
     _begin_optical_train!(owner)
-    plan, workspace = owner.plan, owner.workspace
-    wf = workspace.wavefront
-    check = _cpu_propagation_checkpoint(Backends.compute_device(owner.output))
-    _step_train_optics!(workspace, plan.steps, workspace.masks, check)
-    _finish_optical_train!(wf, owner.output, plan.output_quantity)
+    _step_train_optics!(owner.workspace, owner.plan.steps, owner.workspace.masks, check)
     return nothing
 end
 
@@ -491,6 +491,13 @@ function _step_train_optics!(workspace, steps, masks, check::C) where {C}
         _check_propagation(check)
         _train_optic!(workspace.wavefront, step, mask, workspace.context, workspace.shifted_mask)
     end
+    return nothing
+end
+
+function _step_train_execution!(owner, execution)
+    train = _scalar_train(owner)
+    _propagate_train_field!(owner, execution)
+    _finish_optical_train!(train.workspace.wavefront, train.output, train.plan.output_quantity)
     return nothing
 end
 

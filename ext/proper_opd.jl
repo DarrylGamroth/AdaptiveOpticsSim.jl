@@ -125,6 +125,8 @@ struct RuntimeOPDTrainOwner{O,P,I,G}
     entrance::G
 end
 
+_scalar_train(owner::RuntimeOPDTrainOwner) = owner.train
+
 _require_sampled_train_target(::Backends.HostComputeDevice) = nothing
 _require_sampled_train_target(::Backends.AcceleratorComputeDevice{<:Union{Backends.CUDABackend,Backends.AMDGPUBackend}}) = nothing
 _require_sampled_train_target(target) =
@@ -238,13 +240,12 @@ function _step_opd_optic!(workspace, input, step, mask, interpolation::BilinearI
     return nothing
 end
 
-function _step_runtime_opd_reference!(owner::RuntimeOPDTrainOwner)
+function _propagate_train_field!(owner::RuntimeOPDTrainOwner, ::Nothing,
+        check::C=_train_checkpoint(owner)) where {C}
     train = owner.train
     _begin_sampled_pupil!(train, owner.entrance)
     workspace = train.workspace
-    check = _cpu_propagation_checkpoint(Backends.compute_device(train.output))
     _step_opd_train!(workspace, owner.inputs, train.plan.steps, workspace.masks, owner.interpolation, check)
-    _finish_optical_train!(workspace.wavefront, train.output, train.plan.output_quantity)
     return nothing
 end
 

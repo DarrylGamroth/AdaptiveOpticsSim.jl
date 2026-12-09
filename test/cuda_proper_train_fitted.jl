@@ -82,7 +82,7 @@ function compare_fitted_train(application;benchmark=false,profile=false,profile_
     pixels=AlgorithmGraphs.prepared_graph_node(f.graph,:camera_pixels)
     @test owner.train.workspace.execution!==nothing
     original()=begin
-        TRAIN_EXTENSION._step_runtime_opd_reference!(owner)
+        TRAIN_EXTENSION._step_train_execution!(owner, nothing)
         AlgorithmGraphs.enqueue_captured_graph_node!(pixels)
     end
     prepared()=begin

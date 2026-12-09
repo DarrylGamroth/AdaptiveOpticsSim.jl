@@ -1,6 +1,5 @@
 # Fixed scalar train lowering. The ordinary train routines remain the geometry
-# authority and numerical oracle. Shared-prefix partial execution retains its
-# existing executor and field/checkpoint ownership.
+# authority and numerical oracle.
 struct TrainPropagationSegment{P,M,T}
     propagation::P
     multipliers::M
@@ -62,7 +61,7 @@ function _prepare_train_execution(owner, target, ::Val{:enabled}; cache_limit=12
     # Host qualification tests may not have exercised the accelerator warmup.
     # The ordinary trajectory establishes the same final FFT alias in that case.
     if wf.field !== Proper.fft_workspace(context).scratch
-        _step_optical_train_reference!(owner)
+        _propagate_train_field!(owner, nothing)
     end
     if wf.field !== Proper.fft_workspace(context).scratch
         AOG.reset_graph_node!(owner)
@@ -120,12 +119,10 @@ function _prepare_train_execution(owner, target, ::Val{:enabled}; cache_limit=12
     return execution
 end
 
-_step_train_execution!(owner::OpticalTrainOwner, ::Nothing) = _step_optical_train_reference!(owner)
-_step_train_execution!(owner::RuntimeOPDTrainOwner, ::Nothing) = _step_runtime_opd_reference!(owner)
 _begin_prepared_train!(owner::OpticalTrainOwner, phase) = _begin_optical_train!(owner, phase)
 _begin_prepared_train!(owner::RuntimeOPDTrainOwner, phase) = _begin_sampled_pupil!(owner.train, owner.entrance, phase)
 
-function _step_train_execution!(owner, execution::PreparedTrainExecution)
+function _propagate_train_field!(owner, execution::PreparedTrainExecution)
     train = _scalar_train(owner)
     workspace = train.workspace
     workspace.wavefront.field === execution.field && Proper.fft_workspace(workspace.context).scratch === execution.field ||
@@ -133,7 +130,6 @@ function _step_train_execution!(owner, execution::PreparedTrainExecution)
     _begin_prepared_train!(owner, execution.phase)
     foreach(segment -> _step_train_segment!(owner, segment, execution.empty, execution.phase), execution.segments)
     _restore_wavefront_geometry!(train.workspace.wavefront, execution.geometry)
-    _finish_optical_train!(train.workspace.wavefront, train.output, train.plan.output_quantity)
     return nothing
 end
 function _step_train_segment!(owner, segment::TrainPropagationSegment, empty, phase)

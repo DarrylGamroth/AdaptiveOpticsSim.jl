@@ -144,6 +144,35 @@ end
     @test edited_mask != prefix.workspace.masks[5]
 end
 
+@testset "Ordinary and prepared trains can stop at the optical fork" begin
+    ext = Base.get_extension(AdaptiveOpticsSim, :AdaptiveOpticsSimProperExt)
+    target = AdaptiveOpticsSim.Backends.HostComputeDevice()
+    for T in (Float32, Float64)
+        plant = shared_prefix_test_owner(; T)
+        graph = AlgorithmGraphs.optical_execution_graph(plant, :scc)
+        shared = AlgorithmGraphs.prepared_graph_node(graph, :propagation)
+        prefix = shared.prefix
+        train = prefix.train
+        fill!(train.pupil_amplitude, one(T))
+        shared_prefix_stage_dm!(plant, T[2e-8sin(0.3i + 0.1j) for i in 1:16, j in 1:16])
+        AlgorithmGraphs.step_graph_node!(prefix)
+        wf = train.workspace.wavefront
+        expected = copy(wf.field)
+        @test any(!iszero, expected)
+
+        execution = ext._prepare_train_execution(train, target, Val(:enabled))
+        @test execution !== nothing
+        for strategy in (nothing, execution)
+            fill!(wf.field, T(NaN))
+            fill!(train.output, -one(T))
+            ext._propagate_train_field!(prefix, strategy)
+            @test wf.field ≈ expected rtol=(T === Float32 ? 1e-5 : 1e-11)
+            @test ext._wavefront_geometry(wf) == shared.geometry
+            @test all(==(-one(T)), train.output)
+        end
+    end
+end
+
 @testset "Shared prefix retains terminal rectangular pixel integration" begin
     for T in (Float32,Float64)
         shared = shared_prefix_test_owner(;T,pixel_integration=true)

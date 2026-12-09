@@ -15,9 +15,6 @@ struct SharedOpticalTrainOwner{P,B,G,I,V}
     validation::V
 end
 
-_scalar_train(owner::OpticalTrainOwner) = owner
-_scalar_train(owner::RuntimeOPDTrainOwner) = owner.train
-
 _shared_port(index, role) = Symbol(:path_, index, :_, role)
 _shared_output(index) = Symbol(:path_, index)
 _shared_pixels(index) = Symbol(:pixels_, index)
@@ -182,20 +179,6 @@ function _restore_wavefront_geometry!(wf, geometry)
     for name in keys(geometry)
         setproperty!(wf, name, getproperty(geometry, name))
     end
-    return nothing
-end
-
-function _enqueue_train_prefix!(owner::OpticalTrainOwner, check::C) where {C}
-    _begin_optical_train!(owner)
-    _step_train_optics!(owner.workspace, owner.plan.steps, owner.workspace.masks, check)
-    return nothing
-end
-
-function _enqueue_train_prefix!(owner::RuntimeOPDTrainOwner, check::C) where {C}
-    train = owner.train
-    _begin_sampled_pupil!(train, owner.entrance)
-    _step_opd_train!(train.workspace, owner.inputs, train.plan.steps,
-        train.workspace.masks, owner.interpolation, check)
     return nothing
 end
 
@@ -389,8 +372,9 @@ end
 
 function _enqueue_shared_train!(owner)
     prefix = _scalar_train(owner.prefix)
-    check = _cpu_propagation_checkpoint(Backends.compute_device(prefix.output))
-    _enqueue_train_prefix!(owner.prefix, check)
+    check = _train_checkpoint(prefix)
+    # Continue each branch from the ordinary train's raw complex field at the fork.
+    _propagate_train_field!(owner.prefix, nothing, check)
     source = prefix.workspace.wavefront.field
     for branch in owner.branches
         train = _scalar_train(branch.owner)
