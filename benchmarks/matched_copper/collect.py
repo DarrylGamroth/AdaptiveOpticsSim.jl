@@ -21,13 +21,17 @@ VALIDATION={
 
 def main():
  p=argparse.ArgumentParser(description=__doc__);p.add_argument('--root',type=Path,required=True)
- p.add_argument('--output',type=Path,required=True);a=p.parse_args();root=a.root.resolve()
+ p.add_argument('--output',type=Path,required=True)
+ p.add_argument('--configs',nargs='+',choices=CONFIGS,default=list(CONFIGS))
+ p.add_argument('--aos-revision',help='exact AOS revision when reusing a fixture from an earlier campaign')
+ a=p.parse_args();root=a.root.resolve()
  if a.output.exists() and any(a.output.iterdir()):raise ValueError('Output must be empty')
  a.output.mkdir(parents=True,exist_ok=True)
  for key in VALIDATION:
   standard='validate-'+key+'-r1'
   if (root/standard).exists():VALIDATION[key]=standard
  fixture,fixture_arrays=load_fixture(root/'fixture')
+ aos_revision=a.aos_revision or fixture['aos_revision']
  divisor=incident_divisor(fixture['contract'],fixture_arrays['amplitude'])
  incident=divisor*len(support_indices()[0])
  fixture_hash=digest(root/'fixture/fixture.toml');protocol=tomllib.loads((HERE/'protocol.toml').read_text())
@@ -38,9 +42,11 @@ def main():
         ('specula-cpu-cuda','specula-cpu1','specula-cuda',True),
         ('aos-cpu-threading','aos-cpu1','aos-cpu8',False),('oopao-cpu-threading','oopao-cpu1','oopao-cpu8',False)]
  for name,ref,can,cross in pairs:
+  if ref not in a.configs or can not in a.configs:continue
   out=a.output/name
   cmd=[sys.executable,str(HERE/'evaluate.py'),'--reference',str(root/VALIDATION[ref]),
-       '--candidate',str(root/VALIDATION[can]),'--fixture',str(root/'fixture'),'--output',str(out)]
+       '--candidate',str(root/VALIDATION[can]),'--fixture',str(root/'fixture'),'--output',str(out),
+       '--aos-revision',aos_revision]
   if cross:cmd.append('--cpu-cuda')
   result=subprocess.run(cmd,capture_output=True,text=True)
   (a.output/(name+'.log')).write_text(result.stdout+result.stderr)
@@ -54,13 +60,20 @@ def main():
       calibration_relative_l2=cal['relative_l2'],maximum_column_relative_l2=cal['maximum_column_relative_l2'],
       failed_checks=[v for v in d['checks'] if not v['passed']])
  performance={}
- for key in CONFIGS:
-  validation,va,_=load_run(root/VALIDATION[key],fixture_hash,protocol_hash,fixture['aos_revision']);rounds=[]
+ journal=root/'benchmark-campaign.jsonl'
+ resources={}
+ if journal.is_file():
+  for line in journal.read_text().splitlines():
+   event=json.loads(line)
+   if event['returncode']==0:
+    resources[event['config'],event['round']]=event['whole_process_resource_usage']
+ for key in a.configs:
+  validation,va,_=load_run(root/VALIDATION[key],fixture_hash,protocol_hash,aos_revision);rounds=[]
   expected=CONFIGS[key]
   if tuple(validation[k] for k in ('engine','backend','cpu_workers'))!=expected:
    raise ValueError('Wrong validation configuration: '+key)
   for r in range(1,protocol['performance']['fresh_rounds']+1):
-   rec,arrays,_=load_run(root/('benchmark-'+key+'-r'+str(r)),fixture_hash,protocol_hash,fixture['aos_revision'])
+   rec,arrays,_=load_run(root/('benchmark-'+key+'-r'+str(r)),fixture_hash,protocol_hash,aos_revision)
    if tuple(rec[k] for k in ('engine','backend','cpu_workers'))!=expected:
     raise ValueError('Wrong timing configuration: '+key)
    if rec['mode']!='benchmark' or rec['round']!=r:raise ValueError('Wrong performance round')
@@ -85,6 +98,7 @@ def main():
        maximum_rate_relative_l2=max(v['rate_relative_l2'] for v in replay['probes']),
        maximum_raw_slope_absolute_error=max(v['slope_absolute_error'] for v in replay['probes']),
        rate_limit=protocol['validation']['cpu_cuda_rate_relative_l2']),preparation_seconds=rec['preparation_seconds'],
+       peak_rss_kib=resources.get((key,r),{}).get('peak_rss_kib'),
        host_allocation_bytes=rec.get('host_allocation_bytes'),
        observed_cuda_pool_bytes=rec.get('observed_cuda_pool_bytes'),
        observed_default_pool_before=rec.get('observed_default_pool_before'),
@@ -93,10 +107,11 @@ def main():
   performance[key]=dict(median_of_round_medians_ms=float(np.median(medians)),
       round_median_range_ms=[min(medians),max(medians)],rounds=rounds,
       metadata=validation.get('metadata'),actual_batch=validation.get('actual_batch'),
-      interpretation=('Descriptive shared-host optical service time; numerical qualification '+
-                      ('passed.' if all(c['passed'] for c in checks.values()) else 'has failed gates; see numerical results.')))
+      interpretation=('Descriptive shared-host optical service time. '+
+                      ('Numerical qualification passed.' if checks and all(c['passed'] for c in checks.values())
+                       else 'See available numerical gates.')))
  write_json(a.output/'summary.json',dict(numerical=checks,performance=performance,
-     source_revision=tomllib.loads((root/'fixture/fixture.toml').read_text())['aos_revision'],
+     source_revision=aos_revision,
      fixture_sha256=fixture_hash,protocol_sha256=protocol_hash,
      collector_sha256=digest(__file__),scope=protocol['scope'],arrival=protocol['arrival']))
  print('Saved',a.output/'summary.json')

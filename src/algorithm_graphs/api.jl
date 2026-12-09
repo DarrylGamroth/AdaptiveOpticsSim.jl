@@ -35,7 +35,7 @@ export load_algorithm_graph, builtin_graph_node_types
 export prepare_algorithm_graph, step_graph_async!, wait_graph_step!
 export step_graph!, reset_graph!
 export prepare_graph_hil_boundary, step_hil_frame!, step_hil_frame_at!
-export adopt_hil_command!, reset_hil_boundary!
+export adopt_hil_command!, discard_hil_command!, reset_hil_boundary!
 export prepare_graph_calibration_boundary, adopt_hil_probe!
 export step_hil_exposure!, step_hil_exposure_at!
 export hil_command_buffer, hil_frame_buffer, hil_boundary_status

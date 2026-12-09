@@ -125,12 +125,12 @@ execution = GroupedStreamGraphExecution(
 graph = prepare_algorithm_graph(definition; target, execution)
 ```
 
-Each argument is one nonempty group. On an accelerator, the group width fixes
-the retained stream and event count during preparation. Every lane waits on all
-events from the preceding group, so this is a deliberately coarse barrier
-rather than automatic edge-level scheduling. The primary stream joins the
-final group before committing delayed links; ordinary ticket completion on
-that stream therefore observes every lane. A failed partial submission drains
+Each argument is one nonempty group. On an accelerator, the widest group
+determines how many streams and events preparation retains. Each group waits
+for the preceding group to finish. A lane relies on stream ordering for its
+own work and waits on events from the other preceding lanes. The primary stream
+joins the other final lanes before committing delayed links, so ticket completion
+on that stream observes every lane. A failed partial submission drains
 all lanes before storage can be reset. The host executes the same grouping
 serially and creates no Julia worker tasks.
 
@@ -232,7 +232,9 @@ names and order. The single-`Symbol` form continues to return one `Array`.
 All graph command inputs, the graph frame, and the exchange arrays must have
 distinct storage. Every command is checked for finite values before any graph
 input changes; one `adopt_hil_command!` call adopts the complete response under
-the outstanding frame sequence. The next frame waits for that complete response.
+the outstanding frame sequence. The next frame waits for adoption or an explicit
+`discard_hil_command!` for that sequence. Discard keeps the active command and
+leaves the host exchange buffers untouched.
 
 The sequence-zero command already present in the graph produces frame one.
 Command `n` is a response to frame `n` and becomes active only for frame

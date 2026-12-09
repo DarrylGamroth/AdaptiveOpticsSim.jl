@@ -426,3 +426,5 @@ end
     @test sum(attenuated_bio.front_end.propagation.workspace.intensity) ≈
           transmission * sum(full_bio.front_end.propagation.workspace.intensity)
 end
+
+check_sodium_layer_profile_wfs(CPUBackend(), Float64)

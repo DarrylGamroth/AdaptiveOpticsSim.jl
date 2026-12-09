@@ -4,7 +4,6 @@ import json
 import os
 from pathlib import Path
 import random
-import resource
 import subprocess
 import sys
 import time
@@ -19,11 +18,17 @@ CONFIGS={
     'specula-cuda':('specula','cuda',1),
 }
 
+NATIVE_PRISM_CONFIGS={
+    'specula-cpu1-native-prism': CONFIGS['specula-cpu1'],
+    'specula-cuda-native-prism': CONFIGS['specula-cuda'],
+}
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--root',type=Path,required=True)
     p.add_argument('--mode',choices=('preflight','validate','benchmark'),required=True)
-    p.add_argument('--configs',nargs='+',choices=CONFIGS,default=list(CONFIGS))
+    configs=CONFIGS | NATIVE_PRISM_CONFIGS
+    p.add_argument('--configs',nargs='+',choices=configs,default=list(CONFIGS))
     p.add_argument('--rounds',type=int)
     args=p.parse_args();root=args.root.resolve()
     protocol=tomllib.loads((HERE/'protocol.toml').read_text())['performance']
@@ -34,7 +39,7 @@ def main():
     journal=root/(args.mode+'-campaign.jsonl')
     for r in range(rounds):
         for key in order[r%len(order):]+order[:r%len(order)]:
-            engine,backend,workers=CONFIGS[key]
+            engine,backend,workers=configs[key]
             output=root/(args.mode+'-'+key+'-r'+str(r+1))
             for candidate in (output,output.with_suffix('.log'),output.with_suffix('.resources.txt')):
                 if candidate.exists():raise ValueError('Refusing to overwrite '+str(candidate))
@@ -48,24 +53,26 @@ def main():
                      '--backend',backend,'--workers',str(workers),'--sources',str(root/'sources'),
                      '--fixture',str(root/'fixture'),'--output',str(output),'--mode',args.mode,'--round',str(r+1)]
                 if engine=='specula' and backend=='cuda':cmd.append('--capture')
+                if key in NATIVE_PRISM_CONFIGS:cmd.append('--native-prism')
             cmd=['taskset','-c',affinity]+cmd
             event=dict(config=key,round=r+1,command=cmd,environment={k:env[k] for k in
                 ('JULIA_NUM_THREADS','OPENBLAS_NUM_THREADS','OMP_NUM_THREADS','MKL_NUM_THREADS','NUMEXPR_NUM_THREADS','PYTHONHASHSEED')},
                 started_utc=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),
                 loadavg_before=Path('/proc/loadavg').read_text().strip())
             print('Starting',args.mode,key,'round',r+1,flush=True)
-            before=resource.getrusage(resource.RUSAGE_CHILDREN);process_start=time.monotonic()
+            process_start=time.monotonic()
             with output.with_suffix('.log').open('x') as log:
-                result=subprocess.run(cmd,env=env,stdout=log,stderr=subprocess.STDOUT)
-            after=resource.getrusage(resource.RUSAGE_CHILDREN)
+                with subprocess.Popen(cmd,env=env,stdout=log,stderr=subprocess.STDOUT) as process:
+                    _,status,usage=os.wait4(process.pid,0)
+                    process.returncode=os.waitstatus_to_exitcode(status)
             event['whole_process_resource_usage']=dict(elapsed_seconds=time.monotonic()-process_start,
-                user_cpu_seconds=after.ru_utime-before.ru_utime,system_cpu_seconds=after.ru_stime-before.ru_stime,
-                minor_faults=after.ru_minflt-before.ru_minflt,major_faults=after.ru_majflt-before.ru_majflt,
-                voluntary_context_switches=after.ru_nvcsw-before.ru_nvcsw,
-                involuntary_context_switches=after.ru_nivcsw-before.ru_nivcsw)
-            event.update(loadavg_after=Path('/proc/loadavg').read_text().strip(),returncode=result.returncode,finished_utc=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()))
+                user_cpu_seconds=usage.ru_utime,system_cpu_seconds=usage.ru_stime,
+                minor_faults=usage.ru_minflt,major_faults=usage.ru_majflt,
+                voluntary_context_switches=usage.ru_nvcsw,involuntary_context_switches=usage.ru_nivcsw,
+                peak_rss_kib=usage.ru_maxrss)
+            event.update(loadavg_after=Path('/proc/loadavg').read_text().strip(),returncode=process.returncode,finished_utc=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()))
             with journal.open('a') as f:f.write(json.dumps(event)+'\n')
-            if result.returncode:raise RuntimeError('Failed '+key+'; inspect '+str(output.with_suffix('.log')))
+            if process.returncode:raise RuntimeError('Failed '+key+'; inspect '+str(output.with_suffix('.log')))
     print('Campaign complete',flush=True)
 
 if __name__=='__main__':main()

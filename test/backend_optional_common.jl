@@ -6,6 +6,10 @@ if !isdefined(@__MODULE__, :atmosphere_axis_checks)
     include(joinpath(@__DIR__, "atmosphere_axes.jl"))
 end
 
+if !isdefined(@__MODULE__, :check_sodium_layer_profile_wfs)
+    include(joinpath(@__DIR__, "sodium_layer_profile_wfs.jl"))
+end
+
 backend_package_name(::Type{AdaptiveOpticsSim.Backends.CUDABackendTag}) = "CUDA"
 backend_package_name(::Type{AdaptiveOpticsSim.Backends.AMDGPUBackendTag}) = "AMDGPU"
 
@@ -3410,6 +3414,7 @@ function run_optional_backend_smoke(::Type{B}) where {B<:AdaptiveOpticsSim.Backe
     run_optional_lgs_convolution_normalization(B)
     test_fraunhofer_normalization(backend_selector(B))
     run_optional_sodium_layer_profile_wfs(B, backend)
+    check_sodium_layer_profile_wfs(backend_selector(B), Float32)
     run_optional_generic_wfs_acquisition_checks(B, backend)
     run_optional_wfs_stage_contracts(B, backend)
     run_optional_pyramid_fractional_shift_checks(B, backend)

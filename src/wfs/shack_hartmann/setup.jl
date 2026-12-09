@@ -399,6 +399,9 @@ function _prepare_microlens_sampling_wavelength!(
         ensure_sh_buffers!(optics, pad)
         propagation.lgs_kernel_fft = similar(propagation.fft_buffer,
             eltype(propagation.fft_buffer), 0, 0, 0)
+        propagation.lgs_fft_stack = similar(propagation.fft_stack, 0, 0, 0)
+        propagation.lgs_fft_plan = propagation.fft_stack_plan
+        propagation.lgs_ifft_plan = propagation.ifft_stack_plan
         propagation.lgs_kernel_tag = UInt(0)
         propagation.effective_padding = padding
     end

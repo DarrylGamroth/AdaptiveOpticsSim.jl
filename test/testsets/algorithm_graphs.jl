@@ -1001,8 +1001,34 @@ end
     adopt_hil_command!(timed_boundary, UInt64(1))
     @test @allocated(step_hil_frame_at!(timed_boundary, driver)) == 0
     @test hil_frame_buffer(timed_boundary) == Float32[11, 12]
+    timed_command = hil_command_buffer(timed_boundary)
+    timed_command .= NaN32
+    outstanding = hil_boundary_status(timed_boundary)
+    @test_throws AlgorithmGraphError discard_hil_command!(timed_boundary, 2)
+    @test_throws AlgorithmGraphError discard_hil_command!(timed_boundary, UInt64(1))
+    @test hil_boundary_status(timed_boundary) == outstanding
+    @test @inferred(discard_hil_command!(timed_boundary, UInt64(2))) == UInt64(2)
+    @test hil_boundary_status(timed_boundary) == (
+        frame_sequence=UInt64(2), active_command_sequence=UInt64(1),
+        command_response_required=false, failed=false,
+    )
+    @test graph_step_sequence(timed_graph) == model_time_sequence(driver) == UInt64(2)
+    @test all(isnan, timed_command)
+    @test hil_frame_buffer(timed_boundary) == Float32[11, 12]
+    @test_throws AlgorithmGraphError discard_hil_command!(timed_boundary, UInt64(2))
+    @test_throws AlgorithmGraphError adopt_hil_command!(timed_boundary, UInt64(2))
+    @test step_hil_frame_at!(timed_boundary, driver) == (
+        sequence=UInt64(3), timestamp=ModelTimestamp(100),
+    )
+    @test hil_frame_buffer(timed_boundary) == Float32[11, 12]
+    @test @allocated(discard_hil_command!(timed_boundary, UInt64(3))) == 0
     @test reset_hil_boundary!(timed_boundary, driver) === timed_boundary
     @test model_time_sequence(driver) == UInt64(0)
+    @test timed_command == Float32[9, 10]
+    @test step_hil_frame_at!(timed_boundary, driver) == (
+        sequence=UInt64(1), timestamp=ModelTimestamp(0),
+    )
+    @test hil_frame_buffer(timed_boundary) == timed_command
 
     unbound_graph = prepare_algorithm_graph(algorithm_graph(
         (algorithm_node(:bound, GraphTestExactBindingDeclaration, 2),);
@@ -3384,6 +3410,15 @@ end
     @test @allocated(adopt_hil_command!(boundary, UInt64(2))) == 0
     @test @allocated(step_hil_frame!(boundary)) == 0
     @test @allocated(adopt_hil_command!(boundary, UInt64(3))) == 0
+    @test step_hil_frame!(boundary) == UInt64(4)
+    active = map(copy, boundary.command_input)
+    foreach(buffer -> fill!(buffer, 8.0f0), buffers)
+    buffers.offload[end] = NaN32
+    @test discard_hil_command!(boundary, UInt64(4)) == UInt64(4)
+    @test hil_boundary_status(boundary).active_command_sequence == UInt64(3)
+    @test boundary.command_input == active
+    @test step_hil_frame!(boundary) == UInt64(5)
+    @test hil_frame_buffer(boundary) == active.dm
     @test @inferred(reset_hil_boundary!(boundary)) === boundary
     @test boundary.command_input == initial
     @test buffers == initial
@@ -3481,9 +3516,11 @@ end
     saved = map(copy, pending.command_input)
     foreach(buffer -> fill!(buffer, 8.0f0), hil_command_buffer(pending))
     @test_throws AlgorithmGraphError adopt_hil_command!(pending, UInt64(1))
+    @test_throws AlgorithmGraphError discard_hil_command!(pending, UInt64(1))
     @test pending.command_input == saved
     wait_graph_step!(ticket)
     @test_throws AlgorithmGraphError adopt_hil_command!(pending, UInt64(1))
+    @test_throws AlgorithmGraphError discard_hil_command!(pending, UInt64(1))
     reset_hil_boundary!(pending)
     @test step_hil_frame!(pending) == UInt64(1)
 
@@ -3503,6 +3540,7 @@ end
     @test hil_boundary_status(failing).active_command_sequence == UInt64(0)
     @test_throws AlgorithmGraphError step_hil_frame!(failing)
     @test_throws AlgorithmGraphError adopt_hil_command!(failing, UInt64(1))
+    @test_throws AlgorithmGraphError discard_hil_command!(failing, UInt64(1))
     @test_throws ErrorException reset_hil_boundary!(failing)
     @test hil_boundary_status(failing).failed
     fault.fail[] = false

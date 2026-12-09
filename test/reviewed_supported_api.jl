@@ -317,6 +317,7 @@ const REVIEWED_SUPPORTED_API = (
             :builtin_graph_node_types, :capture_model_time_origin, :capture_model_timestamp,
             :captured_graph_node_count, :ccd_detector_acquisition_node,
             :cmos_detector_acquisition_node, :deformable_mirror_surface_node, :delayed_link,
+            :discard_hil_command!,
             :emccd_detector_acquisition_node, :gaussian_deformable_mirror_surface_node,
             :graph_execution_policy, :graph_failed, :graph_input, :graph_name, :graph_output,
             :graph_step_pending, :graph_step_sequence,

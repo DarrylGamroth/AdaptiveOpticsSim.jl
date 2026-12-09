@@ -1,0 +1,35 @@
+diameter_m = 8.0
+wavelength_m = 5.89e-7
+lenslets = 4
+pixels = 32
+
+[baseline]
+resolution = 128
+
+[single]
+resolution = 128
+altitudes = [90000.0]
+weights = [1.0]
+launch = [0.4, -0.3]
+fwhm = 0.12
+
+[multilayer]
+resolution = 128
+altitudes = [90000.0, 95000.0]
+weights = [1.0, 3.0]
+launch = [0.4, -0.3]
+fwhm = 0.12
+
+[wide]
+resolution = 128
+altitudes = [90000.0, 100000.0]
+weights = [0.22, 0.78]
+launch = [0.7, -2.0]
+fwhm = 0.60
+
+[wide_large_period]
+resolution = 512
+altitudes = [90000.0, 100000.0]
+weights = [0.22, 0.78]
+launch = [0.7, -2.0]
+fwhm = 0.60

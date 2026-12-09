@@ -233,30 +233,18 @@ function lgs_kernel_signature(pupil::PupilFunction, src::LGSSource, pad::Int,
         wavelength_m=wavelength(src), model, threshold)
 end
 
-function lgs_reference_vector(pupil_diameter::Real, x0::Real, y0::Real,
-    altitude::Real)
-    T = promote_type(typeof(pupil_diameter), typeof(x0), typeof(y0),
-        typeof(altitude))
-    diameter = T(pupil_diameter)
-    x0_t = T(x0)
-    y0_t = T(y0)
-    altitude_t = T(altitude)
-    x = (diameter / T(4)) * (x0_t / altitude_t)
-    y = (diameter / T(4)) * (y0_t / altitude_t)
-    z = (diameter^2) / (T(8) * altitude_t) / (T(2) * sqrt(T(3)))
-    return (x, y, z)
-end
-
-function lgs_spot_shift(vec::Tuple{T,T,T}, pupil_diameter::Real,
-    x_subap::Real, y_subap::Real,
-    pixel_scale::Real) where {T<:Real}
-    dx0 = vec[1] * (4 / pupil_diameter)
-    dy0 = vec[2] * (4 / pupil_diameter)
-    dx1 = vec[3] * (sqrt(3) * (4 / pupil_diameter)^2) * x_subap
-    dy1 = vec[3] * (sqrt(3) * (4 / pupil_diameter)^2) * y_subap
-    shift_x = ARCSEC_PER_RAD * (dx0 + dx1) / pixel_scale
-    shift_y = ARCSEC_PER_RAD * (dy0 + dy1) / pixel_scale
-    return shift_x, shift_y
+# Paraxial curvature is inverse range. Weight it by the received photons
+# so the complete, unclipped spot has zero mean displacement at focus.
+function _lgs_focus_inverse_altitude(altitudes, weights)
+    T = promote_type(Float64, eltype(altitudes), eltype(weights))
+    total_weight = sum(T, weights)
+    inverse_altitude = zero(T)
+    @inbounds for i in eachindex(altitudes, weights)
+        weight = T(weights[i])
+        iszero(weight) && continue
+        inverse_altitude += (weight / total_weight) / T(altitudes[i])
+    end
+    return inverse_altitude
 end
 
 function gaussian_shift!(kernel::AbstractMatrix{T}, sigma::Real, cx::Real, cy::Real,
@@ -280,20 +268,25 @@ function gaussian_shift!(kernel::AbstractMatrix{T}, sigma::Real, cx::Real, cy::R
     return kernel
 end
 
-function lgs_spot_kernel!(kernel::AbstractMatrix{T}, pupil_diameter::Real,
-    src::LGSSource,
+@inline function _lgs_layer_shift(src::LGSSource, x_subap, y_subap,
+    altitude, focus_inverse_altitude::R, pixels_per_radian) where {R}
+    launch_x, launch_y = src.params.laser_launch_xy_m
+    shift = pixels_per_radian * (inv(R(altitude)) - focus_inverse_altitude)
+    return shift * (x_subap + launch_y), shift * (y_subap - launch_x)
+end
+
+function lgs_spot_kernel!(kernel::AbstractMatrix{T}, src::LGSSource,
     altitudes::AbstractVector, weights::AbstractVector, pixel_scale::Real, sigma_px::Real,
     center::Real, x_subap::Real, y_subap::Real,
-    ref_vec::Tuple{<:Real,<:Real,<:Real}) where {T<:AbstractFloat}
+    focus_inverse_altitude::R) where {T<:AbstractFloat,R<:Real}
     fill!(kernel, zero(T))
-    x0 = src.params.laser_launch_xy_m[2]
-    y0 = -src.params.laser_launch_xy_m[1]
-    @inbounds for k in eachindex(altitudes)
-        vec = lgs_reference_vector(pupil_diameter, x0, y0, altitudes[k])
-        vec = (vec[1] - ref_vec[1], vec[2] - ref_vec[2], vec[3] - ref_vec[3])
-        shift_x, shift_y = lgs_spot_shift(vec, pupil_diameter, x_subap,
-            y_subap, pixel_scale)
-        gaussian_shift!(kernel, sigma_px, center + shift_x, center + shift_y, weights[k])
+    pixels_per_radian = ARCSEC_PER_RAD / pixel_scale
+    @inbounds for k in eachindex(altitudes, weights)
+        iszero(weights[k]) && continue
+        shift_x, shift_y = _lgs_layer_shift(src, x_subap, y_subap,
+            altitudes[k], focus_inverse_altitude, pixels_per_radian)
+        gaussian_shift!(kernel, sigma_px, center + shift_x,
+            center + shift_y, weights[k])
     end
     total = sum(kernel)
     if total > 0
@@ -370,20 +363,20 @@ function _apply_lgs_convolution_stack!(style::AcceleratorStyle, intensity_stack:
     return intensity_stack
 end
 
-function _copy_host_real_kernel_to_complex!(::ScalarCPUStyle,
-    dest::AbstractMatrix{Complex{T}},
-    kernel::AbstractMatrix{T}) where {T<:AbstractFloat}
-    @. dest = Complex{T}(kernel, zero(T))
-    return dest
+@inline _lgs_kernel_center(pad::Int) = fld(pad, 2) + 1
+
+# The real kernel is sampled around its central cell. Circular convolution
+# expects zero lag at the first FFT input element, including on even grids.
+function _copy_lgs_kernel_to_fft!(::ScalarCPUStyle,
+    dest::AbstractMatrix{Complex{T}}, kernel::AbstractMatrix{T}) where {T<:AbstractFloat}
+    shift = 1 - _lgs_kernel_center(size(kernel, 1))
+    return circshift!(dest, kernel, (shift, shift))
 end
 
-function _copy_host_real_kernel_to_complex!(::AcceleratorStyle,
-    dest::AbstractMatrix{Complex{T}},
-    kernel::AbstractMatrix{T}) where {T<:AbstractFloat}
-    host_complex = Matrix{Complex{T}}(undef, size(kernel)...)
-    @inbounds for j in axes(kernel, 2), i in axes(kernel, 1)
-        host_complex[i, j] = Complex{T}(kernel[i, j], zero(T))
-    end
+function _copy_lgs_kernel_to_fft!(::AcceleratorStyle,
+    dest::AbstractMatrix{Complex{T}}, kernel::AbstractMatrix{T}) where {T<:AbstractFloat}
+    host_complex = Matrix{Complex{T}}(undef, size(kernel))
+    _copy_lgs_kernel_to_fft!(ScalarCPUStyle(), host_complex, kernel)
     copyto!(dest, host_complex)
     return dest
 end
@@ -403,31 +396,25 @@ function lgs_average_kernel_fft(pupil_diameter::Real, src::LGSSource,
 
     fwhm_px = src.params.fwhm_spot_up / pixel_scale
     sigma_px = fwhm_px / (2 * sqrt(2 * log(T(2))))
-    center = (pad + 1) / 2
+    center = _lgs_kernel_center(pad)
 
-    x_subap = range(-pupil_diameter / 2, pupil_diameter / 2;
-        length=n_subap)
-    y_subap = range(-pupil_diameter / 2, pupil_diameter / 2;
-        length=n_subap)
+    edge = n_subap == 1 ? zero(pupil_diameter) : pupil_diameter / 2
+    subaperture_samples = range(-edge, edge; length=n_subap)
     kernel = Matrix{T}(undef, pad, pad)
     temp = similar(kernel)
     fill!(kernel, zero(T))
 
-    x0 = src.params.laser_launch_xy_m[2]
-    y0 = -src.params.laser_launch_xy_m[1]
-    ref_idx = Int(cld(length(altitudes), 2))
-    ref_vec = lgs_reference_vector(pupil_diameter, x0, y0,
-        altitudes[ref_idx])
+    focus_inverse_altitude = _lgs_focus_inverse_altitude(altitudes, weights)
 
     @inbounds for iy in 1:n_subap, ix in 1:n_subap
-        lgs_spot_kernel!(temp, pupil_diameter, src, altitudes, weights,
-            pixel_scale, sigma_px, center, x_subap[ix], y_subap[iy],
-            ref_vec)
+        lgs_spot_kernel!(temp, src, altitudes, weights,
+            pixel_scale, sigma_px, center,
+            subaperture_samples[ix], subaperture_samples[iy], focus_inverse_altitude)
         kernel .+= temp
     end
     kernel ./= max(n_subap * n_subap, 1)
 
-    _copy_host_real_kernel_to_complex!(execution_style(fft_buffer), fft_buffer,
+    _copy_lgs_kernel_to_fft!(execution_style(fft_buffer), fft_buffer,
         kernel)
     execute_fft_plan!(fft_buffer, fft_plan)
     kernel_fft = similar(fft_buffer, Complex{T}, pad, pad)

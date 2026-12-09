@@ -232,6 +232,17 @@ end
 AOG.adopt_hil_command!(::PreparedGPI2HIL, sequence) =
     throw(AOG.AlgorithmGraphError("HIL command sequence must be UInt64, not $(typeof(sequence))"))
 
+function AOG.discard_hil_command!(owner::PreparedGPI2HIL, sequence::UInt64)
+    state = owner.state
+    state.failed && AOG._throw_hil_boundary_failed()
+    AOG._require_hil_command_sequence(state, sequence)
+    state.command_response_required = false
+    return sequence
+end
+
+AOG.discard_hil_command!(::PreparedGPI2HIL, sequence) =
+    throw(AOG.AlgorithmGraphError("HIL command sequence must be UInt64, not $(typeof(sequence))"))
+
 function AOG.reset_hil_boundary!(owner::PreparedGPI2HIL)
     state = owner.state
     state.failed = true

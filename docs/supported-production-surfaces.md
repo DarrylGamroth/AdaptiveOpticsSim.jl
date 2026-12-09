@@ -108,23 +108,18 @@ The AMDGPU test and benchmark environments pin AMDGPU 2.9.2 and
 KernelAbstractions 0.10.1. This includes the upstream
 [Julia 1.13 precompilation fix](https://github.com/JuliaGPU/AMDGPU.jl/commit/d276a5cd42bf52a869f8f414873526ee3cc999bd)
 for checked integer division, transpose matrix-vector multiplication, and
-cropped array copies. These environments pin registered AOC 0.17.1, which
-supports both qualified KA versions.
-The separate CUDA test and benchmark environments pin CUDA 6.4.2 and
-KernelAbstractions 0.9.45 to retain the qualified allocation behavior. AOS allows
-both KA versions; each environment selects one version for its process.
-These exact constraints protect the selected backend versions. Full dependency
-reproduction also requires retaining the resolved manifest with validation or
-benchmark results. Dependency upgrades require renewed correctness and
-allocation checks. All backend test and benchmark projects pin AOC
-0.17.1. This release keeps cold `KernelExecution` construction out of line to
+cropped array copies. These AMDGPU environments pin registered AOC 0.17.1.
+The CUDA test and benchmark projects admit CUDA 6.x starting at 6.6,
+KernelAbstractions 0.10.x starting at 0.10.3, and AdaptiveOpticsCalibration
+(AOC) 0.17.x starting at 0.17.5. Keep each resolved manifest with its
+validation or benchmark results. Rerun correctness and allocation checks
+when qualifying a new resolution. AOC 0.17.1 moved cold `KernelExecution` construction out of line to
 prevent partially initialized specification boxes on Julia 1.13.2
 ([Julia compiler defect](https://github.com/JuliaLang/julia/issues/62524)).
-This protects the validated preparation path; it does not repair the general
-Julia compiler defect. These validation claims require AOC 0.17.1 or a
-separately qualified successor.
+These preparation claims apply to AOC 0.17.1 and separately qualified successors.
 
-CUDA.jl 6.4.2 or newer is required. CUDA is the primary GPU performance-optimization target. AMDGPU is the
+CUDA.jl 6.6 or newer within major version 6 is required. CUDA is the primary
+GPU performance-optimization target. AMDGPU is the
 secondary portability and qualification target and remains the automated
 release-gated accelerator because the maintained local ROCm target is
 continuously available. CUDA validation uses the local NVIDIA device. Both
@@ -213,8 +208,9 @@ to a capacity-one host snapshot. The graph owner calls
 consumer calls `poll_graph_output_snapshot!`, reads `snapshot_values` and
 `snapshot_metadata`, then calls `release_graph_output_snapshot!`. Metadata is
 published with the sample; occupied slots drop observations. CPU copying is
-synchronous bounded work. CUDA uses two prepared captured array copies and
-reusable events, with mapped host storage retained behind a host array view.
+synchronous bounded work. CUDA orders two captured array copies with one
+reusable event. The consumer polls its dedicated transfer stream before
+reading the retained host view of the mapped buffer.
 The source never waits for host transfer or consumer completion. Other
 accelerators are rejected. Stop both participants before reset or close, which
 drain outstanding transfers. Sequence-zero samples permit cold warmup without

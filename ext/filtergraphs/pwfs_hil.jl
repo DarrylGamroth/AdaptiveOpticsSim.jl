@@ -148,6 +148,8 @@ AOG.hil_command_buffer(owner::PWFSHIL) = AOG.hil_command_buffer(owner.boundary)
 AOG.hil_boundary_status(owner::PWFSHIL) = AOG.hil_boundary_status(owner.boundary)
 AOG.adopt_hil_command!(owner::PWFSHIL, sequence) =
     AOG.adopt_hil_command!(owner.boundary, sequence)
+AOG.discard_hil_command!(owner::PWFSHIL, sequence) =
+    AOG.discard_hil_command!(owner.boundary, sequence)
 
 function AOG.hil_frame_buffer(owner::PreparedPWFSLoanHIL)
     slot = owner.camera.state.published

@@ -493,8 +493,10 @@ adopt_hil_command!(boundary, sequence)
 frame = hil_frame_buffer(boundary)
 ~~~
 
-The boundary exchanges complete host arrays and enforces one command response
-per completed frame. It does not implement transport or wall-clock pacing.
+The boundary exchanges complete host arrays. Before stepping again, use
+`adopt_hil_command!` to accept the same-sequence response or
+`discard_hil_command!` to keep the active command. The caller owns transport
+and wall-clock pacing.
 
 For calibration runs that hold one probe over several exposures, use
 `prepare_graph_calibration_boundary`, `adopt_hil_probe!`,

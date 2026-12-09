@@ -531,12 +531,14 @@ sample = AdaptiveOpticsSim.AlgorithmGraphs.step_hil_frame_at!(owner, driver)
 ~~~
 
 Write the next correction into `hil_command_buffer(owner)` and adopt it
-with the completed sample sequence before stepping again. AOS owns the
-model-time driver and exposure. The host frame is available through
-`hil_frame_buffer`. Read diagnostics between completed frames through
-`graph_output`, which returns borrowed host buffers. Copy a result into
-caller-owned storage to retain it across later steps or reset. Serialize
-stepping, diagnostic reads, adoption, and reset.
+with the completed sample sequence before stepping again. Call
+`discard_hil_command!(owner, sample.sequence)` to continue with the active
+correction. The host frame is available through `hil_frame_buffer`.
+Read diagnostics between completed frames through `graph_output`, which
+returns borrowed host buffers. Treat diagnostics and active inputs as
+read-only, and copy a result into caller-owned storage to retain it across
+later steps or reset. Serialize stepping, diagnostic reads, adoption,
+discard, and reset.
 
 Native capture with selective readback queues the raw frame transfer
 with the frame status at each step. Reading a diagnostic transfers it
