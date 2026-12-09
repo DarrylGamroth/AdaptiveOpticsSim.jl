@@ -154,6 +154,12 @@ The caller owns the model-time driver and stages commands through
 `hil_command_buffer`. A completed sample requires the matching command
 response before the next frame. The optional `exposure_ns` must match the
 authored detector exposure. Accelerator targets require native capture.
+
+After a successful step, `AlgorithmGraphs.graph_output(plant, name)` returns
+a borrowed host buffer containing the latest product. Native capture with
+selective readback transfers only the camera frame at each step and reads
+diagnostics on request. Other executions publish all host outputs each step.
+Copy into caller-owned storage to retain a result across later steps or reset.
 """
 function prepare_filtergraphs_gpi2_hil end
 

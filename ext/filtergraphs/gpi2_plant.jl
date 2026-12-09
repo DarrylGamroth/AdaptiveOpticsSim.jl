@@ -84,34 +84,43 @@ function O.gpi2_plant_filter_graph(definition::AOG.AlgorithmGraphDefinition)
     return (; document=(; nodes, links, inputs, outputs), algorithms=Tuple(unique(algorithms)))
 end
 
-struct PreparedGPI2HIL{G,I,R,O,C,F}
+struct PreparedGPI2HIL{G,I,R,C,O,P,X}
     graph::G
     inputs::I
     replay_inputs::R
-    outputs::O
     active_commands::C
     command_buffer::C
     initial_commands::C
-    frame_buffer::F
+    outputs::O
+    published_outputs::P
+    readback_context::X
     exposure_ns::Int
     state::AOG.GraphHILBoundaryState
 end
 
-function gpi2_outputs(graph::FG.PreparedGraph)
-    outputs = map(graph.output_routes) do route
-        FG._route_value(route, (;), graph.node_outputs)
+prepare_gpi2_execution(graph, inputs, commands, target) =
+    (prepare_execution(graph, target), inputs, nothing, nothing)
+
+function prepare_gpi2_execution(checked, inputs, commands, target::Union{
+        B.AcceleratorComputeDevice{B.CUDABackend},
+        B.AcceleratorComputeDevice{B.AMDGPUBackend}})
+    if !hasmethod(FG.prepare_captured_graph, Tuple{typeof(checked),Any}, (:readback,))
+        return prepare_execution(checked, target), inputs, nothing, nothing
     end
-    return NamedTuple{keys(graph.output_formats)}(outputs)
+    readback = (:frame,)
+    graph = prepare_execution(checked, target; readback)
+    replay_inputs = gpi2_replay_inputs(graph, inputs, commands, target)
+    # Bind diagnostic reads to the backend's prepared context where available.
+    context = FG._with_captured_context(graph.context) do
+        B._current_device_execution_context(graph.device_outputs.frame)
+    end
+    return graph, replay_inputs, readback, context
 end
 
-gpi2_outputs(graph::FG.PreparedCapturedGraph) = graph.device_outputs
+gpi2_replay_inputs(graph, inputs, commands, target) = inputs
 
-prepare_gpi2_execution(graph, inputs, commands, target) =
-    (prepare_execution(graph, target), inputs)
-
-function prepare_gpi2_execution(checked, inputs, commands,
-        target::B.AcceleratorComputeDevice{B.CUDABackend})
-    graph = prepare_execution(checked, target; readback=(:frame,))
+function gpi2_replay_inputs(graph, inputs, commands,
+        ::B.AcceleratorComputeDevice{B.CUDABackend})
     if haskey(inputs, :pupil_amplitude) && !haskey(commands, :pupil_amplitude)
         amplitude = graph.device_inputs.pupil_amplitude
         FG._with_captured_context(graph.context) do
@@ -124,9 +133,9 @@ function prepare_gpi2_execution(checked, inputs, commands,
             end
         end
         # Supplying the captured input itself leaves its fixed storage resident.
-        return graph, merge(inputs, (; pupil_amplitude=amplitude))
+        return merge(inputs, (; pupil_amplitude=amplitude))
     end
-    return graph, inputs
+    return inputs
 end
 
 function O.prepare_filtergraphs_gpi2_hil(definition::AOG.AlgorithmGraphDefinition;
@@ -147,19 +156,26 @@ function O.prepare_filtergraphs_gpi2_hil(definition::AOG.AlgorithmGraphDefinitio
         eltype(command) === Float32
     end || throw(ArgumentError("GPI2 HIL commands require Float32 arrays"))
     AOG._validate_hil_command(active)
-    graph, replay_inputs = prepare_gpi2_execution(checked, inputs, active, target)
-    outputs = gpi2_outputs(graph)
-    frame = zeros(UInt16, size(outputs.frame))
-    return PreparedGPI2HIL(graph, inputs, replay_inputs, outputs, active, map(copy, active),
-        map(copy, active), frame, duration, AOG.GraphHILBoundaryState())
+    graph, replay_inputs, readback, context = prepare_gpi2_execution(checked, inputs, active, target)
+    outputs = map(FG.output_formats(graph)) do format
+        zeros(format.element_type, format.shape)
+    end
+    published = readback === nothing ? outputs : NamedTuple{readback}(outputs)
+    return PreparedGPI2HIL(graph, inputs, replay_inputs, active, map(copy, active),
+        map(copy, active), outputs, published, context, duration,
+        AOG.GraphHILBoundaryState())
 end
 
-AOG.hil_frame_buffer(owner::PreparedGPI2HIL) = owner.frame_buffer
+AOG.hil_frame_buffer(owner::PreparedGPI2HIL) = owner.outputs.frame
 AOG.hil_command_buffer(owner::PreparedGPI2HIL) = owner.command_buffer
 AOG.graph_input(owner::PreparedGPI2HIL, name::Symbol) = getproperty(owner.inputs, name)
+AOG.graph_output(owner::PreparedGPI2HIL, name::Symbol) = getproperty(owner.outputs, name)
 
-function AOG.graph_output(owner::PreparedGPI2HIL, name::Symbol)
-    return name === :frame ? owner.frame_buffer : getproperty(owner.outputs, name)
+function AOG.graph_output(owner::PreparedGPI2HIL{<:FG.PreparedCapturedGraph}, name::Symbol)
+    output = getproperty(owner.outputs, name)
+    haskey(owner.published_outputs, name) && return output
+    source = getproperty(owner.graph.device_outputs, name)
+    return B._read_prepared_device_buffer!(owner.readback_context, output, source)
 end
 
 function AOG.hil_boundary_status(owner::PreparedGPI2HIL)
@@ -168,27 +184,10 @@ function AOG.hil_boundary_status(owner::PreparedGPI2HIL)
         state.command_response_required, state.failed)
 end
 
-function run_gpi2_plant!(owner::PreparedGPI2HIL{<:FG.PreparedGraph}, metadata)
-    graph = owner.graph
-    admitted = FG._validate_external_metadata(graph.input_formats, metadata)
-    result = FG._process_candidate_admitted!(nothing, graph, owner.inputs, admitted, graph.result_types)
-    result isa NamedTuple && result.terminal && all(values(result.availability)) ||
-        throw(AOG.AlgorithmGraphError("the GPI2 plant did not complete a frame"))
-    copyto!(owner.frame_buffer, owner.outputs.frame)
-    return nothing
-end
-
-function run_gpi2_plant!(owner::PreparedGPI2HIL{<:FG.PreparedCapturedGraph}, metadata)
-    graph = owner.graph
-    result = if keys(graph.host_outputs) === (:frame,)
-        FG.process!((; frame=owner.frame_buffer), graph, owner.replay_inputs, metadata)
-    else
-        FG.process_device!(graph, owner.replay_inputs, metadata) do outputs
-            copyto!(owner.frame_buffer, outputs.frame)
-        end
-    end
+function run_gpi2_plant!(owner::PreparedGPI2HIL, metadata)
+    result = FG.process!(owner.published_outputs, owner.graph, owner.replay_inputs, metadata)
     result isa NamedTuple && all(values(result)) ||
-        throw(AOG.AlgorithmGraphError("the captured GPI2 plant did not complete a frame"))
+        throw(AOG.AlgorithmGraphError("the GPI2 plant did not complete a frame"))
     return nothing
 end
 
@@ -240,7 +239,7 @@ function AOG.reset_hil_boundary!(owner::PreparedGPI2HIL)
     FG.reset!(owner.graph)
     AOG._restore_hil_host_commands!(owner.command_buffer, owner.initial_commands)
     AOG._restore_hil_host_commands!(owner.active_commands, owner.initial_commands)
-    fill!(owner.frame_buffer, 0)
+    fill!(AOG.hil_frame_buffer(owner), 0)
     state.frame_sequence = UInt64(0)
     state.active_command_sequence = UInt64(0)
     state.command_response_required = false

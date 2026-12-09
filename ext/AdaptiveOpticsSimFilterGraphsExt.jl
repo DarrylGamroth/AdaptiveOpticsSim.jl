@@ -168,9 +168,9 @@ function prepare_execution(graph, target::B.AcceleratorComputeDevice{B.CUDABacke
     extension = Base.get_extension(AdaptiveOpticsSim, :AdaptiveOpticsSimCUDAExt)
     return FG.prepare_captured_graph(graph, extension._require_cuda_device(target); kwargs...)
 end
-function prepare_execution(graph, target::B.AcceleratorComputeDevice{B.AMDGPUBackend})
+function prepare_execution(graph, target::B.AcceleratorComputeDevice{B.AMDGPUBackend}; kwargs...)
     extension = Base.get_extension(AdaptiveOpticsSim, :AdaptiveOpticsSimAMDGPUExt)
-    return FG.prepare_captured_graph(graph, extension._require_amdgpu_device(target))
+    return FG.prepare_captured_graph(graph, extension._require_amdgpu_device(target); kwargs...)
 end
 prepare_execution(graph, target) = throw(ArgumentError("native FilterGraphs capture is unavailable for $target"))
 
