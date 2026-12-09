@@ -1,5 +1,7 @@
 import FixedSizeArrays
 
+test_spectral_synthesis_range(Array)
+
 struct SpectralSynthesisForeignMatrix{T} <: AbstractMatrix{T}
     values::Matrix{T}
 end
