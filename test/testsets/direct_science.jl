@@ -3,6 +3,12 @@ function prepared_direct_image_allocations(prepared)
     return @allocated form_direct_image!(prepared)
 end
 
+@testset "Fraunhofer intensity normalization" begin
+    for T in (Float32, Float64)
+        test_fraunhofer_normalization(Backends.CPUBackend(), T)
+    end
+end
+
 @testset "Prepared CPU pupil centering" begin
     for T in (Float32, Float64), padding in (1, 2)
         pupil = PupilFunction(Telescope(resolution=9, diameter=T(4), T=T))

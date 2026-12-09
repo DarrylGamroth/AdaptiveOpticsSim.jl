@@ -379,10 +379,17 @@ function build_fresnel_transfer!(style::AcceleratorStyle, transfer::AbstractMatr
     return transfer
 end
 
-function propagate_fraunhofer_field!(out::AbstractMatrix{Complex{T}}, input::AbstractMatrix{Complex{T}}, scratch::AbstractMatrix{Complex{T}}, fft_plan) where {T<:AbstractFloat}
-    size(out) == size(input) == size(scratch) || _propagation_size_error(size(input, 1))
+function _fraunhofer_fft!(scratch::AbstractMatrix{Complex{T}},
+    input::AbstractMatrix{Complex{T}}, fft_plan) where {T<:AbstractFloat}
+    size(scratch) == size(input) || _propagation_size_error(size(input, 1))
     copyto!(scratch, input)
     execute_fft_plan!(scratch, fft_plan)
+    return scratch
+end
+
+function propagate_fraunhofer_field!(out::AbstractMatrix{Complex{T}}, input::AbstractMatrix{Complex{T}}, scratch::AbstractMatrix{Complex{T}}, fft_plan) where {T<:AbstractFloat}
+    size(out) == size(input) || _propagation_size_error(size(input, 1))
+    _fraunhofer_fft!(scratch, input, fft_plan)
     _complex_scale_copy!(execution_style(out), out, scratch, inv(T(size(input, 1))))
     return out
 end
@@ -487,9 +494,10 @@ function fraunhofer_intensity_from_field!(out::AbstractMatrix{T},
         throw(DimensionMismatchError("Fraunhofer intensity output must match ElectricField size"))
     require_same_backend(out, field)
     _require_propagation_plan_workspace(plan, workspace)
-    propagate_fraunhofer_field!(workspace.scratch, field.values,
-        workspace.scratch, workspace.fft_plan)
-    _intensity!(execution_style(out), out, workspace.scratch)
+    spectrum = _fraunhofer_fft!(workspace.scratch, field.values, workspace.fft_plan)
+    scale = inv(T(size(spectrum, 1)))
+    # The unnormalized squared magnitude can overflow even for a finite image.
+    _intensity!(execution_style(out), out, spectrum, z -> abs2(z * scale))
     return out
 end
 

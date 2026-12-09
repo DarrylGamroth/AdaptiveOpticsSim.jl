@@ -45,10 +45,10 @@ end
     end
 end
 
-@kernel function intensity_kernel!(out, field, n::Int, m::Int)
+@kernel function intensity_kernel!(out, field, intensity, n::Int, m::Int)
     i, j = @index(Global, NTuple)
     if i <= n && j <= m
-        @inbounds out[i, j] = abs2(field[i, j])
+        @inbounds out[i, j] = intensity(field[i, j])
     end
 end
 
@@ -580,13 +580,16 @@ function intensity_async!(out::AbstractMatrix{T}, field::ElectricField) where {T
     return out
 end
 
-function _intensity!(::ScalarCPUStyle, out::AbstractMatrix{T}, field_values::AbstractMatrix{Complex{T}}) where {T<:AbstractFloat}
-    @. out = abs2(field_values)
+function _intensity!(::ScalarCPUStyle, out::AbstractMatrix{T},
+    field_values::AbstractMatrix{Complex{T}}, intensity::F=abs2) where {T<:AbstractFloat,F}
+    out .= intensity.(field_values)
     return out
 end
 
-function _intensity!(style::AcceleratorStyle, out::AbstractMatrix{T}, field_values::AbstractMatrix{Complex{T}}) where {T<:AbstractFloat}
-    launch_kernel!(style, intensity_kernel!, out, field_values, size(out, 1), size(out, 2); ndrange=size(out))
+function _intensity!(style::AcceleratorStyle, out::AbstractMatrix{T},
+    field_values::AbstractMatrix{Complex{T}}, intensity::F=abs2) where {T<:AbstractFloat,F}
+    launch_kernel!(style, intensity_kernel!, out, field_values, intensity,
+        size(out, 1), size(out, 2); ndrange=size(out))
     return out
 end
 
@@ -596,7 +599,8 @@ function _intensity_async!(::ScalarCPUStyle, out::AbstractMatrix{T}, field_value
 end
 
 function _intensity_async!(style::AcceleratorStyle, out::AbstractMatrix{T}, field_values::AbstractMatrix{Complex{T}}) where {T<:AbstractFloat}
-    launch_kernel_async!(style, intensity_kernel!, out, field_values, size(out, 1), size(out, 2); ndrange=size(out))
+    launch_kernel_async!(style, intensity_kernel!, out, field_values, abs2,
+        size(out, 1), size(out, 2); ndrange=size(out))
     return out
 end
 

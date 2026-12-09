@@ -19,6 +19,10 @@ if !isdefined(@__MODULE__, :ContractRateModel)
     include(joinpath(@__DIR__, "wfs_stage_contract_fixtures.jl"))
 end
 
+if !isdefined(@__MODULE__, :test_fraunhofer_normalization)
+    include(joinpath(@__DIR__, "fraunhofer_intensity.jl"))
+end
+
 backend_selector(::Type{AdaptiveOpticsSim.Backends.CUDABackendTag}) = AdaptiveOpticsSim.Backends.CUDABackend()
 backend_selector(::Type{AdaptiveOpticsSim.Backends.AMDGPUBackendTag}) = AdaptiveOpticsSim.Backends.AMDGPUBackend()
 
@@ -1444,6 +1448,7 @@ function run_optional_plane_product_checks(tel::Telescope,
     src::AdaptiveOpticsSim.Optics.AbstractSource,
     selector::AdaptiveOpticsSim.Backends.AbstractArrayBackend, BackendArray,
     ::Type{T}) where {T<:AbstractFloat}
+    test_fraunhofer_normalization(selector, T)
     wavefront = PupilFunction(tel; T=T, backend=selector)
     field = ElectricField(wavefront, src; zero_padding=2, T=T)
     formation = prepare_pupil_field(wavefront, src, field)
