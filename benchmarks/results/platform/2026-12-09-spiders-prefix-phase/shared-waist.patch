@@ -1,0 +1,99 @@
+diff --git a/ext/proper_shared_prefix.jl b/ext/proper_shared_prefix.jl
+index accaec13..13e0afb3 100644
+--- a/ext/proper_shared_prefix.jl
++++ b/ext/proper_shared_prefix.jl
+@@ -7,8 +7,9 @@ struct SharedOpticalTrainPlan{P}
+     prefix_count::Int
+ end
+ 
+-struct SharedOpticalTrainOwner{P,B,G,I,V}
++struct SharedOpticalTrainOwner{P,S,B,G,I,V}
+     prefix::P
++    prefix_steps::S
+     branches::B
+     geometry::G
+     inputs::I
+@@ -185,16 +186,60 @@ function _restore_wavefront_geometry!(wf, geometry)
+     return nothing
+ end
+ 
+-function _enqueue_train_prefix!(owner::OpticalTrainOwner, check::C) where {C}
++# This experiment lowers one spherical-to-waist propagation in the shared
++# prefix. The authored steps and the branch geometry stay with the train.
++struct PreparedWaistStep{P,G}
++    propagation::P
++    exit_geometry::G
++end
++
++_shared_prefix_steps(train, target) = train.plan.steps
++function _shared_prefix_steps(train,
++        target::Backends.AcceleratorComputeDevice{<:Union{Backends.CUDABackend,Backends.AMDGPUBackend}})
++    steps = train.plan.steps
++    wf = train.workspace.wavefront
++    context = train.workspace.context
++    wf.field === Proper.fft_workspace(context).scratch || return steps
++    for (i, step) in pairs(steps)
++        step.op === :propagate || continue
++        incident, outgoing = train.surfaces[i], train.surfaces[i+1]
++        # Proper selects STW followed by a zero-distance PTP exactly at the waist.
++        incident.reference_surface === Proper.SPHERICAL &&
++            outgoing.propagator_type === Proper.OUTSIDE_TO_INSIDE &&
++            incident.z_m + step.distance_m == incident.z_w0_m || continue
++        distance = incident.z_w0_m - incident.z_m
++        iszero(distance) && continue
++        saved = _wavefront_geometry(wf)
++        propagation = try
++            _restore_wavefront_geometry!(wf, incident)
++            Proper.prepare_propagation(wf, distance, context; kind=:stw)
++        finally
++            _restore_wavefront_geometry!(wf, saved)
++        end
++        return Base.setindex(steps, PreparedWaistStep(propagation, outgoing), i)
++    end
++    return steps
++end
++
++function _train_optic!(wf, step::PreparedWaistStep, mask, context, shifted_mask)
++    # In raw FFT order, E' = (FFT_d(E) / N) × exp(iπ r² / (λ d)).
++    # The existing train executor applies the scale before the output phase.
++    p = step.propagation
++    _step_train_propagation!(wf.field, (p,), ((),), (), p.transfer)
++    _restore_wavefront_geometry!(wf, step.exit_geometry)
++    return nothing
++end
++
++function _enqueue_train_prefix!(owner::OpticalTrainOwner, steps, check::C) where {C}
+     _begin_optical_train!(owner)
+-    _step_train_optics!(owner.workspace, owner.plan.steps, owner.workspace.masks, check)
++    _step_train_optics!(owner.workspace, steps, owner.workspace.masks, check)
+     return nothing
+ end
+ 
+-function _enqueue_train_prefix!(owner::RuntimeOPDTrainOwner, check::C) where {C}
++function _enqueue_train_prefix!(owner::RuntimeOPDTrainOwner, steps, check::C) where {C}
+     train = owner.train
+     _begin_sampled_pupil!(train, owner.entrance)
+-    _step_opd_train!(train.workspace, owner.inputs, train.plan.steps,
++    _step_opd_train!(train.workspace, owner.inputs, steps,
+         train.workspace.masks, owner.interpolation, check)
+     return nothing
+ end
+@@ -264,7 +309,8 @@ Base.@nospecializeinfer function AOG.prepare_graph_node(::Type{SharedOpticalTrai
+             getfield(props.geometries, index), index, inputs, outputs, target, prefix_count)
+     end
+     validation = _prepare_shared_train_validation(target, prefix_inputs)
+-    return SharedOpticalTrainOwner(prefix, Tuple(branches), geometry, prefix_inputs, validation)
++    steps = _shared_prefix_steps(_scalar_train(prefix), target)
++    return SharedOpticalTrainOwner(prefix, steps, Tuple(branches), geometry, prefix_inputs, validation)
+ end
+ 
+ struct SharedTrainValidation{C,D,H,P,F}
+@@ -390,7 +436,7 @@ end
+ function _enqueue_shared_train!(owner)
+     prefix = _scalar_train(owner.prefix)
+     check = _cpu_propagation_checkpoint(Backends.compute_device(prefix.output))
+-    _enqueue_train_prefix!(owner.prefix, check)
++    _enqueue_train_prefix!(owner.prefix, owner.prefix_steps, check)
+     source = prefix.workspace.wavefront.field
+     for branch in owner.branches
+         train = _scalar_train(branch.owner)

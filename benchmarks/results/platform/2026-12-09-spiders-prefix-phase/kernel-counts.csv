@@ -1,0 +1,9 @@
+backend,frame,baseline_kernel_records,candidate_kernel_records,baseline_scale,candidate_scale,baseline_qphase,candidate_qphase,baseline_fused,candidate_fused,baseline_selected_scale_ns,baseline_selected_phase_ns,candidate_selected_join_ns
+cuda,1,212,211,29,28,35,34,0,1,26176,25984,31520
+cuda,2,212,211,29,28,35,34,0,1,26304,26241,31232
+cuda,3,212,211,29,28,35,34,0,1,26208,26272,31392
+cuda,4,212,211,29,28,35,34,0,1,26240,25985,31265
+amd,1,286,285,29,28,35,34,0,1,282610,306174,367168
+amd,2,286,285,29,28,35,34,0,1,282570,312385,389250
+amd,3,286,285,29,28,35,34,0,1,294552,329537,377468
+amd,4,286,285,29,28,35,34,0,1,288060,318036,368331

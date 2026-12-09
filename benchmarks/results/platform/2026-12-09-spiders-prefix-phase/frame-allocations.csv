@@ -1,0 +1,9 @@
+backend,variant,process,frames,host_bytes_min,host_bytes_max,host_allocations_min,host_allocations_max,device_bytes_min,device_bytes_max,device_allocations_min,device_allocations_max
+cuda,baseline,1,32,0,0,0,0,0,0,0,0
+cuda,candidate,1,32,0,0,0,0,0,0,0,0
+cuda,baseline,2,32,0,0,0,0,0,0,0,0
+cuda,candidate,2,32,0,0,0,0,0,0,0,0
+amd,baseline,1,32,0,0,0,0,0,0,0,0
+amd,candidate,1,32,0,0,0,0,0,0,0,0
+amd,baseline,2,32,0,0,0,0,0,0,0,0
+amd,candidate,2,32,0,0,0,0,0,0,0,0

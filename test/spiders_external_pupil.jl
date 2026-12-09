@@ -132,7 +132,7 @@ function timing_replay!(plant, pupil, amplitude, period, coordinated, frames)
     return (; warmup_frames=WARMUP_FRAMES, elapsed_ns)
 end
 
-function replay(instrument, target, additional_replay)
+function replay(instrument, target, additional_replay, observe_fields!)
     authored = YAML.load_file(joinpath(instrument, "simulation", "configuration-proper.yaml"))
     selection = authored["plant"]
     definition = joinpath(instrument, selection["definition"])
@@ -248,6 +248,7 @@ function replay(instrument, target, additional_replay)
             push!(results, (; sequence, shared, product="relative_pixel_flux", path=string(name),
                 phase=index == 1 ? "none" : string(path), stats...))
         end
+        observe_fields!(sequence, shared, active, coordinated, graphs, reference)
         previous_dm = dm
     end
     @assert length(results) == 19 && shared_steps == 3
@@ -257,7 +258,7 @@ function replay(instrument, target, additional_replay)
         comparisons=map(row -> Dict(string(key) => value for (key, value) in pairs(row)), results))
 end
 
-function main(backend, simulations, additional_replay)
+function main(backend, simulations, additional_replay; observe_fields! = Returns(nothing))
     BLAS.set_num_threads(1)
     Backends.set_fft_provider_threads!(1)
     @assert Threads.nthreads() == 1
@@ -267,7 +268,7 @@ function main(backend, simulations, additional_replay)
         @assert Accelerator.functional()
         Backends.compute_device(DeviceArray(zeros(Float32, 1)))
     end
-    stats = replay(joinpath(simulations, "spiders"), target, additional_replay)
+    stats = replay(joinpath(simulations, "spiders"), target, additional_replay, observe_fields!)
     revision = readchomp(`git -C $simulations rev-parse HEAD`)
     metadata = Dict("backend" => backend, "julia" => string(VERSION),
         "accelerator_package" => Accelerator === nothing ? "none" : string(pkgversion(Accelerator)),
