@@ -486,6 +486,9 @@ function IntensityMap(field::ElectricField,
     return IntensityMap(metadata, values)
 end
 
+# The raw FFT magnitude can overflow when squared even if the intensity is finite.
+@inline _fraunhofer_intensity(z, amplitude_scale) = abs2(z * amplitude_scale)
+
 function fraunhofer_intensity_from_field!(out::AbstractMatrix{T},
     field::ElectricField, plan::FraunhoferPropagationPlan,
     workspace::FraunhoferPropagationWorkspace) where {T<:AbstractFloat}
@@ -496,8 +499,7 @@ function fraunhofer_intensity_from_field!(out::AbstractMatrix{T},
     _require_propagation_plan_workspace(plan, workspace)
     spectrum = _fraunhofer_fft!(workspace.scratch, field.values, workspace.fft_plan)
     scale = inv(T(size(spectrum, 1)))
-    # The unnormalized squared magnitude can overflow even for a finite image.
-    _intensity!(execution_style(out), out, spectrum, z -> abs2(z * scale))
+    _intensity!(execution_style(out), out, spectrum, z -> _fraunhofer_intensity(z, scale))
     return out
 end
 
@@ -523,7 +525,7 @@ end
 
 function fraunhofer_intensity_stack!(intensity_stack::AbstractArray{T,3}, field_stack::AbstractArray{Complex{T},3}, fft_stack_plan) where {T<:AbstractFloat}
     execute_fft_plan!(field_stack, fft_stack_plan)
-    intensity_scale = inv(T(size(field_stack, 1)) * T(size(field_stack, 2)))
-    @. intensity_stack = abs2(field_stack) * intensity_scale
+    amplitude_scale = inv(sqrt(T(size(field_stack, 1)) * T(size(field_stack, 2))))
+    @. intensity_stack = _fraunhofer_intensity(field_stack, amplitude_scale)
     return intensity_stack
 end

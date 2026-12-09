@@ -1010,7 +1010,7 @@ end
     field_stack,
     shift_axis1,
     shift_axis2,
-    intensity_scale,
+    amplitude_scale,
     n1::Int,
     n2::Int,
     count::Int,
@@ -1020,9 +1020,8 @@ end
         @inbounds begin
             source_i = mod(i - shift_axis1[sample] - 1, n1) + 1
             source_j = mod(j - shift_axis2[sample] - 1, n2) + 1
-            output[i, j, sample] =
-                abs2(field_stack[source_i, source_j, sample]) *
-                intensity_scale
+            output[i, j, sample] = _fraunhofer_intensity(
+                field_stack[source_i, source_j, sample], amplitude_scale)
         end
     end
 end
@@ -1036,7 +1035,7 @@ function _direct_imaging_batch_intensity!(
     field_stack = workspace.field_stack
     n1, n2, count = size(output)
     T = eltype(output)
-    intensity_scale = inv(T(n1) * T(n2))
+    amplitude_scale = inv(T(n1))
     @inbounds for sample in 1:count
         shift1 = workspace.shift_axis1[sample]
         shift2 = workspace.shift_axis2[sample]
@@ -1044,9 +1043,8 @@ function _direct_imaging_batch_intensity!(
             source_j = mod(j - shift2 - 1, n2) + 1
             for i in 1:n1
                 source_i = mod(i - shift1 - 1, n1) + 1
-                output[i, j, sample] =
-                    abs2(field_stack[source_i, source_j, sample]) *
-                    intensity_scale
+                output[i, j, sample] = _fraunhofer_intensity(
+                    field_stack[source_i, source_j, sample], amplitude_scale)
             end
         end
     end
@@ -1069,7 +1067,7 @@ function _direct_imaging_batch_intensity!(
         workspace.field_stack,
         workspace.shift_axis1,
         workspace.shift_axis2,
-        inv(T(n1) * T(n2)),
+        inv(T(n1)),
         n1,
         n2,
         count;

@@ -784,7 +784,7 @@ end
         batch_shifts_axis2 = [0, -9, 10]
         scalar_batch_intensity = zeros(Float64, 4, 4, 3)
         ka_batch_intensity = similar(scalar_batch_intensity)
-        batch_scale = inv(16.0)
+        batch_scale = inv(4.0)
         @inbounds for sample in axes(batch_field, 3),
             j in axes(batch_field, 2), i in axes(batch_field, 1)
             source_i = mod(
@@ -796,8 +796,7 @@ end
                 size(batch_field, 2),
             ) + 1
             scalar_batch_intensity[i, j, sample] =
-                abs2(batch_field[source_i, source_j, sample]) *
-                batch_scale
+                abs2(batch_field[source_i, source_j, sample]) / 16
         end
         batch_kernel = AdaptiveOpticsSim.Optics.direct_imaging_batch_intensity_kernel!(
             KA_CPU_STYLE.backend,
