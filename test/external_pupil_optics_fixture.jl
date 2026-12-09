@@ -17,11 +17,10 @@ function optical_graph(target; spectrum=false, output_amplitude=nothing, executi
         outputs=(graph_output(:intensity,:optics=>:output),));target,execution)
 end
 
-function optical_owner(target; spectrum=false, response=false, coordinated=false)
-    graphs = if coordinated
-        execution = CapturedGraphExecution()
-        (slow=optical_graph(target; output_amplitude=1.0, execution),
-         fast=optical_graph(target; output_amplitude=0.5, execution))
+function optical_owner(target; spectrum=false, response=false, shared_execution=nothing)
+    graphs = if shared_execution !== nothing
+        (slow=optical_graph(target; output_amplitude=1.0, execution=shared_execution),
+         fast=optical_graph(target; output_amplitude=0.5, execution=shared_execution))
     else
         (slow=optical_graph(target;spectrum),fast=optical_graph(target;spectrum))
     end
@@ -53,11 +52,12 @@ end
 
 function test_external_pupil_optics(target)
     @testset "External-pupil propagation and exposures" begin
-        for train in (:scalar, :two_channel, :coordinated), response in (false,true)
-            spectrum = train === :two_channel
-            coordinated = train === :coordinated
+        trains = ((false, nothing), (true, nothing),
+            (false, StreamGraphExecution()), (false, CapturedGraphExecution()))
+        for (spectrum, shared_execution) in trains, response in (false,true)
+            coordinated = shared_execution !== nothing
             cpu=optical_owner(Backends.HostComputeDevice();spectrum,response)
-            gpu=optical_owner(target;spectrum,response,coordinated)
+            gpu=optical_owner(target;spectrum,response,shared_execution)
             @test cpu.propagation === nothing
             @test (gpu.propagation !== nothing) == coordinated
             @test all(e->Backends.compute_device(e.integrated)==target,values(gpu.exposures))
@@ -121,6 +121,26 @@ function test_external_pupil_optics(target)
                 graph_input(gpu.graphs.fast,:pupil_opd),graph_input(gpu.graphs.fast,:pupil_amplitude),
                 ModelTimestamp(4),ModelDuration(2);
                 domain,generation=UInt64(2),sequence=UInt64(3))
+            if coordinated && !response
+                # A direct submission immediately after a matched sample must
+                # validate even the pupil planes staged by the coordinator.
+                joint = AlgorithmGraphs.optical_execution_graph(gpu,:fast)
+                committed = graph_step_sequence(joint)
+                fast_amplitude = graph_input(gpu.graphs.fast,:pupil_amplitude)
+                fill!(fast_amplitude,0)
+                Backends.synchronize_backend!(Backends.execution_style(fast_amplitude))
+                @test_throws AlgorithmGraphError step_graph_async!(joint)
+                @test graph_failed(joint) && !graph_step_pending(joint)
+                @test graph_step_sequence(joint) == committed
+                @test_throws AlgorithmGraphError feed(gpu,device_products,4,3,2)
+                reset_external_pupil!(gpu)
+                @test !graph_failed(joint) && graph_step_sequence(joint) == 0
+                @test feed(gpu,device_products,0,1,1)
+                ticket = step_graph_async!(joint)
+                @test_throws AlgorithmGraphError feed(gpu,device_products,2,2,1)
+                wait_graph_step!(ticket)
+                @test feed(gpu,device_products,2,2,1)
+            end
         end
         @test_throws AlgorithmGraphError prepare_external_pupil(
             (slow=optical_graph(target),fast=optical_graph(Backends.HostComputeDevice()));

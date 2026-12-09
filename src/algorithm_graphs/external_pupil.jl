@@ -393,6 +393,7 @@ end
 # bounded compatible topology. Ordinary graph owners remain the fallback.
 _prepare_external_pupil_propagation(owners::Tuple, graphs, observations) = nothing
 function _shared_prefix_inputs_match end
+function _enqueue_matched_prefix! end
 
 mutable struct _ExternalPupilPropagationState
     shared::Bool
@@ -745,10 +746,10 @@ function _propagate_external_pupil!(propagation, prepared, start, finish)
     # exposed joint graph still checks every prefix input on direct submission.
     propagation.state.shared = _shared_prefix_inputs_match(owner, false)
     propagation.state.shared || return false
-    # Every other runtime input (including physical DM OPD) remains bound
-    # explicitly to the original branch input. The coordinated node checks
-    # matching values before executing its shared prefix.
-    _submit_graph_step!(propagation.graph)
+    # Only the propagation node has been checked. Submit its downstream
+    # pixel nodes normally, using this match for this submission alone.
+    graph = propagation.graph
+    _submit_graph_step!(graph, Base.tail(graph.nodes), _enqueue_matched_prefix!)
     _finish_pending_graph_step!(propagation.graph, () -> _publish_external_pupil_propagation!(propagation))
     return true
 end

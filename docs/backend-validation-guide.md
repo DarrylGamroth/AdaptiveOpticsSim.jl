@@ -507,6 +507,14 @@ Historical artifacts remain attached to their recorded revision. If the
 implementation they measured was removed, label them historical rather than
 using them as current qualification.
 
+For shared external-pupil propagation, the two-branch replay isolates input
+comparisons and host waits. The SPIDERS monochromatic replay exercises the
+same submission in a 1024 × 1024 optical train with a measured DM, chopped SCC,
+LLOWFS, pixel integration, and two detector responses. It checks which graph
+actually ran and compares the emitted products with independently stepped CPU
+paths. [Two-branch measurements](../benchmarks/results/platform/2026-12-09-external-pupil-validation/validation.md#matched-branch-submission)
+and [SPIDERS replay](../benchmarks/results/platform/2026-12-09-external-pupil-validation/simulation-replay.md)
+
 For a focused target-ready profile of the retained Pyramid plant boundary,
 run both modulation strategies with scalar indexing disabled:
 

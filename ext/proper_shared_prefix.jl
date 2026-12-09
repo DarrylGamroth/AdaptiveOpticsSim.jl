@@ -401,6 +401,12 @@ function AOG.step_graph_node!(owner::SharedOpticalTrainOwner)
     return _enqueue_shared_train!(owner)
 end
 
+# The captured frame already contains the propagation node. On a stream the
+# coordinator must still enqueue its optics before the downstream pixel nodes.
+AOG._enqueue_matched_prefix!(::AOG._PreparedCapturedGraphExecution, nodes) = nothing
+AOG._enqueue_matched_prefix!(::AOG._PreparedStreamGraphExecution, nodes) =
+    _enqueue_shared_train!(nodes.propagation.owner)
+
 AOG.enqueue_captured_graph_node!(owner::SharedOpticalTrainOwner) = _enqueue_shared_train!(owner)
 AOG._preflight_captured_graph_node!(owner::SharedOpticalTrainOwner) = _validate_shared_train_inputs!(owner)
 AOG.graph_node_capture_capability(owner::SharedOpticalTrainOwner) =

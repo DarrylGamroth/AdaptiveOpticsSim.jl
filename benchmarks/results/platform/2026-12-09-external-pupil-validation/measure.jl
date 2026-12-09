@@ -11,44 +11,7 @@ const TRACE_SAMPLES = 4
 const SCENARIO = get(ARGS, MODE == "trace" ? 3 : 4, "")
 const SHARED = SCENARIO in ("shared", "shared-detector")
 
-if BACKEND == "cuda"
-    import CUDA
-    const Accelerator = CUDA
-    const DeviceArray = CUDA.CuArray
-    const AllocStats = CUDA.CUDACore.alloc_stats
-    const NVTX = CUDA.CUDATools.Profile.NVTX
-    CUDA.allowscalar(false)
-    @eval mark(f, name) = NVTX.@range name f()
-    @eval capture(f) = CUDA.@profile external=true f()
-elseif BACKEND == "amdgpu"
-    import AMDGPU
-    const Accelerator = AMDGPU
-    const DeviceArray = AMDGPU.ROCArray
-    const AllocStats = AMDGPU.alloc_stats
-    AMDGPU.allowscalar(false)
-
-    function mark(f, name)
-        ccall((:roctxRangePushA, "librocprofiler-sdk-roctx.so"), Cint, (Cstring,), name)
-        try
-            return f()
-        finally
-            ccall((:roctxRangePop, "librocprofiler-sdk-roctx.so"), Cint, ())
-        end
-    end
-
-    function capture(f)
-        @assert ccall((:roctxProfilerResume, "librocprofiler-sdk-roctx.so"),
-            Cint, (UInt64,), 0) == 0
-        try
-            return f()
-        finally
-            @assert ccall((:roctxProfilerPause, "librocprofiler-sdk-roctx.so"),
-                Cint, (UInt64,), 0) == 0
-        end
-    end
-else
-    error("expected cuda or amdgpu")
-end
+include(joinpath(@__DIR__, "../../../gpu_profile_ranges.jl"))
 
 include(joinpath(@__DIR__, "../../../../test/external_exposure_execution_fixture.jl"))
 
@@ -131,7 +94,7 @@ function (sink::CountFrames)(name, image, metadata)
     return nothing
 end
 
-function step!(sink, owner, opd, amplitude, sequence)
+function step!(sink::F, owner, opd, amplitude, sequence) where {F}
     @assert step_external_pupil!(sink, owner, opd, amplitude,
         ModelTimestamp(2 * (sequence - 1)), ModelDuration(2);
         domain=DOMAIN, generation=UInt64(1), sequence=UInt64(sequence))
@@ -151,7 +114,7 @@ function allocations(f, count)
         device_bytes=bytes_after - bytes_before)
 end
 
-function step_allocations(sink, owner, opd, amplitude, start, count)
+function step_allocations(sink::F, owner, opd, amplitude, start, count) where {F}
     counts_before, bytes_before = device_allocations()
     no_emission = emission = 0
     for sequence in start:(start + 2 * count - 1)
@@ -257,4 +220,6 @@ function main()
     return nothing
 end
 
-main()
+if abspath(PROGRAM_FILE) == @__FILE__
+    main()
+end

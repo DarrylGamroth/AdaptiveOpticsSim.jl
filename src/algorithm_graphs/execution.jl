@@ -146,7 +146,13 @@ function step_graph_async!(graph::PreparedAlgorithmGraph)
     return GraphStepTicket(graph, graph.state.submission_id)
 end
 
-function _submit_graph_step!(graph::PreparedAlgorithmGraph)
+_submit_graph_step!(graph::PreparedAlgorithmGraph) =
+    _submit_graph_step!(graph, graph.nodes, Returns(nothing))
+
+# A composed caller may supply an already-validated first node's enqueue
+# operation and leave the remaining nodes on the ordinary submission path.
+function _submit_graph_step!(graph::PreparedAlgorithmGraph, nodes::NamedTuple,
+        enqueue_first!::F) where {F}
     state = graph.state
     state.failed && throw(AlgorithmGraphError(
         "the algorithm graph is stopped after a failed step; reset it before reuse",
@@ -158,11 +164,12 @@ function _submit_graph_step!(graph::PreparedAlgorithmGraph)
     state.submission_id += UInt64(1)
     state.pending = true
     try
-        _preflight_prepared_graph_execution!(graph.execution, graph.nodes)
+        _preflight_prepared_graph_execution!(graph.execution, nodes)
         _with_prepared_device_execution_context(graph.context) do
+            enqueue_first!(graph.execution, graph.nodes)
             _enqueue_prepared_graph_execution!(
                 graph.execution,
-                graph.nodes,
+                nodes,
                 graph.delayed_links,
                 state.delayed_values,
                 graph.context,
