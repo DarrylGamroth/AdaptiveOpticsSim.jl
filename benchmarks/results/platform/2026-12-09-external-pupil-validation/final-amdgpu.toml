@@ -1,0 +1,19 @@
+julia = "1.13.4"
+ka_version = "0.10.1"
+aos_commit = "fffab9086b581fcfb83c4adba4e8118426c92c44"
+source_patch_sha256 = "bda806b3ab188d9c7dccfa7cb1928d625b853f61ec925944c3c3894950980525"
+backend_version = "2.9.2"
+samples_per_phase = 2000
+julia_threads = 1
+backend = "amdgpu"
+
+[steps]
+device_allocations = 0
+device_bytes = 0
+emission_host_bytes = 0
+no_emission_host_bytes = 0
+
+[validation]
+host_bytes = 0
+device_allocations = 0
+device_bytes = 0

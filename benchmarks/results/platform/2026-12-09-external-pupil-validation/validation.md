@@ -1,0 +1,32 @@
+# External pupil validation results
+
+The CPU and GPU tests covered host pupil conversion, blocked OPD, validation of every active observation and chopped phase before integration, and unchanged admission and exposure state after preflight rejected a contiguous sample. They also exercised optical graph writes through declared and hidden bindings, sampling accessors that throw or overwrite intensity, and callback writes before a trailing partial exposure, across observations, and between chopped phases. CUDA and AMDGPU checked writes from the current stream and from an unrelated delayed stream. [Shared execution fixture](../../../../test/external_exposure_execution_fixture.jl)
+
+The baseline CPU callback regression reproduced two defects. A callback could drive a later detector response beyond Float32 range without rejecting the sample, and it could invalidate the intensity for a trailing partial interval after an exposure had emitted. The tests also checked which exposures and sample state had advanced.
+
+The candidate was compared against `fffab9086b581fcfb83c4adba4e8118426c92c44`. The combined diff for `src/algorithm_graphs/external_pupil.jl` and `ext/AdaptiveOpticsSimProperExt.jl` had SHA-256 `bda806b3ab188d9c7dccfa7cb1928d625b853f61ec925944c3c3894950980525`. [Trace report and platform details](README.md)
+
+## Local checks
+
+CPU passed 177 focused execution assertions and 762 affected Proper assertions on the final candidate. CUDA and AMDGPU each passed 249 execution assertions and 325 optical assertions. CUDA passed 76 prepared exposure helper assertions. AMDGPU passed eight direct integration assertions. The full CPU Proper suite passed 5,786 assertions across 60 testsets on the preceding candidate.
+
+The maintained CPU selector `julia --project=<test-environment> test/runtests.jl algorithm-graphs` passed 1,671 assertions on the final candidate, including 136 external-pupil checks. [CPU regression tests](../../../../test/testsets/external_pupil_validation.jl)
+
+## Optical propagation
+
+The real optical fixture propagated a 16 × 16 pupil through a lossless lens and onto a 32 × 32 focal-plane grid. It exercised monochromatic and two-channel optical trains, time-weighted exposures, and a noiseless detector response. Each configuration compared five CPU and GPU frames. In the scalar case, unitary propagation preserves the summed squared pupil amplitude. The optical exposure is its time-weighted mean. For the detector, the expected total is the same pupil power integrated over the exposure and multiplied by the photon-rate scale and quantum efficiency. [Optical fixture](../../../../test/external_pupil_optics_fixture.jl)
+
+CUDA.jl 6.6.0 required Proper.jl commit `751164245c157f74d0d8170c16d549e05acc62d4` for the cuFFT 6.6.0 plan type. Published Proper 0.4.4 failed to load its CUDA extension with that cuFFT release. CPU and AMDGPU used published Proper 0.4.4. [CUDA optical selector](../../../../test/cuda_external_pupil.jl) · [AMDGPU optical selector](../../../../test/amdgpu_external_pupil.jl)
+
+Each entry is the maximum across the five frames in that configuration. Image differences use ‖GPU − CPU‖₂ / ‖CPU‖₂. Totals use Float64 pixel sums. Relative total differences use the CPU total as the denominator, and analytical errors use the predicted total. The scalar lossless train provides the analytical flux check.
+
+| Backend | Train | Product | Relative image difference | Relative total difference | Analytical total error, CPU / GPU |
+| --- | --- | --- | ---: | ---: | ---: |
+| CUDA | Scalar | Intensity | 4.19 × 10⁻¹⁶ | 3.29 × 10⁻¹⁶ | 3.62 × 10⁻¹⁶ / 1.97 × 10⁻¹⁶ |
+| CUDA | Scalar | Detector frame | 0 | 0 | 4.71 × 10⁻⁸ / 4.71 × 10⁻⁸ |
+| CUDA | Two-channel | Intensity | 3.25 × 10⁻¹⁶ | 2.01 × 10⁻¹⁶ | — |
+| CUDA | Two-channel | Detector frame | 0 | 0 | — |
+| AMDGPU | Scalar | Intensity | 3.23 × 10⁻¹⁶ | 2.02 × 10⁻¹⁶ | 3.62 × 10⁻¹⁶ / 3.62 × 10⁻¹⁶ |
+| AMDGPU | Scalar | Detector frame | 0 | 0 | 4.71 × 10⁻⁸ / 4.71 × 10⁻⁸ |
+| AMDGPU | Two-channel | Intensity | 3.85 × 10⁻¹⁶ | 3.79 × 10⁻¹⁶ | — |
+| AMDGPU | Two-channel | Detector frame | 0 | 0 | — |

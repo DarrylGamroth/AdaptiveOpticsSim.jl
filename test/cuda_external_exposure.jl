@@ -27,7 +27,7 @@ end
         @test execution !== nothing
         @test eltype(gpu.integrated) === Float64
         @test length(execution.validation) == cld(length(intensity),256)
-        @test all(graph -> isempty(graph.workspace),
+        @test all(graph -> graph.workspace === nothing,
             (execution.validate,execution.accumulate,execution.finish,execution.clear))
         host_frames = Matrix{Float64}[]
         device_frames = Matrix{Float64}[]

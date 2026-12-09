@@ -131,7 +131,13 @@ configurable; fixed changes require preparation and capture again.
 
 External-pupil GPU exposure helpers capture validation, accumulation, finish,
 clear and detector scaling separately. Float64 scientific accumulation and
-callback/error ordering are retained. Each replay acquires bound arrays through
+callback/error ordering are retained. All active optical outputs pass validation
+before exposure integration starts. With read-only sampling queries, a shared
+propagation can reuse those checks until the first emission. For independently
+stepped graphs, only the final active output qualifies, since a later optical
+node can change an earlier product. After an emission, the next integration
+checks intensity and detector-rate range again, including the remainder of a
+sample that crosses an exposure boundary. Each replay acquires bound arrays through
 the backend's public stream-ownership protocol, including callback writes from
 another stream. Chopped variants share scientific exposure storage under the
 existing serialized-owner contract. CPU and unsupported representations retain

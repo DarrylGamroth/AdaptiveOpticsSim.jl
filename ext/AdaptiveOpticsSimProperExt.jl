@@ -523,4 +523,7 @@ include("proper_prepared_train.jl")
 include("compiled_paths.jl")
 include("compiled_paths_node.jl")
 
+AOG._readonly_optical_sampling(::Union{OpticalTrainOwner,RuntimeOPDTrainOwner,
+    PolychromaticOpticalTrainOwner,CompiledPathsOwner}) = true
+
 end

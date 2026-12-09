@@ -217,8 +217,7 @@ function _prepare_external_exposure_execution(::Type{T}, graph, exposure, intens
     end
 end
 
-function _validate_external_intensity!(execution::_ExternalExposureExecution, intensity, response;
-        check_scale=true)
+function _validate_external_intensity!(execution::_ExternalExposureExecution, intensity, response)
     _with_prepared_device_execution_context(execution.context) do
         _launch_prepared_device_graph!(execution.validate,execution.context,
             (intensity,execution.validation))
@@ -229,14 +228,14 @@ function _validate_external_intensity!(execution::_ExternalExposureExecution, in
     # Validation is complete before admission or exposure mutation.
     all(flag -> iszero(flag & UInt8(1)),execution.host_validation) ||
         throw(AlgorithmGraphError("intensity must be real, finite, nonnegative and representable as Float64"))
-    !check_scale || all(flag -> iszero(flag & UInt8(2)),execution.host_validation) ||
+    response === nothing || all(flag -> iszero(flag & UInt8(2)),execution.host_validation) ||
         throw(AlgorithmGraphError("scaled photon rate exceeds response input precision"))
     return nothing
 end
 
-function _validate_external_intensity!(::Nothing, intensity, response;check_scale=true)
+function _validate_external_intensity!(::Nothing, intensity, response)
     _validate_intensity(intensity)
-    if check_scale && response !== nothing
+    if response !== nothing
         target_type = eltype(graph_input(response.graph,response.input))
         _scaled_intensity_valid(target_type,intensity,response.normalized_to_photon_rate) ||
             throw(AlgorithmGraphError("scaled photon rate exceeds response input precision"))
@@ -283,23 +282,32 @@ it before retaining it. Return `exposure`.
 """
 function integrate_intensity!(emit,exposure::IntensityExposure,intensity::AbstractMatrix,
         timestamp::ModelTimestamp,duration::ModelDuration)
+    _check_exposure_binding(exposure, intensity)
+    return Backends._with_compute_device(compute_device(exposure.image)) do
+        _integrate_intensity!(emit,exposure,intensity,timestamp,duration)
+        exposure
+    end
+end
+
+function _check_exposure_binding(exposure, intensity)
     size(intensity)==size(exposure.image) || throw(DimensionMismatch("intensity exposure shape"))
     Base.require_one_based_indexing(intensity)
     compute_device(intensity)==compute_device(exposure.image) ||
         throw(AlgorithmGraphError("intensity and exposure must use the same compute device"))
     (Base.mightalias(intensity,exposure.integrated) || Base.mightalias(intensity,exposure.image)) &&
         throw(AlgorithmGraphError("intensity input must not alias exposure storage"))
-    return Backends._with_compute_device(compute_device(exposure.image)) do
-        _integrate_intensity!(emit,exposure,intensity,timestamp,duration)
-    end
+    return nothing
 end
 
-function _integrate_intensity!(emit::F,exposure,intensity,timestamp,duration,execution=nothing) where {F}
-    _validate_external_intensity!(execution,intensity,nothing;check_scale=false)
+function _integrate_intensity!(emit::F,exposure,intensity,timestamp,duration,execution=nothing;
+        validated=false, observation=nothing) where {F}
+    response = observation === nothing ? nothing : _observation_response(observation)
+    validated || _validate_external_intensity!(execution,intensity,response)
     start=model_nanoseconds(timestamp);span=model_nanoseconds(duration)
     span>0 || throw(AlgorithmGraphError("input coverage must be positive"))
     start==exposure.next_ns || throw(AlgorithmGraphError("intensity coverage must be contiguous; reset after a gap"))
     finish=Base.checked_add(start,span);cursor=start
+    emitted_any = false
     while cursor<finish
         boundary=Base.checked_add(exposure.start_ns,exposure.duration_ns)
         overlap=min(finish,boundary)-cursor
@@ -308,21 +316,28 @@ function _integrate_intensity!(emit::F,exposure,intensity,timestamp,duration,exe
         exposure.covered_ns+=overlap;cursor+=overlap
         exposure.next_ns=cursor
         if cursor==boundary
-            if exposure.covered_ns==exposure.duration_ns
+            emitted = exposure.covered_ns==exposure.duration_ns
+            if emitted
                 _finish_exposure!(execution,exposure)
                 # A consumer may copy the borrowed image to the host or submit
                 # a detector graph on another stream. Publish completed pixels.
                 _synchronize_exposure_image!(execution, exposure.image)
                 exposure.sequence+=1
                 emit(exposure.image,ModelTimestamp(exposure.start_ns),ModelDuration(exposure.duration_ns),exposure.sequence)
+                emitted_any = true
             else
                 exposure.incomplete+=1
             end
             exposure.start_ns=boundary;exposure.covered_ns=0
             _clear_exposure!(execution,exposure)
+            # A callback can change this same intensity before the remainder of
+            # the sample enters the next exposure.
+            if observation !== nothing && emitted && cursor < finish
+                _validate_external_intensity!(execution,intensity,response)
+            end
         end
     end
-    return exposure
+    return emitted_any
 end
 
 mutable struct _ExternalPupilState
@@ -352,15 +367,26 @@ struct PreparedExternalPupil{G,E,A,O,I,P,X,S}
     propagation::P
     exposure_execution::X
     sampling_nodes::S
+    readonly_sampling::Bool
     state::_ExternalPupilState
 end
+
+# A custom sampling query can reach optical products through its node state.
+# Only reuse validation across a query known to leave those products untouched.
+_readonly_optical_sampling(owner) = false
+_readonly_optical_sampling(::_PixelIntegrationOwner) = true
 
 function PreparedExternalPupil(graphs, exposures, pupil_opd, pupil_amplitude,
         observations, input_names, propagation, exposure_execution, state)
     # Graph topology is fixed, but sampling is read from the live node each exposure.
     sampling_nodes = map(observation -> Val(observation.sampling_node), values(observations))
+    readonly_sampling = all(pairs(observations)) do (name, observation)
+        all(_observation_graphs(graphs[name], observation)) do graph
+            _readonly_optical_sampling(prepared_graph_node(graph, observation.sampling_node))
+        end
+    end
     return PreparedExternalPupil(graphs, exposures, pupil_opd, pupil_amplitude,
-        observations, input_names, propagation, exposure_execution, sampling_nodes, state)
+        observations, input_names, propagation, exposure_execution, sampling_nodes, readonly_sampling, state)
 end
 
 # Optional numerical extensions may prepare coordinated propagation for a
@@ -833,7 +859,7 @@ function _validate_observation_variants!(
 end
 
 function _integrate_observation!(emit::F, name, graph, observation, exposure, execution,
-        sampling_node, timestamp, duration, generation, kind=nothing) where {F}
+        sampling_node, timestamp, duration, generation, validated, kind=nothing) where {F}
     sampling = optical_sampling_m(prepared_graph_node(graph, sampling_node))
     intensity = graph_output(graph, observation.output)
     response = _observation_response(observation)
@@ -861,27 +887,32 @@ function _integrate_observation!(emit::F, name, graph, observation, exposure, ex
         end
     end
     if execution === nothing
-        integrate_intensity!(receive,exposure,intensity,timestamp,duration)
-    else
-        _with_prepared_device_execution_context(execution.context) do
-            _integrate_intensity!(receive,exposure,intensity,timestamp,duration,execution)
-            # Both chopping variants share scientific accumulation storage but
-            # retain separate streams; complete the final clear before handing
-            # that storage to the next variant or the caller.
-            _synchronize_prepared_device_execution_context_blocking!(execution.context)
+        _check_exposure_binding(exposure, intensity)
+        return Backends._with_compute_device(compute_device(exposure.image)) do
+            _integrate_intensity!(receive,exposure,intensity,timestamp,duration;
+                validated, observation)
         end
     end
-    return nothing
+    return _with_prepared_device_execution_context(execution.context) do
+        emitted = _integrate_intensity!(receive,exposure,intensity,timestamp,duration,execution;
+            validated, observation)
+        # Both chopping variants share scientific accumulation storage but
+        # retain separate streams; complete the final clear before handing
+        # that storage to the next variant or the caller.
+        _synchronize_prepared_device_execution_context_blocking!(execution.context)
+        emitted
+    end
 end
 
 function _integrate_observation_variants!(emit::F, name, graph, observation, exposure,
-        executions, sampling_node, timestamp, duration, generation, start, finish) where {F}
+        executions, sampling_node, timestamp, duration, generation, start, finish, can_reuse, shared) where {F}
     if !haskey(observation, :chopping)
-        _integrate_observation!(emit, name, graph, observation, exposure, first(executions),
-            sampling_node, timestamp, duration, generation)
-        return nothing
+        return _integrate_observation!(emit, name, graph, observation, exposure, first(executions),
+            sampling_node, timestamp, duration, generation, can_reuse)
     end
     chopping = observation.chopping
+    last_kind = _chopped_image_kind(chopping, finish - 1, exposure.duration_ns)
+    emitted = false
     cursor = start
     while cursor < finish
         boundary = Base.checked_add(exposure.start_ns, exposure.duration_ns)
@@ -889,15 +920,37 @@ function _integrate_observation_variants!(emit::F, name, graph, observation, exp
         kind = _chopped_image_kind(chopping, cursor, exposure.duration_ns)
         stamp = ModelTimestamp(cursor)
         span = ModelDuration(stop - cursor)
-        if kind === :fringed
+        validated = can_reuse && !emitted && (shared || kind === last_kind)
+        phase_emitted = if kind === :fringed
             _integrate_observation!(emit, name, graph, observation, exposure, first(executions),
-                sampling_node, stamp, span, generation, kind)
+                sampling_node, stamp, span, generation, validated, kind)
         else
             _integrate_observation!(emit, name, chopping.unfringed, observation, exposure,
-                last(executions), sampling_node, stamp, span, generation, kind)
+                last(executions), sampling_node, stamp, span, generation, validated, kind)
         end
+        emitted |= phase_emitted
         cursor = stop
     end
+    return emitted
+end
+
+# Keep each heterogeneous observation concrete while passing the result of the
+# preceding callback boundary to the next observation.
+function _integrate_observations!(emit::F, prepared, sampling_nodes::Tuple, sample,
+        shared, can_reuse) where {F}
+    isempty(sampling_nodes) && return nothing
+    i = length(prepared.graphs) - length(sampling_nodes) + 1
+    name = keys(prepared.graphs)[i]
+    exposure = prepared.exposures[i]
+    remaining = Base.tail(sampling_nodes)
+    # An independent graph can write earlier intensities through custom node
+    # state. Only its last product was validated after all such writes.
+    validated = can_reuse && (shared || isempty(remaining))
+    emitted = _integrate_observation_variants!(emit, name, prepared.graphs[i], prepared.observations[i],
+        exposure, prepared.exposure_execution[i], first(sampling_nodes), sample.timestamp,
+        sample.duration, sample.generation, sample.start, sample.finish, validated, shared)
+    # A completed exposure ran user code that can change any later product.
+    _integrate_observations!(emit, prepared, remaining, sample, shared, can_reuse && !emitted)
     return nothing
 end
 
@@ -994,11 +1047,9 @@ function _step_external_pupil!(emit::F, prepared, opd, amplitude, timestamp, dur
         _validate_observation_variants!(
             prepared, graph, observation, exposure, executions, start, finish, shared, reuse)
     end
-    map(keys(prepared.graphs), values(prepared.graphs), values(prepared.observations),
-            values(prepared.exposures), values(prepared.exposure_execution), prepared.sampling_nodes) do name, graph, observation, exposure, executions, sampling_node
-        _integrate_observation_variants!(emit, name, graph, observation, exposure, executions,
-            sampling_node, timestamp, duration, generation, start, finish)
-    end
+    sample = (; timestamp, duration, generation, start, finish)
+    _integrate_observations!(emit, prepared, prepared.sampling_nodes, sample, shared,
+        prepared.readonly_sampling)
     state.domain=domain;state.generation=generation;state.sequence=sequence
     state.last_end_ns=finish;state.lost_samples=lost_samples
     return true
