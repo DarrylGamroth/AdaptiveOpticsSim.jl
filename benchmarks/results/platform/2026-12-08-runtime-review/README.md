@@ -142,7 +142,7 @@ The integrated source passed 4,710 assertions across nine CPU selectors, all 2,2
 | --- | --- |
 | **RT-09 · Grouped event records** | The primary stream records an event only when a secondary lane in the next group will wait for it. Secondary lanes still record for the next group or final join. On the five-node schedule with widths `(2,1,2)`, the change reduces event records from five to three and preserves all three waits. Across six schedules, every recorded event generation had a consumer. Singleton-only schedules issued zero records and waits. [Grouped submission](../../../../src/algorithm_graphs/captured_execution.jl#L389) · [Step and reset traces](../../../../test/testsets/algorithm_graphs.jl#L824) |
 | **RT-10 · Unshifted direct-imaging scratch** | Direct imaging writes to its output when both shifts round to zero. This saves one real plane per prepared component, or 256 KiB at 256 × 256 in Float32 and 512 KiB in Float64. Shifted components allocate the plane and overwrite it before use. Zero- and nonzero-shift components retain the same concrete type in a source composition. [Workspace](../../../../src/optics/direct_imaging.jl#L68) · [Image formation](../../../../src/optics/direct_imaging.jl#L758) |
-| **RT-11 · Fraunhofer intensity normalization** | The intensity-only path scales the full complex FFT plane in place, then traverses it again to take squared magnitudes. On an accelerator each of those two kernels has a completion boundary. Evaluate `abs2(z * inv(T(n)))` in the intensity write and keep complex-field normalization for callers that request the field itself. A deterministic 256 × 256 CPU probe exactly matched the existing result in Float32 and Float64 with that operation order. Accelerator equivalence and timing still need qualification. [Intensity path](../../../../src/optics/propagation.jl#L482) · [Intensity kernel launch](../../../../src/optics/electric_field.jl#L588) |
+| **RT-11 · Fraunhofer intensity normalization** | The intensity write computes `abs2(z * inv(T(n)))` from the FFT coefficients. This removes an in-place traversal of the complex plane and one synchronized accelerator kernel launch per image. Complex-field propagation still returns normalized Fourier amplitudes. [Intensity path](../../../../src/optics/propagation.jl#L489) · [Warmed benchmark](#warmed-fraunhofer-image-formation) |
 | **RT-12 · Spectral atmosphere traversal** | Geometric and layered Fresnel propagation now share one wavelength loop on CPU and accelerators. The selected strategy determines intensity accumulation. Synchronous geometric propagation now reuses the same layer loop as asynchronous propagation and waits for completion. The spectral traversal retains its final accelerator wait, and layered Fresnel retains its per-layer waits. [Spectral traversal](../../../../src/atmosphere/atmospheric_field_propagation.jl#L362) · [Slice propagation](../../../../src/atmosphere/atmospheric_field_propagation.jl#L236) |
 
 RT-09 passed all 15 grouped execution assertions on each GPU, including changed inputs, delayed publication and reset. After 20 warmup steps, 256 complete calls to `step_graph!` allocated **0 Julia heap bytes on both the RTX 3080 and Radeon gfx1030**. The measurements used Julia 1.13.4, CUDA.jl 6.6.0 with KernelAbstractions 0.10.9, and AMDGPU.jl 2.9.2 with KernelAbstractions 0.10.1. [Grouped regression](../../../../test/runtests_gpu_target_common.jl#L226)
@@ -152,3 +152,32 @@ RT-10 passed 36 checks per backend on CPU, CUDA and AMDGPU. A 16 × 16 pupil wit
 RT-12 passed 46 comparisons and fixture checks on each of CPU, CUDA and AMDGPU. Both atmospheric models produced exactly the same intensities as the previous loops in Float32 and Float64 using three weighted wavelengths, three layers and two epochs. Both caller-supplied and prepared output storage were exercised.
 
 RT-07 still has one outer wait per HIL command port. Exercise adoption and reset with multiple ports, including immediate host-buffer reuse. CUDA.jl 6.6 also synchronizes pinned sources inside ordinary host-to-device `copyto!`, which affects what an outer-loop change can save. RT-08 still has the callback mutation boundary between observations and between split chopper phases. Keep the public integrator checks and the upfront validation of all observations. The existing callback-mutation regression exercises this contract. [HIL command transfer](../../../../src/algorithm_graphs/hil_boundary.jl#L397) · [Chopped exposure integration](../../../../src/algorithm_graphs/external_pupil.jl#L877) · [Mutation regression](../../../../test/external_exposure_execution_fixture.jl#L116)
+
+### Warmed Fraunhofer image formation
+
+The benchmark times one public `form_direct_image!` call on a prepared on-axis source with a 128 × 128 pupil, a seeded nonuniform OPD, and a 256 × 256 focal plane. Each call includes pupil field formation, the FFT, the intensity write, and accelerator completion. Preparation, compilation, validation copies, and hashing are outside the timing interval. Each process uses one Julia, BLAS, and FFT provider thread. [Benchmark fixture](fraunhofer_intensity.jl)
+
+The comparison uses baseline `b3541f7c` and fused implementation `9d8b6538`. Each backend used matching dependency versions for both revisions and separate warmed Julia processes. Julia was 1.13.4. The RTX 3080 used CUDA.jl 6.6.0 and KernelAbstractions 0.10.9. The Radeon gfx1030 used AMDGPU.jl 2.9.2 and KernelAbstractions 0.10.1. The Ryzen 7 6800H CPU benchmark ran on logical CPU 10. The GPU host processes used CPUs 14–15 for CUDA and 12–13 for AMDGPU. The host was shared and clocks were uncontrolled.
+
+For each precision, SHA-256 image digests agreed across revisions on 31 × 31 and 256 × 256 grids within each backend. The intensity also equaled the squared magnitude of the separately propagated complex field, sample for sample. A 15 × 15 constant-field regression checks the analytic DC intensity, including a finite result whose unnormalized squared magnitude overflows. The four affected CPU selectors passed 3,129 assertions, and each GPU passed all 172 plane-product checks across both precisions. [Regression fixture](../../../../test/fraunhofer_intensity.jl)
+
+The timing comparison uses four paired blocks of 240 single-image calls per precision and revision. Each process warms each prepared image for 20 calls and runs a discarded BenchmarkTools block before measurement. The baseline goes first in odd blocks, the fused implementation goes first in even blocks, and precision order also alternates. The table gives the median of the four complete block medians. The CSV preserves sample counts, block medians and host allocations. [Per-block measurements](fraunhofer_intensity.csv)
+
+| Backend | Precision | Before (µs/image) | Fused (µs/image) | Reduction |
+| --- | --- | ---: | ---: | ---: |
+| Ryzen 7 6800H | Float32 | 1,960.67 | 1,869.87 | 4.6% |
+| Ryzen 7 6800H | Float64 | 2,303.36 | 2,233.56 | 3.0% |
+| RTX 3080 | Float32 | 36.85 | 28.83 | 21.8% |
+| RTX 3080 | Float64 | 84.74 | 76.29 | 10.0% |
+| Radeon gfx1030 | Float32 | 161.65 | 128.53 | 20.5% |
+| Radeon gfx1030 | Float64 | 331.66 | 256.46 | 22.7% |
+
+Host allocation per complete benchmark sample stayed at zero on CPU and 64 bytes on AMDGPU. CUDA dropped from 592 bytes in 16 allocations to 432 bytes in 12 allocations per image.
+
+On Radeon Float64, two baseline blocks exhausted the 10-second budget with one sample each, at 19.4 s and 26.7 s. A discarded warmup on the fused implementation also stalled for 46.8 s. The first baseline process was stopped after it had emitted all timings and stalled during shutdown. Repeating the pair with a 120-second budget yielded 240 samples per revision and clean process exits. The CSV retains the incomplete blocks and warmups. The cause of these stalls is unresolved.
+
+To reproduce one revision, make `AdaptiveOpticsSim` from that checkout, `BenchmarkTools`, and the selected GPU package available in the Julia environment. Run the same fixture from this results directory against each checkout. The backend argument accepts `cpu`, `cuda`, or `amdgpu`.
+
+```sh
+OPENBLAS_NUM_THREADS=1 julia --startup-file=no -t1 --project="$benchmark_env" fraunhofer_intensity.jl cuda
+```
