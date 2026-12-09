@@ -69,34 +69,18 @@ the maintained package.
 9. Close remaining production-surface gaps with local CPU, AMDGPU, CUDA, and
    aarch64 evidence as applicable.
 
-## FilterGraphs migration pilots
+## Graph execution and FilterGraphs interoperability
 
-AOS will keep the physical models, detector random state, model-time drivers,
-independent exposure scheduling, and the DM command hold. Each FilterGraphs
-executor runs the graph for an admitted sample. Sample metadata carries its
-AOS timestamp and exposure duration. Accelerator execution requires native
-capture.
+The fitted GPI2 plant runs on AOS `AlgorithmGraphs`. Prepare the authored
+definition with `prepare_algorithm_graph` and bind its command and camera
+frame ports with `prepare_graph_hil_boundary`. The same graph owns the
+science relay, atmosphere, mirror commands and detector state across steps.
 
-1. The Float32 Shack–Hartmann optical-rate, CMOS acquisition, and UInt16
-   frame-layout camera is available as a standalone FilterGraphs recipe
-   and an AOS-bound composition. Maintain seeded replay, exposure metadata,
-   rotating CPU loans, and whole-camera native CUDA qualification as the
-   baseline for the remaining camera ports.
-2. The fitted GPI2 plant composes its science relay, atmosphere, mirror
-   surfaces, tip/tilt response, pupil OPD and camera on FilterGraphs. AOS owns
-   model time and lockstep command adoption. Qualify the complete plant
-   against the AOS detector and mirror outputs on CPU and native CUDA.
-3. Port independent SCC and LLOWFS paths while AOS continues to select
-   completed exposures and the shared DM command. Compare each camera's
-   sequence and timing separately before switching the application.
-4. Qualify the remaining authored simulations and retire duplicate execution
-   paths once their behavior and performance match.
-
-Keep complex optical fields inside prepared algorithms where possible. A
-complex value that needs to cross a graph edge requires a port-format change.
-Preserve typed delayed-edge commits across a whole successful step where an
-authored graph depends on that behavior. Qualify such a graph before deciding
-whether its delay belongs in AOS orchestration or the shared executor.
+The optional FilterGraphs extension supports the Shack–Hartmann/CMOS camera
+and the fitted SCC and LLOWFS optical paths. For the camera, qualify seeded
+replay, exposure metadata, rotating CPU loans and native accelerator capture.
+For SCC and LLOWFS, compare each optical output at its own completed
+exposure while AOS controls the shared DM command and model clock.
 
 ## Graph Scope
 

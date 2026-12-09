@@ -164,9 +164,9 @@ function prepare_observations(observations, target, single_scc_product, merge_sc
 end
 
 prepare_execution(graph, ::B.HostComputeDevice) = graph
-function prepare_execution(graph, target::B.AcceleratorComputeDevice{B.CUDABackend}; kwargs...)
+function prepare_execution(graph, target::B.AcceleratorComputeDevice{B.CUDABackend})
     extension = Base.get_extension(AdaptiveOpticsSim, :AdaptiveOpticsSimCUDAExt)
-    return FG.prepare_captured_graph(graph, extension._require_cuda_device(target); kwargs...)
+    return FG.prepare_captured_graph(graph, extension._require_cuda_device(target))
 end
 function prepare_execution(graph, target::B.AcceleratorComputeDevice{B.AMDGPUBackend})
     extension = Base.get_extension(AdaptiveOpticsSim, :AdaptiveOpticsSimAMDGPUExt)
@@ -177,22 +177,14 @@ prepare_execution(graph, target) = throw(ArgumentError("native FilterGraphs capt
 include("filtergraphs/optical_train.jl")
 include("filtergraphs/pixel_integration.jl")
 include("filtergraphs/llowfs.jl")
-include("filtergraphs/pyramid_rate.jl")
 include("filtergraphs/shack_hartmann.jl")
 include("filtergraphs/emccd.jl")
 include("filtergraphs/cmos.jl")
 include("filtergraphs/detector_frame_layout.jl")
-include("filtergraphs/pwfs.jl")
-include("filtergraphs/pwfs_camera.jl")
+include("filtergraphs/camera_nodes.jl")
 include("filtergraphs/shack_hartmann_camera.jl")
-include("filtergraphs/gpi2_plant.jl")
-include("filtergraphs/gpi2_environment.jl")
-include("filtergraphs/gpi2_mirrors.jl")
 if isdefined(FG, :prepare_cpu_loan_node)
     include("filtergraphs/cpu_loans.jl")
-end
-if isdefined(FG, :_prepare_cpu_loans)
-    include("filtergraphs/pwfs_hil.jl")
 end
 
 mutable struct FilterGraphsPropagation{F,U,C,E,L}

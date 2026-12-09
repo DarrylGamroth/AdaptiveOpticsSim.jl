@@ -58,16 +58,6 @@ intensity. Load Proper, FilterGraphs and FilterGraphAlgorithms before calling.
 function llowfs_filter_graph end
 
 """
-    pwfs_filter_graph(definition)
-
-Build a FilterGraphs description and Algorithm declarations for a Float32
-Pyramid photon-rate node with real pupil OPD input. The prepared Algorithm owns
-its diffraction and modulation workspaces. Load Proper, FilterGraphs and
-FilterGraphAlgorithms before calling.
-"""
-function pwfs_filter_graph end
-
-"""
     shack_hartmann_rate_filter_graph(definition)
 
 Return a FilterGraphs recipe for an AOS Float32 Shack–Hartmann optical-rate
@@ -104,77 +94,6 @@ execution, input and diagnostic routes, and DM command timing. Prepare
 with native capture on GPU.
 """
 function with_filtergraphs_shack_hartmann_camera end
-
-"""
-    with_filtergraphs_pwfs(definition; node=:pyramid)
-
-Replace the named Float32 OPD-input Pyramid node with the FilterGraphAlgorithms
-declaration, retaining the graph's links and boundaries. Prepare and step the
-result with AOS to retain source, exposure, detector, and DM timing. On GPU the
-node is prepared against the AOS graph's device buffers and records into the
-enclosing native capture.
-"""
-function with_filtergraphs_pwfs end
-
-"""
-    pwfs_camera_filter_graph(definition)
-
-Build a FilterGraphs description for the real Float32 OPD-input Pyramid,
-EMCCD and UInt16 frame layout that produce the AOS `:frame` output.
-The EMCCD integrates for the exposure duration in its AOS configuration.
-The graph propagates sample metadata supplied by the caller.
-"""
-function pwfs_camera_filter_graph end
-
-"""
-    with_filtergraphs_pwfs_camera(definition)
-
-Bind the FilterGraphAlgorithms camera nodes at their original positions in
-the AOS graph. Prepare with the existing AOS API and select native capture
-on GPU. AOS retains the source, model clock, exposure and DM command
-boundaries.
-"""
-function with_filtergraphs_pwfs_camera end
-
-"""
-    gpi2_plant_filter_graph(definition)
-
-Build a FilterGraphs recipe from a fitted GPI2 plant. The recipe retains
-the authored direct routes and diagnostic outputs. The science relay,
-atmosphere, mirror surfaces, pupil composition, and PWFS camera use the
-AOS physical models. Sparse calibration arrays are captured at preparation.
-"""
-function gpi2_plant_filter_graph end
-
-"""
-    prepare_filtergraphs_gpi2_hil(definition; command_input, target, exposure_ns)
-
-Prepare the GPI2 plant on FilterGraphs with the AOS lockstep HIL interface.
-The caller owns the model-time driver and stages commands through
-`hil_command_buffer`. A completed sample requires the matching command
-response before the next frame. The optional `exposure_ns` must match the
-authored detector exposure. Accelerator targets require native capture.
-"""
-function prepare_filtergraphs_gpi2_hil end
-
-"""
-    prepare_filtergraphs_pwfs_hil(definition; command_input, frame_slots=nothing)
-
-Prepare the authored CPU simulator with its PWFS camera executed by
-FilterGraphs. Supply a tuple of caller-owned raw frame arrays. Step with
-`step_hil_frame_at!(owner, driver, slot)`, selecting an idle slot, and use
-`hil_frame_buffer(owner)` after a successful step. The command buffer and
-sequence adoption follow the AOS lockstep HIL contract. AOS retains the
-source and model clock. Use a FilterGraphs build with CPU loan pools.
-
-Omit `frame_slots` when the caller obtains a new output loan each step. Pass
-the idle loan to `step_hil_frame_at!` as a `Matrix{UInt16}` with the reversed
-logical shape. The camera writes the logical frame in row-major wire order.
-The destination must be independent of all simulator storage and remain valid
-for the call. In this mode `hil_frame_buffer(owner)` describes the frame
-format only.
-"""
-function prepare_filtergraphs_pwfs_hil end
 
 """
     prepare_filtergraphs_external_pupil(prepared; single_scc_product=false,

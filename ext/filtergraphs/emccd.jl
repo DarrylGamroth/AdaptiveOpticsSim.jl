@@ -71,7 +71,7 @@ end
 
 FGA.capture_support(::Type{EMCCDF32}, device) = optical_capture_support(device)
 
-function prepare_captured_emccd(definition, photon_rate, frame, status=nothing)
+function prepare_captured_emccd(definition, photon_rate, frame, status)
     owner = prepare_emccd(definition, photon_rate, frame)
     AOG.graph_node_capture_capability(owner) isa AOG.GraphNodeCaptureSafe ||
         throw(ArgumentError("EMCCD acquisition does not support native capture on the selected device"))

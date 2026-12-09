@@ -444,7 +444,9 @@ function adopt_hil_command!(
         state.failed = true
         rethrow()
     end
-    return _commit_hil_command!(state, sequence)
+    state.active_command_sequence = sequence
+    state.command_response_required = false
+    return sequence
 end
 
 """
@@ -463,7 +465,12 @@ end
 function _require_hil_command_response(boundary::PreparedGraphHILBoundary, sequence::UInt64)
     state = boundary.state
     (state.failed || graph_failed(boundary.graph)) && _throw_hil_boundary_failed()
-    _require_hil_command_sequence(state, sequence)
+    state.command_response_required || throw(AlgorithmGraphError(
+        "no completed HIL frame is awaiting a command response",
+    ))
+    sequence == state.frame_sequence || throw(AlgorithmGraphError(
+        "expected command sequence $(state.frame_sequence), received $sequence",
+    ))
     graph_step_pending(boundary.graph) && throw(AlgorithmGraphError(
         "a graph with a pending frame cannot resolve a HIL command response",
     ))
@@ -471,22 +478,6 @@ function _require_hil_command_response(boundary::PreparedGraphHILBoundary, seque
         "the graph and HIL boundary frame sequences are not aligned",
     ))
     return state
-end
-
-function _require_hil_command_sequence(state::GraphHILBoundaryState, sequence::UInt64)
-    state.command_response_required || throw(AlgorithmGraphError(
-        "no completed HIL frame is awaiting a command response",
-    ))
-    sequence == state.frame_sequence || throw(AlgorithmGraphError(
-        "expected command sequence $(state.frame_sequence), received $sequence",
-    ))
-    return nothing
-end
-
-@inline function _commit_hil_command!(state::GraphHILBoundaryState, sequence::UInt64)
-    state.active_command_sequence = sequence
-    state.command_response_required = false
-    return sequence
 end
 
 adopt_hil_command!(boundary::PreparedGraphHILBoundary, sequence) =

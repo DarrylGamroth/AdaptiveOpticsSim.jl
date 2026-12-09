@@ -401,88 +401,7 @@ To prepare just the LLOWFS computation, use
 `document` and `algorithms` to `FilterGraphs.prepare_graph`. AOS still owns
 the exposure clocks, detector responses, and when a DM command takes effect.
 
-## GPI2 Pyramid photon rate on FilterGraphs
-
-The fitted GPI2 simulator's OPD-input Pyramid can use a direct
-FilterGraphAlgorithms declaration. Its real Float32 ports carry pupil OPD
-and photon rate. Complex fields, diffraction plans and the modulation
-workspace stay inside the Algorithm.
-
-~~~julia
-using AdaptiveOpticsSim, Proper, FilterGraphAlgorithms, FilterGraphs
-
-O = AdaptiveOpticsSim.Optics
-description = O.pwfs_filter_graph(pyramid_node)
-graph = FilterGraphs.prepare_graph(description.document; algorithms=description.algorithms)
-
-pilot_definition = O.with_filtergraphs_pwfs(aos_definition; node=:pyramid)
-~~~
-
-Prepare the standalone graph for native capture before GPU execution.
-Prepare the pilot definition using the existing AOS graph API. On GPU it
-records the same Algorithm into the enclosing AOS capture using the exact
-device arrays already routed to and from the node. AOS retains the source,
-DM inputs, model clock, detector exposure, and frame publication.
-
-To run the fitted camera through its raw UInt16 frame, use the full camera
-recipe. It follows the authored links from the Pyramid through EMCCD and
-frame layout. Supply sample metadata consistent with the configured exposure
-duration.
-
-~~~julia
-description = O.pwfs_camera_filter_graph(aos_definition)
-camera = FilterGraphs.prepare_graph(description.document; algorithms=description.algorithms)
-
-pilot_definition = O.with_filtergraphs_pwfs_camera(aos_definition)
-~~~
-
-Native FilterGraphs capture records all three camera nodes in one replay.
-The EMCCD advances its seeded random stream when its acquisition succeeds
-and restores the initial stream on reset. The AOS pilot binds the same
-camera Algorithms inside the enclosing AOS capture and keeps the source,
-model-time exposure, and DM command sequence under AOS ownership. The
-AOS CPU path binds the Pyramid and EMCCD to the graph's buffers during
-preparation. Standalone CPU execution accepts caller arrays per frame and
-uses the Algorithms' preallocated staging.
-
-With a FilterGraphs build that provides CPU loan pools, standalone callers
-can register the pupil OPD and raw frame arrays during preparation and
-select them independently on each sample.
-
-~~~julia
-camera = FilterGraphs.prepare_cpu_loans(description.document;
-    algorithms=description.algorithms, input_slots, output_slots)
-result = FilterGraphs.process_cpu_loan!(camera, input_index, output_index, sample_metadata)
-~~~
-
-The Pyramid shares its optical workspace across OPD slots. The EMCCD has
-one noise stream on fixed internal buffers. Frame layout writes to the
-selected output slot. The caller supplies an idle output slot and publishes
-it only when the result reports a completed frame. Keep the arrays alive
-and retain their shapes and storage while the camera is prepared.
-
-For a full fitted CPU simulator with a lockstep HIL boundary, prepare
-the camera inside the AOS graph with caller-owned raw-frame slots.
-
-~~~julia
-owner = O.prepare_filtergraphs_pwfs_hil(aos_definition; command_input, frame_slots)
-sample = AdaptiveOpticsSim.AlgorithmGraphs.step_hil_frame_at!(owner, driver, slot)
-frame = AdaptiveOpticsSim.AlgorithmGraphs.hil_frame_buffer(owner)
-~~~
-
-The simulator's existing pupil OPD is the fixed input loan. The camera's
-photon rate and detector output write directly into the corresponding AOS
-diagnostic arrays. The caller chooses an idle output slot and uses its
-frame after a successful step. A failed step can leave scratch data in
-the selected slot. Adopt the matching command sequence through the normal
-HIL interface before advancing again. The prepared owner and its driver
-remain single-writer. Reset does not overwrite caller-owned frame slots.
-
-Omit `frame_slots` when the HIL transport lends a frame after preparation.
-The caller passes a `Matrix{UInt16}` with reversed dimensions to
-`step_hil_frame_at!`. The camera writes row-major wire order through a
-logical view of that memory. Keep the loan valid and exclusive until the
-step returns. The simulator retains no reference to the borrowed storage.
+## Shack–Hartmann and CMOS camera adapters
 
 The standalone `Optics.shack_hartmann_rate_filter_graph(definition)` and
 `Optics.cmos_filter_graph(definition)` recipes expose the prepared AOS
@@ -518,28 +437,3 @@ CPU loan pools can bind the monochromatic Shack–Hartmann input slots directly
 and share the prepared optical scratch. The internal CMOS node retains one
 seeded random stream across the slots. Reset restores that stream for replay.
 Keep the owner single-writer while selecting input and raw-frame output slots.
-
-For the fitted GPI2 plant, `Optics.gpi2_plant_filter_graph(definition)`
-composes the science relay, atmosphere, mirror surfaces, tip/tilt response,
-pupil composition and the complete Pyramid camera. The recipe retains
-the authored direct routes. The calibrated actuator indices, modal basis
-and pupil support are bound during preparation.
-
-~~~julia
-owner = O.prepare_filtergraphs_gpi2_hil(definition; command_input, target)
-sample = AdaptiveOpticsSim.AlgorithmGraphs.step_hil_frame_at!(owner, driver)
-~~~
-
-Write the next correction into `hil_command_buffer(owner)` and adopt it
-with the completed sample sequence before stepping again. Call
-`discard_hil_command!(owner, sample.sequence)` to continue with the active
-correction. The host frame is available through
-`hil_frame_buffer`. Other outputs remain in the executor's storage and
-are available through `graph_output` between completed frames. Use the
-diagnostics and active inputs as read-only borrows. Keep their storage
-valid through any use and serialize stepping, adoption, discard and reset.
-
-On CUDA, preparation uploads the fixed pupil amplitude once. The raw
-frame readback is queued on the capture stream with the frame status.
-The HIL owner publishes the host frame after successful completion.
-Diagnostics remain available on the device for explicit reads.
