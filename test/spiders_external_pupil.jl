@@ -10,11 +10,13 @@ const IC = PipeWireAORTC.InstrumentConfiguration
 const DOMAIN = ntuple(_ -> UInt8(1), 16)
 const CPU = Backends.HostComputeDevice()
 
-length(ARGS) in (2, 3) || error(
-    "usage: spiders_external_pupil.jl cpu|cuda|amdgpu SIMULATIONS_REPOSITORY [trace]")
+length(ARGS) in (2, 3, 4) || error(
+    "usage: spiders_external_pupil.jl cpu|cuda|amdgpu SIMULATIONS_REPOSITORY [trace | timing FRAMES]")
 const BACKEND, SIMULATIONS = ARGS[1:2]
-const TRACE = length(ARGS) == 3
-@assert !TRACE || (ARGS[3] == "trace" && BACKEND != "cpu")
+const TRACE = length(ARGS) == 3 && ARGS[3] == "trace" && BACKEND != "cpu"
+const TIMING = length(ARGS) == 4 && ARGS[3] == "timing"
+@assert length(ARGS) == 2 || TRACE || TIMING
+const WARMUP_FRAMES = 64
 
 if BACKEND in ("cuda", "amdgpu")
     include(joinpath(@__DIR__, "../benchmarks/gpu_profile_ranges.jl"))
@@ -62,7 +64,7 @@ function compare(actual, expected; image_rtol, flux_rtol)
     return (; image_error, flux_error, total, reference)
 end
 
-function trace_replay!(plant, pupil, amplitude, period, coordinated)
+function matched_submission(plant, pupil, amplitude, period)
     counts = Ref((llowfs=0, fringed=0, unfringed=0))
     function emit(name, image, metadata)
         (; llowfs, fringed, unfringed) = counts[]
@@ -77,22 +79,60 @@ function trace_replay!(plant, pupil, amplitude, period, coordinated)
             domain=DOMAIN, generation=UInt64(1), sequence=UInt64(sequence))
         return nothing
     end
+    return submit, counts
+end
+
+function check_matched_frames!(counts, frames)
+    @assert counts[] == (llowfs=frames, fringed=frames ÷ 2, unfringed=frames ÷ 2)
+    counts[] = (llowfs=0, fringed=0, unfringed=0)
+    return nothing
+end
+
+function check_matched_step(plant, coordinated, sequence)
+    @assert AG.optical_execution_graph(plant, :llowfs) === coordinated
+    @assert AG.optical_execution_graph(plant, :scc; unfringed=iseven(sequence)) === coordinated
+    @assert graph_step_sequence(coordinated) == sequence - 1
+    return nothing
+end
+
+function trace_replay!(plant, pupil, amplitude, period, coordinated)
+    submit, counts = matched_submission(plant, pupil, amplitude, period)
     submit(5)
     submit(6)
-    @assert counts[] == (llowfs=2, fringed=1, unfringed=1)
-    counts[] = (llowfs=0, fringed=0, unfringed=0)
+    check_matched_frames!(counts, 2)
     capture() do
         for sequence in 7:10
             mark(() -> submit(sequence), "spiders_matched")
-            @assert AG.optical_execution_graph(plant, :scc) === coordinated
-            @assert graph_step_sequence(coordinated) == sequence - 1
+            check_matched_step(plant, coordinated, sequence)
         end
     end
-    @assert counts[] == (llowfs=4, fringed=2, unfringed=2)
-    return 4
+    check_matched_frames!(counts, 4)
+    return (; trace_steps=4)
 end
 
-function replay(instrument, target)
+function time_matched_frames!(submit, counts, plant, coordinated, first_sequence, frames)
+    @assert frames > 0 && iseven(frames)
+    elapsed_ns = Vector{Int}(undef, frames)
+    for index in eachindex(elapsed_ns)
+        sequence = first_sequence + index - 1
+        start_ns = time_ns()
+        submit(sequence)
+        elapsed_ns[index] = Int(time_ns() - start_ns)
+        check_matched_step(plant, coordinated, sequence)
+    end
+    check_matched_frames!(counts, frames)
+    return elapsed_ns
+end
+
+function timing_replay!(plant, pupil, amplitude, period, coordinated, frames)
+    submit, counts = matched_submission(plant, pupil, amplitude, period)
+    time_matched_frames!(submit, counts, plant, coordinated, 5, WARMUP_FRAMES)
+    elapsed_ns = time_matched_frames!(
+        submit, counts, plant, coordinated, 5 + WARMUP_FRAMES, frames)
+    return (; warmup_frames=WARMUP_FRAMES, elapsed_ns)
+end
+
+function replay(instrument, target, additional_replay)
     authored = YAML.load_file(joinpath(instrument, "simulation", "configuration-proper.yaml"))
     selection = authored["plant"]
     definition = joinpath(instrument, selection["definition"])
@@ -162,6 +202,7 @@ function replay(instrument, target)
             push!(events, name)
             observation = plant.observations[name]
             index = name === :llowfs ? 1 : active
+            @assert Accelerator === nothing || Accelerator.stream() == graphs[index].context.stream
             cpu_intensity = graph_output(reference[index], :intensity)
             pixels = AG._with_prepared_device_execution_context(observation.response.graph.context) do
                 Array(image)
@@ -210,13 +251,13 @@ function replay(instrument, target)
         previous_dm = dm
     end
     @assert length(results) == 19 && shared_steps == 3
-    trace_steps = TRACE ? trace_replay!(plant, pupil, amplitude, period, coordinated) : 0
+    extra = additional_replay(plant, pupil, amplitude, period, coordinated)
     return (; prefix_operations=length(prefix), captured_nodes=captured, shared_steps,
-        independent_steps, trace_steps,
+        independent_steps, trace_steps=0, extra...,
         comparisons=map(row -> Dict(string(key) => value for (key, value) in pairs(row)), results))
 end
 
-function main(backend, simulations)
+function main(backend, simulations, additional_replay)
     BLAS.set_num_threads(1)
     Backends.set_fft_provider_threads!(1)
     @assert Threads.nthreads() == 1
@@ -226,7 +267,7 @@ function main(backend, simulations)
         @assert Accelerator.functional()
         Backends.compute_device(DeviceArray(zeros(Float32, 1)))
     end
-    stats = replay(joinpath(simulations, "spiders"), target)
+    stats = replay(joinpath(simulations, "spiders"), target, additional_replay)
     revision = readchomp(`git -C $simulations rev-parse HEAD`)
     metadata = Dict("backend" => backend, "julia" => string(VERSION),
         "accelerator_package" => Accelerator === nothing ? "none" : string(pkgversion(Accelerator)),
@@ -237,4 +278,16 @@ function main(backend, simulations)
         sorted=true)
 end
 
-main(BACKEND, SIMULATIONS)
+if abspath(PROGRAM_FILE) == @__FILE__
+    additional_replay = if TRACE
+        trace_replay!
+    elseif TIMING
+        frames = parse(Int, ARGS[4])
+        @assert frames > 0 && iseven(frames) "timing requires a positive even frame count"
+        (plant, pupil, amplitude, period, coordinated) ->
+            timing_replay!(plant, pupil, amplitude, period, coordinated, frames)
+    else
+        (plant, pupil, amplitude, period, coordinated) -> (;)
+    end
+    main(BACKEND, SIMULATIONS, additional_replay)
+end

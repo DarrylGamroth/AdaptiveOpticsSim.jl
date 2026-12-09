@@ -257,17 +257,17 @@ function _enqueue_pixel_integration!(style::AcceleratorStyle, owner)
     return nothing
 end
 
-function _check_pixel_integration!(validation::_PixelIntegrationValidation)
-    Backends._read_prepared_device_buffer!(validation.context, parent(validation.host), validation.device)
+function _check_pixel_integration(validation::_PixelIntegrationValidation)
     iszero(only(validation.host)) || throw(AlgorithmGraphError(
         "pixel integration requires finite nonnegative cell-integrated flux"))
     return nothing
 end
-_check_pixel_integration!(::Nothing) = nothing
 
 function _integrate_pixels!(style::AcceleratorStyle, owner::_PixelIntegrationOwner)
     _enqueue_pixel_integration!(style, owner)
-    _check_pixel_integration!(owner.validation)
+    validation = owner.validation
+    Backends._read_prepared_device_buffer!(validation.context, parent(validation.host), validation.device)
+    _check_pixel_integration(validation)
     return nothing
 end
 
@@ -275,8 +275,13 @@ step_graph_node!(owner::_PixelIntegrationOwner) =
     _integrate_pixels!(execution_style(owner.output), owner)
 enqueue_captured_graph_node!(owner::_PixelIntegrationOwner) =
     _enqueue_pixel_integration!(execution_style(owner.output), owner)
+function _enqueue_captured_graph_node_status!(owner::_PixelIntegrationOwner, context)
+    validation = owner.validation
+    Backends._copy_prepared_device_buffer!(context, parent(validation.host), validation.device)
+    return nothing
+end
 _complete_captured_graph_node!(owner::_PixelIntegrationOwner) =
-    _check_pixel_integration!(owner.validation)
+    _check_pixel_integration(owner.validation)
 
 _pixel_integration_capture_capability(::AbstractComputeDevice) = GraphNodeCaptureUnsupported()
 _pixel_integration_capture_capability(

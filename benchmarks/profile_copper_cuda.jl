@@ -69,6 +69,7 @@ function node_samples!(graph, repeats, warmups, captured::Bool)
                 CUDA.record(start_event)
                 if captured
                     AG.enqueue_captured_graph_node!(owner)
+                    AG._enqueue_captured_graph_node_status!(owner, graph.context)
                 else
                     AG.enqueue_graph_node!(owner)
                 end

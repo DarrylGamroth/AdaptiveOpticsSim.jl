@@ -1,0 +1,17 @@
+workload,revision,backend,route,sample,equality_kernels,host_waits
+spiders,baseline,cuda,spiders_matched,1,2,17
+spiders,baseline,cuda,spiders_matched,2,2,17
+spiders,baseline,cuda,spiders_matched,3,2,17
+spiders,baseline,cuda,spiders_matched,4,2,17
+spiders,baseline,amd,spiders_matched,1,2,36
+spiders,baseline,amd,spiders_matched,2,2,36
+spiders,baseline,amd,spiders_matched,3,2,36
+spiders,baseline,amd,spiders_matched,4,2,36
+spiders,candidate,cuda,spiders_matched,1,2,12
+spiders,candidate,cuda,spiders_matched,2,2,12
+spiders,candidate,cuda,spiders_matched,3,2,12
+spiders,candidate,cuda,spiders_matched,4,2,12
+spiders,candidate,amd,spiders_matched,1,2,12
+spiders,candidate,amd,spiders_matched,2,2,12
+spiders,candidate,amd,spiders_matched,3,2,12
+spiders,candidate,amd,spiders_matched,4,2,12

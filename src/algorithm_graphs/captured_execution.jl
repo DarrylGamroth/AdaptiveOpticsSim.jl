@@ -143,6 +143,14 @@ end
     return nothing
 end
 
+@inline _enqueue_captured_node_statuses!(::Tuple{}, context) = nothing
+
+@inline function _enqueue_captured_node_statuses!(nodes::Tuple, context)
+    _enqueue_captured_graph_node_status!(first(nodes).owner, context)
+    _enqueue_captured_node_statuses!(Base.tail(nodes), context)
+    return nothing
+end
+
 @inline _complete_captured_nodes!(::Tuple{}) = nothing
 
 @inline function _complete_captured_nodes!(nodes::Tuple)
@@ -449,6 +457,17 @@ end
     nodes::NamedTuple,
 )
     _complete_captured_nodes!(values(nodes))
+    return nothing
+end
+
+@inline _enqueue_prepared_graph_status!(execution, nodes::NamedTuple, context) = nothing
+
+@inline function _enqueue_prepared_graph_status!(
+    ::_PreparedCapturedGraphExecution,
+    nodes::NamedTuple,
+    context,
+)
+    _enqueue_captured_node_statuses!(values(nodes), context)
     return nothing
 end
 

@@ -218,12 +218,16 @@ function _finish_pending_graph_step!(graph::PreparedAlgorithmGraph, complete,
     state = graph.state
     try
         _with_prepared_device_execution_context(graph.context) do
+            # Status transfers may block on pageable host memory. Keep them
+            # on the replay stream and defer them to the completion boundary.
+            _enqueue_prepared_graph_status!(graph.execution, graph.nodes, graph.context)
             synchronize(graph.execution, graph.context)
         end
         _complete_prepared_graph_execution!(graph.execution, graph.nodes)
         complete === nothing || complete()
     catch
         state.failed = true
+        _drain_failed_graph_submission!(graph)
         state.pending = false
         rethrow()
     end

@@ -68,4 +68,51 @@ end
         @test only(Array(graph_output(gpu,:flux)))==1f0
     end
 end
+
+@testset "captured AMDGPU checks both pixel integration nodes before publishing" begin
+    host = fill(2f0, 2, 2)
+    invalid_host = fill(-1f0, size(host))
+    first_input, second_input = AMDGPU.ROCArray(host), AMDGPU.ROCArray(host)
+    geometry = (input_shape=size(host), output_shape=size(host),
+        input_sampling_m=(1.0, 1.0), output_sampling_m=(1.0, 1.0),
+        input_center_pixel=(1.5, 1.5), output_center_pixel=(1.5, 1.5),
+        input_schema="test.pixel-integration.input/1",
+        output_schema="test.pixel-integration.output/1", T=Float32)
+    nodes = (pixel_integration_node(:first; geometry...),
+        pixel_integration_node(:second; geometry...))
+    graph = prepare_algorithm_graph(algorithm_graph(nodes;
+        inputs=(graph_input(:first, :first => :input, first_input),
+            graph_input(:second, :second => :input, second_input)),
+        outputs=(graph_output(:first, :first => :output),
+            graph_output(:second, :second => :output)));
+        target=TARGET, execution=CapturedGraphExecution())
+    @test captured_graph_node_count(graph) == 2
+    status = AlgorithmGraphs.prepared_graph_node(graph, :first).validation.host
+    sentinel = typemax(eltype(status))
+    status[1] = sentinel
+    ticket = step_graph_async!(graph)
+    AMDGPU.synchronize(graph.context.stream)
+    @test AlgorithmGraphs.graph_step_pending(graph)
+    @test only(status) == sentinel
+    @test wait_graph_step!(ticket) === graph
+    @test iszero(only(status))
+    for invalid in (:first, :second)
+        AlgorithmGraphs.copyto_graph_input!(graph, invalid, invalid_host)
+        ticket = step_graph_async!(graph)
+        @test AlgorithmGraphs.graph_step_pending(graph)
+        @test_throws AlgorithmGraphError reset_graph!(graph)
+        @test_throws AlgorithmGraphError wait_graph_step!(ticket)
+        @test AlgorithmGraphs.graph_failed(graph)
+        @test !AlgorithmGraphs.graph_step_pending(graph)
+        @test AlgorithmGraphs.graph_step_sequence(graph) == 1
+        @test_throws AlgorithmGraphError wait_graph_step!(ticket)
+        @test_throws AlgorithmGraphError step_graph_async!(graph)
+        reset_graph!(graph)
+        AlgorithmGraphs.copyto_graph_input!(graph, invalid, host)
+        step_graph!(graph)
+        @test !AlgorithmGraphs.graph_failed(graph)
+        @test AlgorithmGraphs.graph_step_sequence(graph) == 1
+        @test Array(graph_output(graph, :first)) == Array(graph_output(graph, :second)) == host
+    end
+end
 @test !any(id->id.name=="CUDA",keys(Base.loaded_modules))

@@ -46,8 +46,14 @@ function train_capture(graph,operation)
 end
 function train_replay(graph,captured)
     TRAIN_BACKEND._with_prepared_device_execution_context(graph.context) do
-        Proper.launch_cuda_graph!(captured);CUDA.synchronize()
-        AlgorithmGraphs._complete_captured_graph_node!(AlgorithmGraphs.prepared_graph_node(graph,:camera_pixels))
+        pixels = AlgorithmGraphs.prepared_graph_node(graph,:camera_pixels)
+        try
+            Proper.launch_cuda_graph!(captured)
+            AlgorithmGraphs._enqueue_captured_graph_node_status!(pixels,graph.context)
+        finally
+            CUDA.synchronize()
+        end
+        AlgorithmGraphs._complete_captured_graph_node!(pixels)
     end
 end
 function train_node_count(graph)

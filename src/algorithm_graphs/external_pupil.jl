@@ -125,7 +125,7 @@ _scaled_intensity_valid(::Type{T},intensity,scale) where {T} =
 
 # Exact graph bindings and replaceable scratch belong to this owner, separate
 # from the scientific Float64 exposure state. Each owner is externally serialized
-# together with its optical graph and uses that graph's retained stream.
+# together with its optical graphs and uses their prepared publication stream.
 struct _ExternalExposureExecution{C,V,H,D,O,G,A,F,R,S}
     context::C
     validation::V
@@ -136,7 +136,7 @@ struct _ExternalExposureExecution{C,V,H,D,O,G,A,F,R,S}
     accumulate::A
     finish::F
     clear::R
-    scale::S
+    finish_response::S
 end
 
 @kernel function _validate_external_intensity_kernel!(flags, intensity, ::Type{T}, scale) where {T}
@@ -203,17 +203,21 @@ function _prepare_external_exposure_execution(::Type{T}, graph, exposure, intens
             exposure.integrated,intensity,overlap;ndrange=length(intensity))
         finish = () -> (exposure.image .= exposure.integrated ./ exposure.duration_ns; nothing)
         clear = () -> (fill!(exposure.integrated,0); nothing)
-        scale = response === nothing ? nothing :
-            () -> (graph_input(response.graph,response.input) .= exposure.image .* rate_scale; nothing)
+        # Publish the mean image and the derived photon rate on the same stream.
+        function finish_response()
+            finish()
+            graph_input(response.graph,response.input) .= exposure.image .* rate_scale
+            return nothing
+        end
         # Compile and warm each exact enqueue before capture. Only scratch and
         # zero-valued cold exposure buffers are touched; no history/RNG advances.
         validate(); accumulate(); clear(); finish()
-        scale === nothing || scale()
+        response === nothing || finish_response()
         _synchronize_prepared_device_execution_context!(context)
         capture = f -> Backends._capture_prepared_device_kernel_graph(f,context)
         return _ExternalExposureExecution(context,validation,host_validation,overlap,host_overlap,
             capture(validate),capture(accumulate),capture(finish),capture(clear),
-            scale === nothing ? nothing : capture(scale))
+            response === nothing ? nothing : capture(finish_response))
     end
 end
 
@@ -257,6 +261,10 @@ _finish_exposure!(::Nothing,exposure) =
 _finish_exposure!(execution::_ExternalExposureExecution,exposure) =
     _launch_prepared_device_graph!(execution.finish,execution.context,
         (exposure.integrated,exposure.image))
+_finish_exposure!(execution,exposure,response) = _finish_exposure!(execution,exposure)
+_finish_exposure!(execution::_ExternalExposureExecution,exposure,response::NamedTuple) =
+    _launch_prepared_device_graph!(execution.finish_response,execution.context,
+        (exposure.integrated,exposure.image,graph_input(response.graph,response.input)))
 _synchronize_exposure_image!(::Nothing, image) =
     Backends.synchronize_backend!(execution_style(image))
 _synchronize_exposure_image!(execution::_ExternalExposureExecution, image) =
@@ -318,9 +326,9 @@ function _integrate_intensity!(emit::F,exposure,intensity,timestamp,duration,exe
         if cursor==boundary
             emitted = exposure.covered_ns==exposure.duration_ns
             if emitted
-                _finish_exposure!(execution,exposure)
-                # A consumer may copy the borrowed image to the host or submit
-                # a detector graph on another stream. Publish completed pixels.
+                _finish_exposure!(execution,exposure,response)
+                # Complete the borrowed image and any prepared detector input
+                # before advancing the sequence or invoking the consumer.
                 _synchronize_exposure_image!(execution, exposure.image)
                 exposure.sequence+=1
                 emit(exposure.image,ModelTimestamp(exposure.start_ns),ModelDuration(exposure.duration_ns),exposure.sequence)
@@ -702,7 +710,11 @@ function prepare_external_pupil(graphs::NamedTuple;exposure_durations::NamedTupl
     exposure_execution = NamedTuple{keys(graphs)}(map(keys(graphs)) do name
         observation = getproperty(observations,name)
         map(_observation_graphs(getproperty(graphs,name),observation)) do graph
-            _prepare_external_exposure_execution(target,graph,getproperty(exposures,name),
+            # Coordinated propagation publishes every branch on one stream.
+            # Keep those images and the chopped exposure buffers there; an
+            # independent fallback completes its own graph before validation.
+            publisher = propagation === nothing ? graph : propagation.graph
+            _prepare_external_exposure_execution(target,publisher,getproperty(exposures,name),
                 graph_output(graph,observation.output),_observation_response(observation))
         end
     end)
@@ -864,31 +876,39 @@ end
 @inline _synchronize_external_response!(execution, context) =
     _synchronize_prepared_graph_execution_context!(execution, context)
 
+_emit_observation!(emit::F, ::Nothing, context, name, image, metadata) where {F} =
+    emit(name, image, metadata)
+function _emit_observation!(emit::F, execution::_ExternalExposureExecution, context,
+        name, image, metadata) where {F}
+    execution.context === context && return emit(name, image, metadata)
+    # Preserve the branch stream observed by user callbacks when the joint
+    # publication stream owns the exposure.
+    return _with_prepared_device_execution_context(context) do
+        emit(name, image, metadata)
+    end
+end
+
 function _integrate_observation!(emit::F, name, graph, observation, exposure, execution,
         sampling_node, timestamp, duration, generation, validated, kind=nothing) where {F}
     sampling = optical_sampling_m(prepared_graph_node(graph, sampling_node))
     intensity = graph_output(graph, observation.output)
     response = _observation_response(observation)
+    callback_context = graph.context
     receive = function (image,pts,exposure,output_sequence)
         metadata = (;pts=model_nanoseconds(pts),duration=UInt64(model_nanoseconds(exposure)),
             generation,sequence=output_sequence,sampling_m=sampling)
         kind === nothing || (metadata = merge(metadata,(;chopped_image_kind=kind)))
         if response === nothing
-            emit(name,image,metadata)
+            _emit_observation!(emit,execution,callback_context,name,image,metadata)
         else
-            input = graph_input(response.graph, response.input)
             if execution === nothing
+                input = graph_input(response.graph, response.input)
                 _with_prepared_device_execution_context(response.graph.context) do
                     input .= image .* response.normalized_to_photon_rate
                 end
-            else
-                _launch_prepared_device_graph!(execution.scale,execution.context,(image,input))
-                # Response graphs own a different stream. Publish scaled pixels
-                # before their submission, as with the original host broadcast.
-                _synchronize_prepared_device_execution_context_blocking!(execution.context)
             end
             _step_graph!(response.graph, _synchronize_external_response!)
-            emit(name,graph_output(response.graph, response.output),
+            _emit_observation!(emit,execution,callback_context,name,graph_output(response.graph, response.output),
                 merge(metadata,(;quantity=:detector_frame,frame_schema=response.frame_schema)))
         end
     end
@@ -902,9 +922,7 @@ function _integrate_observation!(emit::F, name, graph, observation, exposure, ex
     return _with_prepared_device_execution_context(execution.context) do
         emitted = _integrate_intensity!(receive,exposure,intensity,timestamp,duration,execution;
             validated, observation)
-        # Both chopping variants share scientific accumulation storage but
-        # retain separate streams; complete the final clear before handing
-        # that storage to the next variant or the caller.
+        # Complete the final clear before returning the borrowed storage.
         _synchronize_prepared_device_execution_context_blocking!(execution.context)
         emitted
     end
@@ -974,7 +992,7 @@ function _reset_external_exposure!(prepared,name,time;image=false)
         _with_prepared_device_execution_context(execution.context) do
             _reset_intensity_exposure!(exposure,time,execution)
             image && _finish_exposure!(execution,exposure)
-            # A chopped variant may next integrate on its own stream.
+            # An independently prepared chopped variant can use another stream.
             _synchronize_prepared_device_execution_context!(execution.context)
         end
     end
@@ -992,8 +1010,10 @@ OPD is sanitized to zero. The sample is piecewise constant over its declared
 model interval and cannot exceed the shortest exposure. Sequence/time/loss gaps
 or a newer generation invalidate partial exposures. Duplicate/overlapping and
 older-generation samples are rejected with `false`. Different domains require
-repreparation. `emit(name,image,metadata)` runs synchronously; copy its borrowed
-image before retaining it. No transport or controller runs in this API.
+repreparation. `emit(name,image,metadata)` runs synchronously with a completed
+borrowed image. Copy the image before retaining it. A callback that queues
+asynchronous GPU work on its own buffers manages that work's completion.
+No transport or controller runs in this API.
 Chopped observations classify the actual model-time exposure, not receive or
 emission parity. A gap discards partial coverage without moving the phase origin.
 """

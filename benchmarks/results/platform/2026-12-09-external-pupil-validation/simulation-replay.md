@@ -40,3 +40,7 @@ HSA_OVERRIDE_GFX_VERSION=10.3.0 LD_LIBRARY_PATH=/opt/rocm/lib \
 The local runs use Julia 1.13.4 and one Julia, BLAS, and FFT-provider thread. CPU and AMDGPU 2.9.2 use published Proper 0.4.4. CUDA 6.6.0 uses Proper source revision `751164245c157f74d0d8170c16d549e05acc62d4` for cuFFT compatibility.
 
 Pass `trace` as the third argument under the corresponding GPU profiler. The replay verifies all four samples, then runs two warmups and four traced submissions on the same plant with the last pupil and staged DM. Each `spiders_matched` range surrounds one `step_external_pupil!` call, including detector response and a callback that counts frames. The trace emits each SCC phase twice and four LLOWFS frames.
+
+The subsequent synchronization study traces individual waits in these frames and identifies their source in the graph, exposure, or GPU memory owner. [SPIDERS frame synchronization](spiders-waits.md)
+
+The unprofiled follow-up measures warmed frame service time for the same replay on CUDA and AMDGPU, including a standalone AMDGPU control. [SPIDERS frame timing](spiders-frame-timing.md)

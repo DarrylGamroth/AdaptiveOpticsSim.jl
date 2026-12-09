@@ -156,6 +156,8 @@ publication that native command-graph replay cannot repeat.
 end
 
 @inline _preflight_captured_graph_node!(owner) = nothing
+# Submit any status transfers on the replay stream before graph completion.
+@inline _enqueue_captured_graph_node_status!(owner, context) = nothing
 @inline _complete_captured_graph_node!(owner) = nothing
 
 """
