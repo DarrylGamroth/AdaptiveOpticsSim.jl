@@ -48,7 +48,7 @@ end
     return value
 end
 
-@kernel function sh_sample_spot_stack_kernel!(spot_cube, intensity_stack,
+@kernel function sh_sample_spot_stack_kernel!(spot_cube, rate_map, intensity_stack,
     valid_mask, ratio, n_sub::Int, pad::Int, n_out::Int)
     i, j, u, v = @index(Global, NTuple)
     if i <= n_sub && j <= n_sub && u <= n_out && v <= n_out
@@ -59,6 +59,9 @@ end
                 u, v, pad, n_out, ratio)
         end
         @inbounds spot_cube[index, u, v] = value
+        if rate_map !== nothing
+            @inbounds rate_map[(i - 1) * n_out + u, (j - 1) * n_out + v] = value
+        end
     end
 end
 
@@ -86,7 +89,7 @@ function sample_spot_stack!(style::AcceleratorStyle,
     n_out = size(propagation.sampled_spot_cube, 2)
     n_sub = n_lenslets(optics)
     launch_kernel!(style, sh_sample_spot_stack_kernel!,
-        propagation.sampled_spot_cube, propagation.intensity_stack,
+        propagation.sampled_spot_cube, nothing, propagation.intensity_stack,
         optics.front_end.layout.valid_mask, propagation.sampling_ratio,
         n_sub, pad, n_out; ndrange=(n_sub, n_sub, n_out, n_out))
     return propagation.sampled_spot_cube
@@ -1178,14 +1181,10 @@ end
 
     n_out = size(workspace.sampled_spot_cube, 2)
     launch_kernel_async!(style, sh_sample_spot_stack_kernel!,
-        workspace.sampled_spot_cube, workspace.intensity_stack,
+        workspace.sampled_spot_cube, output.values, workspace.intensity_stack,
         optics.front_end.layout.valid_mask, workspace.sampling_ratio,
         n_sub, pad, n_out; ndrange=(n_sub, n_sub, n_out, n_out))
 
-    rate_map = output.values
-    launch_kernel_async!(style, _shack_hartmann_rate_map_copy_kernel!,
-        rate_map, workspace.sampled_spot_cube, n_sub, n_out, n_out, 0;
-        ndrange=(n_sub, n_sub, n_out, n_out))
     return output
 end
 

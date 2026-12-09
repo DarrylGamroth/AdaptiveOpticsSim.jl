@@ -578,12 +578,22 @@ end
         sample_input = reshape(collect(1.0:64.0), 4, 4, n_spots)
         sampled = fill(-1.0, n_spots, 2, 2)
         AdaptiveOpticsSim.Backends.launch_kernel!(KA_CPU_STYLE, WavefrontSensors.sh_sample_spot_stack_kernel!,
-            sampled, sample_input, valid_mask, 2.0, n_sub, 4, 2;
+            sampled, nothing, sample_input, valid_mask, 2.0, n_sub, 4, 2;
             ndrange=(n_sub, n_sub, 2, 2))
         mark_ka_cpu_kernel!(:sh_sample_spot_stack_kernel!)
         @test sampled[1, 1, 1] == sum(sample_input[1:2, 1:2, 1])
         @test sampled[3, 1, 1] == 0.0
         @test sampled[4, 2, 2] == sum(sample_input[3:4, 3:4, 4])
+
+        expected_mosaic = fill(NaN, 2n_sub, 2n_sub)
+        WavefrontSensors._tile_shack_hartmann_spot_cube!(expected_mosaic, sampled, n_sub)
+        mosaic = fill(NaN, size(expected_mosaic))
+        sampled_with_mosaic = fill(NaN, size(sampled))
+        AdaptiveOpticsSim.Backends.launch_kernel!(KA_CPU_STYLE, WavefrontSensors.sh_sample_spot_stack_kernel!,
+            sampled_with_mosaic, mosaic, sample_input, valid_mask, 2.0, n_sub, 4, 2;
+            ndrange=(n_sub, n_sub, 2, 2))
+        @test sampled_with_mosaic == sampled
+        @test mosaic == expected_mosaic
 
     end
 
