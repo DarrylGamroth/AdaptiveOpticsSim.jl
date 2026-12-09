@@ -1,0 +1,73 @@
+backend,revision,region,replay,copy_api_calls,synchronization_api_calls,cuda_stream_queries,hsa_signal_waits_inside_copy/total,stream_ids,hsa_queue_ids,cuda_transfers,amdgpu_copy_dispatches,host_api_order
+cuda,baseline,stage-frame,1,1,2,5,,15,,Device-to-Host 768 B (Device → Pageable),,cuGraphLaunch → cuStreamQuery ×3 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×2 → cuEventSynchronize
+cuda,baseline,adopt-commands,1,3,3,12,,15,,Host-to-Device 512 B (Pageable → Device); Host-to-Device 8 B (Pageable → Device); Host-to-Device 52 B (Pageable → Device),,cuMemcpyAsync → cuStreamQuery ×2 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×4 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×6 → cuEventSynchronize
+cuda,baseline,stage-frame,2,1,2,13,,15,,Device-to-Host 768 B (Device → Pageable),,cuGraphLaunch → cuStreamQuery ×11 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×2 → cuEventSynchronize
+cuda,baseline,adopt-commands,2,3,3,13,,15,,Host-to-Device 512 B (Pageable → Device); Host-to-Device 8 B (Pageable → Device); Host-to-Device 52 B (Pageable → Device),,cuMemcpyAsync → cuStreamQuery ×5 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×2 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×6 → cuEventSynchronize
+cuda,baseline,stage-frame,3,1,2,14,,15,,Device-to-Host 768 B (Device → Pageable),,cuGraphLaunch → cuStreamQuery ×12 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×2 → cuEventSynchronize
+cuda,baseline,adopt-commands,3,3,3,17,,15,,Host-to-Device 512 B (Pageable → Device); Host-to-Device 8 B (Pageable → Device); Host-to-Device 52 B (Pageable → Device),,cuMemcpyAsync → cuStreamQuery ×5 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×6 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×6 → cuEventSynchronize
+cuda,baseline,stage-frame,4,1,2,16,,15,,Device-to-Host 768 B (Device → Pageable),,cuGraphLaunch → cuStreamQuery ×14 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×2 → cuEventSynchronize
+cuda,baseline,adopt-commands,4,3,3,16,,15,,Host-to-Device 512 B (Pageable → Device); Host-to-Device 8 B (Pageable → Device); Host-to-Device 52 B (Pageable → Device),,cuMemcpyAsync → cuStreamQuery ×5 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×5 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×6 → cuEventSynchronize
+cuda,baseline,stage-frame-pinned,1,1,2,17,,17,,Device-to-Host 768 B (Device → Pageable),,cuGraphLaunch → cuStreamQuery ×15 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×2 → cuEventSynchronize
+cuda,baseline,adopt-commands-pinned,1,3,6,23,,17,,Host-to-Device 512 B (Pinned → Device); Host-to-Device 8 B (Pinned → Device); Host-to-Device 52 B (Pinned → Device),,cuMemcpyAsync → cuStreamQuery ×3 → cuEventSynchronize → cuStreamQuery ×2 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×6 → cuEventSynchronize → cuStreamQuery ×2 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×8 → cuEventSynchronize → cuStreamQuery ×2 → cuEventSynchronize
+cuda,baseline,stage-frame-pinned,2,1,2,17,,17,,Device-to-Host 768 B (Device → Pageable),,cuGraphLaunch → cuStreamQuery ×15 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×2 → cuEventSynchronize
+cuda,baseline,adopt-commands-pinned,2,3,6,28,,17,,Host-to-Device 512 B (Pinned → Device); Host-to-Device 8 B (Pinned → Device); Host-to-Device 52 B (Pinned → Device),,cuMemcpyAsync → cuStreamQuery ×7 → cuEventSynchronize → cuStreamQuery ×2 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×8 → cuEventSynchronize → cuStreamQuery ×2 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×7 → cuEventSynchronize → cuStreamQuery ×2 → cuEventSynchronize
+cuda,baseline,stage-frame-pinned,3,1,2,18,,17,,Device-to-Host 768 B (Device → Pageable),,cuGraphLaunch → cuStreamQuery ×16 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×2 → cuEventSynchronize
+cuda,baseline,adopt-commands-pinned,3,3,6,27,,17,,Host-to-Device 512 B (Pinned → Device); Host-to-Device 8 B (Pinned → Device); Host-to-Device 52 B (Pinned → Device),,cuMemcpyAsync → cuStreamQuery ×6 → cuEventSynchronize → cuStreamQuery ×2 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×7 → cuEventSynchronize → cuStreamQuery ×2 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×8 → cuEventSynchronize → cuStreamQuery ×2 → cuEventSynchronize
+cuda,baseline,stage-frame-pinned,4,1,2,17,,17,,Device-to-Host 768 B (Device → Pageable),,cuGraphLaunch → cuStreamQuery ×15 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×2 → cuEventSynchronize
+cuda,baseline,adopt-commands-pinned,4,3,6,26,,17,,Host-to-Device 512 B (Pinned → Device); Host-to-Device 8 B (Pinned → Device); Host-to-Device 52 B (Pinned → Device),,cuMemcpyAsync → cuStreamQuery ×6 → cuEventSynchronize → cuStreamQuery ×2 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×7 → cuEventSynchronize → cuStreamQuery ×2 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×7 → cuEventSynchronize → cuStreamQuery ×2 → cuEventSynchronize
+cuda,baseline,reset-boundary,1,3,5,18,,15,,Host-to-Device 512 B (Pageable → Device); Host-to-Device 8 B (Pageable → Device); Host-to-Device 52 B (Pageable → Device),,cuStreamQuery ×2 → cuEventSynchronize → cuStreamQuery ×2 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×5 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×4 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×5 → cuEventSynchronize
+cuda,baseline,prepare-snapshot,1,3,3,9,,19,,Device-to-Host 512 B (Device → Pageable); Device-to-Host 8 B (Device → Pageable); Device-to-Host 52 B (Device → Pageable),,cuStreamQuery → cuMemcpyAsync → cuStreamQuery ×2 → cuEventSynchronize → cuStreamQuery → cuMemcpyAsync → cuStreamQuery ×2 → cuEventSynchronize → cuStreamQuery → cuMemcpyAsync → cuStreamQuery ×2 → cuEventSynchronize
+amdgpu,baseline,stage-frame,1,1,3,,1/3,2,3,,1,hipGraphLaunch → hipStreamSynchronize → hipMemcpyWithStream → hipStreamSynchronize ×2
+amdgpu,baseline,adopt-commands,1,3,3,,3/6,2,3,,3,hipMemcpyWithStream → hipStreamSynchronize → hipMemcpyWithStream → hipStreamSynchronize → hipMemcpyWithStream → hipStreamSynchronize
+amdgpu,baseline,stage-frame,2,1,3,,1/3,2,3,,1,hipGraphLaunch → hipStreamSynchronize → hipMemcpyWithStream → hipStreamSynchronize ×2
+amdgpu,baseline,adopt-commands,2,3,3,,3/6,2,3,,3,hipMemcpyWithStream → hipStreamSynchronize → hipMemcpyWithStream → hipStreamSynchronize → hipMemcpyWithStream → hipStreamSynchronize
+amdgpu,baseline,stage-frame,3,1,3,,1/3,2,3,,1,hipGraphLaunch → hipStreamSynchronize → hipMemcpyWithStream → hipStreamSynchronize ×2
+amdgpu,baseline,adopt-commands,3,3,3,,3/6,2,3,,3,hipMemcpyWithStream → hipStreamSynchronize → hipMemcpyWithStream → hipStreamSynchronize → hipMemcpyWithStream → hipStreamSynchronize
+amdgpu,baseline,stage-frame,4,1,3,,1/3,2,3,,1,hipGraphLaunch → hipStreamSynchronize → hipMemcpyWithStream → hipStreamSynchronize ×2
+amdgpu,baseline,adopt-commands,4,3,3,,3/6,2,3,,3,hipMemcpyWithStream → hipStreamSynchronize → hipMemcpyWithStream → hipStreamSynchronize → hipMemcpyWithStream → hipStreamSynchronize
+amdgpu,baseline,stage-frame-pinned,1,1,3,,1/3,3,4,,1,hipGraphLaunch → hipStreamSynchronize → hipMemcpyWithStream → hipStreamSynchronize ×2
+amdgpu,baseline,adopt-commands-pinned,1,3,3,,3/6,3,4,,3,hipMemcpyWithStream → hipStreamSynchronize → hipMemcpyWithStream → hipStreamSynchronize → hipMemcpyWithStream → hipStreamSynchronize
+amdgpu,baseline,stage-frame-pinned,2,1,3,,1/3,3,4,,1,hipGraphLaunch → hipStreamSynchronize → hipMemcpyWithStream → hipStreamSynchronize ×2
+amdgpu,baseline,adopt-commands-pinned,2,3,3,,3/6,3,4,,3,hipMemcpyWithStream → hipStreamSynchronize → hipMemcpyWithStream → hipStreamSynchronize → hipMemcpyWithStream → hipStreamSynchronize
+amdgpu,baseline,stage-frame-pinned,3,1,3,,1/3,3,4,,1,hipGraphLaunch → hipStreamSynchronize → hipMemcpyWithStream → hipStreamSynchronize ×2
+amdgpu,baseline,adopt-commands-pinned,3,3,3,,3/6,3,4,,3,hipMemcpyWithStream → hipStreamSynchronize → hipMemcpyWithStream → hipStreamSynchronize → hipMemcpyWithStream → hipStreamSynchronize
+amdgpu,baseline,stage-frame-pinned,4,1,3,,1/3,3,4,,1,hipGraphLaunch → hipStreamSynchronize → hipMemcpyWithStream → hipStreamSynchronize ×2
+amdgpu,baseline,adopt-commands-pinned,4,3,3,,3/6,3,4,,3,hipMemcpyWithStream → hipStreamSynchronize → hipMemcpyWithStream → hipStreamSynchronize → hipMemcpyWithStream → hipStreamSynchronize
+amdgpu,baseline,reset-boundary,1,3,5,,3/6,2,3,,3,hipStreamSynchronize ×2 → hipMemcpyWithStream → hipStreamSynchronize → hipMemcpyWithStream → hipStreamSynchronize → hipMemcpyWithStream → hipStreamSynchronize
+amdgpu,baseline,prepare-snapshot,1,3,6,,3/6,4,4,,3,hipMemcpyWithStream → hipStreamSynchronize ×2 → hipMemcpyWithStream → hipStreamSynchronize ×2 → hipMemcpyWithStream → hipStreamSynchronize ×2
+cuda,optimized,stage-frame,1,1,2,51,,15,,Device-to-Host 768 B (Device → Pageable),,cuGraphLaunch → cuStreamQuery ×49 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×2 → cuEventSynchronize
+cuda,optimized,adopt-commands,1,3,1,5,,15,,Host-to-Device 512 B (Pageable → Device); Host-to-Device 8 B (Pageable → Device); Host-to-Device 52 B (Pageable → Device),,cuMemcpyAsync ×3 → cuStreamQuery ×5 → cuEventSynchronize
+cuda,optimized,stage-frame,2,1,2,15,,15,,Device-to-Host 768 B (Device → Pageable),,cuGraphLaunch → cuStreamQuery ×13 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×2 → cuEventSynchronize
+cuda,optimized,adopt-commands,2,3,1,6,,15,,Host-to-Device 512 B (Pageable → Device); Host-to-Device 8 B (Pageable → Device); Host-to-Device 52 B (Pageable → Device),,cuMemcpyAsync ×3 → cuStreamQuery ×6 → cuEventSynchronize
+cuda,optimized,stage-frame,3,1,2,15,,15,,Device-to-Host 768 B (Device → Pageable),,cuGraphLaunch → cuStreamQuery ×13 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×2 → cuEventSynchronize
+cuda,optimized,adopt-commands,3,3,1,6,,15,,Host-to-Device 512 B (Pageable → Device); Host-to-Device 8 B (Pageable → Device); Host-to-Device 52 B (Pageable → Device),,cuMemcpyAsync ×3 → cuStreamQuery ×6 → cuEventSynchronize
+cuda,optimized,stage-frame,4,1,2,16,,15,,Device-to-Host 768 B (Device → Pageable),,cuGraphLaunch → cuStreamQuery ×14 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×2 → cuEventSynchronize
+cuda,optimized,adopt-commands,4,3,1,7,,15,,Host-to-Device 512 B (Pageable → Device); Host-to-Device 8 B (Pageable → Device); Host-to-Device 52 B (Pageable → Device),,cuMemcpyAsync ×3 → cuStreamQuery ×7 → cuEventSynchronize
+cuda,optimized,stage-frame-pinned,1,1,2,17,,17,,Device-to-Host 768 B (Device → Pageable),,cuGraphLaunch → cuStreamQuery ×15 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×2 → cuEventSynchronize
+cuda,optimized,adopt-commands-pinned,1,3,1,8,,17,,Host-to-Device 512 B (Pinned → Device); Host-to-Device 8 B (Pinned → Device); Host-to-Device 52 B (Pinned → Device),,cuMemcpyAsync ×3 → cuStreamQuery ×8 → cuEventSynchronize
+cuda,optimized,stage-frame-pinned,2,1,2,16,,17,,Device-to-Host 768 B (Device → Pageable),,cuGraphLaunch → cuStreamQuery ×14 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×2 → cuEventSynchronize
+cuda,optimized,adopt-commands-pinned,2,3,1,8,,17,,Host-to-Device 512 B (Pinned → Device); Host-to-Device 8 B (Pinned → Device); Host-to-Device 52 B (Pinned → Device),,cuMemcpyAsync ×3 → cuStreamQuery ×8 → cuEventSynchronize
+cuda,optimized,stage-frame-pinned,3,1,2,16,,17,,Device-to-Host 768 B (Device → Pageable),,cuGraphLaunch → cuStreamQuery ×14 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×2 → cuEventSynchronize
+cuda,optimized,adopt-commands-pinned,3,3,1,9,,17,,Host-to-Device 512 B (Pinned → Device); Host-to-Device 8 B (Pinned → Device); Host-to-Device 52 B (Pinned → Device),,cuMemcpyAsync ×3 → cuStreamQuery ×9 → cuEventSynchronize
+cuda,optimized,stage-frame-pinned,4,1,2,16,,17,,Device-to-Host 768 B (Device → Pageable),,cuGraphLaunch → cuStreamQuery ×14 → cuEventSynchronize → cuMemcpyAsync → cuStreamQuery ×2 → cuEventSynchronize
+cuda,optimized,adopt-commands-pinned,4,3,1,8,,17,,Host-to-Device 512 B (Pinned → Device); Host-to-Device 8 B (Pinned → Device); Host-to-Device 52 B (Pinned → Device),,cuMemcpyAsync ×3 → cuStreamQuery ×8 → cuEventSynchronize
+cuda,optimized,reset-boundary,1,3,3,10,,15,,Host-to-Device 512 B (Pageable → Device); Host-to-Device 8 B (Pageable → Device); Host-to-Device 52 B (Pageable → Device),,cuStreamQuery ×2 → cuEventSynchronize → cuStreamQuery ×2 → cuEventSynchronize → cuMemcpyAsync ×3 → cuStreamQuery ×6 → cuEventSynchronize
+cuda,optimized,prepare-snapshot,1,3,1,5,,19,,Device-to-Host 512 B (Device → Pageable); Device-to-Host 8 B (Device → Pageable); Device-to-Host 52 B (Device → Pageable),,cuStreamQuery → cuMemcpyAsync → cuStreamQuery → cuMemcpyAsync → cuStreamQuery → cuMemcpyAsync → cuStreamQuery ×2 → cuEventSynchronize
+amdgpu,optimized,stage-frame,1,1,2,,1/3,2,3,,1,hipGraphLaunch → hipStreamSynchronize → hipMemcpyAsync → hipStreamSynchronize
+amdgpu,optimized,adopt-commands,1,3,1,,0/1,2,3,,3,hipMemcpyAsync ×3 → hipStreamSynchronize
+amdgpu,optimized,stage-frame,2,1,2,,1/3,2,3,,1,hipGraphLaunch → hipStreamSynchronize → hipMemcpyAsync → hipStreamSynchronize
+amdgpu,optimized,adopt-commands,2,3,1,,0/1,2,3,,3,hipMemcpyAsync ×3 → hipStreamSynchronize
+amdgpu,optimized,stage-frame,3,1,2,,1/3,2,3,,1,hipGraphLaunch → hipStreamSynchronize → hipMemcpyAsync → hipStreamSynchronize
+amdgpu,optimized,adopt-commands,3,3,1,,0/1,2,3,,3,hipMemcpyAsync ×3 → hipStreamSynchronize
+amdgpu,optimized,stage-frame,4,1,2,,1/3,2,3,,1,hipGraphLaunch → hipStreamSynchronize → hipMemcpyAsync → hipStreamSynchronize
+amdgpu,optimized,adopt-commands,4,3,1,,0/1,2,3,,3,hipMemcpyAsync ×3 → hipStreamSynchronize
+amdgpu,optimized,stage-frame-pinned,1,1,2,,1/3,3,4,,1,hipGraphLaunch → hipStreamSynchronize → hipMemcpyAsync → hipStreamSynchronize
+amdgpu,optimized,adopt-commands-pinned,1,3,1,,0/1,3,4,,3,hipMemcpyAsync ×3 → hipStreamSynchronize
+amdgpu,optimized,stage-frame-pinned,2,1,2,,1/3,3,4,,1,hipGraphLaunch → hipStreamSynchronize → hipMemcpyAsync → hipStreamSynchronize
+amdgpu,optimized,adopt-commands-pinned,2,3,1,,0/1,3,4,,3,hipMemcpyAsync ×3 → hipStreamSynchronize
+amdgpu,optimized,stage-frame-pinned,3,1,2,,1/3,3,4,,1,hipGraphLaunch → hipStreamSynchronize → hipMemcpyAsync → hipStreamSynchronize
+amdgpu,optimized,adopt-commands-pinned,3,3,1,,0/1,3,4,,3,hipMemcpyAsync ×3 → hipStreamSynchronize
+amdgpu,optimized,stage-frame-pinned,4,1,2,,1/3,3,4,,1,hipGraphLaunch → hipStreamSynchronize → hipMemcpyAsync → hipStreamSynchronize
+amdgpu,optimized,adopt-commands-pinned,4,3,1,,0/1,3,4,,3,hipMemcpyAsync ×3 → hipStreamSynchronize
+amdgpu,optimized,reset-boundary,1,3,3,,0/1,2,3,,3,hipStreamSynchronize ×2 → hipMemcpyAsync ×3 → hipStreamSynchronize
+amdgpu,optimized,prepare-snapshot,1,3,1,,3/4,4,4,,3,hipMemcpyAsync ×3 → hipStreamSynchronize

@@ -168,6 +168,35 @@ end
     return nothing
 end
 
+function Backends._copy_prepared_device_buffer!(
+    context::AMDGPUPreparedDeviceExecutionContext,
+    destination::AMDGPU.ROCArray{T,N,AMDGPU.Mem.HIPBuffer}, source::Array{T,N},
+) where {T,N}
+    return _copy_prepared_hip_host_buffer!(context, destination, source, AMDGPU.HIP.hipMemcpyHostToDevice)
+end
+
+function Backends._copy_prepared_device_buffer!(
+    context::AMDGPUPreparedDeviceExecutionContext,
+    destination::Array{T,N}, source::AMDGPU.ROCArray{T,N,AMDGPU.Mem.HIPBuffer},
+) where {T,N}
+    return _copy_prepared_hip_host_buffer!(context, destination, source, AMDGPU.HIP.hipMemcpyDeviceToHost)
+end
+
+function _copy_prepared_hip_host_buffer!(context, destination, source, kind)
+    isbitstype(eltype(source)) || return copyto!(destination, source)
+    size(destination) == size(source) || throw(AdaptiveOpticsSim.DimensionMismatchError(
+        "prepared AMDGPU host copies require equal array shapes",
+    ))
+    bytes = sizeof(source)
+    iszero(bytes) && return destination
+    # Acquire the ROCArray pointer on the retained stream. HIP can stage
+    # pageable host memory synchronously; the caller owns completion in either case.
+    GC.@preserve destination source AMDGPU.HIP.hipMemcpyAsync(
+        pointer(destination), pointer(source), bytes, kind, context.stream,
+    )
+    return destination
+end
+
 # AMDGPU's blocking wait avoids event/task allocation but is incompatible with
 # active HostCalls. AlgorithmGraphs selects this method only for native captured
 # execution, whose admission contract excludes host callbacks.

@@ -146,12 +146,16 @@ function _prepare_hil_host_buffer(
     return buffer
 end
 
-function _copy_hil_buffer!(graph::PreparedAlgorithmGraph, destination, source)
-    GC.@preserve destination source begin
+function _copy_hil_buffers!(graph::PreparedAlgorithmGraph, destinations::Tuple, sources::Tuple)
+    GC.@preserve destinations sources begin
         _with_prepared_device_execution_context(graph.context) do
             try
-                Backends._copy_prepared_device_buffer!(graph.context, destination, source)
+                foreach(destinations, sources) do destination, source
+                    Backends._copy_prepared_device_buffer!(graph.context, destination, source)
+                end
             finally
+                # A later port can fail after earlier copies have been queued.
+                # Drain the retained stream before releasing any of the host buffers.
                 _synchronize_prepared_graph_execution_context!(
                     graph.execution,
                     graph.context,
@@ -159,6 +163,11 @@ function _copy_hil_buffer!(graph::PreparedAlgorithmGraph, destination, source)
             end
         end
     end
+    return nothing
+end
+
+function _copy_hil_buffer!(graph::PreparedAlgorithmGraph, destination, source)
+    _copy_hil_buffers!(graph, (destination,), (source,))
     return destination
 end
 
@@ -400,10 +409,7 @@ end
     destinations::NamedTuple{Names},
     sources::NamedTuple{Names},
 ) where {Names}
-    foreach(values(destinations), values(sources)) do destination, source
-        _copy_hil_buffer!(graph, destination, source)
-    end
-    return nothing
+    return _copy_hil_buffers!(graph, values(destinations), values(sources))
 end
 
 @inline function _restore_hil_host_commands!(destination::Array, source::Array)
@@ -423,9 +429,11 @@ end
     adopt_hil_command!(boundary, sequence) -> sequence
 
 Validate every complete caller-written host command buffer and adopt them for the
-next graph frame. `sequence` must match the outstanding frame. Validation
-finishes for all ports before any exact-target graph command is mutated; a failed
-target copy stops the boundary because commands may have been partially adopted.
+next graph frame. `sequence` must match the outstanding frame. All ports pass
+validation before the first target copy. A successful call completes every copy
+before publishing the sequence, so the caller can reuse the host buffers
+immediately. A failed target copy stops the boundary because commands may have
+been partially adopted.
 """
 function adopt_hil_command!(
     boundary::PreparedGraphHILBoundary,

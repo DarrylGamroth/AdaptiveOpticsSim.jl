@@ -1,0 +1,24 @@
+backend = "cuda"
+backend_version = "6.6.0"
+julia = "1.13.4"
+julia_threads = 1
+ka_version = "0.10.9"
+aos_commit = "8632fc9d0c2588c5f30a851605ba141b3735a3df"
+transfer_patch_sha256 = "2bd37eef9465031b30a01b9a544311b7f91f687ba48bd9887ca0a4fc556b5f8b"
+frames = 12000
+command_bytes = [512, 8, 52]
+frame_bytes = 768
+
+[fingerprints]
+sequence_zero = ["8e40386429da5babea01a9fd7cfd2dd654a939d7e5675c6945e8aaa3805b62e1", "b51992abf19e3e6a64e3268979d1e4ee9f2755adb7d42cb7cca16e734669f709", "3816321fe35a0b977e74f620f06deec80d6013543f85ebb3e0784365c6b5b1f1"]
+post_adoption = ["2400a0a356a3cce39f76819754619cab8a18592fc7fa922536417b56066d6a4a", "435355f04fa43b31fed3e956aa77d0567193ac32d51f1e1e6cbe410c13511ef0", "ca751e33ae86c7bea020ed58c46148b9a47a12d702aea3cc4e8c15b0834a5dbb"]
+
+[measurements.adoption]
+host_bytes = 0
+device_allocations = 0
+device_bytes = 0
+
+[measurements.cycle]
+host_bytes = 0
+device_allocations = 0
+device_bytes = 0

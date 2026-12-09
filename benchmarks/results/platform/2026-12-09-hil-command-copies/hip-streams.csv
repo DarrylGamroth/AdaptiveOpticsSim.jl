@@ -1,0 +1,66 @@
+revision,region,prepared_stream,hip_api,copy_arguments
+baseline,stage-frame,pageable,hipGraphLaunch,
+baseline,stage-frame,pageable,hipStreamSynchronize,
+baseline,stage-frame,pageable,hipMemcpyWithStream,bytes=768 kind=2
+baseline,stage-frame,pageable,hipStreamSynchronize,
+baseline,stage-frame,pageable,hipStreamSynchronize,
+baseline,adopt-commands,pageable,hipMemcpyWithStream,bytes=512 kind=1
+baseline,adopt-commands,pageable,hipStreamSynchronize,
+baseline,adopt-commands,pageable,hipMemcpyWithStream,bytes=8 kind=1
+baseline,adopt-commands,pageable,hipStreamSynchronize,
+baseline,adopt-commands,pageable,hipMemcpyWithStream,bytes=52 kind=1
+baseline,adopt-commands,pageable,hipStreamSynchronize,
+baseline,stage-frame-pinned,pinned,hipGraphLaunch,
+baseline,stage-frame-pinned,pinned,hipStreamSynchronize,
+baseline,stage-frame-pinned,pinned,hipMemcpyWithStream,bytes=768 kind=2
+baseline,stage-frame-pinned,pinned,hipStreamSynchronize,
+baseline,stage-frame-pinned,pinned,hipStreamSynchronize,
+baseline,adopt-commands-pinned,pinned,hipMemcpyWithStream,bytes=512 kind=1
+baseline,adopt-commands-pinned,pinned,hipStreamSynchronize,
+baseline,adopt-commands-pinned,pinned,hipMemcpyWithStream,bytes=8 kind=1
+baseline,adopt-commands-pinned,pinned,hipStreamSynchronize,
+baseline,adopt-commands-pinned,pinned,hipMemcpyWithStream,bytes=52 kind=1
+baseline,adopt-commands-pinned,pinned,hipStreamSynchronize,
+baseline,reset-boundary,pageable,hipStreamSynchronize,
+baseline,reset-boundary,pageable,hipStreamSynchronize,
+baseline,reset-boundary,pageable,hipMemcpyWithStream,bytes=512 kind=1
+baseline,reset-boundary,pageable,hipStreamSynchronize,
+baseline,reset-boundary,pageable,hipMemcpyWithStream,bytes=8 kind=1
+baseline,reset-boundary,pageable,hipStreamSynchronize,
+baseline,reset-boundary,pageable,hipMemcpyWithStream,bytes=52 kind=1
+baseline,reset-boundary,pageable,hipStreamSynchronize,
+baseline,prepare-snapshot,snapshot,hipMemcpyWithStream,bytes=512 kind=2
+baseline,prepare-snapshot,snapshot,hipStreamSynchronize,
+baseline,prepare-snapshot,snapshot,hipStreamSynchronize,
+baseline,prepare-snapshot,snapshot,hipMemcpyWithStream,bytes=8 kind=2
+baseline,prepare-snapshot,snapshot,hipStreamSynchronize,
+baseline,prepare-snapshot,snapshot,hipStreamSynchronize,
+baseline,prepare-snapshot,snapshot,hipMemcpyWithStream,bytes=52 kind=2
+baseline,prepare-snapshot,snapshot,hipStreamSynchronize,
+baseline,prepare-snapshot,snapshot,hipStreamSynchronize,
+optimized,stage-frame,pageable,hipGraphLaunch,
+optimized,stage-frame,pageable,hipStreamSynchronize,
+optimized,stage-frame,pageable,hipMemcpyAsync,bytes=768 kind=2
+optimized,stage-frame,pageable,hipStreamSynchronize,
+optimized,adopt-commands,pageable,hipMemcpyAsync,bytes=512 kind=1
+optimized,adopt-commands,pageable,hipMemcpyAsync,bytes=8 kind=1
+optimized,adopt-commands,pageable,hipMemcpyAsync,bytes=52 kind=1
+optimized,adopt-commands,pageable,hipStreamSynchronize,
+optimized,stage-frame-pinned,pinned,hipGraphLaunch,
+optimized,stage-frame-pinned,pinned,hipStreamSynchronize,
+optimized,stage-frame-pinned,pinned,hipMemcpyAsync,bytes=768 kind=2
+optimized,stage-frame-pinned,pinned,hipStreamSynchronize,
+optimized,adopt-commands-pinned,pinned,hipMemcpyAsync,bytes=512 kind=1
+optimized,adopt-commands-pinned,pinned,hipMemcpyAsync,bytes=8 kind=1
+optimized,adopt-commands-pinned,pinned,hipMemcpyAsync,bytes=52 kind=1
+optimized,adopt-commands-pinned,pinned,hipStreamSynchronize,
+optimized,reset-boundary,pageable,hipStreamSynchronize,
+optimized,reset-boundary,pageable,hipStreamSynchronize,
+optimized,reset-boundary,pageable,hipMemcpyAsync,bytes=512 kind=1
+optimized,reset-boundary,pageable,hipMemcpyAsync,bytes=8 kind=1
+optimized,reset-boundary,pageable,hipMemcpyAsync,bytes=52 kind=1
+optimized,reset-boundary,pageable,hipStreamSynchronize,
+optimized,prepare-snapshot,snapshot,hipMemcpyAsync,bytes=512 kind=2
+optimized,prepare-snapshot,snapshot,hipMemcpyAsync,bytes=8 kind=2
+optimized,prepare-snapshot,snapshot,hipMemcpyAsync,bytes=52 kind=2
+optimized,prepare-snapshot,snapshot,hipStreamSynchronize,

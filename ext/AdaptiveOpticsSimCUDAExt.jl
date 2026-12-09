@@ -424,13 +424,24 @@ function Backends._copy_prepared_device_buffer!(
     context::CUDAPreparedDeviceExecutionContext,
     destination::Array{T,N}, source::CUDA.CuArray{T,N,CUDA.DeviceMemory},
 ) where {T,N}
-    isbitstype(T) || return copyto!(destination, source)
+    return _copy_prepared_cuda_host_buffer!(context, destination, source)
+end
+
+function Backends._copy_prepared_device_buffer!(
+    context::CUDAPreparedDeviceExecutionContext,
+    destination::CUDA.CuArray{T,N,CUDA.DeviceMemory}, source::Array{T,N},
+) where {T,N}
+    return _copy_prepared_cuda_host_buffer!(context, destination, source)
+end
+
+function _copy_prepared_cuda_host_buffer!(context, destination, source)
+    isbitstype(eltype(source)) || return copyto!(destination, source)
     size(destination) == size(source) || throw(AdaptiveOpticsSim.DimensionMismatchError(
         "prepared CUDA host copies require equal array shapes",
     ))
-    # The HIL owner has completed graph work and retains both exact buffers
-    # through its final prepared-stream wait. Avoid copyto!'s two extra
-    # cooperative waits; pointer conversion still tracks CUDA array use.
+    isempty(source) && return destination
+    # The caller retains both arrays through its final stream wait, including
+    # pinned host sources. Pointer conversion tracks the CUDA array's stream use.
     GC.@preserve destination source begin
         unsafe_copyto!(pointer(destination), pointer(source), length(source);
             stream=context.stream, async=true)
