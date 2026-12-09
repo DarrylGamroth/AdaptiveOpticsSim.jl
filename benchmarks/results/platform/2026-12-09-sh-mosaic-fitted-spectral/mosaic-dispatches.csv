@@ -1,0 +1,17 @@
+backend,replay,graph_launches,kernels,spot_sampling_kernels,separate_mosaic_copy_kernels
+cuda,1,1,12,1,0
+cuda,2,1,12,1,0
+cuda,3,1,12,1,0
+cuda,4,1,12,1,0
+cuda,5,1,12,1,0
+cuda,6,1,12,1,0
+cuda,7,1,12,1,0
+cuda,8,1,12,1,0
+amdgpu,1,1,12,1,0
+amdgpu,2,1,12,1,0
+amdgpu,3,1,12,1,0
+amdgpu,4,1,12,1,0
+amdgpu,5,1,12,1,0
+amdgpu,6,1,12,1,0
+amdgpu,7,1,12,1,0
+amdgpu,8,1,12,1,0
