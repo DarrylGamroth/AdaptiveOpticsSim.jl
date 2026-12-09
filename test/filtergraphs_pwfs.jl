@@ -149,6 +149,23 @@ end
     @test FilterGraphs.process!((; frame), direct, (; opd=host_opd)) === (; frame=true)
     @test frame == first(original_frames)
 
+    if selection == "cpu"
+        owner = O.prepare_filtergraphs_gpi2_hil(definition; command_input=(:opd,))
+        driver = A.FixedStepModelTimeDriver(A.PeriodicSchedule(; period_ns=500_000))
+        @test A.step_hil_frame_at!(owner, driver).sequence == UInt64(1)
+        command = A.hil_command_buffer(owner).opd
+        copyto!(command, host_opd)
+        @test A.adopt_hil_command!(owner, UInt64(1)) == UInt64(1)
+        @test A.step_hil_frame_at!(owner, driver).sequence == UInt64(2)
+        fill!(command, NaN32)
+        @test A.discard_hil_command!(owner, UInt64(2)) == UInt64(2)
+        @test A.hil_boundary_status(owner).active_command_sequence == UInt64(1)
+        @test A.graph_input(owner, :opd) == host_opd
+        @test A.step_hil_frame_at!(owner, driver) == (
+            sequence=UInt64(3), timestamp=A.ModelTimestamp(1_000_000),
+        )
+    end
+
     if selection == "cpu" && isdefined(FilterGraphs, :prepare_cpu_loans)
         inputs = ntuple(_ -> (; opd=copy(host_opd)), 2)
         outputs = ntuple(_ -> (; frame=similar(frame)), 3)
@@ -220,5 +237,10 @@ end
         destination = Matrix{UInt16}(undef, 12, 14)
         @test A.step_hil_frame_at!(borrowed, borrowed_driver, destination) == first_frame
         @test destination == permutedims(first(original_frames))
+        fill!(A.hil_command_buffer(borrowed), NaN32)
+        @test A.discard_hil_command!(borrowed, first_frame.sequence) == first_frame.sequence
+        @test A.hil_boundary_status(borrowed).active_command_sequence == UInt64(0)
+        @test A.step_hil_frame_at!(borrowed, borrowed_driver, destination) == second_frame
+        @test destination == permutedims(original_frames[2])
     end
 end

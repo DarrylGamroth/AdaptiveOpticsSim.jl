@@ -531,12 +531,13 @@ sample = AdaptiveOpticsSim.AlgorithmGraphs.step_hil_frame_at!(owner, driver)
 ~~~
 
 Write the next correction into `hil_command_buffer(owner)` and adopt it
-with the completed sample sequence before stepping again. AOS owns the
-model-time driver and exposure. The host frame is available through
+with the completed sample sequence before stepping again. Call
+`discard_hil_command!(owner, sample.sequence)` to continue with the active
+correction. The host frame is available through
 `hil_frame_buffer`. Other outputs remain in the executor's storage and
 are available through `graph_output` between completed frames. Use the
 diagnostics and active inputs as read-only borrows. Keep their storage
-valid through any use and serialize stepping, adoption and reset.
+valid through any use and serialize stepping, adoption, discard and reset.
 
 On CUDA, preparation uploads the fixed pupil amplitude once. The raw
 frame readback is queued on the capture stream with the frame status.

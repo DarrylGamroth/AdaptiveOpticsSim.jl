@@ -315,7 +315,8 @@ end
 
 Execute one complete graph frame with the active command, copy the completed
 frame to the host exchange buffer, and return its positive sequence. The next
-frame is blocked until [`adopt_hil_command!`](@ref) accepts that same sequence.
+frame is blocked until [`adopt_hil_command!`](@ref) or
+[`discard_hil_command!`](@ref) resolves that same sequence.
 """
 function step_hil_frame!(boundary::PreparedGraphHILBoundary)
     _require_hil_frame_step(boundary)
@@ -430,16 +431,7 @@ function adopt_hil_command!(
     boundary::PreparedGraphHILBoundary,
     sequence::UInt64,
 )
-    state = boundary.state
-    (state.failed || graph_failed(boundary.graph)) &&
-        _throw_hil_boundary_failed()
-    _require_hil_command_sequence(state, sequence)
-    graph_step_pending(boundary.graph) && throw(AlgorithmGraphError(
-        "a graph with a pending frame cannot adopt a HIL command",
-    ))
-    graph_step_sequence(boundary.graph) == state.frame_sequence || throw(AlgorithmGraphError(
-        "the graph and HIL boundary frame sequences are not aligned",
-    ))
+    state = _require_hil_command_response(boundary, sequence)
     _validate_hil_command_shape(boundary.command_buffer, boundary.command_input)
     _validate_hil_command(boundary.command_buffer)
     try
@@ -453,6 +445,32 @@ function adopt_hil_command!(
         rethrow()
     end
     return _commit_hil_command!(state, sequence)
+end
+
+"""
+    discard_hil_command!(boundary, sequence::UInt64) -> sequence
+
+Retire the outstanding command response for `sequence`. The next frame uses the
+previously active command. Frame and model-time sequencing continue from the
+completed frame. The host command exchange buffer can contain a partial response.
+"""
+function discard_hil_command!(boundary::PreparedGraphHILBoundary, sequence::UInt64)
+    state = _require_hil_command_response(boundary, sequence)
+    state.command_response_required = false
+    return sequence
+end
+
+function _require_hil_command_response(boundary::PreparedGraphHILBoundary, sequence::UInt64)
+    state = boundary.state
+    (state.failed || graph_failed(boundary.graph)) && _throw_hil_boundary_failed()
+    _require_hil_command_sequence(state, sequence)
+    graph_step_pending(boundary.graph) && throw(AlgorithmGraphError(
+        "a graph with a pending frame cannot resolve a HIL command response",
+    ))
+    graph_step_sequence(boundary.graph) == state.frame_sequence || throw(AlgorithmGraphError(
+        "the graph and HIL boundary frame sequences are not aligned",
+    ))
+    return state
 end
 
 function _require_hil_command_sequence(state::GraphHILBoundaryState, sequence::UInt64)
@@ -472,6 +490,11 @@ end
 end
 
 adopt_hil_command!(boundary::PreparedGraphHILBoundary, sequence) =
+    throw(AlgorithmGraphError(
+        "HIL command sequence must be UInt64, not $(typeof(sequence))",
+    ))
+
+discard_hil_command!(boundary::PreparedGraphHILBoundary, sequence) =
     throw(AlgorithmGraphError(
         "HIL command sequence must be UInt64, not $(typeof(sequence))",
     ))

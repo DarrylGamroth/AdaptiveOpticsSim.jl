@@ -232,7 +232,9 @@ names and order. The single-`Symbol` form continues to return one `Array`.
 All graph command inputs, the graph frame, and the exchange arrays must have
 distinct storage. Every command is checked for finite values before any graph
 input changes; one `adopt_hil_command!` call adopts the complete response under
-the outstanding frame sequence. The next frame waits for that complete response.
+the outstanding frame sequence. The next frame waits for adoption or an explicit
+`discard_hil_command!` for that sequence. Discard keeps the active command and
+leaves the host exchange buffers untouched.
 
 The sequence-zero command already present in the graph produces frame one.
 Command `n` is a response to frame `n` and becomes active only for frame

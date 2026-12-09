@@ -337,9 +337,10 @@ while running
 end
 ~~~
 
-The first frame uses the command present at preparation. Each subsequent frame
-is blocked until a finite same-sequence command is adopted. The boundary owns
-no socket, PipeWire object, retry policy, or wall-clock schedule.
+The first frame uses the command present at preparation. Before the next frame,
+adopt a finite same-sequence command or call `discard_hil_command!(boundary, sequence)`
+to keep the active command for the next frame. Transport code owns the decision
+to discard a response.
 
 For GPU graphs, graph arrays remain device-resident and the HIL boundary makes
 the completed frame/device-command copies explicit through ordinary host
