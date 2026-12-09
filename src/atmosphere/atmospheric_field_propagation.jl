@@ -236,17 +236,9 @@ end
 function _propagate_slice!(::GeometricFieldSynchronousStrategy,
     slice::AtmosphericFieldSlice{T}, prop::AtmosphericFieldPropagation,
     atm::AbstractTimedAtmosphere) where {T<:AbstractFloat}
-    style = execution_style(slice.field.values)
-    fill_electric_field_async!(slice.field, slice.wavefront,
-        slice.formation_plan)
-    @inbounds for idx in prop.params.layer_order
-        layer = atm.layers[idx]
-        render_layer!(slice.phase_buffer, layer, slice.contexts[idx])
-        apply_phase_async!(slice.field, slice.phase_buffer,
-            slice.formation_plan; units=:opd)
-    end
-    synchronize_backend!(style)
-    return slice.field
+    field = _propagate_slice!(GeometricFieldAsyncStrategy(), slice, prop, atm)
+    synchronize_backend!(execution_style(field.values))
+    return field
 end
 
 function _propagate_slice!(::GeometricFieldAsyncStrategy,
@@ -359,66 +351,25 @@ function atmospheric_intensity!(out::AbstractMatrix{T},
         atm)
 end
 
-function _spectral_atmospheric_intensity!(::ScalarCPUStyle,
-    out::AbstractMatrix{T}, prop::AtmosphericFieldPropagation,
-    atm::AbstractTimedAtmosphere) where {T<:AbstractFloat}
-    fill!(out, zero(T))
-    strategy = atmospheric_field_execution_strategy(ScalarCPUStyle(), prop.params.model)
-    _spectral_atmospheric_intensity_model!(strategy, out, prop, atm)
-    return out
-end
+@inline _field_intensity_accumulator(
+    ::Union{GeometricFieldSynchronousStrategy,LayeredFresnelFieldSynchronousStrategy},
+) = _accumulate_field_intensity!
 
-function _spectral_atmospheric_intensity!(style::AcceleratorStyle,
-    out::AbstractMatrix{T}, prop::AtmosphericFieldPropagation,
+@inline _field_intensity_accumulator(
+    ::Union{GeometricFieldAsyncStrategy,LayeredFresnelFieldAsyncStrategy},
+) = _accumulate_field_intensity_async!
+
+function _spectral_atmospheric_intensity!(style::ExecutionStyle, out::AbstractMatrix{T},
+    prop::AtmosphericFieldPropagation{<:AtmosphericFieldPropagationParams{T}},
     atm::AbstractTimedAtmosphere) where {T<:AbstractFloat}
     fill!(out, zero(T))
     strategy = atmospheric_field_execution_strategy(style, prop.params.model)
-    _spectral_atmospheric_intensity_model!(strategy, out, prop, atm)
+    accumulate! = _field_intensity_accumulator(strategy)
+    @inbounds for slice in prop.state.slices
+        _propagate_slice!(strategy, slice, prop, atm)
+        accumulate!(out, slice.field)
+    end
     synchronize_backend!(style)
-    return out
-end
-
-function _spectral_atmospheric_intensity_model!(::GeometricFieldSynchronousStrategy, out::AbstractMatrix{T},
-    prop::AtmosphericFieldPropagation{<:AtmosphericFieldPropagationParams{T,<:GeometricAtmosphericPropagation}},
-    atm::AbstractTimedAtmosphere) where {T<:AbstractFloat}
-    strategy = GeometricFieldSynchronousStrategy()
-    @inbounds for slice in prop.state.slices
-        _propagate_slice!(strategy, slice, prop, atm)
-        _accumulate_field_intensity!(out, slice.field)
-    end
-    return out
-end
-
-function _spectral_atmospheric_intensity_model!(::GeometricFieldAsyncStrategy, out::AbstractMatrix{T},
-    prop::AtmosphericFieldPropagation{<:AtmosphericFieldPropagationParams{T,<:GeometricAtmosphericPropagation}},
-    atm::AbstractTimedAtmosphere) where {T<:AbstractFloat}
-    strategy = GeometricFieldAsyncStrategy()
-    @inbounds for slice in prop.state.slices
-        _propagate_slice!(strategy, slice, prop, atm)
-        _accumulate_field_intensity_async!(out, slice.field)
-    end
-    return out
-end
-
-function _spectral_atmospheric_intensity_model!(::LayeredFresnelFieldSynchronousStrategy, out::AbstractMatrix{T},
-    prop::AtmosphericFieldPropagation{<:AtmosphericFieldPropagationParams{T,<:LayeredFresnelAtmosphericPropagation}},
-    atm::AbstractTimedAtmosphere) where {T<:AbstractFloat}
-    strategy = LayeredFresnelFieldSynchronousStrategy()
-    @inbounds for slice in prop.state.slices
-        _propagate_slice!(strategy, slice, prop, atm)
-        _accumulate_field_intensity!(out, slice.field)
-    end
-    return out
-end
-
-function _spectral_atmospheric_intensity_model!(::LayeredFresnelFieldAsyncStrategy, out::AbstractMatrix{T},
-    prop::AtmosphericFieldPropagation{<:AtmosphericFieldPropagationParams{T,<:LayeredFresnelAtmosphericPropagation}},
-    atm::AbstractTimedAtmosphere) where {T<:AbstractFloat}
-    strategy = LayeredFresnelFieldAsyncStrategy()
-    @inbounds for slice in prop.state.slices
-        _propagate_slice!(strategy, slice, prop, atm)
-        _accumulate_field_intensity_async!(out, slice.field)
-    end
     return out
 end
 
