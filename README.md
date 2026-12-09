@@ -22,7 +22,7 @@ before installing the released package:
 using Pkg
 Pkg.Registry.add("General")
 Pkg.Registry.add(Pkg.RegistrySpec(url="https://github.com/DarrylGamroth/PackageRegistry.git"))
-Pkg.add(name="AdaptiveOpticsSim", version="0.1.0")
+Pkg.add("AdaptiveOpticsSim")
 ```
 
 For development from a checkout, add the same registries once, then instantiate
