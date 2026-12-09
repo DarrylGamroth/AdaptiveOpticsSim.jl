@@ -297,7 +297,8 @@ end
 _prepare_shared_train_validation(target, inputs) = Backends._prepare_device_execution_context(target)
 
 function _prepare_shared_train_validation(
-        target::Backends.AcceleratorComputeDevice{Backends.CUDABackend},
+        target::Union{Backends.AcceleratorComputeDevice{Backends.CUDABackend},
+            Backends.AcceleratorComputeDevice{Backends.AMDGPUBackend}},
         inputs)
     reference = first(inputs)
     roles = (:pupil_opd, :pupil_amplitude)

@@ -1,15 +1,3 @@
-@kernel function _prepare_enqueued_detector_frame_kernel!(
-    frame,
-    photon_rate,
-    scale,
-    count::Int,
-)
-    index = @index(Global, Linear)
-    if index <= count
-        @inbounds frame[index] = photon_rate[index] * scale
-    end
-end
-
 @kernel function _add_detector_poisson_rate_kernel!(frame, rate, seed, draw_sequence)
     index = @index(Global, Linear)
     if index <= length(frame)
@@ -26,17 +14,6 @@ end
     index = @index(Global, Linear)
     if index <= count
         @inbounds frame[index] += scale * scratch[index]
-    end
-end
-
-@kernel function _scale_enqueued_detector_frame_kernel!(
-    frame,
-    scale,
-    count::Int,
-)
-    index = @index(Global, Linear)
-    if index <= count
-        @inbounds frame[index] *= scale
     end
 end
 
@@ -352,7 +329,7 @@ end
     isone(value) && return frame
     launch_kernel_async!(
         style,
-        _scale_enqueued_detector_frame_kernel!,
+        _scale_frame_kernel!,
         frame,
         value,
         length(frame);
@@ -604,7 +581,7 @@ function _enqueue_detector_acquisition!(
         params.exposure_duration
     launch_kernel_async!(
         style,
-        _prepare_enqueued_detector_frame_kernel!,
+        _copy_scaled_frame_kernel!,
         frame,
         prepared.input.values,
         scale,

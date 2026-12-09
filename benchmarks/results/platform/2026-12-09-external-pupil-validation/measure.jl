@@ -9,6 +9,7 @@ const WARMUP = 64
 const SAMPLES = 2_000
 const TRACE_SAMPLES = 4
 const SCENARIO = get(ARGS, MODE == "trace" ? 3 : 4, "")
+const SHARED = SCENARIO in ("shared", "shared-detector")
 
 if BACKEND == "cuda"
     import CUDA
@@ -49,9 +50,9 @@ else
     error("expected cuda or amdgpu")
 end
 
-include(joinpath(pkgdir(AdaptiveOpticsSim), "test", "external_exposure_execution_fixture.jl"))
+include(joinpath(@__DIR__, "../../../../test/external_exposure_execution_fixture.jl"))
 
-if SCENARIO == "shared"
+if SHARED
     import Proper
 end
 
@@ -77,9 +78,17 @@ function shared_owner(target)
     first = shared_optical_graph(target, opd, amplitude, 1.0)
     second = shared_optical_graph(target, opd, amplitude, 0.5)
     observation = (output=:intensity, sampling_node=:optics)
+    first_observation = if SCENARIO == "shared-detector"
+        step_graph!(first)
+        pitch = optical_sampling_m(AlgorithmGraphs.prepared_graph_node(first, :optics))
+        reset_graph!(first)
+        merge(observation, (; response=exposure_detector_response(target, (pitch, pitch))))
+    else
+        observation
+    end
     owner = prepare_external_pupil((; first, second);
         exposure_durations=(first=ModelDuration(4), second=ModelDuration(4)),
-        observations=(first=observation, second=observation))
+        observations=(first=first_observation, second=observation))
     @assert owner.propagation !== nothing
     return owner
 end
@@ -97,6 +106,7 @@ end
 
 function (sink::CountSharedFrames)(name, image, metadata)
     if name === :first
+        SCENARIO == "shared-detector" && @assert metadata.quantity === :detector_frame
         sink.first[] += 1
     else
         @assert name === :second && sink.first[] == sink.second[] + 1
@@ -183,7 +193,7 @@ function main()
     Backends.set_fft_provider_threads!(1)
     @assert Threads.nthreads() == 1 && Accelerator.functional()
     target = Backends.compute_device(DeviceArray(zeros(Float32, 1)))
-    if SCENARIO == "shared"
+    if SHARED
         owner = shared_owner(target)
         sink = CountSharedFrames(Ref(0), Ref(0))
     else
@@ -223,20 +233,25 @@ function main()
     else
         error("expected trace or allocations")
     end
-    if SCENARIO == "shared"
+    if SHARED
         @assert sink.first[] == sink.second[] > 0
         @assert owner.propagation.state.shared
         first_intensity = Array(graph_output(owner.graphs.first, :intensity))
         second_intensity = Array(graph_output(owner.graphs.second, :intensity))
         @assert sum(first_intensity) > 0
         @assert isapprox(second_intensity, 0.25f0 .* first_intensity; rtol=8e-4, atol=8e-6)
+        if response !== nothing
+            # 4 ns × 10⁹ photons/s × 0.5 QE = 2 electrons per unit intensity.
+            frame = Array(graph_output(response.graph, response.output))
+            @assert isapprox(frame, 2 .* first_intensity; rtol=2e-6)
+        end
     elseif SCENARIO == "single"
         @assert sink.first[] > 0 && sink.fringed[] == sink.unfringed[] == 0
     else
         @assert sink.first[] == sink.fringed[] + sink.unfringed[]
         @assert sink.fringed[] == sink.unfringed[] > 0
     end
-    if response !== nothing
+    if !SHARED && response !== nothing
         @assert all(==(4f0), Array(graph_output(response.graph, response.output)))
     end
     return nothing

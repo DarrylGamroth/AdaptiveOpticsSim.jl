@@ -1,5 +1,7 @@
 using Test
+import AdaptiveOpticsCalibration: PhaseRetrieval as AOCPhaseRetrieval
 using AdaptiveOpticsSim
+using AdaptiveOpticsSim.AlgorithmGraphs
 using AdaptiveOpticsSim.Optics
 import AdaptiveOpticsSim.Optics: filter!
 using AdaptiveOpticsSim.Backends

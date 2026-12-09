@@ -1,5 +1,8 @@
-function optical_graph(target; spectrum=false)
+function optical_graph(target; spectrum=false, output_amplitude=nothing, execution=StreamGraphExecution())
     steps=((op="lens",focal_length_m=0.14),(op="propagate",distance_m=0.14))
+    if output_amplitude !== nothing
+        steps = (steps..., (op="multiply", amplitude=output_amplitude))
+    end
     config=(resolution=32,pupil_resolution=16,diameter_m=0.008,wavelength_um=1.55,steps)
     if spectrum
         config=merge(config,(channels=((wavelength_um=1.5,weight=1.0,steps),
@@ -11,11 +14,17 @@ function optical_graph(target; spectrum=false)
     return prepare_algorithm_graph(algorithm_graph((node,);
         inputs=(graph_input(:pupil_opd,:optics=>:pupil_opd,opd),
             graph_input(:pupil_amplitude,:optics=>:pupil_amplitude,amplitude)),
-        outputs=(graph_output(:intensity,:optics=>:output),));target)
+        outputs=(graph_output(:intensity,:optics=>:output),));target,execution)
 end
 
-function optical_owner(target; spectrum=false, response=false)
-    graphs=(slow=optical_graph(target;spectrum),fast=optical_graph(target;spectrum))
+function optical_owner(target; spectrum=false, response=false, coordinated=false)
+    graphs = if coordinated
+        execution = CapturedGraphExecution()
+        (slow=optical_graph(target; output_amplitude=1.0, execution),
+         fast=optical_graph(target; output_amplitude=0.5, execution))
+    else
+        (slow=optical_graph(target;spectrum),fast=optical_graph(target;spectrum))
+    end
     durations=(slow=ModelDuration(10),fast=ModelDuration(4))
     observations=map(keys(graphs)) do name
         selection=(output=:intensity,sampling_node=:optics)
@@ -44,9 +53,13 @@ end
 
 function test_external_pupil_optics(target)
     @testset "External-pupil propagation and exposures" begin
-        for spectrum in (false,true), response in (false,true)
+        for train in (:scalar, :two_channel, :coordinated), response in (false,true)
+            spectrum = train === :two_channel
+            coordinated = train === :coordinated
             cpu=optical_owner(Backends.HostComputeDevice();spectrum,response)
-            gpu=optical_owner(target;spectrum,response)
+            gpu=optical_owner(target;spectrum,response,coordinated)
+            @test cpu.propagation === nothing
+            @test (gpu.propagation !== nothing) == coordinated
             @test all(e->Backends.compute_device(e.integrated)==target,values(gpu.exposures))
             @test all(e->Backends.compute_device(e.image)==target,values(gpu.exposures))
             host_products=NamedTuple[];device_products=NamedTuple[]
@@ -69,6 +82,9 @@ function test_external_pupil_optics(target)
                 pupil_power[(generation,time)] = sum(abs2,amplitude)
                 @test feed(cpu,host_products,time,sequence,generation)
                 @test feed(gpu,device_products,time,sequence,generation)
+                if coordinated
+                    @test AlgorithmGraphs.optical_execution_graph(gpu,:fast) === gpu.propagation.graph
+                end
             end
             @test length(host_products)==length(device_products)==5
             for (host,device) in zip(host_products,device_products)
@@ -78,16 +94,23 @@ function test_external_pupil_optics(target)
                 @test host.metadata.generation==device.metadata.generation
                 @test host.metadata.sequence==device.metadata.sequence
                 @test host.metadata.sampling_m≈device.metadata.sampling_m
-                @test host.image≈device.image rtol=(response ? 2e-6 : 2e-10) atol=1e-11
-                @test all(isfinite,device.image) && sum(device.image)>0
+                # The independent CPU paths use unit transmission. Halving
+                # the field amplitude after the shared lens quarters the flux.
+                transmission = coordinated && device.name === :fast ? 0.25 : 1.0
+                reference = transmission .* host.image
+                rtol = response ? 2e-6 : 2e-10
+                flux = sum(Float64, device.image)
+                @test reference ≈ device.image rtol=rtol atol=1e-11
+                @test flux ≈ sum(reference) rtol=rtol
+                @test all(isfinite, device.image) && flux > 0
                 if !spectrum
                     # Lossless lens and unitary propagation preserve total
                     # intensity. The detector integrates with QE 0.5 and no noise.
                     (; generation, pts, duration) = device.metadata
                     power = sum(pupil_power[(generation,time)] for time in pts:2:pts+Int(duration)-2)
                     expected = response ? power * 2e-9 * 1e9 * 0.5 : power / (duration / 2)
-                    @test sum(host.image) ≈ expected rtol=(response ? 2e-6 : 2e-10)
-                    @test sum(device.image) ≈ expected rtol=(response ? 2e-6 : 2e-10)
+                    @test sum(Float64, host.image) ≈ expected rtol=rtol
+                    @test flux ≈ transmission * expected rtol=rtol
                 end
             end
             @test !feed(gpu,device_products,2,2,2) # duplicate

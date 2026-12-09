@@ -30,3 +30,9 @@ Each entry is the maximum across the five frames in that configuration. Image di
 | AMDGPU | Scalar | Detector frame | 0 | 0 | 4.71 × 10⁻⁸ / 4.71 × 10⁻⁸ |
 | AMDGPU | Two-channel | Intensity | 3.85 × 10⁻¹⁶ | 3.79 × 10⁻¹⁶ | — |
 | AMDGPU | Two-channel | Detector frame | 0 | 0 | — |
+
+## Detector and coordinated-step allocation follow-up
+
+The additional coordinated case shares the lens and propagation between two captured GPU branches. The branches then multiply field amplitude by 1 and 0.5. Both CPU paths propagate independently at unit transmission, so the second GPU branch is compared against one quarter of the CPU intensity or detector counts. The test checks that each public step used the coordinated graph. It also checks generation changes, masked nonfinite pupil OPDs, exposure boundaries, image pixels, and Float64 pixel sums. [Optical test](../../../../test/external_pupil_optics_fixture.jl)
+
+Each backend produced five frames per train and product. Across the scalar, two-channel, and coordinated trains, all 15 noiseless Float32 detector frames on each GPU matched the CPU reference at every pixel and in total counts. The largest relative difference from the analytical count for the scalar and coordinated trains was 4.71 × 10⁻⁸. For Float64 optical intensity across all three trains, the largest relative image difference was 4.19 × 10⁻¹⁶ on CUDA and 3.85 × 10⁻¹⁶ on AMDGPU. The corresponding maximum relative total-flux differences were 3.29 × 10⁻¹⁶ and 3.79 × 10⁻¹⁶. Baseline and candidate gave the same measured errors.

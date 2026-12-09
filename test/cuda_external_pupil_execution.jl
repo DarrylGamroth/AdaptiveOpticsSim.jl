@@ -37,3 +37,35 @@ test_external_exposure_callback_mutation(target,mutate_later_exposure!,
     () -> CUDA.synchronize(writer))
 
 test_external_exposure_callback_failure(target)
+
+const EXTERNAL_PUPIL_TEST_DOMAIN = ntuple(_ -> UInt8(1), 16)
+
+function external_pupil_step_host_bytes(emit::F, owner, opd, amplitude, sequence) where {F}
+    return @allocated @assert step_external_pupil!(emit, owner, opd, amplitude,
+        ModelTimestamp(2 * (sequence - 1)), ModelDuration(2);
+        domain=EXTERNAL_PUPIL_TEST_DOMAIN, generation=UInt64(1), sequence=UInt64(sequence))
+end
+
+@testset "CUDA external pupil emission waits for a pending detector stream" begin
+    owner, _ = exposure_execution_owner(target)
+    opd, amplitude = zeros(Float32, 4, 4), ones(Float32, 4, 4)
+    response = owner.observations.first.response.graph
+    stream = response.context.stream
+    completed_at_callback = Ref(false)
+    function emit(name, frame, metadata)
+        name === :first && (completed_at_callback[] = CUDA.isdone(stream))
+        return nothing
+    end
+    for sequence in 1:2:9
+        external_pupil_step_host_bytes(emit, owner, opd, amplitude, sequence)
+        completed_at_callback[] = false
+        CUDA.@cuda stream=stream delayed_exposure_writer(UInt64(100_000_000))
+        @test !CUDA.isdone(stream)
+        host_bytes = external_pupil_step_host_bytes(emit, owner, opd, amplitude, sequence + 1)
+        @test completed_at_callback[]
+        # The first emission warms the pending wait on this stream.
+        sequence == 1 || @test host_bytes == 0
+    end
+    @test graph_step_sequence(response) == 5
+    @test all(==(4f0), Array(graph_output(response, :frame)))
+end

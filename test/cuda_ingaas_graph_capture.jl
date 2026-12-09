@@ -77,6 +77,68 @@ function compare_cuda_ingaas_capture(rate, target; stochastic=false, kwargs...)
     return nothing
 end
 
+@testset "CUDA InGaAs stream acquisition storage and allocations" begin
+    for T in (Float32, Float64)
+        host_rate = reshape(T.(0:322), 17, 19)
+        rate = CuArray(host_rate)
+        target = compute_device(rate)
+        graph = prepare_algorithm_graph(cuda_ingaas_definition(rate; T);
+            target, execution=StreamGraphExecution())
+        owner = AlgorithmGraphs.prepared_graph_node(graph, Val(:detector))
+        detector = Detectors.detector_acquisition_detector(owner.prepared)
+        bin_buffer = detector.workspace.bin_buffer
+        frame = output_frame(detector)
+        output = graph_output(graph, Val(:frame))
+
+        step_graph!(graph)
+        @test Array(bin_buffer) == host_rate .* T(0.0625)
+        @test Array(frame) == Array(output) == host_rate .* T(0.125)
+        fill!(output, T(-1))
+        @test Array(frame) == host_rate .* T(0.125)
+
+        host_rate .*= T(2)
+        AlgorithmGraphs.copyto_graph_input!(graph, :rate, host_rate)
+        step_graph!(graph)
+        stats = CUDA.CUDACore.alloc_stats
+        device_allocations = stats.alloc_count
+        for _ in 1:8
+            step_graph!(graph)
+        end
+        @test stats.alloc_count == device_allocations
+        @test graph_step_sequence(graph) == 10
+        @test detector.workspace.bin_buffer === bin_buffer
+        @test output_frame(detector) === frame
+        @test graph_output(graph, Val(:frame)) === output
+        @test Array(rate) == host_rate
+        @test Array(bin_buffer) == host_rate .* T(0.0625)
+        @test Array(frame) == Array(output) == host_rate .* T(0.125)
+
+        reset_graph!(graph)
+        @test graph_step_sequence(graph) == 0
+        @test all(iszero, Array(frame)) && all(iszero, Array(output))
+        step_graph!(graph)
+        @test Array(output) == host_rate .* T(0.125)
+    end
+end
+
+@testset "CUDA InGaAs stream with unaligned photon rate" begin
+    host_rate = reshape(Float32.(1:12), 3, 4)
+    bytes = Vector{UInt8}(undef, sizeof(host_rate) + 1)
+    bytes[1] = 0
+    copyto!(bytes, 2, reinterpret(UInt8, vec(host_rate)), 1, sizeof(host_rate))
+    storage = CuArray(bytes)
+    CUDA.synchronize()
+    GC.@preserve storage begin
+        address = reinterpret(CUDA.CuPtr{Float32}, pointer(storage, 2))
+        rate = unsafe_wrap(CuArray, address, size(host_rate))
+        target = compute_device(rate)
+        graph = prepare_algorithm_graph(cuda_ingaas_definition(rate);
+            target, execution=StreamGraphExecution())
+        step_graph!(graph)
+        @test Array(graph_output(graph, Val(:frame))) == host_rate .* 0.125f0
+    end
+end
+
 @testset "CUDA InGaAs acquisition graph capture" begin
     rate = CuArray(reshape(Float32.(10:57), 8, 6))
     target = compute_device(rate)

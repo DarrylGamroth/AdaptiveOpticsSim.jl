@@ -1,7 +1,7 @@
 module AdaptiveOpticsSimCUDAExt
 
 import AdaptiveOpticsSim
-import AdaptiveOpticsSim: AlgorithmGraphs, Backends, Calibration, WavefrontSensors, Optics
+import AdaptiveOpticsSim: AlgorithmGraphs, Backends, Calibration, Detectors, WavefrontSensors, Optics
 using CUDA
 using LinearAlgebra
 
@@ -307,6 +307,8 @@ const _PackedGraphKernel = Union{
     typeof(Calibration.combine_basis_kernel!),
     typeof(Backends._copy_packed_array_kernel!),
     typeof(AlgorithmGraphs._detector_frame_layout_kernel!),
+    typeof(Detectors._copy_scaled_frame_kernel!),
+    typeof(Detectors._scale_frame_kernel!),
 }
 
 function Backends.launch_kernel_async!(
@@ -328,6 +330,53 @@ function Backends.launch_kernel_async!(
         CUDA.CUDACore.recycle_managed_buffer!(tls, managed)
     end
     return nothing
+end
+
+@inline function Detectors._copy_frame!(
+    frame::CUDA.CuArray{T,2,CUDA.DeviceMemory},
+    source::CUDA.CuArray{T,2,CUDA.DeviceMemory},
+) where {T<:Union{Float32,Float64}}
+    size(frame) == size(source) && CUDA.context(frame) == CUDA.context(source) == CUDA.context() ||
+        return copyto!(frame, source)
+    isempty(frame) && return frame
+    # Both pointers belong to the current context. CUDA retains normal managed
+    # stream and capture ordering without querying the device for each pointer.
+    GC.@preserve frame source CUDA.CUDACore.with_managed_arrays(frame, source) do
+        CUDA.CUDACore.cuMemcpyAsync(CUDA.CUDACore.unmanaged_pointer(frame),
+            CUDA.CUDACore.unmanaged_pointer(source), sizeof(source), CUDA.stream())
+    end
+    return frame
+end
+
+@inline function Detectors._scale_frame!(
+    frame::CUDA.CuArray{T,2,CUDA.DeviceMemory}, scale::T,
+) where {T<:Union{Float32,Float64}}
+    CUDA.context(frame) == CUDA.context() || return (frame .*= scale)
+    isempty(frame) && return frame
+    Backends.launch_kernel_async!(Backends.execution_style(frame),
+        Detectors._scale_frame_kernel!, frame, scale, length(frame); ndrange=length(frame))
+    return frame
+end
+
+@inline function Detectors._copy_scaled_frame!(
+    frame::CUDA.CuArray{T,2,CUDA.DeviceMemory},
+    source::CUDA.CuArray{T,2,CUDA.DeviceMemory},
+    scale::T,
+) where {T<:Union{Float32,Float64}}
+    # A wrapped device pointer may be valid for a copy but not a kernel load.
+    source_aligned = iszero(UInt(CUDA.CUDACore.unmanaged_pointer(source)) % sizeof(T))
+    if size(frame) != size(source) ||
+            CUDA.context(frame) != CUDA.context(source) ||
+            CUDA.context(frame) != CUDA.context() ||
+            !source_aligned ||
+            Base.mightalias(frame, source)
+        Detectors._copy_frame!(frame, source)
+        return Detectors._scale_frame!(frame, scale)
+    end
+    isempty(frame) && return frame
+    Backends.launch_kernel_async!(Backends.execution_style(frame),
+        Detectors._copy_scaled_frame_kernel!, frame, source, scale, length(frame); ndrange=length(frame))
+    return frame
 end
 
 @inline function AlgorithmGraphs.enqueue_graph_node!(
@@ -463,6 +512,11 @@ end
 end
 
 @inline Backends._synchronize_prepared_device_execution_context_blocking!(
+    context::CUDAPreparedDeviceExecutionContext,
+) = _wait_prepared_cuda_stream!(context.stream)
+
+@inline AlgorithmGraphs._synchronize_external_response!(
+    ::AlgorithmGraphs._PreparedStreamGraphExecution,
     context::CUDAPreparedDeviceExecutionContext,
 ) = _wait_prepared_cuda_stream!(context.stream)
 

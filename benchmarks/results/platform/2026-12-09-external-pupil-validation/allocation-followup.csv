@@ -1,0 +1,14 @@
+backend,observations,run,samples_per_phase,validation_host_bytes,validation_device_allocations,validation_device_bytes,nonemitting_host_bytes,emitting_host_bytes,step_device_allocations,step_device_bytes,source_patch_sha256
+cuda,independent,before,2000,0,0,0,0,1216064,0,0,bda806b3ab188d9c7dccfa7cb1928d625b853f61ec925944c3c3894950980525
+cuda,independent,after,2000,0,0,0,0,0,0,0,33dccddf9c20608a0cb6fc5e9e988d19477ec56c809591262e3899a048e6a2b3
+cuda,shared,before,2000,0,0,0,0,0,0,0,bda806b3ab188d9c7dccfa7cb1928d625b853f61ec925944c3c3894950980525
+cuda,shared,after,2000,0,0,0,0,0,0,0,33dccddf9c20608a0cb6fc5e9e988d19477ec56c809591262e3899a048e6a2b3
+cuda,shared-detector,before,2000,0,0,0,0,1216000,0,0,bda806b3ab188d9c7dccfa7cb1928d625b853f61ec925944c3c3894950980525
+cuda,shared-detector,after,2000,0,0,0,0,0,0,0,33dccddf9c20608a0cb6fc5e9e988d19477ec56c809591262e3899a048e6a2b3
+amdgpu,independent,before,2000,0,0,0,0,0,0,0,bda806b3ab188d9c7dccfa7cb1928d625b853f61ec925944c3c3894950980525
+amdgpu,independent,after,2000,0,0,0,0,0,0,0,33dccddf9c20608a0cb6fc5e9e988d19477ec56c809591262e3899a048e6a2b3
+amdgpu,shared,before,2000,0,0,0,4736000,4736000,8000,16000,bda806b3ab188d9c7dccfa7cb1928d625b853f61ec925944c3c3894950980525
+amdgpu,shared,after,2000,0,0,0,0,0,0,0,33dccddf9c20608a0cb6fc5e9e988d19477ec56c809591262e3899a048e6a2b3
+amdgpu,shared-detector,before,2000,0,0,0,4736000,4736000,8000,16000,bda806b3ab188d9c7dccfa7cb1928d625b853f61ec925944c3c3894950980525
+amdgpu,shared-detector,after,2000,0,0,0,112,0,0,0,33dccddf9c20608a0cb6fc5e9e988d19477ec56c809591262e3899a048e6a2b3
+amdgpu,shared-detector,after-repeat,2000,0,0,0,0,112,0,0,33dccddf9c20608a0cb6fc5e9e988d19477ec56c809591262e3899a048e6a2b3

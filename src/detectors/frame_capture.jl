@@ -591,6 +591,9 @@ function apply_readout_correction!(model::FrameReadoutCorrectionModel, frame::Ab
     return _apply_readout_correction!(strategy, model, frame, det)
 end
 
+apply_readout_correction!(::NullFrameReadoutCorrection, frame::AbstractArray{T},
+    ::Detector) where {T<:AbstractFloat} = frame
+
 finalize_readout_products!(::AbstractFrameSensor, det::Detector, rng::AbstractRNG, exposure_duration::Real) =
     reset_readout_products!(det)
 

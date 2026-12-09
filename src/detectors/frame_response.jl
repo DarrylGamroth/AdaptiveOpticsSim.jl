@@ -224,6 +224,28 @@ end
     return sampled_rate === input || _frame_storage_disjoint(bin_buffer, parent(input))
 end
 
+@kernel function _copy_scaled_frame_kernel!(frame, source, scale, count::Int)
+    index = @index(Global, Linear)
+    if index <= count
+        @inbounds frame[index] = source[index] * scale
+    end
+end
+
+@kernel function _scale_frame_kernel!(frame, scale, count::Int)
+    index = @index(Global, Linear)
+    if index <= count
+        @inbounds frame[index] *= scale
+    end
+end
+
+@inline _copy_frame!(frame, source) = copyto!(frame, source)
+@inline _scale_frame!(frame, scale) = (frame .*= scale; frame)
+
+@inline function _copy_scaled_frame!(frame, source, scale)
+    _copy_frame!(frame, source)
+    return _scale_frame!(frame, scale)
+end
+
 function fill_frame!(det::Detector,
     photon_arrival_rate::AbstractMatrix{T}, exposure_duration::Real, qe,
     rate_scale) where {T}
@@ -236,22 +258,23 @@ function fill_frame!(det::Detector,
         det, photon_arrival_rate)
     frame = det.products.frame
     bin_buffer = det.workspace.bin_buffer
+    scale = qe * exposure_duration * rate_scale
     if sampling == 1 && binning == 1 &&
         _can_fill_frame_directly(frame, bin_buffer, sampled_rate,
             photon_arrival_rate, qe, rate_scale)
-        @. frame = sampled_rate * (qe * exposure_duration * rate_scale)
+        @. frame = sampled_rate * scale
         return frame
     end
     if sampling > 1
         bin2d!(bin_buffer, sampled_rate, sampling)
+        _scale_frame!(bin_buffer, scale)
     else
-        copyto!(bin_buffer, sampled_rate)
+        _copy_scaled_frame!(bin_buffer, sampled_rate, scale)
     end
-    @. bin_buffer *= qe * exposure_duration * rate_scale
     if binning > 1
         bin2d!(frame, bin_buffer, binning)
     else
-        copyto!(frame, bin_buffer)
+        _copy_frame!(frame, bin_buffer)
     end
     return frame
 end

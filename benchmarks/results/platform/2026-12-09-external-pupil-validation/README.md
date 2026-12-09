@@ -30,6 +30,23 @@ In coordinated Proper execution, CUDA also measured zero host and device allocat
 
 A separate allocation profile of a warmed coordinated AMDGPU step located 2,208 sampled host bytes in the elementwise equality reductions for shared-prefix graph inputs. This check compares branch inputs on the GPU before optical propagation. The standalone exposure validation in the table checks the resulting intensity and detector rate. [Shared-prefix input check](../../../../ext/proper_shared_prefix.jl#L364)
 
+## Detector and coordinated-step allocation follow-up
+
+Each row covers 2,000 public steps without emission and 2,000 with emission. The independent case emits an eager InGaAs detector frame and a chopped observation. The coordinated cases share a captured optical prefix and emit two observations. The `shared-detector` case also applies the same eager detector to the first branch. Device counts span all 4,000 public steps. Each separate 2,000-call standalone validation used zero host and device bytes. [Measurement totals](allocation-followup.csv)
+
+| Backend and observations | Host bytes without emission, before → after | Host bytes with emission, before → after | Device allocations, before → after |
+| --- | ---: | ---: | ---: |
+| CUDA independent with detector | 0 → 0 | 1,216,064 → 0 | 0 → 0 |
+| CUDA coordinated with detector | 0 → 0 | 1,216,000 → 0 | 0 → 0 |
+| AMDGPU coordinated | 4,736,000 → 0 | 4,736,000 → 0 | 8,000 → 0 |
+| AMDGPU coordinated with detector | 4,736,000 → 112 | 4,736,000 → 0 | 8,000 → 0 |
+
+CUDA's recurring 608 host bytes per detector emission came from device-copy lookups, broadcast setup, and views constructed for null readout correction. The detector now writes scaled photon rates in one kernel and publishes the completed frame using managed CUDA copies. In four Nsight Systems samples per revision, device-to-device copies fell from three to two per emission. Each emission dispatched 13 kernels and made 12 CUDA synchronization calls. An intermediate run still allocated 6,416 bytes over 2,000 emissions. Holding the response stream pending reproduced allocations in CUDA.jl's cooperative-wait worker. The nested response now uses the prepared stream wait. A regression checks stream readiness inside the callback and warmed host allocation with work deliberately pending. [CUDA emission test](../../../../test/cuda_external_pupil_execution.jl)
+
+AMDGPU previously allocated 2,368 host bytes and two device buffers totaling 4 bytes per coordinated step. Shared-input comparison now uses persistent reduction flags and the same prepared kernels as CUDA. With the detector enabled, a second run recorded the 112 bytes in the emitting phase instead. Expiring AMDGPU.jl's memory-pool statistics before a warmed operation reproduced exactly 112 host bytes in standalone validation, an emitting step, and a nonemitting step, each with zero device allocations. Allocation stacks led to the dependency's periodic eager-GC refresh at the required status wait. Its pool lookup and HIP memory-attribute queries account for the allocations. [Related memory-pool probe](../2026-12-09-hil-command-copies/README.md#allocations-and-outputs)
+
+The follow-up baseline is `6b281c1a`. The independent AMDGPU and coordinated intensity-only CUDA baseline numbers come from the preceding measurements at the same runtime source hash. The CSV records each measured runtime diff against the driver's reference revision below. Run the allocation command with no scenario for the independent case, or append `shared` or `shared-detector` for the coordinated cases. Both coordinated cases use the Proper environments described below. [Detector frames and total flux against CPU](validation.md#detector-and-coordinated-step-allocation-follow-up)
+
 ## Reproduction
 
 Use the [CUDA environment](../2026-12-09-gpu-launch-review/cuda-environment.tar.gz) and [AMDGPU environment](../2026-12-09-gpu-launch-review/amdgpu-environment.tar.gz) as dependency locks. Resolve their AOS path against the checkout being measured. The baseline is `fffab9086b581fcfb83c4adba4e8118426c92c44`. The allocation outputs record the checkout revision and SHA-256 of the source diff against that baseline.

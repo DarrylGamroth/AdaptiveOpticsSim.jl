@@ -115,6 +115,7 @@ import ..Detectors:
     ClippedGaussianAvalancheMultiplicationApproximation,
     ExponentialPersistence,
     _complete_enqueued_detector_acquisition!,
+    _copy_frame!,
     _enqueue_detector_acquisition!,
     _preflight_enqueued_detector_acquisition!,
     _supports_enqueued_detector_acquisition,

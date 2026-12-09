@@ -858,6 +858,9 @@ function _validate_observation_variants!(
     return nothing
 end
 
+@inline _synchronize_external_response!(execution, context) =
+    _synchronize_prepared_graph_execution_context!(execution, context)
+
 function _integrate_observation!(emit::F, name, graph, observation, exposure, execution,
         sampling_node, timestamp, duration, generation, validated, kind=nothing) where {F}
     sampling = optical_sampling_m(prepared_graph_node(graph, sampling_node))
@@ -881,7 +884,7 @@ function _integrate_observation!(emit::F, name, graph, observation, exposure, ex
                 # before their submission, as with the original host broadcast.
                 _synchronize_prepared_device_execution_context_blocking!(execution.context)
             end
-            _step_graph!(response.graph)
+            _step_graph!(response.graph, _synchronize_external_response!)
             emit(name,graph_output(response.graph, response.output),
                 merge(metadata,(;quantity=:detector_frame,frame_schema=response.frame_schema)))
         end

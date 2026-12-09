@@ -206,14 +206,12 @@ function _complete_graph_step!(graph::PreparedAlgorithmGraph, submission_id::UIn
     return _finish_pending_graph_step!(graph, complete)
 end
 
-function _finish_pending_graph_step!(graph::PreparedAlgorithmGraph, complete)
+function _finish_pending_graph_step!(graph::PreparedAlgorithmGraph, complete,
+        synchronize::F=_synchronize_prepared_graph_execution_context!) where {F}
     state = graph.state
     try
         _with_prepared_device_execution_context(graph.context) do
-            _synchronize_prepared_graph_execution_context!(
-                graph.execution,
-                graph.context,
-            )
+            synchronize(graph.execution, graph.context)
         end
         _complete_prepared_graph_execution!(graph.execution, graph.nodes)
         complete === nothing || complete()
@@ -240,9 +238,10 @@ function step_graph!(graph::PreparedAlgorithmGraph)
     return graph
 end
 
-function _step_graph!(graph::PreparedAlgorithmGraph)
+function _step_graph!(graph::PreparedAlgorithmGraph,
+        synchronize::F=_synchronize_prepared_graph_execution_context!) where {F}
     _submit_graph_step!(graph)
-    return _finish_pending_graph_step!(graph, nothing)
+    return _finish_pending_graph_step!(graph, nothing, synchronize)
 end
 
 """

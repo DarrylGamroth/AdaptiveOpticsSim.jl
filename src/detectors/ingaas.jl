@@ -105,8 +105,7 @@ function finalize_ingaas_capture!(det::Detector, rng::AbstractRNG,
 end
 
 function apply_post_readout_gain!(::InGaAsSensor, det::Detector)
-    det.products.frame .*= det.params.gain
-    return det.products.frame
+    return _scale_frame!(det.products.frame, det.params.gain)
 end
 
 function _batched_sensor_statistics!(sensor::InGaAsSensor, det::Detector,

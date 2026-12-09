@@ -76,22 +76,26 @@ function exposure_execution_optical(target,value;earlier_intensity=nothing,hidde
         outputs=(graph_output(:intensity,:optics=>:output),));target)
 end
 
-function exposure_execution_owner(target;captured=true,response_on_second=false)
-    values = (first=Ref(2f0),fringed=Ref(3f0),unfringed=Ref(7f0))
-    first = exposure_execution_optical(target,values.first)
-    second = exposure_execution_optical(target,values.fringed)
-    alternate = exposure_execution_optical(target,values.unfringed)
+function exposure_detector_response(target, pixel_sampling_m)
     detector = ingaas_detector_acquisition_node(:detector;rows=4,columns=4,
-        pixel_sampling_m=(1.0,1.0),spectral_channel=:reference,
+        pixel_sampling_m,spectral_channel=:reference,
         exposure_duration_s=4e-9,quantum_efficiency=0.5,photon_noise=false,
         rng_seed=17,photon_rate_schema="test.rate/1",frame_schema="test.frame/1",T=Float32)
     rate = Backends.allocate_device_array(target,Float32,4,4); fill!(rate,0)
     response = prepare_algorithm_graph(algorithm_graph((detector,);
         inputs=(graph_input(:photon_rate,:detector=>:photon_rate,rate),),
         outputs=(graph_output(:frame,:detector=>:frame),));target)
-    spec = (graph=response,input=:photon_rate,output=:frame,
-        normalized_to_photon_rate=1e9,pixel_sampling_m=(1.0,1.0),
+    return (graph=response,input=:photon_rate,output=:frame,
+        normalized_to_photon_rate=1e9,pixel_sampling_m,
         exposure_duration_s=4e-9,frame_schema="test.frame/1")
+end
+
+function exposure_execution_owner(target;captured=true,response_on_second=false)
+    values = (first=Ref(2f0),fringed=Ref(3f0),unfringed=Ref(7f0))
+    first = exposure_execution_optical(target,values.first)
+    second = exposure_execution_optical(target,values.fringed)
+    alternate = exposure_execution_optical(target,values.unfringed)
+    spec = exposure_detector_response(target, (1.0, 1.0))
     optical = (output=:intensity,sampling_node=:optics)
     chopped = merge(optical,(chopping=(unfringed=alternate,initial_phase=:fringed),))
     observations = response_on_second ?

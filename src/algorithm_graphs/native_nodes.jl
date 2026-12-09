@@ -2688,7 +2688,7 @@ end
 
 @inline function step_graph_node!(owner::_FrameDetectorAcquisitionOwner)
     frame = capture!(owner.prepared, owner.rng)
-    copyto!(owner.output, frame)
+    _copy_frame!(owner.output, frame)
     return nothing
 end
 
