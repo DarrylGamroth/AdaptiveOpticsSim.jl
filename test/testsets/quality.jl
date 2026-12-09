@@ -184,6 +184,7 @@ end
             "calibration_interface_conformance.jl",
         ),
         joinpath(dirname(@__DIR__), "detector_test_fixtures.jl"),
+        joinpath(dirname(@__DIR__), "fraunhofer_intensity.jl"),
         joinpath(dirname(@__DIR__), "ka_cpu_style_fixture.jl"),
         joinpath(
             dirname(@__DIR__),
@@ -196,6 +197,7 @@ end
     @test fixture_users == (
         "ka-cpu",
         "prepared-execution-interfaces",
+        "direct-science",
         "direct-imaging-batch",
         "atmosphere",
         "atmosphere-direction-batch",
