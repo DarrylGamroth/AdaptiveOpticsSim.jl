@@ -1,6 +1,6 @@
 # Matched Copper optical benchmark
 
-This compares AOS, pinned current OOPAO and pinned current SPECULA on the
+This compares AOS and pinned revisions of OOPAO and SPECULA on the
 Copper 240/96 optical workload. It measures completed photon-rate production;
 detector noise, atmospheric propagation, DM runtime and RTC are excluded.
 Slopes and the complete 277-column optical calibration response use a shared
@@ -36,15 +36,15 @@ choices while retaining native propagation and lifecycle. Preserve an
 unmodified native diagnostic separately. This comparison is of engines under
 a common prescription, not proof of identical native defaults.
 
-The current matching adapter also evaluates SPECULA's cold prism exponential
-in Float64 before rounding to its runtime complex storage. Native Float32
-phase arithmetic fails the frozen raw-slope gates even after the AOS centering
-fix. The precision rerun preserves that negative evidence separately; its
-passing comparison uses this explicit setup correction. Native propagation,
-runtime precision and timing boundaries remain unchanged. Historical campaigns
-must use their archived harness snapshot, which predates this correction.
-See the [precision rerun](../results/platform/2026-10-22-centering-precision/README.md)
-for the corrected comparison and the original-arithmetic failures.
+The matching adapter uses SPECULA's centered focal-plane mask construction.
+By default it evaluates the cold prism exponential in Float64 before rounding
+to the runtime complex storage and applying the native field stop and pupil
+centering ramp. Use `--native-prism` with `run_python.py` to isolate native
+arithmetic under the same common prescription. Use `--native` for an
+unmodified SPECULA prescription diagnostic.
+Use archived harness snapshots when reproducing the
+[October benchmark](../results/platform/2026-10-22-matched-copper/README.md)
+or [precision rerun](../results/platform/2026-10-22-centering-precision/README.md).
 
 `protocol.toml` freezes accuracy thresholds and timing boundaries before
 numerical results. No fitted gain, flux, registration or response scaling is
@@ -101,32 +101,39 @@ python3.13 -m venv "$ROOT/venv"
 "$ROOT/venv/bin/python" -m pip check
 ```
 
-The captured environment used Python 3.13.5, NumPy 2.2.4, SciPy 1.18.1,
-CuPy 14.2.0 and CUDA runtime/NVRTC packages 13.4.92. CuPy links CUDA
-13.2 and discovers the locally installed CUDA 13.4; Julia uses CUDA 13.4. Both
-GPU paths use cuFFT 12.4.0. Full Python package versions,
-NumPy and SciPy BLAS build information, runtime FFT dtypes and the final
-dependency check are in the campaign's `env-info.txt`.
+Use the resolved Julia environment for the chosen AOS source, with CUDA
+available for CUDA runs. Archive its Project and Manifest with the run.
+When reusing the archived Copper fixture with a newer AOS, keep its arrays
+and metadata intact and pass the exact comparison revision to the evaluator
+and collector using `--aos-revision`. The fixture continues to identify
+the revisions that generated the inputs.
 
-The Julia environment was captured with Julia 1.13.2. Its Manifest pins
-AdaptiveOpticsCalibration 0.17.0, CUDA 6.4.2, FixedSizeArrays 1.4.2,
-KernelAbstractions 0.9.45, AdaptiveOpticsSim 0.2.2 and REVOLTCopperSim 0.2.0.
-The captured AOS and Copper source commits are recorded in `fixture.toml`; the
-Python repositories are pinned in `sources.json`. The AOS and Copper commits
-identify the inputs to the archived fixture. The stored coordinates and basis
-are the inputs for the comparison drivers. The archived AOS driver checks its
-library revision against `fixture.toml`; preserve the archived environment when
-reproducing that exact run. For a new campaign, generate a fixture from the
-current declaration with the command above.
-
-Run the complete numerical validation before measuring service time. The default
-configuration list includes CPU and CUDA runs for all three engines, and the
-collector expects that complete set.
+For an AOS–SPECULA campaign, validate both prism arithmetic variants on each
+backend. The frozen service-time comparison uses one CPU core and captured
+CUDA execution.
 
 ```sh
-"$ROOT/venv/bin/python" benchmarks/matched_copper/campaign.py --root "$ROOT" --mode validate
-"$ROOT/venv/bin/python" benchmarks/matched_copper/campaign.py --root "$ROOT" --mode benchmark
-"$ROOT/venv/bin/python" benchmarks/matched_copper/collect.py --root "$ROOT" --output "$ROOT/collected"
+PY="$ROOT/venv/bin/python"
+BENCH=benchmarks/matched_copper
+AOS_REVISION=$(git rev-parse HEAD)
+"$PY" "$BENCH/campaign.py" --root "$ROOT" --mode validate --configs \
+    aos-cpu1 specula-cpu1 specula-cpu1-native-prism \
+    aos-cuda specula-cuda specula-cuda-native-prism
+```
+
+Evaluate the corresponding AOS and SPECULA pairs with `evaluate.py`.
+Supply the two validation run directories with `--reference` and
+`--candidate`, the fixture with `--fixture`, a fresh `--output`, and
+`--aos-revision "$AOS_REVISION"`. Also check CPU/CUDA parity per engine and
+prism variant with `--cpu-cuda`. Retain each report, including any failures.
+Run the following after the configurations to be timed pass all 277
+calibration columns and the probe gates.
+
+```sh
+"$PY" "$BENCH/campaign.py" --root "$ROOT" --mode benchmark --configs \
+    aos-cpu1 specula-cpu1 aos-cuda specula-cuda
+"$PY" "$BENCH/collect.py" --root "$ROOT" --output "$ROOT/collected" \
+    --aos-revision "$AOS_REVISION" --configs aos-cpu1 specula-cpu1 aos-cuda specula-cuda
 ```
 
 Validation and performance outputs are separate per-configuration directories
@@ -145,5 +152,9 @@ calibration evaluator is a common comparison tool. It does not qualify
 OOPAO's or SPECULA's native slope estimators, native DM implementations, or a
 closed-loop controller.
 
-The captured evidence and finalized host-specific interpretation will be
-linked from the [campaign results guide](../results/platform/2026-10-22-matched-copper/README.md).
+The campaign records whole-process peak host RSS. GPU allocator
+counters describe engine-specific pools. Use per-process driver memory for a
+common CUDA footprint measurement.
+
+The [November AOS–SPECULA campaign](../results/platform/2026-11-11-specula-copper/README.md)
+uses the archived Copper fixture with current library revisions.

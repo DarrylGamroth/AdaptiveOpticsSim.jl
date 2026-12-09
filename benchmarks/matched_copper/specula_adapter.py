@@ -15,16 +15,6 @@ from specula.processing_objects.modulated_pyramid import ModulatedPyramid
 class MatchedCopperPyramid(ModulatedPyramid):
     """A common 512 FFT, square stop, outward-prism Copper prescription."""
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        # Native ComplexF32 exp rounds the large phase before evaluating it.
-        # Preserve the native prism surface, evaluate its cold exponential in
-        # Float64, then round once to the unchanged runtime complex storage.
-        phase = self.pyr_tlt if self.xp is np else self.xp.asnumpy(self.pyr_tlt)
-        prism = np.exp((-2j * np.pi) * np.asarray(phase, dtype=np.float64))
-        prism = self.xp.asarray(prism.astype(self.complex_dtype))
-        self.shifted_masked_exp = self.xp.fft.fftshift(prism * self.fp_mask)
-
     def calc_pyr_geometry(self, DpupPix, pixel_pitch, lambda_, FoV,
                           pup_diam, ccd_side, fov_errinf=0.1,
                           fov_errsup=0.5, pup_dist=None, pup_margin=2,
@@ -53,6 +43,23 @@ class MatchedCopperPyramid(ModulatedPyramid):
         return -super().get_pyr_tlt(p, c)
 
 
+class Float64PrismCopperPyramid(MatchedCopperPyramid):
+    """Use higher precision for the cold prism exponential only."""
+
+    def get_masked_exp(self, pyr_tlt):
+        phase = pyr_tlt if self.xp is np else self.xp.asnumpy(pyr_tlt)
+        prism = np.exp((-2j * np.pi) * np.asarray(phase, dtype=np.float64))
+        mask = self.to_xp(prism, dtype=self.complex_dtype)
+        # SPECULA's centering ramp rolls the output pupil by half the padding.
+        k = np.arange(self.fft_totsize)
+        ramp = np.exp(-2j * np.pi * k * (self.fft_padding // 2) / self.fft_totsize)
+        ramp = self.to_xp(ramp, dtype=self.complex_dtype)
+        mask *= self.fp_mask
+        mask *= ramp[:, None]
+        mask *= ramp[None, :]
+        return mask
+
+
 def validate_contract(contract):
     expected = dict(resolution=240, modulation_points=96,
                     modulation_radius_lambda_over_d=5.0, diameter_m=1.22,
@@ -77,7 +84,7 @@ class CopperSpeculaRunner:
     """
 
     def __init__(self, contract, amplitude, opd, *, target_device_idx=-1,
-                 precision=1, matched=True, capture=True):
+                 precision=1, matched=True, capture=True, native_prism=False):
         validate_contract(contract)
         amplitude = np.asarray(amplitude, dtype=np.float32)
         if amplitude.shape != (240, 240):
@@ -86,6 +93,7 @@ class CopperSpeculaRunner:
             raise ValueError("Native SPECULA photon normalization requires a nonempty binary pupil")
         self.contract = dict(contract)
         self.matched = matched
+        self.native_prism = native_prism or not matched
         pitch = np.float32(contract["diameter_m"]) / np.float32(contract["resolution"])
         self.ef = ElectricField(240, 240, pitch,
                                 S0=np.float32(contract["photon_irradiance"]),
@@ -95,7 +103,9 @@ class CopperSpeculaRunner:
         self.opd_m = self.xp.empty((240, 240), dtype=self.ef.dtype)
         self.upload_opd(opd)
         simul = SimulParams(pixel_pupil=240, pixel_pitch=pitch)
-        sensor_type = MatchedCopperPyramid if matched else ModulatedPyramid
+        sensor_type = ModulatedPyramid
+        if matched:
+            sensor_type = MatchedCopperPyramid if native_prism else Float64PrismCopperPyramid
         self.sensor = sensor_type(
             simul_params=simul, wavelengthInNm=550.0,
             fov=(550e-9 / pitch) * (180 * 3600 / np.pi),
@@ -141,5 +151,6 @@ class CopperSpeculaRunner:
             tilt_scale=float(sensor.tilt_scale),
             stop="square" if self.matched else "circular",
             prism_phase="negative_abs_frequency" if self.matched else "positive_abs_frequency",
-            prism_exponential="Float64_then_runtime_storage" if self.matched else "native_arithmetic",
-            cuda_graph= sensor.cuda_graph is not None)
+            prism_exponential="native_arithmetic" if self.native_prism else "Float64_then_runtime_storage",
+            modulation_points=sensor.mod_steps,
+            cuda_graph=sensor.cuda_graph is not None)

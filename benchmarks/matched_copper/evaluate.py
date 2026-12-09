@@ -87,6 +87,8 @@ def load_run(root, fixture_hash, protocol_hash, aos_revision):
                       source_sha256=record['source_sha256'],
                       revision=record.get('external_revision', record.get('revision')),
                       arrays={key: record[key] for key in arrays})
+    if engine == 'specula':
+        provenance['prism_exponential'] = record['metadata']['prism_exponential']
     return record, arrays, provenance
 
 
@@ -248,6 +250,7 @@ def main():
     parser.add_argument('--fixture', type=Path)
     parser.add_argument('--output', type=Path)
     parser.add_argument('--cpu-cuda', action='store_true')
+    parser.add_argument('--aos-revision', help='exact AOS revision when reusing a fixture from an earlier campaign')
     parser.add_argument('--self-check', action='store_true')
     args = parser.parse_args()
     protocol_path = HERE/'protocol.toml'
@@ -261,11 +264,14 @@ def main():
         raise ValueError('Output must be empty; preserve earlier evaluation evidence')
     fixture, arrays = load_fixture(args.fixture)
     fh, ph = digest(args.fixture/'fixture.toml'), digest(protocol_path)
-    reference_record, reference, reference_provenance = load_run(args.reference, fh, ph, fixture['aos_revision'])
-    candidate_record, candidate, candidate_provenance = load_run(args.candidate, fh, ph, fixture['aos_revision'])
+    aos_revision = args.aos_revision or fixture['aos_revision']
+    reference_record, reference, reference_provenance = load_run(args.reference, fh, ph, aos_revision)
+    candidate_record, candidate, candidate_provenance = load_run(args.candidate, fh, ph, aos_revision)
     if args.cpu_cuda:
         if reference_record['engine'] != candidate_record['engine'] or {reference_record['backend'], candidate_record['backend']} != {'cpu', 'cuda'}:
             raise ValueError('--cpu-cuda requires CPU and CUDA records from the same engine')
+        if reference_provenance.get('prism_exponential') != candidate_provenance.get('prism_exponential'):
+            raise ValueError('--cpu-cuda requires matching prism arithmetic')
     if reference_record['prescription'] != candidate_record['prescription']:
         raise ValueError('Different prescriptions must not be evaluated as equivalent')
     contract = fixture['contract']
