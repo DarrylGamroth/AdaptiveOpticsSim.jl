@@ -1,0 +1,11 @@
+backend,sample,relative_l2,relative_energy,identical
+cuda,1-prefix,3.5509572581955197e-07,1.2399075420213258e-09,False
+cuda,2-prefix,3.565395635777514e-07,1.1297459154442527e-09,False
+cuda,3-llowfs,0.0,0.0,True
+cuda,3-scc,0.0,0.0,True
+cuda,4-prefix,3.6071432969233714e-07,2.5107037116005182e-08,False
+amdgpu,1-prefix,0.0,0.0,True
+amdgpu,2-prefix,0.0,0.0,True
+amdgpu,3-llowfs,0.0,0.0,True
+amdgpu,3-scc,0.0,0.0,True
+amdgpu,4-prefix,0.0,0.0,True

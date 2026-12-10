@@ -1,0 +1,9 @@
+run,backend,variant,prefix_operations,captures,prepared,forced_amdgpu,segments,subpropagations,multipliers,cache_bytes,runtime_opd_steps,independent_prepared
+cuda-first-candidate,cuda,candidate,20,4,True,False,2,17,10,60993704,9,True|True|True
+cuda-first-baseline,cuda,baseline,20,4,False,False,0,0,0,0,,True|True|True
+amdgpu-first-candidate,amdgpu,candidate,20,4,True,True,2,17,10,60993704,9,False|False|False
+amdgpu-first-baseline,amdgpu,baseline,20,4,False,False,0,0,0,0,,False|False|False
+amdgpu-second-baseline,amdgpu,baseline,20,4,False,False,0,0,0,0,,False|False|False
+amdgpu-second-candidate,amdgpu,candidate,20,4,True,True,2,17,10,60993704,9,False|False|False
+cuda-second-baseline,cuda,baseline,20,4,False,False,0,0,0,0,,True|True|True
+cuda-second-candidate,cuda,candidate,20,4,True,False,2,17,10,60993704,9,True|True|True

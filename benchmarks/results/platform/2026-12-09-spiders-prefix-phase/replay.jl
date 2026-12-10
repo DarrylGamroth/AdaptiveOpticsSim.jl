@@ -138,4 +138,6 @@ function measure_replay!(plant, pupil, amplitude, period, coordinated)
     return (; warmup_frames, elapsed_ns, field_comparisons=fields, allocations=toml_row.(rows))
 end
 
-main(BACKEND, SIMULATIONS, measure_replay!; observe_fields! = record_fields!)
+if abspath(PROGRAM_FILE) == @__FILE__
+    main(BACKEND, SIMULATIONS, measure_replay!; observe_fields! = record_fields!)
+end

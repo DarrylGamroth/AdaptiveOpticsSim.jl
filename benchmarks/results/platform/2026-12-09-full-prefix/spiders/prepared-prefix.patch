@@ -1,0 +1,62 @@
+diff --git a/ext/proper_shared_prefix.jl b/ext/proper_shared_prefix.jl
+index 58171ed7..771b3ec4 100644
+--- a/ext/proper_shared_prefix.jl
++++ b/ext/proper_shared_prefix.jl
+@@ -7,8 +7,9 @@ struct SharedOpticalTrainPlan{P}
+     prefix_count::Int
+ end
+ 
+-struct SharedOpticalTrainOwner{P,B,G,I,V}
++struct SharedOpticalTrainOwner{P,E,B,G,I,V}
+     prefix::P
++    prefix_execution::E
+     branches::B
+     geometry::G
+     inputs::I
+@@ -240,6 +241,7 @@ Base.@nospecializeinfer function AOG.prepare_graph_node(::Type{SharedOpticalTrai
+     _require_output_reference(prefix_plan.output_quantity, geometry)
+     prefix = _prepare_train_owner(prefix_plan, first(prefix_inputs),
+         (; output=prefix_output), target, prefix_geometry)
++    prefix_execution = _prepare_shared_prefix_execution(prefix, target)
+     prefix_count = plan.prefix_count
+     branches = Vector{NamedTuple}(undef, length(plan.paths))
+     for index in eachindex(branches)
+@@ -247,7 +249,16 @@ Base.@nospecializeinfer function AOG.prepare_graph_node(::Type{SharedOpticalTrai
+             getfield(props.geometries, index), index, inputs, outputs, target, prefix_count)
+     end
+     validation = _prepare_shared_train_validation(target, prefix_inputs)
+-    return SharedOpticalTrainOwner(prefix, Tuple(branches), geometry, prefix_inputs, validation)
++    return SharedOpticalTrainOwner(prefix, prefix_execution, Tuple(branches), geometry, prefix_inputs, validation)
++end
++
++_prepare_shared_prefix_execution(prefix, target) = _scalar_train(prefix).workspace.execution
++
++function _prepare_shared_prefix_execution(prefix,
++        target::Backends.AcceleratorComputeDevice{Backends.AMDGPUBackend})
++    # This experiment qualifies the shared prefix on AMDGPU with the ordinary
++    # retained-cache budget. Independent plans retain their existing policy.
++    return _prepare_train_execution(_scalar_train(prefix), target, Val(:enabled))
+ end
+ 
+ struct SharedTrainValidation{C,D,H,P,F}
+@@ -373,8 +384,7 @@ end
+ function _enqueue_shared_train!(owner)
+     prefix = _scalar_train(owner.prefix)
+     check = _train_checkpoint(prefix)
+-    # Continue each branch from the ordinary train's raw complex field at the fork.
+-    _propagate_train_field!(owner.prefix, nothing, check)
++    _propagate_shared_prefix!(owner.prefix, owner.prefix_execution, check)
+     source = prefix.workspace.wavefront.field
+     for branch in owner.branches
+         train = _scalar_train(branch.owner)
+@@ -386,6 +396,10 @@ function _enqueue_shared_train!(owner)
+     return nothing
+ end
+ 
++_propagate_shared_prefix!(prefix, ::Nothing, check) = _propagate_train_field!(prefix, nothing, check)
++_propagate_shared_prefix!(prefix, execution, check) =
++    _propagate_train_field!(prefix, execution)
++
+ function AOG.step_graph_node!(owner::SharedOpticalTrainOwner)
+     _validate_shared_train_inputs!(owner)
+     return _enqueue_shared_train!(owner)
