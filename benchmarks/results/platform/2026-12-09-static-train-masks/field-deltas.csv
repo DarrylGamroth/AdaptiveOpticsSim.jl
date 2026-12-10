@@ -1,0 +1,11 @@
+backend,sample,byte_identical,relative_l2,relative_energy_error
+cuda,field-1-prefix.bin,True,0.0,0.0
+cuda,field-2-prefix.bin,True,0.0,0.0
+cuda,field-3-llowfs.bin,True,0.0,0.0
+cuda,field-3-scc.bin,True,0.0,0.0
+cuda,field-4-prefix.bin,True,0.0,0.0
+amdgpu,field-1-prefix.bin,True,0.0,0.0
+amdgpu,field-2-prefix.bin,True,0.0,0.0
+amdgpu,field-3-llowfs.bin,True,0.0,0.0
+amdgpu,field-3-scc.bin,True,0.0,0.0
+amdgpu,field-4-prefix.bin,True,0.0,0.0

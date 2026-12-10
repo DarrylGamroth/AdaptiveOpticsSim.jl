@@ -13,6 +13,11 @@ struct OffsetMaskForTest <: AbstractMatrix{Float64} end
 Base.size(::OffsetMaskForTest) = (2,2)
 Base.axes(::OffsetMaskForTest) = (0:1,0:1)
 
+function centered_train_mask(graph, index)
+    owner = AlgorithmGraphs.prepared_graph_node(graph, :optics)
+    return Proper.prop_shift_center(owner.workspace.masks[index])
+end
+
 @testset "Sampled complex optical masks" begin
     factory = proper_optical_train_node_factory()
     base = (resolution=8,pupil_resolution=8,diameter_m=0.008,wavelength_um=1.55)
@@ -48,10 +53,17 @@ Base.axes(::OffsetMaskForTest) = (0:1,0:1)
         asymmetric.center_pixel,0.2cis(0.4))
     graph = train_graph(config;bindings=(calibration=amplitude,phase_calibration=phase))
     owner = AlgorithmGraphs.prepared_graph_node(graph,:optics)
-    @test owner.workspace.masks[1] ≈ expected
+    @test owner.workspace.masks[1] ≈ circshift(expected, (-4, -4))
     step_graph!(graph)
     @test graph_output(graph,:intensity) ≈ abs2.(expected)
     @test expected[5,5] != expected[4,6] # An asymmetric fixture detects axis exchange.
+    for T in (Float32, Float64)
+        field_graph = train_graph(merge(config, (output_quantity=:electric_field,));
+            T, output=:field, opd=zeros(T,8,8), amplitude=ones(T,8,8),
+            bindings=(calibration=amplitude, phase_calibration=phase))
+        step_graph!(field_graph)
+        @test graph_output(field_graph, :field) ≈ Complex{T}.(expected)
+    end
 
     # At a propagated plane, phase changes intensity even for fixed amplitude.
     propagation = ((op="lens",focal_length_m=0.1),(op="propagate",distance_m=0.1))
@@ -73,7 +85,7 @@ Base.axes(::OffsetMaskForTest) = (0:1,0:1)
     # Resampling at a focal plane uses its changed physical pitch.
     focal = train_graph(merge(config,(steps=(propagation...,asymmetric),));
         bindings=(calibration=amplitude,phase_calibration=phase))
-    focal_mask = AlgorithmGraphs.prepared_graph_node(focal,:optics).workspace.masks[3]
+    focal_mask = centered_train_mask(focal, 3)
     focal_expected = sampled_mask_reference(amplitude,phase,8,prop_get_sampling(wf),
         asymmetric.sampling_m,asymmetric.center_pixel,0.2cis(0.4))
     @test focal_mask ≈ focal_expected
@@ -85,7 +97,7 @@ Base.axes(::OffsetMaskForTest) = (0:1,0:1)
         wrapped = train_graph(merge(base,(steps=(wrap,),transmission="calibration",retardance="phase_calibration"));
             T,opd=zeros(T,8,8),amplitude=ones(T,8,8),
             bindings=(calibration=ones(1,2),phase_calibration=[π-0.1 -π+0.1]))
-        wrapped_mask = AlgorithmGraphs.prepared_graph_node(wrapped,:optics).workspace.masks[1]
+        wrapped_mask = centered_train_mask(wrapped, 1)
         @test wrapped_mask[5,5] ≈ -T(cos(0.1))+0im
         step_graph!(wrapped)
         @test graph_output(wrapped,:intensity)[5,5] ≈ T(cos(0.1)^2)
@@ -185,7 +197,7 @@ end
     for T in (Float32,Float64), wavelength in (1.55,1.7)
         config = merge(base,(wavelength_um=wavelength,steps=(step,),transmission="a",fpm_opd="d"))
         g = train_graph(config;T,opd=zeros(T,8,8),amplitude=ones(T,8,8),bindings=(a=amplitude,d=opd))
-        mask = AlgorithmGraphs.prepared_graph_node(g,:optics).workspace.masks[1]
+        mask = centered_train_mask(g, 1)
         @test mask ≈ cis.(T(2pi)/(T(wavelength)*T(1e-6)) .* T.(opd))
         @test AlgorithmGraphs.graph_node_bindings(proper_optical_train_node_factory(),config) == (:a,:d)
     end
@@ -215,7 +227,7 @@ end
     for T in (Float32,Float64)
         config = merge(base,(steps=(spectral_step,),transmission="a",retardance="p"))
         graph = train_graph(config;T,opd=zeros(T,8,8),amplitude=ones(T,8,8),bindings=(a=amplitude,p=phase))
-        actual = AlgorithmGraphs.prepared_graph_node(graph,:optics).workspace.masks[1]
+        actual = centered_train_mask(graph, 1)
         expected = fill(outside,8,8)
         for j in 1:8,i in 1:8
             y = (i-5)*0.001+(3.25-4)*0.0012

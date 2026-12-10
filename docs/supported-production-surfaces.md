@@ -58,7 +58,8 @@ agreement, conservative spectral resampling and reset. The separate
 capture with registered Proper 0.4.1 and AMDGPU 2.9.2 in both precisions on a
 Radeon 680M with `HSA_OVERRIDE_GFX_VERSION=10.3.0`,
 including changing inputs, fixed output sampling, retained plans and reset.
-Runtime OPD steps and explicit entrance grids remain host/CUDA only.
+Scalar trains with runtime OPD steps and explicit entrance grids also run on
+the Radeon 680M. The HIP capture checks are in `test/amdgpu_proper_runtime_opd.jl`.
 These checks do not qualify an instrument's deadline performance.
 
 Scalar Proper trains also support planar-reference complex-field output. The

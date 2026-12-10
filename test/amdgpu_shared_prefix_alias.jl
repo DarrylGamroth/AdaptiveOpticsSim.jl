@@ -116,11 +116,13 @@ end
         @test branch.masks[2] === original.workspace.masks[5]
     end
     trains = (originals...,shared.prefix,map(branch -> branch.owner,shared.branches)...)
+    for train in trains
+        @test !Base.mightalias(train.workspace.wavefront.field, train.workspace.masks[3])
+    end
     for index in eachindex(trains), other in 1:index-1
         a, b = trains[index], trains[other]
         @test a.workspace.context !== b.workspace.context
         @test !Base.mightalias(a.workspace.wavefront.field,b.workspace.wavefront.field)
-        @test !Base.mightalias(a.workspace.shifted_mask,b.workspace.shifted_mask)
         @test !Base.mightalias(a.workspace.padded_opd,b.workspace.padded_opd)
         @test !Base.mightalias(a.workspace.padded_amplitude,b.workspace.padded_amplitude)
         @test !Base.mightalias(a.output,b.output)

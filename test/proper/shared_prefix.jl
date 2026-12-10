@@ -134,8 +134,8 @@ end
         @test train.surfaces === original.surfaces
         @test train.workspace.context !== original.workspace.context
         @test !Base.mightalias(train.workspace.wavefront.field, original.workspace.wavefront.field)
+        @test !Base.mightalias(train.workspace.wavefront.field, train.workspace.masks[5])
         @test !Base.mightalias(train.workspace.padded_opd, original.workspace.padded_opd)
-        @test !Base.mightalias(train.workspace.shifted_mask, original.workspace.shifted_mask)
         @test !Base.mightalias(train.output, original.output)
     end
     # A separately prepared prescription must retain its own mask coefficients.

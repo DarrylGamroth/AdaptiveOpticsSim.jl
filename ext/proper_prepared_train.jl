@@ -102,7 +102,7 @@ function _prepare_train_execution(owner, target, ::Val{:enabled}; cache_limit=12
             # geometry. Only its immutable values are cached; no optical gain
             # or adjacent multiplier is combined/reassociated during preparation.
             fill!(wf.field, one(eltype(wf.field)))
-            _train_optic!(wf, step, w.masks[index], context, w.shifted_mask)
+            _train_optic!(wf, step, w.masks[index], context)
             mask = _prepare_train_multiplier(copy(wf.field), reflection, target)
             pending = (pending..., mask)
             cache_bytes += sizeof(parent(mask))

@@ -185,9 +185,9 @@ values may change between completed steps; their bindings and geometry remain
 fixed until preparation is repeated. Supplying a correction both at the entrance
 and through `add_opd` applies it twice.
 
-Runtime OPD steps currently require a host or CUDA compute device and a scalar train
-without `channels` or `output_sampling_m`; other combinations are rejected during
-cold construction or preparation. Trains with runtime OPD steps or `pupil_grid`
+Runtime OPD steps require a scalar train on CPU, CUDA or AMDGPU. Preparation
+rejects configurations that combine runtime OPD steps with `channels` or
+`output_sampling_m`. Trains with runtime OPD steps or `pupil_grid`
 admit at most 256 total optical steps. They do not declare measured optical
 registration or a wavefront-sensor handoff.
 
@@ -209,12 +209,10 @@ as runtime OPD steps. One cold bilinear mapping samples the real OPD and real
 field amplitude separately, with zero outside support, before Proper forms the
 complex entrance field. These declarations describe sampling at the existing
 entrance plane. Omitting `pupil_grid` preserves the direct padding convention.
-The option works with or without runtime OPD steps and currently requires a
-scalar host or CUDA train without `channels` or `output_sampling_m`. CUDA prepares
-the same interpolation coefficients in device storage and warms the complete
-train before capture. Input values may change between captured replays; maps,
-input bindings and all scratch addresses remain fixed. AMDGPU runtime sampled
-OPD and entrance-grid execution is not currently admitted.
+The option works with or without runtime OPD steps and has the same scalar-train
+and device requirements. CUDA and AMDGPU store the interpolation coefficients
+on the device and warm the complete train before capture. Input values may
+change between captured replays. The maps, bindings and scratch addresses stay fixed.
 
 The shared instrument loader supports physical `optical_masks.<name>.<port>`
 responses for `transmitted` and `reflected` ports. Each response declares
@@ -289,14 +287,14 @@ Instrument data owns those assumptions and calibration identity. CPU numerical
 checks do not qualify acquisition deadlines or physical devices.
 
 Scalar trains, including runtime OPD steps and explicit entrance grids, and
-polychromatic trains admit CUDA `CapturedGraphExecution` through
-the normal AOS graph executor. Scalar trains without runtime OPD steps or
-explicit entrance grids, and polychromatic trains, also admit AMDGPU HIP capture.
+polychromatic trains support `CapturedGraphExecution` on CUDA and AMDGPU.
 Shape, buffer identities, wavelength samples,
 propagation steps, masks and resampling geometry remain fixed until rebuilding;
-device OPD and amplitude contents may change each frame. Cold preparation retains
-FFT plans, stable field storage and separate complex-mask shift scratch. The
-outer AOS graph captures the complete pipeline; no nested Proper capture is used.
+device OPD and amplitude contents may change each frame. Preparation retains
+FFT plans and stable field storage. It converts fixed circular and sampled masks
+from centered optical coordinates to FFT order once. Each frame multiplies the
+complex field directly by those coefficients. The outer AOS graph captures the
+complete pipeline.
 The AMDGPU selector `test/amdgpu_proper_capture.jl` compares CPU, streamed
 AMDGPU and captured HIP replay in Float32/Float64, including changing pupil
 inputs, sampled masks, signed propagation, unequal spectral sampling,
@@ -306,7 +304,7 @@ Radeon 680M, with `HSA_OVERRIDE_GFX_VERSION=10.3.0`.
 Entrance OPD and amplitude copies use the asynchronous backend kernel path,
 including when the pupil fills the optical array: AMDGPU's contiguous device
 `copyto!` uses a memory-copy operation that HIP stream capture rejects.
-Runtime OPD steps and explicit entrance grids remain host/CUDA only.
+The runtime OPD selector for HIP capture is `test/amdgpu_proper_runtime_opd.jl`.
 
 The hardware selectors `test/cuda_proper_optical_train.jl` and
 `test/cuda_proper_spectrum.jl` compare CPU, streamed CUDA and captured replay on

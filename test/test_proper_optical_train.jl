@@ -1,11 +1,11 @@
 using AdaptiveOpticsSim, Proper, Test, YAML
 using AdaptiveOpticsSim.AlgorithmGraphs
 
-function train_graph(config; opd=zeros(config.pupil_resolution,config.pupil_resolution), amplitude=ones(size(opd)), T=Float64, bindings=(;))
+function train_graph(config; opd=zeros(config.pupil_resolution,config.pupil_resolution), amplitude=ones(size(opd)), T=Float64, bindings=(;), output=:intensity)
     node = proper_optical_train_node_factory(; T)(:optics,config,(;),bindings)
     graph = algorithm_graph((node,);name=:train,
         inputs=(graph_input(:opd,:optics=>:pupil_opd,opd),graph_input(:amplitude,:optics=>:pupil_amplitude,amplitude)),
-        outputs=(graph_output(:intensity,:optics=>:output),))
+        outputs=(graph_output(output,:optics=>:output),))
     prepare_algorithm_graph(graph;target=AdaptiveOpticsSim.Backends.HostComputeDevice())
 end
 

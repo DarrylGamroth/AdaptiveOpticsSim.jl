@@ -230,7 +230,7 @@ end
 end
 
 function _step_opd_optic!(workspace, input, step, mask, ::Nothing,phase=nothing)
-    _train_optic!(workspace.wavefront, step, mask, workspace.context, workspace.shifted_mask)
+    _train_optic!(workspace.wavefront, step, mask, workspace.context)
     return nothing
 end
 

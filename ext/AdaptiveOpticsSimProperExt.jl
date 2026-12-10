@@ -174,27 +174,12 @@ function _train_optic!(wf, step, mask, context)
     if step.op === :multiply
         Proper.prop_multiply(wf, step.amplitude)
     elseif step.op === :circular_mask || step.op === :sampled_mask
-        Proper.prop_multiply(wf, mask)
+        wf.field .*= mask
     else
         _train_surface!(wf, step, context, step.name)
     end
     return nothing
 end
-
-function _train_optic!(wf, step, mask, context, shifted_mask)
-    if step.op === :sampled_mask
-        # Proper's planned FFT publishes its complex scratch as wf.field.
-        # Its allocating centered-map fallback would then be required for a
-        # complex mask. Retain a separate shift destination so neither the live
-        # field nor the immutable centered mask is overwritten during capture.
-        Proper.prop_shift_center!(shifted_mask, mask; inverse=true)
-        wf.field .*= shifted_mask
-    else
-        _train_optic!(wf, step, mask, context)
-    end
-    return nothing
-end
-
 
 struct OpticalTrainNode{T} end
 
@@ -264,13 +249,12 @@ function AOG.graph_node_ports(::Type{OpticalTrainNode{T}}, plan::OpticalTrainPla
     return (ports..., _runtime_opd_ports(T, plan.steps)...)
 end
 
-struct OpticalTrainWorkspace{W,C,A,M,S,E}
+struct OpticalTrainWorkspace{W,C,A,M,E}
     wavefront::W
     context::C
     padded_opd::A
     padded_amplitude::A
     masks::M
-    shifted_mask::S
     execution::E
 end
 
@@ -389,7 +373,8 @@ Base.@nospecializeinfer function _prepare_train_geometry(
         _train_surface!(wf, step)
         surfaces[index + 1] = _wavefront_geometry(wf)
         masks[index] = if mask !== nothing
-            copyto!(Backends.allocate_device_array(target, eltype(mask), n, n), mask)
+            # The prescription is centered. Store fixed masks in the FFT order of wf.field.
+            copyto!(Backends.allocate_device_array(target, eltype(mask), n, n), ifftshift(mask))
         end
     end
     _require_output_reference(plan.output_quantity, wf)
@@ -431,16 +416,14 @@ Base.@nospecializeinfer function _prepare_optical_train(
     if geometry === nothing
         geometry = _prepare_train_geometry(plan, target)
     end
-    shifted_mask = any(step -> step.op === :sampled_mask, plan.steps) ?
-        Backends.allocate_device_array(target, Complex{T}, n, n) : nothing
     workspace = OpticalTrainWorkspace(wavefront, context, padded_opd, padded_amplitude,
-        geometry.masks, shifted_mask, nothing)
+        geometry.masks, nothing)
     owner = OpticalTrainOwner(plan, workspace, inputs.pupil_opd, inputs.pupil_amplitude, outputs.output, geometry.surfaces)
     _prepare_train_capture!(owner, target)
     execution = _prepare_train_execution(owner,target)
     if execution !== nothing
         workspace = OpticalTrainWorkspace(wavefront,context,padded_opd,padded_amplitude,
-            geometry.masks,shifted_mask,execution)
+            geometry.masks,execution)
         owner = OpticalTrainOwner(plan,workspace,inputs.pupil_opd,inputs.pupil_amplitude,
             outputs.output,geometry.surfaces)
     end
@@ -489,7 +472,7 @@ end
 function _step_train_optics!(workspace, steps, masks, check::C) where {C}
     foreach(steps, masks) do step, mask
         _check_propagation(check)
-        _train_optic!(workspace.wavefront, step, mask, workspace.context, workspace.shifted_mask)
+        _train_optic!(workspace.wavefront, step, mask, workspace.context)
     end
     return nothing
 end
