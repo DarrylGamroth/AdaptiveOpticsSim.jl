@@ -243,7 +243,7 @@ end
 function _propagate_train_field!(owner::RuntimeOPDTrainOwner, ::Nothing,
         check::C=_train_checkpoint(owner)) where {C}
     train = owner.train
-    _begin_sampled_pupil!(train, owner.entrance)
+    _begin_optical_train!(owner)
     workspace = train.workspace
     _step_opd_train!(workspace, owner.inputs, train.plan.steps, workspace.masks, owner.interpolation, check)
     return nothing
@@ -252,18 +252,16 @@ end
 AOG.step_graph_node!(owner::RuntimeOPDTrainOwner) =
     _step_train_execution!(owner,owner.train.workspace.execution)
 
-_begin_sampled_pupil!(train, ::Nothing,phase=nothing) = _begin_optical_train!(train,phase)
+_begin_optical_train!(owner::RuntimeOPDTrainOwner, phase=nothing) =
+    _begin_sampled_pupil!(owner.train, owner.entrance, phase)
 
-function _begin_sampled_pupil!(train, entrance::BilinearInterpolationPlan,phase=nothing)
-    plan, workspace = train.plan, train.workspace
+_begin_sampled_pupil!(train, ::Nothing, phase=nothing) = _begin_optical_train!(train, phase)
+
+function _begin_sampled_pupil!(train, entrance::BilinearInterpolationPlan, phase=nothing)
+    workspace = train.workspace
     _interpolate_grid!(workspace.padded_opd, train.pupil_opd, entrance)
     _interpolate_grid!(workspace.padded_amplitude, train.pupil_amplitude, entrance)
-    wf = workspace.wavefront
-    Proper.prop_begin!(wf, plan.diameter_m, plan.wavelength_um*oftype(plan.wavelength_um,1e-6);
-        beam_diam_fraction=plan.pupil_resolution/plan.resolution)
-    Proper.prop_multiply(wf, workspace.padded_amplitude)
-    Proper._apply_phase!(wf, workspace.padded_opd, phase)
-    return nothing
+    return _form_entrance_field!(train, phase)
 end
 
 AOG.optical_sampling_m(owner::RuntimeOPDTrainOwner) = AOG.optical_sampling_m(owner.train)

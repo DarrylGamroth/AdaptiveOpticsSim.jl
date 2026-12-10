@@ -1,0 +1,17 @@
+backend,variant,sequence,entrance_copies,entrance_clears,entrance_activity_ns
+cuda,baseline,7,2,2,17888
+cuda,baseline,8,2,2,18112
+cuda,baseline,9,2,2,18016
+cuda,baseline,10,2,2,18176
+cuda,candidate,7,1,1,9120
+cuda,candidate,8,1,1,9376
+cuda,candidate,9,1,1,9536
+cuda,candidate,10,1,1,9152
+amdgpu,baseline,7,2,2,243976
+amdgpu,baseline,8,2,2,208831
+amdgpu,baseline,9,2,2,211035
+amdgpu,baseline,10,2,2,214602
+amdgpu,candidate,7,1,1,83035
+amdgpu,candidate,8,1,1,97383
+amdgpu,candidate,9,1,1,96980
+amdgpu,candidate,10,1,1,104796

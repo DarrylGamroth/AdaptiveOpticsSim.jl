@@ -3,13 +3,12 @@
 using Test,AdaptiveOpticsSim,Proper,LinearAlgebra
 using AdaptiveOpticsSim.AlgorithmGraphs
 
-function prepared_train_fixture(array,target,T,n)
-    p=4
+function prepared_train_fixture(array,target,T,n; p=4, sampled_pupil=true, outside_opd_m=0.0)
     steps=((op="circular_aperture",radius_m=.0035),
         (op="propagate",distance_m=.04),(op="lens",focal_length_m=.08),
         (op="propagate_to_focus",offset_m=0.0),
         (op="add_opd",name="live_dm",input="dm",size=(5,6),axes=(2,1),
-            sampling_m=(.00002,.000018),center_pixel=(3.2,2.7),schema="test.opd/1",outside_opd_m=0.0),
+            sampling_m=(.00002,.000018),center_pixel=(3.2,2.7),schema="test.opd/1",outside_opd_m=outside_opd_m),
         (op="sampled_mask",name="asymmetric_phasor",amplitude="mask",phase="phase",
             sampling_m=(.00002,.000018),center_pixel=(3.2,2.7),outside_amplitude=1.0,outside_phase_rad=0.0),
         (op="lens",focal_length_m=.06),(op="propagate",distance_m=-.01),
@@ -17,8 +16,10 @@ function prepared_train_fixture(array,target,T,n)
         (op="propagate_to_focus",offset_m=.004),(op="lens",focal_length_m=-.04),
         (op="propagate",distance_m=.03))
     config=(;resolution=n,pupil_resolution=p,diameter_m=.008,wavelength_um=1.55,steps,
-        pupil_grid=(size=(p,p),axes=(2,1),sampling_m=(.0021,.0019),center_pixel=(2.7,2.4)),
         mask="mask",phase="phase")
+    if sampled_pupil
+        config=merge(config,(;pupil_grid=(size=(p,p),axes=(2,1),sampling_m=(.0021,.0019),center_pixel=(2.7,2.4))))
+    end
     bindings=(mask=T[.7+.1sin(.3i+.1j)^2 for i in 1:5,j in 1:6],
         phase=T[.04i-.02j for i in 1:5,j in 1:6])
     inputs=(opd=array(zeros(T,p,p)),amplitude=array(ones(T,p,p)),dm=array(zeros(T,5,6)))
@@ -54,6 +55,48 @@ end
 function check_prepared_train(array,target;captured=false)
     ext=Base.get_extension(AdaptiveOpticsSim,:AdaptiveOpticsSimProperExt)
     backend=AdaptiveOpticsSim.Backends
+    @testset "Centered pupil after a live DM on $array" begin
+        for T in (Float32, Float64), p in (3, 8)
+            n = 8
+            fixture = prepared_train_fixture(array, target, T, n; p, sampled_pupil=false, outside_opd_m=3e-8)
+            graph = fixture.prepare()
+            owner = AlgorithmGraphs.prepared_graph_node(graph, :optics)
+            workspace = owner.train.workspace
+            center = (1:p) .+ (fld(n,2) - fld(p,2))
+            first_image = nothing
+            for (frame, sample) in enumerate((1, 2, 1))
+                frame == 3 && reset_graph!(graph)
+                opd = T[sample * 2e-8 * (i-j) for i in 1:p, j in 1:p]
+                amplitude = T[(i + sample*j) / (3p) for i in 1:p, j in 1:p]
+                backend._with_prepared_device_execution_context(graph.context) do
+                    copyto!(fixture.inputs.opd, opd)
+                    copyto!(fixture.inputs.amplitude, amplitude)
+                    fill!(fixture.inputs.dm, T(sample * 1e-7))
+                    ext._begin_optical_train!(owner)
+                    backend._synchronize_prepared_device_execution_context!(graph.context)
+                end
+                expected_opd, expected_amplitude = zeros(T,n,n), zeros(T,n,n)
+                expected_opd[center,center] .= opd
+                expected_amplitude[center,center] .= amplitude
+                @test Array(workspace.padded_opd) == expected_opd
+                @test Array(workspace.padded_amplitude) == expected_amplitude
+                wave_number = 2π / workspace.wavefront.wavelength_m
+                field = Proper.prop_shift_center(Array(workspace.wavefront.field))
+                @test field ≈ expected_amplitude .* cis.(wave_number .* expected_opd) rtol=8eps(T)
+                step_graph!(graph)
+                @test !iszero(Array(workspace.padded_opd)[1,1]) # The DM reused the entrance scratch.
+                image = Array(graph_output(graph, :intensity))
+                @test all(isfinite, image) && sum(image) > 0
+                if frame == 1
+                    first_image = image
+                elseif frame == 2
+                    @test image != first_image
+                else
+                    @test image == first_image
+                end
+            end
+        end
+    end
     @testset "Prepared scalar train $array" begin
         for T in (Float32,Float64),n in (8,16)
             fixture=prepared_train_fixture(array,target,T,n)

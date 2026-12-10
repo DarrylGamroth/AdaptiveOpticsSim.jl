@@ -250,10 +250,8 @@ Base.@nospecializeinfer function AOG.prepare_graph_node(::Type{SharedOpticalTrai
     return SharedOpticalTrainOwner(prefix, Tuple(branches), geometry, prefix_inputs, validation)
 end
 
-struct SharedTrainValidation{C,D,H,P,F}
+struct SharedTrainValidation{C,P,F}
     context::C
-    device::D
-    host::H
     runtime::P
     full::F
 end
@@ -284,42 +282,41 @@ function _prepare_shared_train_validation(
         inputs)
     reference = first(inputs)
     roles = (:pupil_opd, :pupil_amplitude)
-    pairs = Tuple((getproperty(reference, role), getproperty(branch, role))
+    runtime = Tuple((getproperty(reference, role), getproperty(branch, role))
         for role in keys(reference) for branch in Base.tail(inputs) if role ∉ roles)
-    pairs = (pairs..., Tuple((getproperty(reference, role), getproperty(branch, role))
-        for role in roles for branch in Base.tail(inputs))...)
-    runtime_pairs = length(pairs) - length(roles) * length(Base.tail(inputs))
-    counts = map(pair -> cld(length(first(pair)), 256), pairs)
+    pupil = Tuple((getproperty(reference, role), getproperty(branch, role))
+        for role in roles for branch in Base.tail(inputs))
+    full = (runtime..., pupil...)
     context = Backends._prepare_device_execution_context(target)
     # Leave unusual shapes on the portable comparison path.
-    all(pair -> axes(first(pair)) == axes(last(pair)) && !Base.has_offset_axes(first(pair)), pairs) ||
-        return context
-    all(>(0), counts) || return context
+    all(full) do (a,b)
+        return !isempty(a) && axes(a) == axes(b) && !Base.has_offset_axes(a)
+    end || return context
     return Backends._with_prepared_device_execution_context(context) do
-        device = Backends.allocate_device_array(target, UInt8, sum(counts))
-        host = FixedSizeVector{UInt8,Vector{UInt8}}(undef, length(device))
-        style = Backends.execution_style(device)
-        function enqueue(selected)
-            start = 0
-            for ((a,b), blocks) in zip(selected, counts)
-                Backends.launch_kernel_async!(style, _shared_train_equal!, device, a, b, start;
-                    ndrange=256blocks)
-                start += blocks
-            end
-            return nothing
-        end
-        enqueue(pairs)
-        Backends._synchronize_prepared_device_execution_context!(context)
         function capture(selected)
             isempty(selected) && return nothing
-            graph = Backends._capture_prepared_device_kernel_graph(() -> enqueue(selected), context)
+            counts = map(pair -> cld(length(first(pair)), 256), selected)
+            device = Backends.allocate_device_array(target, UInt8, sum(counts))
+            host = FixedSizeVector{UInt8,Vector{UInt8}}(undef, length(device))
+            style = Backends.execution_style(device)
+            function enqueue()
+                start = 0
+                for ((a,b), blocks) in zip(selected, counts)
+                    Backends.launch_kernel_async!(style, _shared_train_equal!, device, a, b, start;
+                        ndrange=256blocks)
+                    start += blocks
+                end
+                return nothing
+            end
+            enqueue()
+            Backends._synchronize_prepared_device_execution_context!(context)
+            graph = Backends._capture_prepared_device_kernel_graph(enqueue, context)
             # Acquire only the arrays read or written by this capture. The
             # runtime comparison never reads the freshly staged pupil planes.
             arrays = (device, Tuple(array for pair in selected for array in pair)...)
-            return (; graph, arrays, count=sum(counts[1:length(selected)]))
+            return (; graph, arrays, device, host)
         end
-        return SharedTrainValidation(context, device, host,
-            capture(pairs[1:runtime_pairs]), capture(pairs))
+        return SharedTrainValidation(context, capture(runtime), capture(full))
     end
 end
 
@@ -334,22 +331,18 @@ function _shared_prefix_inputs_match(context, inputs, include_pupil)
 end
 
 function _shared_prefix_inputs_match(validation::SharedTrainValidation, inputs, include_pupil)
-    return include_pupil ? _shared_train_capture_matches(validation, validation.full) :
-        _shared_train_capture_matches(validation, validation.runtime)
+    capture = include_pupil ? validation.full : validation.runtime
+    return _shared_train_capture_matches(validation.context, capture)
 end
 
-_shared_train_capture_matches(validation, ::Nothing) = true
-function _shared_train_capture_matches(validation, capture)
-    context = validation.context
+_shared_train_capture_matches(context, ::Nothing) = true
+function _shared_train_capture_matches(context, capture)
     Backends._with_prepared_device_execution_context(context) do
         Backends._launch_prepared_device_graph!(capture.graph, context, capture.arrays)
-        Backends._copy_prepared_device_buffer!(context, parent(validation.host), validation.device)
+        Backends._copy_prepared_device_buffer!(context, parent(capture.host), capture.device)
         Backends._synchronize_prepared_device_execution_context_blocking!(context)
     end
-    for index in 1:capture.count
-        iszero(validation.host[index]) || return false
-    end
-    return true
+    return all(iszero, capture.host)
 end
 
 function _shared_train_inputs_match(inputs, include_pupil)

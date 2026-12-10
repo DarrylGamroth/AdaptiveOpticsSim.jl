@@ -1,0 +1,17 @@
+backend,variant,sequence,scc_phase,kernel_launches,native_memsets,native_memset_bytes,runtime_fill_kernel_launches,copy_kernel_launches,native_graph_memcopies,h2d_copies,h2d_bytes,d2h_copies,d2h_bytes,d2d_copies,d2d_bytes
+cuda,baseline,7,fringed,192,5,8388620,,,0,8,249712,7,1006,0,0
+cuda,baseline,8,unfringed,192,5,8388620,,,0,8,249712,7,1006,0,0
+cuda,baseline,9,fringed,192,5,8388620,,,0,8,249712,7,1006,0,0
+cuda,baseline,10,unfringed,192,5,8388620,,,0,8,249712,7,1006,0,0
+cuda,candidate,7,fringed,191,4,4194316,,,0,8,249712,7,842,0,0
+cuda,candidate,8,unfringed,191,4,4194316,,,0,8,249712,7,842,0,0
+cuda,candidate,9,fringed,191,4,4194316,,,0,8,249712,7,842,0,0
+cuda,candidate,10,unfringed,191,4,4194316,,,0,8,249712,7,842,0,0
+amdgpu,baseline,7,fringed,266,,,5,9,0,8,249712,7,1006,0,0
+amdgpu,baseline,8,unfringed,266,,,5,9,0,8,249712,7,1006,0,0
+amdgpu,baseline,9,fringed,266,,,5,9,0,8,249712,7,1006,0,0
+amdgpu,baseline,10,unfringed,266,,,5,9,0,8,249712,7,1006,0,0
+amdgpu,candidate,7,fringed,264,,,4,9,0,8,249712,7,842,0,0
+amdgpu,candidate,8,unfringed,264,,,4,9,0,8,249712,7,842,0,0
+amdgpu,candidate,9,fringed,264,,,4,9,0,8,249712,7,842,0,0
+amdgpu,candidate,10,unfringed,264,,,4,9,0,8,249712,7,842,0,0

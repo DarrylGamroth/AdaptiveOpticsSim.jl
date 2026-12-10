@@ -564,6 +564,12 @@ original execution. Unequal runtime prefix inputs also select the retained
 independent graphs for that sample; suffix-only inputs stay branch-specific.
 Both execution choices retain the requested stream or captured policy.
 
+On a GPU, each branch keeps its input planes, optical workspace and products on
+the device. After staging the same host pupil into every branch for a sample,
+the coordinated submission compares only the other shared inputs, such as DM
+OPD. Direct submission of the shared graph also compares the pupil planes.
+Each captured comparison returns one status byte per block to the host.
+
 `AlgorithmGraphs.optical_execution_graph(prepared, name; unfringed=false)`
 identifies the selected propagation graph. Before input processing and after
 reset it returns the prepared shared graph when available. Metadata collected

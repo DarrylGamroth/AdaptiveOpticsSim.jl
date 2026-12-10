@@ -119,15 +119,12 @@ function _prepare_train_execution(owner, target, ::Val{:enabled}; cache_limit=12
     return execution
 end
 
-_begin_prepared_train!(owner::OpticalTrainOwner, phase) = _begin_optical_train!(owner, phase)
-_begin_prepared_train!(owner::RuntimeOPDTrainOwner, phase) = _begin_sampled_pupil!(owner.train, owner.entrance, phase)
-
 function _propagate_train_field!(owner, execution::PreparedTrainExecution)
     train = _scalar_train(owner)
     workspace = train.workspace
     workspace.wavefront.field === execution.field && Proper.fft_workspace(workspace.context).scratch === execution.field ||
         throw(AOG.AlgorithmGraphError("prepared train live field binding changed"))
-    _begin_prepared_train!(owner, execution.phase)
+    _begin_optical_train!(owner, execution.phase)
     foreach(segment -> _step_train_segment!(owner, segment, execution.empty, execution.phase), execution.segments)
     _restore_wavefront_geometry!(train.workspace.wavefront, execution.geometry)
     return nothing

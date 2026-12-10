@@ -98,6 +98,16 @@ end
         exposure_durations=(first=ModelDuration(4), second=ModelDuration(4)))
     joint = AlgorithmGraphs.optical_execution_graph(owner, :second)
     @test joint !== second
+    propagation = AlgorithmGraphs.prepared_graph_node(joint, :propagation)
+    @test length(propagation.validation.runtime.device) == length(propagation.validation.runtime.host) == 2
+    @test length(propagation.validation.full.device) == length(propagation.validation.full.host) == 4
+    changed_amplitude = copy(amplitude)
+    changed_amplitude[end] = 0.5f0
+    copyto!(graph_input(second, :amplitude), changed_amplitude)
+    @test AlgorithmGraphs._shared_prefix_inputs_match(propagation, false)
+    @test !AlgorithmGraphs._shared_prefix_inputs_match(propagation)
+    copyto!(graph_input(second, :amplitude), amplitude)
+    @test AlgorithmGraphs._shared_prefix_inputs_match(propagation)
     for sequence in 1:8
         @test amd_shared_sample!(owner, opd, amplitude, sequence)
     end

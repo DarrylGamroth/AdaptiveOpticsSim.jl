@@ -444,21 +444,45 @@ function _prepare_train_capture!(owner,
     return nothing
 end
 
-function _begin_optical_train!(owner::OpticalTrainOwner,phase=nothing)
+function _copy_entrance_pupil!(::Backends.ScalarCPUStyle, opd, amplitude, pupil_opd, pupil_amplitude)
+    copyto!(opd, pupil_opd)
+    copyto!(amplitude, pupil_amplitude)
+    return nothing
+end
+
+@kernel function _copy_entrance_pupil_kernel!(opd, amplitude, pupil_opd, pupil_amplitude)
+    i = @index(Global, Linear)
+    opd[i] = pupil_opd[i]
+    amplitude[i] = pupil_amplitude[i]
+end
+
+function _copy_entrance_pupil!(style::Backends.AcceleratorStyle, opd, amplitude, pupil_opd, pupil_amplitude)
+    Backends.launch_kernel_async!(style, _copy_entrance_pupil_kernel!, opd, amplitude,
+        pupil_opd, pupil_amplitude; ndrange=length(opd))
+    return nothing
+end
+
+function _begin_optical_train!(owner::OpticalTrainOwner, phase=nothing)
     plan, workspace = owner.plan, owner.workspace
     opd, amplitude = workspace.padded_opd, workspace.padded_amplitude
-    fill!(opd, 0)
-    fill!(amplitude, 0)
+    # The amplitude border stays zero after preparation or reset. A live DM
+    # can write the OPD border, so clear it before the next padded entrance.
+    plan.pupil_resolution < plan.resolution && fill!(opd, 0)
     offset = fld(plan.resolution,2)-fld(plan.pupil_resolution,2)
     indices = (1:plan.pupil_resolution) .+ offset
-    Backends.copyto_backend_async!(view(opd, indices, indices), owner.pupil_opd)
-    Backends.copyto_backend_async!(view(amplitude, indices, indices), owner.pupil_amplitude)
+    _copy_entrance_pupil!(Backends.execution_style(opd), view(opd, indices, indices),
+        view(amplitude, indices, indices), owner.pupil_opd, owner.pupil_amplitude)
+    return _form_entrance_field!(owner, phase)
+end
+
+function _form_entrance_field!(owner, phase)
+    plan, workspace = owner.plan, owner.workspace
     wf = workspace.wavefront
     Proper.prop_begin!(wf, plan.diameter_m,
         plan.wavelength_um*oftype(plan.wavelength_um, 1e-6);
         beam_diam_fraction=plan.pupil_resolution/plan.resolution)
-    Proper.prop_multiply(wf, amplitude)
-    Proper._apply_phase!(wf, opd, phase)
+    Proper.prop_multiply(wf, workspace.padded_amplitude)
+    Proper._apply_phase!(wf, workspace.padded_opd, phase)
     return nothing
 end
 
