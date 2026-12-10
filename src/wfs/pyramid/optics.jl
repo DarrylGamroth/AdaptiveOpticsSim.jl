@@ -141,11 +141,6 @@ end
     wfs::PyramidWFS) =
     accumulate_pyramid_focal_intensity!(out, wfs.front_end)
 
-@inline function _pyramid_modulation_batch_weights(batch,
-    front_end::PyramidOpticalFrontEnd, modulation)
-    return modulation === front_end.modulation ? batch.operating_weights : nothing
-end
-
 @inline function pyramid_bfft_intensity_scale(
     ::Type{T}, pad::Integer,
 ) where {T<:AbstractFloat}
@@ -182,7 +177,7 @@ end
     execute_fft!(stack, batch.fft_plan)
     _pyramid_transpose!(style, transposed, stack, launch)
     execute_fft!(transposed, workspace.fft_plan)
-    launch(style, pyramid_modulation_transposed_mask_kernel!, transposed, mask,
+    launch(style, pyramid_modulation_batch_mask_kernel!, transposed, transpose(mask),
         size(mask, 1), batch.batch_size; ndrange=size(mask))
     execute_fft!(transposed, workspace.bfft_plan)
     _pyramid_transpose!(style, stack, transposed, launch)
@@ -190,148 +185,54 @@ end
     return nothing
 end
 
-@inline function _propagate_pyramid_modulation_batch!(out,
-    front_end::PyramidOpticalFrontEnd,
-    batch::PyramidModulationBatchWorkspace, style::AcceleratorStyle)
-    stack = batch.field_stack
-    pad = size(out, 1)
-    intensity_scale = pyramid_bfft_intensity_scale(eltype(out), pad)
-    _pyramid_fft_mask_bfft!(batch.fft_workspace, batch,
-        pyramid_propagation_workspace(front_end).pyramid_mask,
-        style, launch_kernel!, execute_fft_plan!)
-    launch_kernel!(style, pyramid_modulation_batch_intensity_kernel!,
-        out, stack, intensity_scale, pad, batch.batch_size;
-        ndrange=size(out))
-    return nothing
-end
-
-@inline function _pyramid_pupil_modulation_batch!(
-    ::NoPyramidModulationBatchWorkspace, out,
-    front_end::PyramidOpticalFrontEnd, amplitude, opd, modulation,
-    amplitude_scale, opd_to_cycles, offset::Int, resolution::Int)
-    return false
-end
-
-function _pyramid_pupil_modulation_batch!(
-    batch::PyramidModulationBatchWorkspace, out,
-    front_end::PyramidOpticalFrontEnd, amplitude, opd, modulation,
-    amplitude_scale, opd_to_cycles, offset::Int, resolution::Int)
-    weights = _pyramid_modulation_batch_weights(batch, front_end, modulation)
-    isnothing(weights) && return false
-    style = execution_style(out)
-    pad = size(out, 1)
-    point_count = modulation_point_count(modulation)
-    launch_kernel!(style, pyramid_pupil_phase_kernel!, batch.pupil_phase,
-        opd, opd_to_cycles, resolution; ndrange=size(batch.pupil_phase))
-    phases = Optics._modulation_phase_storage(modulation)
-    @inbounds for first_point in 1:batch.batch_size:point_count
-        launch_kernel!(style, pyramid_pupil_modulation_batch_kernel!,
-            batch.field_stack, amplitude, batch.pupil_phase, phases, weights,
-            pyramid_propagation_workspace(front_end).phasor,
-            amplitude_scale, offset, resolution, first_point,
-            pad, batch.batch_size; ndrange=size(batch.field_stack))
-        _propagate_pyramid_modulation_batch!(out, front_end, batch, style)
-    end
-    return true
-end
-
-@inline function _pyramid_electric_field_modulation_batch!(
-    ::NoPyramidModulationBatchWorkspace, out,
-    front_end::PyramidOpticalFrontEnd, field, modulation,
-    offset::Int, resolution::Int)
-    return false
-end
-
-function _pyramid_electric_field_modulation_batch!(
-    batch::PyramidModulationBatchWorkspace, out,
-    front_end::PyramidOpticalFrontEnd, field, modulation,
-    offset::Int, resolution::Int)
-    weights = _pyramid_modulation_batch_weights(batch, front_end, modulation)
-    isnothing(weights) && return false
-    style = execution_style(out)
-    pad = size(out, 1)
-    point_count = modulation_point_count(modulation)
-    @inbounds for first_point in 1:batch.batch_size:point_count
-        launch_kernel!(style,
-            pyramid_electric_field_modulation_batch_kernel!,
-            batch.field_stack, field, Optics._modulation_phase_storage(modulation), weights,
-            pyramid_propagation_workspace(front_end).phasor,
-            offset, resolution, first_point, pad, batch.batch_size;
-            ndrange=size(batch.field_stack))
-        _propagate_pyramid_modulation_batch!(out, front_end, batch, style)
-    end
-    return true
-end
-
-@inline function _enqueue_pyramid_rate_batch!(
-    style::AcceleratorStyle,
-    out,
-    front_end::PyramidOpticalFrontEnd,
-    input::PupilFunction,
-    source::Source,
-    batch::PyramidModulationBatchWorkspace,
-)
+# Both optical inputs use the same modulation weights, FFT, focal mask,
+# backward FFT and intensity integration. Only the incident field differs.
+function _pyramid_modulation_batches!(out, front_end, input, resolution,
+    launch::L, execute_fft!::F) where {L,F}
     propagation = pyramid_propagation_workspace(front_end)
-    resolution = input.metadata.dimensions[1]
-    pad = size(propagation.field, 1)
-    offset = div(pad - resolution, 2)
-    T = eltype(propagation.intensity)
-    amplitude_scale = sqrt(T(photon_irradiance(source)) *
-        T(input.metadata.sampling[1] * input.metadata.sampling[2]))
-    opd_to_cycles = T(2) / T(wavelength(source))
-    point_count = modulation_point_count(front_end.modulation)
-    intensity_scale = pyramid_bfft_intensity_scale(T, pad)
-
-    fill!(out, zero(T))
-    launch_kernel_async!(style, pyramid_pupil_phase_kernel!, batch.pupil_phase,
-        input.opd, opd_to_cycles, resolution; ndrange=size(batch.pupil_phase))
+    batch = propagation.modulation_batch
+    stack = batch.field_stack
+    offset = div(size(stack, 1) - resolution, 2)
     phases = Optics._modulation_phase_storage(front_end.modulation)
-    @inbounds for first_point in 1:batch.batch_size:point_count
-        launch_kernel_async!(style, pyramid_pupil_modulation_batch_kernel!,
-            batch.field_stack, input.amplitude, batch.pupil_phase,
-            phases, batch.operating_weights,
-            propagation.phasor, amplitude_scale, offset,
-            resolution, first_point, pad, batch.batch_size;
-            ndrange=size(batch.field_stack))
-        _pyramid_fft_mask_bfft!(batch.fft_workspace, batch,
-            propagation.pyramid_mask, style, launch_kernel_async!, enqueue_fft_plan!)
-        launch_kernel_async!(style,
-            pyramid_modulation_batch_intensity_kernel!, out,
-            batch.field_stack, intensity_scale, pad, batch.batch_size;
-            ndrange=size(out))
+    style = execution_style(out)
+    scale = pyramid_bfft_intensity_scale(eltype(out), size(stack, 1))
+    for first_point in 1:batch.batch_size:modulation_point_count(front_end.modulation)
+        launch(style, pyramid_modulation_batch_kernel!, stack, input, phases,
+            batch.operating_weights, propagation.phasor, offset, resolution,
+            first_point; ndrange=size(stack))
+        _pyramid_fft_mask_bfft!(batch.fft_workspace, batch, propagation.pyramid_mask,
+            style, launch, execute_fft!)
+        launch(style, pyramid_modulation_batch_intensity_kernel!, out, stack,
+            scale, first_point; ndrange=size(out))
     end
     return out
 end
 
-@inline function _enqueue_pyramid_rate_batch!(
-    style::AcceleratorStyle,
-    out,
-    front_end::PyramidOpticalFrontEnd,
-    input::ElectricField,
-    ::Nothing,
-    batch::PyramidModulationBatchWorkspace,
-)
-    propagation = pyramid_propagation_workspace(front_end)
-    resolution = input.metadata.dimensions[1]
-    pad = size(propagation.field, 1)
-    offset = div(pad - resolution, 2)
-    T = eltype(propagation.intensity)
-    point_count = modulation_point_count(front_end.modulation)
-    intensity_scale = pyramid_bfft_intensity_scale(T, pad)
-    phases = Optics._modulation_phase_storage(front_end.modulation)
+@inline _pyramid_has_batches(::NoPyramidModulationBatchWorkspace) = false
+@inline _pyramid_has_batches(::PyramidModulationBatchWorkspace) = true
 
-    fill!(out, zero(T))
-    @inbounds for first_point in 1:batch.batch_size:point_count
-        launch_kernel_async!(style, pyramid_electric_field_modulation_batch_kernel!,
-            batch.field_stack, input.values, phases, batch.operating_weights,
-            propagation.phasor, offset, resolution, first_point, pad,
-            batch.batch_size; ndrange=size(batch.field_stack))
-        _pyramid_fft_mask_bfft!(batch.fft_workspace, batch,
-            propagation.pyramid_mask, style, launch_kernel_async!, enqueue_fft_plan!)
-        launch_kernel_async!(style,
-            pyramid_modulation_batch_intensity_kernel!, out,
-            batch.field_stack, intensity_scale, pad, batch.batch_size;
-            ndrange=size(out))
+function _pyramid_pupil_intensity!(out, front_end, pupil, modulation,
+    amplitude_scale, opd_to_cycles, launch::L, execute_fft!::F) where {L,F}
+    propagation = pyramid_propagation_workspace(front_end)
+    batch = propagation.modulation_batch
+    resolution = size(pupil.opd, 1)
+    if _pyramid_has_batches(batch) && modulation === front_end.modulation
+        launch(execution_style(out), pyramid_pupil_phase_kernel!, batch.pupil_phase,
+            pupil.opd, opd_to_cycles, resolution; ndrange=size(batch.pupil_phase))
+        input = (; amplitude=pupil.amplitude, phase=batch.pupil_phase, scale=amplitude_scale)
+        return _pyramid_modulation_batches!(out, front_end, input, resolution, launch, execute_fft!)
+    end
+
+    offset = div(size(propagation.field, 1) - resolution, 2)
+    indices = offset+1:offset+resolution
+    fill!(out, zero(eltype(out)))
+    # Only the central pupil changes between tilts. The FFT works on the copy.
+    fill!(propagation.field, zero(eltype(propagation.field)))
+    for point in 1:modulation_point_count(modulation)
+        _pyramid_modulated_pupil_field!(view(propagation.field, indices, indices),
+            pupil.amplitude, pupil.opd, modulation, point, amplitude_scale, opd_to_cycles)
+        copyto!(propagation.focal_field, propagation.field)
+        accumulate_pyramid_focal_intensity!(out, front_end)
     end
     return out
 end
@@ -346,89 +247,11 @@ function pyramid_intensity_core!(out::AbstractMatrix{T}, wfs::PyramidWFS,
     pupil::PupilFunction, src::AbstractSource,
     modulation::Union{PreparedFocalPlaneModulation,
         Optics.PreparedSeparableFocalPlaneModulation}) where {T<:AbstractFloat}
-    return pyramid_intensity_core!(execution_style(out), out, wfs, pupil, src,
-        modulation)
-end
-
-function pyramid_intensity_core!(::ScalarCPUStyle,
-    out::AbstractMatrix{T}, wfs::PyramidWFS, pupil::PupilFunction,
-    src::AbstractSource, modulation::PreparedFocalPlaneModulation) where {
-    T<:AbstractFloat,
-}
     prepare_pyramid_sampling!(wfs, pupil)
-    propagation = pyramid_propagation_workspace(wfs)
-    n = _pupil_resolution(pupil)
-    pad = size(propagation.field, 1)
-    ox = div(pad - n, 2)
-    oy = div(pad - n, 2)
-    opd_to_cycles = T(2) / wavelength(src)
-    amp_scale = sqrt(T(photon_irradiance(src) *
+    amplitude_scale = sqrt(T(photon_irradiance(src) *
         (_pupil_diameter_m(pupil) / _pupil_resolution(pupil))^2))
-    amplitude = pupil.amplitude
-
-    fill!(out, zero(T))
-    _pyramid_pupil_modulation_batch!(
-        propagation.modulation_batch,
-        out,
-        wfs.front_end,
-        amplitude,
-        pupil.opd,
-        modulation,
-        amp_scale,
-        opd_to_cycles,
-        ox,
-        n,
-    ) && return out
-    fill!(propagation.field, zero(eltype(propagation.field)))
-    for p in 1:modulation_point_count(modulation)
-        _pyramid_modulated_pupil_field!(
-            view(propagation.field, ox+1:ox+n, oy+1:oy+n), amplitude,
-            pupil.opd, modulation, p, amp_scale, opd_to_cycles)
-        copyto!(propagation.focal_field, propagation.field)
-        accumulate_pyramid_focal_intensity!(out, wfs)
-    end
-    return out
-end
-
-function pyramid_intensity_core!(::AcceleratorStyle,
-    out::AbstractMatrix{T}, wfs::PyramidWFS, pupil::PupilFunction,
-    src::AbstractSource, modulation::Union{PreparedFocalPlaneModulation,
-        Optics.PreparedSeparableFocalPlaneModulation}) where {
-    T<:AbstractFloat,
-}
-    prepare_pyramid_sampling!(wfs, pupil)
-    propagation = pyramid_propagation_workspace(wfs)
-    n = _pupil_resolution(pupil)
-    pad = size(propagation.field, 1)
-    ox = div(pad - n, 2)
-    oy = div(pad - n, 2)
-    opd_to_cycles = T(2) / wavelength(src)
-    amp_scale = sqrt(T(photon_irradiance(src) *
-        (_pupil_diameter_m(pupil) / _pupil_resolution(pupil))^2))
-    amplitude = pupil.amplitude
-
-    fill!(out, zero(T))
-    _pyramid_pupil_modulation_batch!(
-        propagation.modulation_batch,
-        out,
-        wfs.front_end,
-        amplitude,
-        pupil.opd,
-        modulation,
-        amp_scale,
-        opd_to_cycles,
-        ox,
-        n,
-    ) && return out
-    for p in 1:modulation_point_count(modulation)
-        fill!(propagation.field, zero(eltype(propagation.field)))
-        _pyramid_modulated_pupil_field!(
-            view(propagation.field, ox+1:ox+n, oy+1:oy+n), amplitude,
-            pupil.opd, modulation, p, amp_scale, opd_to_cycles)
-        copyto!(propagation.focal_field, propagation.field)
-        accumulate_pyramid_focal_intensity!(out, wfs)
-    end
-    return out
+    return _pyramid_pupil_intensity!(out, wfs.front_end, pupil, modulation,
+        amplitude_scale, T(2) / wavelength(src), launch_kernel!, execute_fft_plan!)
 end
 
 function pyramid_intensity!(out::AbstractMatrix{T}, wfs::PyramidWFS, pupil::PupilFunction, src::AbstractSource) where {T<:AbstractFloat}

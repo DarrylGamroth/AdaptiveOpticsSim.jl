@@ -273,6 +273,35 @@ end
     return nothing
 end
 
+# Query rocFFT at preparation without allocating the candidate work buffers.
+# create_plan returns an uncached handle and its required byte count. Only
+# the selected layout gets Julia plans and persistent device storage.
+function _pyramid_fft_work_bytes(stack, direction, axes)
+    handle, bytes = AMDGPU.rocFFT.create_plan(direction, size(stack), eltype(stack), true, axes)
+    AMDGPU.rocFFT.rocfft_plan_destroy(handle)
+    return bytes
+end
+
+function WavefrontSensors._prepare_pyramid_modulation_fft(
+    ::Backends.AcceleratorStyle{AMDGPU.ROCBackend},
+    stack::AMDGPU.ROCArray{ComplexF32,3}, ::Int,
+)
+    # Some 2-D transforms transpose each plane twice per FFT. When both
+    # need a full stack and axis FFTs need no scratch, keep the spectrum
+    # transposed across the mask and share one stack between the two FFTs.
+    fft = AMDGPU.rocFFT
+    if size(stack, 1) == size(stack, 2) && isdefined(fft, :create_plan)
+        fft.rocfft_setup_once()
+        directions = (fft.rocfft_transform_type_complex_forward,
+            fft.rocfft_transform_type_complex_inverse)
+        if all(d -> _pyramid_fft_work_bytes(stack, d, (1, 2)) >= sizeof(stack), directions) &&
+                all(d -> iszero(_pyramid_fft_work_bytes(stack, d, (1,))), directions)
+            return WavefrontSensors._prepare_pyramid_transpose_fft(stack)
+        end
+    end
+    return WavefrontSensors._prepare_pyramid_native_fft(stack)
+end
+
 function Backends.execute_fft_plan!(buffer::AMDGPU.ROCArray, plan::AMDGPU.rocFFT.ROCFFTPlan)
     plan * buffer
     AMDGPU.synchronize()

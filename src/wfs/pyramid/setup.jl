@@ -20,47 +20,28 @@
     end
 end
 
-@kernel function pyramid_pupil_modulation_batch_kernel!(stack, amplitude,
-    pupil_phase, phases, weights, phasor, amplitude_scale,
-    offset::Int, resolution::Int, first_point::Int, pad::Int,
-    batch_size::Int)
-    i, j, batch_index = @index(Global, NTuple)
-    if i <= pad && j <= pad && batch_index <= batch_size
-        pupil_i = i - offset
-        pupil_j = j - offset
-        if 1 <= pupil_i <= resolution && 1 <= pupil_j <= resolution
-            point = first_point + batch_index - 1
-            @inbounds begin
-                value = amplitude_scale * weights[point] *
-                    amplitude[pupil_i, pupil_j] *
-                    Optics._modulation_phase(phases, pupil_i, pupil_j, point) *
-                    pupil_phase[pupil_i, pupil_j]
-                stack[i, j, batch_index] = value * phasor[i, j]
-            end
-        else
-            @inbounds stack[i, j, batch_index] = zero(eltype(stack))
-        end
-    end
+# A sampled field already carries its amplitude and phase. For an OPD
+# pupil, evaluate the phase just once per pixel and reuse it for every tilt.
+@inline function _pyramid_modulated_sample(pupil::NamedTuple, i, j, weight, tilt)
+    @inbounds return pupil.scale * weight * pupil.amplitude[i, j] * tilt * pupil.phase[i, j]
 end
 
-@kernel function pyramid_electric_field_modulation_batch_kernel!(stack,
-    field, phases, weights, phasor, offset::Int, resolution::Int,
-    first_point::Int, pad::Int, batch_size::Int)
-    i, j, batch_index = @index(Global, NTuple)
-    if i <= pad && j <= pad && batch_index <= batch_size
-        pupil_i = i - offset
-        pupil_j = j - offset
-        if 1 <= pupil_i <= resolution && 1 <= pupil_j <= resolution
-            point = first_point + batch_index - 1
-            @inbounds begin
-                value = weights[point] * field[pupil_i, pupil_j] *
-                    Optics._modulation_phase(phases, pupil_i, pupil_j, point)
-                stack[i, j, batch_index] = value * phasor[i, j]
-            end
-        else
-            @inbounds stack[i, j, batch_index] = zero(eltype(stack))
-        end
+@inline function _pyramid_modulated_sample(field::AbstractMatrix, i, j, weight, tilt)
+    @inbounds return weight * field[i, j] * tilt
+end
+
+@kernel function pyramid_modulation_batch_kernel!(stack, input, phases, weights,
+    phasor, offset::Int, resolution::Int, first_point::Int)
+    i, j, k = @index(Global, NTuple)
+    x, y = i - offset, j - offset
+    value = zero(eltype(stack))
+    if 1 <= x <= resolution && 1 <= y <= resolution
+        point = first_point + k - 1
+        tilt = Optics._modulation_phase(phases, x, y, point)
+        @inbounds value = _pyramid_modulated_sample(input, x, y, weights[point], tilt) *
+            phasor[i, j]
     end
+    @inbounds stack[i, j, k] = value
 end
 
 @kernel function pyramid_modulation_batch_mask_kernel!(stack, mask,
@@ -96,27 +77,18 @@ end
     end
 end
 
-@kernel function pyramid_modulation_transposed_mask_kernel!(stack, mask,
-    pad::Int, batch_size::Int)
-    i, j = @index(Global, NTuple)
-    if i <= pad && j <= pad
-        mask_value = @inbounds mask[j, i]
-        @inbounds for batch_index in 1:batch_size
-            stack[i, j, batch_index] *= mask_value
-        end
-    end
-end
-
 @kernel function pyramid_modulation_batch_intensity_kernel!(out, stack,
-    intensity_scale, pad::Int, batch_size::Int)
+    intensity_scale, first_point::Int)
     i, j = @index(Global, NTuple)
-    if i <= pad && j <= pad
-        value = @inbounds out[i, j]
-        batch_intensity = zero(eltype(out))
-        @inbounds for batch_index in 1:batch_size
-            batch_intensity += abs2(stack[i, j, batch_index])
-        end
-        @inbounds out[i, j] = value + intensity_scale * batch_intensity
+    # Sum weighted intensities, never fields. The first batch owns the
+    # initial write, so a previous frame cannot contribute to this one.
+    batch_intensity = zero(eltype(out))
+    @inbounds for k in axes(stack, 3)
+        batch_intensity += abs2(stack[i, j, k])
+    end
+    @inbounds begin
+        previous = first_point == 1 ? zero(eltype(out)) : out[i, j]
+        out[i, j] = previous + intensity_scale * batch_intensity
     end
 end
 

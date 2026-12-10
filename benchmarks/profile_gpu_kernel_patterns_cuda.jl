@@ -150,7 +150,7 @@ function pyramid_case(n, batches)
     k = AOS.WavefrontSensors.pyramid_modulation_batch_intensity_kernel!
     f = fixture("pyramid_n$(n)_batches$(batches)", k,
         "src/wfs/pyramid/setup.jl", zeros(Float32, n, n),
-        (stack, 1f0 / Float32(batches), n, batches), (n, n), (; n, batches))
+        (stack, 1f0 / Float32(batches), 1), (n, n), (; n, batches))
     return (f, device_fixture(f, k))
 end
 

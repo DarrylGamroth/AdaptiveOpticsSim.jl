@@ -140,9 +140,11 @@ function run_gpu_backend_target(::Type{B}) where {B<:Backends.GPUBackendTag}
         run_dependency_ordered_graph_execution_smoke(B)
         run_captured_atmosphere_replay_smoke(B)
         run_captured_wfs_replay_smoke(B)
+        run_pyramid_fft_checks(Backends.gpu_backend_array_type(B))
         run_shack_hartmann_sampling_parity(B)
         run_captured_detector_replay_smoke(B)
         run_constant_poisson_frame_checks(Backends.gpu_backend_array_type(B))
+        run_emccd_multiplication_checks(Backends.gpu_backend_array_type(B))
         run_algorithm_graph_backend_smoke(B)
         run_grouped_graph_execution_smoke(B)
         run_graph_rng_capture_replay(B)
@@ -520,6 +522,42 @@ function run_constant_poisson_frame_checks(BackendArray)
     end
 end
 
+function run_emccd_multiplication_checks(BackendArray)
+    seed = UInt64(0x1813)
+    @testset "Seeded EM register ($T)" for T in (Float32, Float64)
+        input = reshape(T.(0:84) ./ 32, 5, 17)
+        rate = BackendArray(input)
+        node = emccd_detector_acquisition_node(:detector; rows=5, columns=17,
+            normalized_pupil_sampling=0.125, wavelength_m=0.55e-6, exposure_duration_s=1,
+            quantum_efficiency=1, photon_noise=false, gain=4, excess_noise_factor=1.25,
+            rng_seed=seed, T, photon_rate_schema="test.em.rate/1", frame_schema="test.em.frame/1")
+        definition = algorithm_graph((node,); name=:em_register,
+            inputs=(graph_input(:rate, :detector => :photon_rate, rate),),
+            outputs=(graph_output(:frame, :detector => :frame),))
+        target = compute_device(rate)
+        graph = prepare_algorithm_graph(definition; target, execution=CapturedGraphExecution())
+        rng = AlgorithmGraphs.prepared_graph_node(graph, Val(:detector)).rng
+        style = Backends.execution_style(rate)
+        samples, next_draw = similar(rate), similar(rate)
+        # Compare to a separate normal draw. √(1.25² - 1) = 0.75 exactly.
+        for pass in 1:2
+            pass == 2 && reset_graph!(graph)
+            reference = Backends._prepare_counter_rng(target, seed)
+            for step in 1:2
+                step_graph!(graph)
+                Backends.randn_backend_async!(style, reference, samples)
+                noise = Array(samples)
+                expected = @. 4 * max(input + T(0.75) * sqrt(input) * noise, zero(T))
+                @test Array(graph_output(graph, Val(:frame))) ≈ expected rtol = 8eps(T)
+                @test only(Array(rng.state.draw_sequence)) == step
+            end
+            Backends.randn_backend_async!(style, rng, next_draw)
+            Backends.randn_backend_async!(style, reference, samples)
+            @test Array(next_draw) == Array(samples)
+        end
+    end
+end
+
 function run_captured_detector_replay_smoke(
     ::Type{B},
 ) where {B<:Backends.GPUBackendTag}
@@ -703,6 +741,27 @@ function run_shack_hartmann_sampling_parity(
             captured_graph_step_allocation_budget(B)
     end
     return nothing
+end
+
+function run_pyramid_fft_checks(BackendArray)
+    rng = Xoshiro(0x94e7)
+    @testset "Pyramid masked FFT ($n)" for n in (35, 480, 512)
+        input = randn(rng, ComplexF32, n, n, 2)
+        # An asymmetric complex mask distinguishes transpose from adjoint.
+        mask = cispi.(rand(rng, Float32, n, n))
+        expected = Backends.bfft(Backends.fft(input, (1, 2)) .* mask, (1, 2))
+        stack = BackendArray(input)
+        style = Backends.execution_style(stack)
+        # Exercise partial tiles even when the device selects native 2-D plans.
+        plans = n == 35 ? WavefrontSensors._prepare_pyramid_transpose_fft(stack) :
+            WavefrontSensors._prepare_pyramid_modulation_fft(style, stack, size(stack, 3))
+        fft_plan, bfft_plan, workspace = plans
+        batch = (; field_stack=stack, batch_size=size(stack, 3), fft_plan, bfft_plan)
+        copyto!(stack, input)
+        WavefrontSensors._pyramid_fft_mask_bfft!(workspace, batch, BackendArray(mask),
+            style, Backends.launch_kernel!, Backends.execute_fft_plan!)
+        @test Array(stack) ≈ expected rtol = 5.0f-5
+    end
 end
 
 function run_captured_wfs_replay_smoke(

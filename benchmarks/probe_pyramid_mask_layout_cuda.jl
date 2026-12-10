@@ -30,8 +30,8 @@ end
 
 function launch_mask_probe!(::Val{:current}, stack, mask)
     n = size(stack, 1)
-    MaskProbeWFS.pyramid_modulation_transposed_mask_kernel!(get_backend(stack))(
-        stack, mask, n, size(stack, 3); ndrange=(n, n), workgroupsize=(16, 16))
+    MaskProbeWFS.pyramid_modulation_batch_mask_kernel!(get_backend(stack))(
+        stack, transpose(mask), n, size(stack, 3); ndrange=(n, n), workgroupsize=(16, 16))
     return nothing
 end
 

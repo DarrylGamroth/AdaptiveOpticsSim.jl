@@ -37,10 +37,12 @@ end
 
 # Use the production builder before whole-graph capture, with process-local
 # admission at the authored 480-point grid where automatic admission is off.
-function PROPER_EXTENSION._prepare_train_execution(owner::PROPER_EXTENSION.OpticalTrainOwner,
-        target::Backends.AbstractComputeDevice)
-    TRAIN_MODE[] === :ordinary && return nothing
-    return PROPER_EXTENSION._prepare_train_execution(owner, target, Val(:enabled))
+if abspath(PROGRAM_FILE) == @__FILE__
+    function PROPER_EXTENSION._prepare_train_execution(owner::PROPER_EXTENSION.OpticalTrainOwner,
+            target::Backends.AbstractComputeDevice)
+        TRAIN_MODE[] === :ordinary && return nothing
+        return PROPER_EXTENSION._prepare_train_execution(owner, target, Val(:enabled))
+    end
 end
 
 function plant(definition, model, mode, settings, target, execution)
@@ -126,7 +128,7 @@ function product_values(graph, product)
     return graph_output(graph, product)
 end
 
-function snapshots(graph, products, model, mode)
+function snapshots(graph, products, model, mode; observe=nothing)
     reset_graph!(graph)
     stage_atmosphere!(graph, model, mode)
     result = Dict{Tuple{Symbol, Int}, Matrix}()
@@ -136,6 +138,7 @@ function snapshots(graph, products, model, mode)
         step_graph!(graph)
         @assert graph_step_sequence(graph) == index
         check_frame(graph)
+        isnothing(observe) || observe(graph, model, index)
         atmospheric_opd = Array(graph_output(graph, :atmosphere_opd))
         filename = "$model-atmosphere-opd-$index.bin"
         if CPU_REFERENCE == "-" && mode === :ordinary
@@ -220,7 +223,7 @@ function allocation_samples(graph, count)
     return rows
 end
 
-function measure(graph)
+function measure(graph, allocation_frames=16)
     reset_graph!(graph)
     stage_command!(graph, last(POKES))
     for _ in 1:WARMUP
@@ -235,8 +238,8 @@ function measure(graph)
         times[index] = time_ns() - started
     end
     allocation_samples(graph, 2)
-    counts = allocation_samples(graph, 16)
-    @assert graph_step_sequence(graph) == WARMUP + SAMPLES + 18
+    counts = allocation_samples(graph, allocation_frames)
+    @assert graph_step_sequence(graph) == WARMUP + SAMPLES + 2 + allocation_frames
     return (; elapsed_ns=times, median_ns=median(times), p90_ns=quantile(times, 0.9),
         maximum_ns=maximum(times), captured_nodes=captured_graph_node_count(graph),
         allocations=map(collect, counts))
@@ -335,4 +338,6 @@ as_toml(x) = x
 as_toml(x::NamedTuple) = Dict(string(key) => as_toml(value) for (key, value) in pairs(x))
 as_toml(x::Union{Tuple, AbstractVector}) = map(as_toml, collect(x))
 
-main()
+if abspath(PROGRAM_FILE) == @__FILE__
+    main()
+end

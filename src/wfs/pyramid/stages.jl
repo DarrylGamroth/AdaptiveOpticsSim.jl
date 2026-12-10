@@ -234,69 +234,38 @@ function prepare_pyramid_optical_bundle(front_end, input, output, source)
         "pyramid product bundles require a spectral or path-expanded source"))
 end
 
-function _pyramid_native_rate!(front_end::PyramidOpticalFrontEnd,
-    input::PupilFunction)
-    propagation = pyramid_propagation_workspace(front_end)
+function _pyramid_native_rate!(front_end::PyramidOpticalFrontEnd, input::PupilFunction,
+    launch::L, execute_fft!::F) where {L,F}
+    out = pyramid_propagation_workspace(front_end).intensity
+    T = eltype(out)
     source = front_end.source
-    resolution = size(input.opd, 1)
-    pad = size(propagation.field, 1)
-    offset = div(pad - resolution, 2)
-    T = eltype(propagation.intensity)
     amplitude_scale = sqrt(T(photon_irradiance(source)) *
         T(input.metadata.sampling[1] * input.metadata.sampling[2]))
-    opd_to_cycles = T(2) / T(wavelength(source))
-    fill!(propagation.intensity, zero(T))
-    _pyramid_pupil_modulation_batch!(
-        propagation.modulation_batch,
-        propagation.intensity,
-        front_end,
-        input.amplitude,
-        input.opd,
-        front_end.modulation,
-        amplitude_scale,
-        opd_to_cycles,
-        offset,
-        resolution,
-    ) && return propagation.intensity
-    @inbounds for point in 1:modulation_point_count(front_end.modulation)
-        fill!(propagation.field, zero(eltype(propagation.field)))
-        _pyramid_modulated_pupil_field!(
-            view(propagation.field, offset+1:offset+resolution,
-                offset+1:offset+resolution), input.amplitude, input.opd,
-            front_end.modulation, point, amplitude_scale, opd_to_cycles)
-        copyto!(propagation.focal_field, propagation.field)
-        accumulate_pyramid_focal_intensity!(propagation.intensity, front_end)
-    end
-    return propagation.intensity
+    return _pyramid_pupil_intensity!(out, front_end, input, front_end.modulation,
+        amplitude_scale, T(2) / T(wavelength(source)), launch, execute_fft!)
 end
 
-function _pyramid_native_rate!(front_end::PyramidOpticalFrontEnd,
-    input::ElectricField)
+function _pyramid_native_rate!(front_end::PyramidOpticalFrontEnd, input::ElectricField,
+    launch::L, execute_fft!::F) where {L,F}
     propagation = pyramid_propagation_workspace(front_end)
+    out = propagation.intensity
     resolution = size(input.values, 1)
-    pad = size(propagation.field, 1)
-    offset = div(pad - resolution, 2)
-    T = eltype(propagation.intensity)
-    fill!(propagation.intensity, zero(T))
-    _pyramid_electric_field_modulation_batch!(
-        propagation.modulation_batch,
-        propagation.intensity,
-        front_end,
-        input.values,
-        front_end.modulation,
-        offset,
-        resolution,
-    ) && return propagation.intensity
-    @inbounds for point in 1:modulation_point_count(front_end.modulation)
-        fill!(propagation.field, zero(eltype(propagation.field)))
-        _pyramid_modulated_electric_field!(
-            view(propagation.field, offset+1:offset+resolution,
-                offset+1:offset+resolution), input.values,
-            front_end.modulation, point)
-        copyto!(propagation.focal_field, propagation.field)
-        accumulate_pyramid_focal_intensity!(propagation.intensity, front_end)
+    if _pyramid_has_batches(propagation.modulation_batch)
+        return _pyramid_modulation_batches!(out, front_end, input.values, resolution,
+            launch, execute_fft!)
     end
-    return propagation.intensity
+
+    offset = div(size(propagation.field, 1) - resolution, 2)
+    indices = offset+1:offset+resolution
+    fill!(out, zero(eltype(out)))
+    fill!(propagation.field, zero(eltype(propagation.field)))
+    for point in 1:modulation_point_count(front_end.modulation)
+        _pyramid_modulated_electric_field!(view(propagation.field, indices, indices),
+            input.values, front_end.modulation, point)
+        copyto!(propagation.focal_field, propagation.field)
+        accumulate_pyramid_focal_intensity!(out, front_end)
+    end
+    return out
 end
 
 function _apply_prepared_pyramid_lgs!(
@@ -313,7 +282,7 @@ function form_wfs_optical_products!(output::IntensityMap,
     input::Union{PupilFunction,ElectricField},
     plan::PreparedPyramidOptics)
     validate_wfs_optics_binding(output, input, plan)
-    native = _pyramid_native_rate!(plan.front_end, input)
+    native = _pyramid_native_rate!(plan.front_end, input, launch_kernel!, execute_fft_plan!)
     _apply_prepared_pyramid_lgs!(plan)
     factor = pyramid_output_sampling_factor(plan.front_end,
         input.metadata.dimensions[1])
@@ -328,15 +297,7 @@ function enqueue_wfs_optical_products!(
     input::Union{PupilFunction,ElectricField},
     plan::PreparedPyramidOptics,
 )
-    propagation = plan.workspace
-    native = _enqueue_pyramid_rate_batch!(
-        execution_style(propagation.intensity),
-        propagation.intensity,
-        plan.front_end,
-        input,
-        plan.front_end.source,
-        propagation.modulation_batch,
-    )
+    native = _pyramid_native_rate!(plan.front_end, input, launch_kernel_async!, enqueue_fft_plan!)
     _enqueue_prepared_pyramid_lgs!(plan.plan.lgs_model)
     factor = pyramid_output_sampling_factor(
         plan.front_end,

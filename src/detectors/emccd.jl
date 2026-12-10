@@ -365,6 +365,12 @@ end
         sqrt(sensor.excess_noise_factor^2 - one(sensor.excess_noise_factor)))
 end
 
+@inline function _clipped_gaussian_em(charge, gain, factor, noise)
+    # The model includes its noise floor in factor. Apply gain after clipping.
+    σ = factor * sqrt(max(charge, zero(charge)))
+    return gain * max(charge + σ * noise, zero(charge))
+end
+
 function _apply_clipped_gaussian_em_register!(
     model::ClippedGaussianMultiplicationApproximation,
     sensor::EMCCDSensor, frame::AbstractArray{T},
@@ -376,9 +382,7 @@ function _apply_clipped_gaussian_em_register!(
         return frame
     end
     randn_backend!(rng, scratch)
-    zero_t = zero(T)
-    @. frame = gain_t *
-        max(frame + factor * sqrt(max(frame, zero_t)) * scratch, zero_t)
+    frame .= _clipped_gaussian_em.(frame, gain_t, factor, scratch)
     return frame
 end
 

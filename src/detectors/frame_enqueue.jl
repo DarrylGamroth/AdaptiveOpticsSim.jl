@@ -31,20 +31,10 @@ end
     end
 end
 
-@kernel function _multiply_enqueued_emccd_frame_kernel!(
-    frame,
-    scratch,
-    gain,
-    factor,
-    count::Int,
-)
+@kernel function _multiply_enqueued_emccd_frame_kernel!(frame, gain, factor, seed, draw_sequence)
     index = @index(Global, Linear)
-    if index <= count
-        value = max(@inbounds(frame[index]), zero(eltype(frame)))
-        noise = @inbounds scratch[index]
-        @inbounds frame[index] = gain *
-            max(value + factor * sqrt(value) * noise, zero(value))
-    end
+    noise = _counter_normal_sample(eltype(frame), seed, draw_sequence, index)
+    @inbounds frame[index] = _clipped_gaussian_em(frame[index], gain, factor, noise)
 end
 
 @kernel function _write_detector_frame_kernel!(output, frame, integer_output, gain, adc)
@@ -347,18 +337,10 @@ end
     ))
     factor <= zero(factor) &&
         return _enqueue_detector_scale!(style, detector, gain)
-    scratch = detector.workspace.noise_buffer
-    randn_backend_async!(style, rng, scratch)
-    launch_kernel_async!(
-        style,
-        _multiply_enqueued_emccd_frame_kernel!,
-        frame,
-        scratch,
-        gain,
-        factor,
-        length(frame);
-        ndrange=length(frame),
-    )
+    isempty(frame) && return frame
+    _queue_counter_draw!(style, rng)
+    launch_kernel_async!(style, _multiply_enqueued_emccd_frame_kernel!, frame,
+        gain, factor, rng.plan.seed, rng.state.draw_sequence; ndrange=length(frame))
     return frame
 end
 

@@ -1,0 +1,16 @@
+backend,graph,version,nodes,warmup,frames,median_ms,p90_ms,p95_ms,max_ms,allocation_frames,nonzero_frames,julia_bytes,julia_allocations,device_bytes,device_allocations
+cuda,production,before,11,32,128,3.375965,3.46998,3.480957,3.504438,128,0,0,0,0,0
+cuda,production,after,11,32,128,3.35894,3.379898,3.389337,3.480307,128,0,0,0,0,0
+cuda,optical-reference,before,12,32,128,4.176892,4.203245,4.21207,4.240766,128,0,0,0,0,0
+cuda,optical-reference,after,12,32,128,4.167701,4.371545,4.392509,4.406146,128,0,0,0,0,0
+cuda,pwfs-dm-planes,before,13,32,128,4.099868,4.305548,4.317548,4.340404,128,0,0,0,0,0
+cuda,pwfs-dm-planes,after,13,32,128,4.093467,4.31012,4.32336,5.038137,128,0,0,0,0,0
+amdgpu,production,before,11,32,128,61.480926,62.063986,62.17501,62.802352,128,1,112,7,0,0
+amdgpu,production,after,11,32,128,48.931819,49.684756,50.095206,50.791519,128,1,112,7,0,0
+amdgpu,optical-reference,before,12,32,128,73.775294,75.337029,75.966454,79.881413,128,1,112,7,0,0
+amdgpu,optical-reference,after,12,32,128,58.592031,60.689265,64.476714,68.556907,128,1,112,7,0,0
+amdgpu,pwfs-dm-planes,before,13,32,128,73.958246,75.803596,76.41589,172.016962,128,1,112,7,0,0
+amdgpu,pwfs-dm-planes,after,13,32,128,54.53886,55.34655,55.654986,56.227961,128,0,0,0,0,0
+amdgpu,production,after-repeat,11,32,128,49.218182,49.806072,50.259942,51.81375,128,1,112,7,0,0
+amdgpu,optical-reference,after-repeat,12,32,128,57.57083,58.18675,58.320996,59.645754,128,1,112,7,0,0
+amdgpu,pwfs-dm-planes,after-repeat,13,32,128,55.54885,56.488182,56.86997,58.137541,128,0,0,0,0,0

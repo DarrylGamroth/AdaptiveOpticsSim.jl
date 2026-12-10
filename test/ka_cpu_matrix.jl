@@ -129,6 +129,13 @@ end
             readout, 2.0f0, counter_rng.plan.seed, counter_state.draw_sequence;
             ndrange=length(readout))
         @test readout == 0.5f0 .+ 2.0f0 .* first_normal_draw
+        charge = Float32.(0:31) ./ 8
+        em_output = copy(charge)
+        Backends.launch_kernel!(KA_CPU_STYLE, Detectors._multiply_enqueued_emccd_frame_kernel!,
+            em_output, 4f0, 0.75f0, counter_rng.plan.seed, counter_state.draw_sequence;
+            ndrange=length(charge))
+        @test em_output ≈ 4f0 .* max.(charge .+ 0.75f0 .* sqrt.(charge) .* first_normal_draw, 0f0)
+        mark_ka_cpu_kernel!(:_multiply_enqueued_emccd_frame_kernel!)
 
         uniform_draw = zeros(Float32, 32)
         Backends._rand_uniform_backend!(
@@ -1292,6 +1299,37 @@ end
                 @test phase ≈ expected rtol=rtol atol=atol
                 @test pointer(phase) == phase_address
             end
+            # Two modulation batches, with unequal weights and poisoned padding.
+            # Both input representations should give the same sampled field.
+            amplitude = fill(T(0.75), size(phase))
+            pupil = (; amplitude, phase, scale=T(2))
+            field = pupil.scale .* amplitude .* phase
+            weights = T[1, 2, 3, 4] ./ T(8)
+            tilts = [cis(T(i - 2j + p)) for i in 1:5, j in 1:5, p in 1:4]
+            phasor = [cis(T(i + j)) for i in 1:8, j in 1:8]
+            for input in (pupil, field)
+                out = fill(T(NaN), 8, 8)
+                stack = fill(Complex{T}(NaN, NaN), 8, 8, 2)
+                for first_point in (1, 3)
+                    Backends.launch_kernel!(KA_CPU_STYLE, WavefrontSensors.pyramid_modulation_batch_kernel!,
+                        stack, input, tilts, weights, phasor, 1, 5, first_point; ndrange=size(stack))
+                    expected = zeros(Complex{T}, size(stack))
+                    for k in 1:2
+                        point = first_point + k - 1
+                        expected[2:6, 2:6, k] .= weights[point] .* field .*
+                            tilts[:, :, point] .* phasor[2:6, 2:6]
+                    end
+                    @test stack ≈ expected rtol=rtol atol=atol
+                    Backends.launch_kernel!(KA_CPU_STYLE, WavefrontSensors.pyramid_modulation_batch_intensity_kernel!,
+                        out, stack, T(0.25), first_point; ndrange=size(out))
+                    intensity = zeros(T, 8, 8)
+                    intensity[2:6, 2:6] .= T(0.25) .* abs2.(field) .*
+                        sum(abs2, weights[1:first_point+1])
+                    @test out ≈ intensity rtol=rtol atol=atol
+                end
+            end
+            mark_ka_cpu_kernel!(:pyramid_modulation_batch_kernel!,
+                :pyramid_modulation_batch_intensity_kernel!)
             mask = [cis(T(0.3) * T(i - 1) - T(0.2) * T(j - 1))
                 for i in 1:resolution, j in 1:resolution]
             for batch_size in (1, 2, 4)
@@ -1330,13 +1368,12 @@ end
             expected = copy(stack)
             expected[:,:,1:2] .*= reshape(transpose(mask),5,5,1)
             Backends.launch_kernel!(KA_CPU_STYLE,
-                WavefrontSensors.pyramid_modulation_transposed_mask_kernel!,
-                stack, mask, 5, 2; ndrange=(7,7))
+                WavefrontSensors.pyramid_modulation_batch_mask_kernel!,
+                stack, transpose(mask), 5, 2; ndrange=(7,7))
             @test stack ≈ expected rtol=1e-14 atol=1e-14
             @test stack[:,:,3] == expected[:,:,3]
         end
-        mark_ka_cpu_kernel!(:pyramid_modulation_transpose_kernel!,
-            :pyramid_modulation_transposed_mask_kernel!)
+        mark_ka_cpu_kernel!(:pyramid_modulation_transpose_kernel!)
 
     end
 
@@ -1586,7 +1623,6 @@ end
             :_pixel_mtf_crop_kernel!,
             :_clamp_enqueued_detector_frame_kernel!,
             :_count_nonfinite_graph_values_kernel!,
-            :_multiply_enqueued_emccd_frame_kernel!,
             :_copy_scaled_frame_kernel!,
             :_scale_frame_kernel!,
             :advance_moving_screen_replay_kernel!,
@@ -1601,9 +1637,6 @@ end
             :dm_apply_gaussian_operator_kernel!,
             :fit_source_average_kernel!,
             :masked_sum2d_kernel!,
-            :pyramid_electric_field_modulation_batch_kernel!,
-            :pyramid_modulation_batch_intensity_kernel!,
-            :pyramid_pupil_modulation_batch_kernel!,
             :zernike_phasor_kernel!,
         ])
         all_kernels = source_kernel_names()
