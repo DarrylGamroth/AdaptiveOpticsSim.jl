@@ -2,106 +2,52 @@
 
 # Native pupil and screen arrays use [x,y], matching their plane orientation.
 # Sampling is center + cone_scale * pupil_position - wind_offset + source_shift.
-@kernel function moving_layer_extract_kernel!(out, screen, start_x, start_y, footprint_scale, output_scale, n::Int, m::Int)
+@inline function _moving_screen_sample(screen, start_x::T, start_y::T, footprint_scale,
+    i, j, m) where {T}
+    x = start_x + footprint_scale * T(i - 1)
+    y = start_y + footprint_scale * T(j - 1)
+    x0 = unsafe_trunc(Int, floor(x))
+    y0 = unsafe_trunc(Int, floor(y))
+    fx, fy = x - T(x0), y - T(y0)
+    wx, wy = one(T) - fx, one(T) - fy
+    ix0, ix1 = wrap_upper_index(x0, m), wrap_upper_index(x0 + 1, m)
+    iy0, iy1 = wrap_upper_index(y0, m), wrap_upper_index(y0 + 1, m)
+    @inbounds return wy * (wx * screen[ix0, iy0] + fx * screen[ix1, iy0]) +
+        fy * (wx * screen[ix0, iy1] + fx * screen[ix1, iy1])
+end
+
+@kernel function moving_layer_extract_kernel!(out, screen, start_x, start_y,
+    footprint_scale, output_scale, n::Int, m::Int)
     i, j = @index(Global, NTuple)
     if i <= n && j <= n
-        T = eltype(out)
-        y = start_y + footprint_scale * T(j - 1)
-        y0 = unsafe_trunc(Int, floor(y))
-        fy = y - T(y0)
-        wy0 = one(T) - fy
-        iy0 = wrap_upper_index(y0, m)
-        iy1 = wrap_upper_index(y0 + 1, m)
-
-        x = start_x + footprint_scale * T(i - 1)
-        x0 = unsafe_trunc(Int, floor(x))
-        fx = x - T(x0)
-        wx0 = one(T) - fx
-        ix0 = wrap_upper_index(x0, m)
-        ix1 = wrap_upper_index(x0 + 1, m)
-
-        @inbounds begin
-            v00 = screen[ix0, iy0]
-            v01 = screen[ix1, iy0]
-            v10 = screen[ix0, iy1]
-            v11 = screen[ix1, iy1]
-            out[i, j] = output_scale * (wy0 * (wx0 * v00 + fx * v01) + fy * (wx0 * v10 + fx * v11))
-        end
+        @inbounds out[i, j] = output_scale *
+            _moving_screen_sample(screen, start_x, start_y, footprint_scale, i, j, m)
     end
 end
 
-@kernel function moving_layer_accumulate_kernel!(out, screen, start_x, start_y, footprint_scale, output_scale, n::Int, m::Int)
+@kernel function moving_layer_accumulate_kernel!(out, screen, start_x, start_y,
+    footprint_scale, output_scale, n::Int, m::Int)
     i, j = @index(Global, NTuple)
     if i <= n && j <= n
-        T = eltype(out)
-        y = start_y + footprint_scale * T(j - 1)
-        y0 = unsafe_trunc(Int, floor(y))
-        fy = y - T(y0)
-        wy0 = one(T) - fy
-        iy0 = wrap_upper_index(y0, m)
-        iy1 = wrap_upper_index(y0 + 1, m)
-
-        x = start_x + footprint_scale * T(i - 1)
-        x0 = unsafe_trunc(Int, floor(x))
-        fx = x - T(x0)
-        wx0 = one(T) - fx
-        ix0 = wrap_upper_index(x0, m)
-        ix1 = wrap_upper_index(x0 + 1, m)
-
-        @inbounds begin
-            v00 = screen[ix0, iy0]
-            v01 = screen[ix1, iy0]
-            v10 = screen[ix0, iy1]
-            v11 = screen[ix1, iy1]
-            out[i, j] += output_scale * (wy0 * (wx0 * v00 + fx * v01) + fy * (wx0 * v10 + fx * v11))
-        end
+        @inbounds out[i, j] += output_scale *
+            _moving_screen_sample(screen, start_x, start_y, footprint_scale, i, j, m)
     end
 end
 
-@kernel function moving_layer_replay_kernel!(
-    out,
-    screen,
-    start_x,
-    start_y,
-    screen_index::Int,
-    footprint_scale,
-    output_scale,
-    accumulate::Bool,
-    n::Int,
-    m::Int,
-)
+# Accumulate native and low-frequency screens in their original layer order.
+# Only the last batch applies the pupil to the sum of all OPDs.
+@kernel function moving_layer_replay_kernel!(out, screens, start_x, start_y,
+    offset::Int, pupil)
     i, j = @index(Global, NTuple)
-    if i <= n && j <= n
-        T = eltype(out)
-        y = @inbounds(start_y[screen_index]) + footprint_scale * T(j - 1)
-        y0 = unsafe_trunc(Int, floor(y))
-        fy = y - T(y0)
-        wy0 = one(T) - fy
-        iy0 = wrap_upper_index(y0, m)
-        iy1 = wrap_upper_index(y0 + 1, m)
-
-        x = @inbounds(start_x[screen_index]) + footprint_scale * T(i - 1)
-        x0 = unsafe_trunc(Int, floor(x))
-        fx = x - T(x0)
-        wx0 = one(T) - fx
-        ix0 = wrap_upper_index(x0, m)
-        ix1 = wrap_upper_index(x0 + 1, m)
-
-        @inbounds begin
-            v00 = screen[ix0, iy0]
-            v01 = screen[ix1, iy0]
-            v10 = screen[ix0, iy1]
-            v11 = screen[ix1, iy1]
-            value = output_scale * (
-                wy0 * (wx0 * v00 + fx * v01) +
-                fy * (wx0 * v10 + fx * v11)
-            )
-            if accumulate
-                out[i, j] += value
-            else
-                out[i, j] = value
-            end
+    @inbounds begin
+        opd = iszero(offset) ? zero(eltype(out)) : out[i, j]
+        for k in eachindex(screens)
+            screen, footprint_scale, output_scale = screens[k]
+            index = offset + k
+            opd += output_scale * _moving_screen_sample(screen, start_x[index],
+                start_y[index], footprint_scale, i, j, size(screen, 1))
         end
+        out[i, j] = pupil === nothing ? opd : opd * pupil[i, j]
     end
 end
 
@@ -140,13 +86,6 @@ end
                 screen_period[i],
             )
         end
-    end
-end
-
-@kernel function apply_atmosphere_pupil_kernel!(opd, pupil, count::Int)
-    i = @index(Global, Linear)
-    if i <= count
-        @inbounds opd[i] *= pupil[i]
     end
 end
 
@@ -239,10 +178,11 @@ struct _MovingScreenReplayWorkspace{T<:AbstractFloat,A<:AbstractVector{T}}
 end
 
 """Exact prepared owner for one renderer's device-resident screen motion."""
-struct _PreparedMovingScreenReplay{P,S,W}
+struct _PreparedMovingScreenReplay{P,S,W,B}
     plan::P
     state::S
     workspace::W
+    screen_batches::B
 end
 
 @inline backend(::MultiLayerAtmosphere{<:Any,<:Any,<:Any,<:Any,B}) where {B} = B()
@@ -738,9 +678,12 @@ function _prepare_moving_screen_replay(
     host_screen_period = Vector{T}(undef, screen_count)
     host_sampling_ratio = Vector{T}(undef, screen_count)
 
+    screen_type = typeof(first(layers).generator.state.phase_rad)
+    screens = Vector{Tuple{screen_type,T,T}}(undef, screen_count)
     screen_index = 0
     @inbounds for i in eachindex(layers)
         layer = layers[i]
+        output_scale = T(layer.params.cn2_amplitude_scale) * T(layer.generator.params.opd_per_radian)
         for generator in _moving_layer_screens(layer)
             screen_index += 1
             screen = generator.state.phase_rad
@@ -750,6 +693,7 @@ function _prepare_moving_screen_replay(
             ))
             sampling_ratio = _moving_screen_sampling_ratio(layer, generator)
             footprint_scale = renderer.footprint_scale[i] * sampling_ratio
+            screens[screen_index] = (screen, footprint_scale, output_scale)
             footprint_scale * T(n - 1) <= T(m - 1) || throw(DimensionMismatchError(
                 "moving atmosphere layer screen is smaller than the pupil footprint",
             ))
@@ -812,17 +756,18 @@ function _prepare_moving_screen_replay(
     )
     state = _MovingScreenReplayState(offset_x, offset_y)
     workspace = _MovingScreenReplayWorkspace(start_x, start_y)
-    return _PreparedMovingScreenReplay(plan, state, workspace)
+    # A pair fits one native screen and its low-frequency companion. Larger
+    # tuples made screen indexing slower than separate launches on CUDA.
+    batches = Tuple(Tuple(batch) for batch in Iterators.partition(screens, 2))
+    return _PreparedMovingScreenReplay(plan, state, workspace, batches)
 end
 
 function _enqueue_moving_screen_replay!(
     opd::AbstractMatrix{T},
     renderer::AtmosphereDirectionRenderer,
-    atm::MultiLayerAtmosphere,
     replay::_PreparedMovingScreenReplay,
 ) where {T<:AbstractFloat}
     style = execution_style(opd)
-    layers = atm.layers
     plan = replay.plan
     screen_count = length(plan.screen_period)
     state = replay.state
@@ -844,42 +789,13 @@ function _enqueue_moving_screen_replay!(
         ndrange=screen_count,
     )
 
-    n = size(opd, 1)
-    screen_index = 0
-    @inbounds for layer_index in eachindex(layers)
-        layer = layers[layer_index]
-        output_scale = T(layer.params.cn2_amplitude_scale) *
-            T(layer.generator.params.opd_per_radian)
-        for generator in _moving_layer_screens(layer)
-            screen_index += 1
-            screen = generator.state.phase_rad
-            footprint_scale = T(renderer.footprint_scale[layer_index]) *
-                _moving_screen_sampling_ratio(layer, generator)
-            launch_kernel_async!(
-                style,
-                moving_layer_replay_kernel!,
-                opd,
-                screen,
-                workspace.start_x,
-                workspace.start_y,
-                screen_index,
-                footprint_scale,
-                output_scale,
-                screen_index != 1,
-                n,
-                size(screen, 1);
-                ndrange=size(opd),
-            )
-        end
+    offset = 0
+    for batch in replay.screen_batches
+        pupil = offset + length(batch) == screen_count ? renderer.pupil : nothing
+        launch_kernel_async!(style, moving_layer_replay_kernel!, opd, batch,
+            workspace.start_x, workspace.start_y, offset, pupil; ndrange=size(opd))
+        offset += length(batch)
     end
-    launch_kernel_async!(
-        style,
-        apply_atmosphere_pupil_kernel!,
-        opd,
-        renderer.pupil,
-        length(opd);
-        ndrange=length(opd),
-    )
     return opd
 end
 

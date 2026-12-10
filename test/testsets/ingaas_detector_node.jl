@@ -112,10 +112,10 @@ end
             enqueued_detector.params.sensor, enqueued_detector, enqueued_rng) === frame
         @test detectors._enqueue_detector_sensor_readout_noise!(style,
             enqueued_detector.params.sensor, enqueued_detector, enqueued_rng) === frame
-        detectors._enqueue_detector_post_readout_gain!(style,
-            enqueued_detector.params.sensor, enqueued_detector)
+        detectors._enqueue_detector_output!(style, enqueued_detector, noisy_owner.output)
         KernelAbstractions.synchronize(style.backend)
         @test frame == T(2) .* expected_glow
+        @test noisy_owner.output == frame
         quiet_detector = owner.prepared.detector
         quiet_rng = counter_rng()
         fill!(quiet_detector.products.frame, zero(T))

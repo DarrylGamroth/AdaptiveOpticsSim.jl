@@ -1,5 +1,7 @@
 # REVOLT Classic native frame control
 
+The [Classic GPU follow-up](../../2026-12-09-classic/README.md) measures the same graph before and after runtime optimizations and adds a scalar CPU check of the moving atmosphere to the replay driver. The results below predate that check.
+
 The authored Classic production graph at simulation revision `321af0da7231597ce1a279a67e7607f76213a5e4` composes the moving atmosphere and HSDM277 mirror OPD, feeds a single native Shack–Hartmann photon-rate node, and ends at one CMOS detector. The exposed OPD and rate outputs are observations along this route. No Proper propagation or optical fork exists in this graph. The complete native frame is a control for the shared-prefix campaign.
 
 The replay reads the production settings from `revolt-classic/simulation/configuration.yaml`, including the 480 × 480 pupil. It uses the grid Gaussian HSDM277 with 277 commands, the authored 2 ms model cadence and 1.896 ms exposure, the 352 × 352 detector, and the production atmospheric and CMOS noise settings. It uses the prior benchmark's alternating ±10 nm OPD input on actuator one, following the declared zero command for the first frame.

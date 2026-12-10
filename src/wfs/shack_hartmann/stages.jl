@@ -5,6 +5,11 @@
 @inline sh_fft_intensity_scale(::Type{T}, pad::Integer) where {T} =
     inv(T(pad) * T(pad))
 
+# A focal field contributes |F|² / pad² per FFT cell. Source models that
+# operate on intensities have already applied this normalization.
+@inline _sh_cell_rate(field::Complex, scale) = abs2(field) * scale
+@inline _sh_cell_rate(rate::Real, scale) = rate
+
 @inline sh_stacked_asterism_compatible(source::Asterism) =
     !isempty(source.sources) && all(!is_lgs_source, source.sources)
 
@@ -13,14 +18,14 @@
     x, y, index = @index(Global, NTuple)
     if x <= pad && y <= pad && index <= n_spots
         @inbounds intensity_stack[x, y, index] =
-            abs2(fft_stack[x, y, index]) * intensity_scale
+            _sh_cell_rate(fft_stack[x, y, index], intensity_scale)
     end
 end
 
 # Native FFT intensities are cell-integrated rates. Each output pixel sums
 # the fractions of native cells inside its centered angular footprint. Source
 # cells outside the finite FFT grid contribute zero; no ROI renormalization.
-@inline function _sh_sample_detector_cell(intensity_stack, index::Int,
+@inline function _sh_sample_detector_cell(stack, index::Int,
     u::Int, v::Int, pad::Int, n_out::Int, ratio::T) where {T}
     center = T(pad) / T(2)
     output_center = T(n_out) / T(2)
@@ -39,23 +44,24 @@ end
     first_y = max(1, floor(Int, left_y) + 1)
     last_x = min(pad, ceil(Int, right_x))
     last_y = min(pad, ceil(Int, right_y))
+    scale = sh_fft_intensity_scale(T, pad)
     value = zero(T)
     @inbounds for y in first_y:last_y, x in first_x:last_x
         weight_x = min(right_x, T(x)) - max(left_x, T(x - 1))
         weight_y = min(right_y, T(y)) - max(left_y, T(y - 1))
-        value += weight_x * weight_y * intensity_stack[x, y, index]
+        value += weight_x * weight_y * _sh_cell_rate(stack[x, y, index], scale)
     end
     return value
 end
 
-@kernel function sh_sample_spot_stack_kernel!(spot_cube, rate_map, intensity_stack,
+@kernel function sh_sample_spot_stack_kernel!(spot_cube, rate_map, stack,
     valid_mask, ratio, n_sub::Int, pad::Int, n_out::Int)
     i, j, u, v = @index(Global, NTuple)
     if i <= n_sub && j <= n_sub && u <= n_out && v <= n_out
         index = sh_lenslet_index(i, j, n_sub)
         value = zero(eltype(spot_cube))
         if @inbounds valid_mask[i, j]
-            value = _sh_sample_detector_cell(intensity_stack, index,
+            value = _sh_sample_detector_cell(stack, index,
                 u, v, pad, n_out, ratio)
         end
         @inbounds spot_cube[index, u, v] = value
@@ -1174,14 +1180,10 @@ end
         ndrange=(pad, pad, n_sub, n_sub))
     enqueue_fft_plan!(workspace.fft_stack, workspace.fft_stack_plan)
 
-    intensity_scale = sh_fft_intensity_scale(T, pad)
-    launch_kernel_async!(style, complex_abs2_stack_kernel!,
-        workspace.intensity_stack, workspace.fft_stack, intensity_scale,
-        pad, n_sub * n_sub; ndrange=size(workspace.intensity_stack))
-
+    # A single source needs only the FFT cells covered by detector pixels.
     n_out = size(workspace.sampled_spot_cube, 2)
     launch_kernel_async!(style, sh_sample_spot_stack_kernel!,
-        workspace.sampled_spot_cube, output.values, workspace.intensity_stack,
+        workspace.sampled_spot_cube, output.values, workspace.fft_stack,
         optics.front_end.layout.valid_mask, workspace.sampling_ratio,
         n_sub, pad, n_out; ndrange=(n_sub, n_sub, n_out, n_out))
 

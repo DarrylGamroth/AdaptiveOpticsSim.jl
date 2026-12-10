@@ -480,7 +480,6 @@ end
     _enqueue_moving_screen_replay!(
         owner.pupil.opd,
         owner.renderer,
-        owner.atmosphere,
         owner.replay,
     )
     return nothing
@@ -1323,81 +1322,30 @@ struct _GridGaussianDeformableMirrorSurfaceOwner{
 }
     deformable_mirror::DM
     pdm_command::Command
-    actuator_grid_indices::Indices
+    command_indices::Indices
     output::Output
 end
 
-@kernel function _scatter_grid_dm_command_kernel!(
-    grid_command,
-    active_command,
-    grid_indices,
-    count::Int,
-)
-    index = @index(Global, Linear)
-    if index <= count
-        @inbounds grid_command[grid_indices[index]] = active_command[index]
+@inline function _grid_dm_command(active_command, index)
+    return iszero(index) ? zero(eltype(active_command)) : @inbounds(active_command[index])
+end
+
+@kernel function _fill_grid_dm_command_kernel!(grid, active_command, command_indices)
+    i = @index(Global, Linear)
+    @inbounds grid[i] = _grid_dm_command(active_command, command_indices[i])
+end
+
+@inline function _fill_grid_dm_command!(::ScalarCPUStyle, grid, active_command, command_indices, launch)
+    @inbounds for i in eachindex(grid, command_indices)
+        grid[i] = _grid_dm_command(active_command, command_indices[i])
     end
+    return grid
 end
 
-@inline function _scatter_grid_dm_command!(
-    ::ScalarCPUStyle,
-    grid_command,
-    active_command,
-    grid_indices,
-)
-    fill!(grid_command, zero(eltype(grid_command)))
-    @inbounds for index in eachindex(active_command, grid_indices)
-        grid_command[grid_indices[index]] = active_command[index]
-    end
-    return grid_command
-end
-
-@inline function _scatter_grid_dm_command!(
-    style::AcceleratorStyle,
-    grid_command,
-    active_command,
-    grid_indices,
-)
-    fill!(grid_command, zero(eltype(grid_command)))
-    launch_kernel!(
-        style,
-        _scatter_grid_dm_command_kernel!,
-        grid_command,
-        active_command,
-        grid_indices,
-        length(active_command);
-        ndrange=length(active_command),
-    )
-    return grid_command
-end
-
-@inline function _scatter_grid_dm_command_async!(
-    ::ScalarCPUStyle,
-    grid_command,
-    active_command,
-    grid_indices,
-)
-    return _scatter_grid_dm_command!(ScalarCPUStyle(), grid_command,
-        active_command, grid_indices)
-end
-
-@inline function _scatter_grid_dm_command_async!(
-    style::AcceleratorStyle,
-    grid_command,
-    active_command,
-    grid_indices,
-)
-    fill!(grid_command, zero(eltype(grid_command)))
-    launch_kernel_async!(
-        style,
-        _scatter_grid_dm_command_kernel!,
-        grid_command,
-        active_command,
-        grid_indices,
-        length(active_command);
-        ndrange=length(active_command),
-    )
-    return grid_command
+@inline function _fill_grid_dm_command!(style::AcceleratorStyle, grid, active_command, command_indices, launch)
+    launch(style, _fill_grid_dm_command_kernel!, grid, active_command, command_indices;
+        ndrange=length(grid))
+    return grid
 end
 
 function prepare_graph_node(
@@ -1423,12 +1371,14 @@ function prepare_graph_node(
             "be unique",
         ),
     )
-    grid_indices = similar(
-        inputs.pdm_command,
-        Int32,
-        config.actuator_count,
-    )
-    copyto!(grid_indices, grid_indices_host)
+    # Invert the fixed actuator map once. Zero marks an inactive location,
+    # so one pass writes both active commands and the gaps in the grid.
+    command_indices_host = zeros(Int32, grid_extent)
+    for (index, location) in enumerate(grid_indices_host)
+        command_indices_host[location] = index
+    end
+    command_indices = similar(inputs.pdm_command, Int32, grid_extent)
+    copyto!(command_indices, command_indices_host)
     topology = ActuatorGridTopology(
         config.actuator_axis_count;
         actuator_pitch=config.actuator_pitch,
@@ -1445,7 +1395,7 @@ function prepare_graph_node(
     return _GridGaussianDeformableMirrorSurfaceOwner(
         deformable_mirror,
         inputs.pdm_command,
-        grid_indices,
+        command_indices,
         outputs.surface_opd,
     )
 end
@@ -1454,12 +1404,8 @@ end
     owner::_GridGaussianDeformableMirrorSurfaceOwner,
 )
     grid_command = command_storage(owner.deformable_mirror)
-    _scatter_grid_dm_command!(
-        execution_style(grid_command),
-        grid_command,
-        owner.pdm_command,
-        owner.actuator_grid_indices,
-    )
+    _fill_grid_dm_command!(execution_style(grid_command), grid_command,
+        owner.pdm_command, owner.command_indices, launch_kernel!)
     update_surface!(owner.deformable_mirror)
     copyto!(owner.output, surface_opd(owner.deformable_mirror))
     return nothing
@@ -1469,12 +1415,8 @@ end
     owner::_GridGaussianDeformableMirrorSurfaceOwner,
 )
     grid_command = command_storage(owner.deformable_mirror)
-    _scatter_grid_dm_command_async!(
-        execution_style(grid_command),
-        grid_command,
-        owner.pdm_command,
-        owner.actuator_grid_indices,
-    )
+    _fill_grid_dm_command!(execution_style(grid_command), grid_command,
+        owner.pdm_command, owner.command_indices, launch_kernel_async!)
     _update_dm_surface_async!(owner.deformable_mirror)
     copyto_backend_async!(
         owner.output,

@@ -162,6 +162,23 @@ function matched_frame!(oracle, sequence, atmospheric_opd, command)
     return nothing
 end
 
+# Share only the initial random screens. The CPU advances wind and renders
+# each layer independently of the captured graph and its replay workspace.
+function atmosphere_oracle(plant)
+    node = only(filter(node -> AG._node_name(node) === :atmosphere, plant.definition.nodes))
+    target = AG.prepared_graph_node(plant.graph, Val(:atmosphere))
+    atmosphere_opd = zeros(Float32, size(target.pupil.opd))
+    cpu = AG.prepare_graph_node(AG._node_type(node), node.config, node.props,
+        (;), (; atmosphere_opd), (;), HOST)
+    screens = AdaptiveOpticsSim.Atmospheres._moving_layer_screens
+    for (dest, src) in zip(cpu.atmosphere.layers, target.atmosphere.layers)
+        for (a, b) in zip(screens(dest), screens(src))
+            copyto!(a.state.phase_rad, Array(b.state.phase_rad))
+        end
+    end
+    return cpu
+end
+
 function detector_oracle(plant, input)
     node = only(filter(node -> AG._node_name(node) === :detector, plant.definition.nodes))
     config = node.config
@@ -232,6 +249,7 @@ end
 
 function validate!(target_system, sample_count)
     reset_hil_boundary!(target_system.boundary, target_system.driver)
+    cpu_atmosphere = atmosphere_oracle(target_system)
     oracle = system("calibration", HOST)
     noiseless = TARGET === HOST ? oracle : system("calibration", TARGET)
     expected = detector_oracle(target_system, Array(graph_output(target_system.graph, :shwfs_photon_rate)))
@@ -243,6 +261,9 @@ function validate!(target_system, sample_count)
         replay_frame!(target_system, sequence)
         graph = target_system.graph
         atmosphere = Array(graph_output(graph, :atmosphere_opd))
+        AG.step_graph_node!(cpu_atmosphere)
+        atmosphere_error = relative_l2(atmosphere, cpu_atmosphere.pupil.opd)
+        atmosphere_error <= 5e-5 || error("Classic atmosphere mismatch at frame $sequence: $atmosphere_error")
         next_command = copy(hil_command_buffer(target_system.boundary))
         matched_frame!(oracle, sequence, atmosphere, next_command)
         noiseless === oracle || matched_frame!(noiseless, sequence, atmosphere, next_command)
@@ -260,7 +281,8 @@ function validate!(target_system, sample_count)
         atmosphere_change = previous_atmosphere === nothing ? 0.0 : relative_l2(atmosphere, previous_atmosphere)
         (sequence == 1 || atmosphere_change > 0.0) || error("Classic atmosphere did not advance")
         previous_atmosphere = atmosphere
-        row = Dict("sequence" => sequence, "pupil_opd_rel_l2" => relative_l2(pupil, cpu_pupil),
+        row = Dict("sequence" => sequence, "atmosphere_opd_rel_l2" => atmosphere_error,
+            "pupil_opd_rel_l2" => relative_l2(pupil, cpu_pupil),
             "dm_opd_rel_l2" => relative_l2(dm, cpu_dm), "lenslet_field_rel_l2" => relative_l2(field, cpu_field),
             "photon_rate_rel_l2" => relative_l2(rate, cpu_rate), "photon_flux_rel_error" => compare_flux(rate, cpu_rate),
             "photon_flux_per_s" => sum(Float64, rate), "atmosphere_rms_m" => norm(atmosphere) / sqrt(length(atmosphere)),
@@ -279,7 +301,7 @@ function validate!(target_system, sample_count)
         push!(rows, row)
     end
     peak_metrics = (
-        "pupil_opd_rel_l2", "dm_opd_rel_l2", "lenslet_field_rel_l2", "photon_rate_rel_l2",
+        "atmosphere_opd_rel_l2", "pupil_opd_rel_l2", "dm_opd_rel_l2", "lenslet_field_rel_l2", "photon_rate_rel_l2",
         "photon_flux_rel_error", "noiseless_frame_max_adu", "noiseless_frame_different_pixels",
     )
     peaks = Dict(metric => maximum(row[metric] for row in rows) for metric in peak_metrics)
@@ -343,4 +365,6 @@ function main()
     println("Classic replay passed")
 end
 
-main()
+if abspath(PROGRAM_FILE) == @__FILE__
+    main()
+end

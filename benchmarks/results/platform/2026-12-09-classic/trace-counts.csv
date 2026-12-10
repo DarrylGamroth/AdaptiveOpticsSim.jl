@@ -1,0 +1,17 @@
+backend,variant,sequence,kernel_launches,native_memsets,native_memset_bytes,runtime_fill_kernel_launches,copy_kernel_launches,native_graph_memcopies,h2d_copies,h2d_bytes,d2h_copies,d2h_bytes,d2d_copies,d2d_bytes
+cuda,before,65,36,1,1444,,,0,1,1108,1,495616,0,0
+cuda,before,66,36,1,1444,,,0,1,1108,1,495616,0,0
+cuda,before,67,36,1,1444,,,0,1,1108,1,495616,0,0
+cuda,before,68,36,1,1444,,,0,1,1108,1,495616,0,0
+cuda,final,65,24,0,0,,,0,1,1108,1,495616,0,0
+cuda,final,66,24,0,0,,,0,1,1108,1,495616,0,0
+cuda,final,67,24,0,0,,,0,1,1108,1,495616,0,0
+cuda,final,68,24,0,0,,,0,1,1108,1,495616,0,0
+amdgpu,before,65,41,,,2,1,0,1,1108,1,495616,0,0
+amdgpu,before,66,41,,,2,1,0,1,1108,1,495616,0,0
+amdgpu,before,67,41,,,2,1,0,1,1108,1,495616,0,0
+amdgpu,before,68,41,,,2,1,0,1,1108,1,495616,0,0
+amdgpu,final,65,27,,,0,1,0,1,1108,1,495616,0,0
+amdgpu,final,66,27,,,0,1,0,1,1108,1,495616,0,0
+amdgpu,final,67,27,,,0,1,0,1,1108,1,495616,0,0
+amdgpu,final,68,27,,,0,1,0,1,1108,1,495616,0,0

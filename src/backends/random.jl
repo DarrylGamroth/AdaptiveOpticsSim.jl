@@ -101,6 +101,12 @@ approximation that the accelerator implementation used previously.
     return max(zero(T), sample)
 end
 
+@inline function _counter_normal_sample(::Type{T}, seed, draw_sequence, index) where {T<:AbstractFloat}
+    draw_key = _counter_draw_key(seed, @inbounds(draw_sequence[1]), _RANDOM_DOMAIN_NORMAL)
+    element_key = _counter_element_key(draw_key, index)
+    return normal01(T, element_key, element_key + _RANDOM_ELEMENT_STRIDE)
+end
+
 @kernel function _counter_randn_fill_kernel!(
     out,
     draw_sequence,
@@ -109,18 +115,7 @@ end
 )
     i = @index(Global, Linear)
     if i <= n
-        T = eltype(out)
-        draw_key = _counter_draw_key(
-            seed,
-            @inbounds(draw_sequence[1]),
-            _RANDOM_DOMAIN_NORMAL,
-        )
-        element_key = _counter_element_key(draw_key, i)
-        @inbounds out[i] = normal01(
-            T,
-            element_key,
-            element_key + _RANDOM_ELEMENT_STRIDE,
-        )
+        @inbounds out[i] = _counter_normal_sample(eltype(out), seed, draw_sequence, i)
     end
 end
 

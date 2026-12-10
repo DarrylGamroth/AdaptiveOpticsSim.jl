@@ -124,6 +124,11 @@ end
         )
         Backends.synchronize_backend!(KA_CPU_STYLE)
         @test normal_draw == first_normal_draw
+        readout = fill(0.5f0, size(normal_draw))
+        Backends.launch_kernel!(KA_CPU_STYLE, Detectors._add_detector_readout_noise_kernel!,
+            readout, 2.0f0, counter_rng.plan.seed, counter_state.draw_sequence;
+            ndrange=length(readout))
+        @test readout == 0.5f0 .+ 2.0f0 .* first_normal_draw
 
         uniform_draw = zeros(Float32, 32)
         Backends._rand_uniform_backend!(
@@ -141,6 +146,11 @@ end
         )
         Backends.synchronize_backend!(KA_CPU_STYLE)
         @test all(x -> x >= 0 && isinteger(x), poisson_draw)
+        signal = similar(poisson_draw)
+        Backends.launch_kernel!(KA_CPU_STYLE, Detectors._sample_detector_photons_kernel!,
+            signal, fill(16.0f0, size(signal)), 0.5f0, counter_rng.plan.seed,
+            counter_state.draw_sequence; ndrange=length(signal))
+        @test signal == poisson_draw
 
         # The same sequence and element keys must add the same variates to a frame.
         frame = fill(0.5f0, size(poisson_draw))
@@ -162,6 +172,8 @@ end
             :_counter_uniform_fill_kernel!,
             :_counter_poisson_noise_kernel!,
             :_add_detector_poisson_rate_kernel!,
+            :_sample_detector_photons_kernel!,
+            :_add_detector_readout_noise_kernel!,
         )
 
         scalar_clamped = [-1.0, 0.5, 2.0]
@@ -601,6 +613,22 @@ end
             ndrange=(n_sub, n_sub, 2, 2))
         @test sampled_with_mosaic == sampled
         @test mosaic == expected_mosaic
+
+        # Integrating |F|² / pad² on demand must match the full intensity pass.
+        for T in (Float32, Float64)
+            fields = complex.(T.(sample_input), T.(reverse(sample_input; dims=2)))
+            rates = abs2.(fields) .* WavefrontSensors.sh_fft_intensity_scale(T, 4)
+            for ratio in T[0.75, 1, 1.25, 3]
+                function integrate(stack)
+                    spots, tile = zeros(T, n_spots, 2, 2), zeros(T, 2n_sub, 2n_sub)
+                    Backends.launch_kernel!(KA_CPU_STYLE, WavefrontSensors.sh_sample_spot_stack_kernel!,
+                        spots, tile, stack, valid_mask, ratio, n_sub, 4, 2;
+                        ndrange=(n_sub, n_sub, 2, 2))
+                    return spots, tile
+                end
+                @test integrate(fields) == integrate(rates)
+            end
+        end
 
     end
 
@@ -1506,6 +1534,25 @@ end
         mark_ka_cpu_kernel!(:_pixel_integration_kernel!, :_validate_pixel_integration_kernel!)
     end
 
+    @testset "Grid mirror command and detector publication" begin
+        for T in (Float32, Float64)
+            grid = fill(T(NaN), 5)
+            Backends.launch_kernel!(KA_CPU_STYLE, AlgorithmGraphs._fill_grid_dm_command_kernel!,
+                grid, T[3, -2, 1], Int32[2, 0, 3, 1, 0]; ndrange=length(grid))
+            @test grid == T[-2, 0, 1, 3, 0]
+
+            frame = T[-1, 0.25, 0.75, 1.25, 2, 3000]
+            integer_output, output = zeros(UInt16, length(frame)), similar(frame)
+            adc = (scale=T(0.5), upper=T(4095))
+            Backends.launch_kernel!(KA_CPU_STYLE, Detectors._write_detector_frame_kernel!,
+                output, frame, integer_output, T(4), adc; ndrange=length(frame))
+            @test frame == T[0, 0.5, 1.5, 2.5, 4, 4095]
+            @test integer_output == UInt16[0, 0, 2, 2, 4, 4095]
+            @test output == integer_output
+        end
+        mark_ka_cpu_kernel!(:_fill_grid_dm_command_kernel!, :_write_detector_frame_kernel!)
+    end
+
     @testset "Detector frame layout" begin
         input = Float32[-Inf 0.5 2; Inf 1 1.5]
         frame = fill(typemax(UInt16), 5, 7)
@@ -1537,17 +1584,12 @@ end
             :_pixel_mtf_pad_kernel!,
             :_pixel_mtf_multiply_kernel!,
             :_pixel_mtf_crop_kernel!,
-            :_add_enqueued_detector_scratch_kernel!,
             :_clamp_enqueued_detector_frame_kernel!,
             :_count_nonfinite_graph_values_kernel!,
             :_multiply_enqueued_emccd_frame_kernel!,
             :_copy_scaled_frame_kernel!,
-            :_quantize_enqueued_detector_frame_kernel!,
-            :_scatter_grid_dm_command_kernel!,
             :_scale_frame_kernel!,
-            :_write_enqueued_detector_integer_output_kernel!,
             :advance_moving_screen_replay_kernel!,
-            :apply_atmosphere_pupil_kernel!,
             :curvature_abs2_stack_kernel!,
             :curvature_branch_field_from_input_kernel!,
             :curvature_branch_field_stack_kernel!,

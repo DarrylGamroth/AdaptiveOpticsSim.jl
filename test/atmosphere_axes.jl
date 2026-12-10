@@ -18,14 +18,19 @@ function atmosphere_axis_checks(selector, backend, style;
         A._accumulate_shifted_screen!(style, out, screen,
             sx, sy, scale, T(2), 5, 17)
         @test Array(out) ≈ 3expected
-        starts_x = backend(T[sx])
-        starts_y = backend(T[sy])
-        for accumulate in (false, true)
-            Backends.launch_kernel!(kernel_style, A.moving_layer_replay_kernel!,
-                out, screen, starts_x, starts_y, 1, scale, one(T),
-                accumulate, 5, 17; ndrange=size(out))
-            @test Array(out) ≈ (accumulate ? 2expected : expected)
-        end
+        fill!(out, T(NaN))
+        starts_x = backend(T[sx, sx, sx + 1])
+        starts_y = backend(T[sy, sy, sy - 1])
+        pupil = T[isodd(i + j) for i in 1:5, j in 1:5]
+        batch = ((screen, scale, one(T)), (screen, scale, T(2)))
+        Backends.launch_kernel!(kernel_style, A.moving_layer_replay_kernel!,
+            out, batch, starts_x, starts_y, 0, nothing; ndrange=size(out))
+        @test Array(out) ≈ 3expected
+        Backends.launch_kernel!(kernel_style, A.moving_layer_replay_kernel!,
+            out, ((backend(2 .* screen_host), scale, one(T)),), starts_x, starts_y, 2, backend(pupil);
+            ndrange=size(out))
+        # The last screen is doubled and shifted by (+1, -1), giving 2(f - 5).
+        @test Array(out) ≈ (5expected .- T(10)) .* pupil
     end
 
     # Whole-pixel periodic wrapping, with different x/y markers.

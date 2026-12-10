@@ -36,6 +36,7 @@ import ..Backends:
     _HostPreparedDeviceExecutionContext,
     _PreparedCounterRNG,
     _clamp_array!,
+    _counter_normal_sample,
     _counter_poisson_sample,
     _poisson_noise!,
     _prepare_device_execution_context,

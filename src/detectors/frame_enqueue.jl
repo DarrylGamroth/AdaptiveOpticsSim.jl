@@ -5,16 +5,18 @@
     end
 end
 
-@kernel function _add_enqueued_detector_scratch_kernel!(
-    frame,
-    scratch,
-    scale,
-    count::Int,
-)
+@kernel function _sample_detector_photons_kernel!(frame, rate, scale, seed, draw_sequence)
     index = @index(Global, Linear)
-    if index <= count
-        @inbounds frame[index] += scale * scratch[index]
+    @inbounds begin
+        expected = eltype(frame)(rate[index] * scale)
+        frame[index] = _counter_poisson_sample(expected, seed, draw_sequence, index)
     end
+end
+
+@kernel function _add_detector_readout_noise_kernel!(frame, sigma, seed, draw_sequence)
+    index = @index(Global, Linear)
+    sample = _counter_normal_sample(eltype(frame), seed, draw_sequence, index)
+    @inbounds frame[index] += sigma * sample
 end
 
 @kernel function _clamp_enqueued_detector_frame_kernel!(
@@ -45,32 +47,23 @@ end
     end
 end
 
-@kernel function _quantize_enqueued_detector_frame_kernel!(
-    frame,
-    scale,
-    upper,
-    count::Int,
-)
+@kernel function _write_detector_frame_kernel!(output, frame, integer_output, gain, adc)
     index = @index(Global, Linear)
-    if index <= count
-        value = @inbounds(frame[index]) * scale
-        @inbounds frame[index] = clamp(value, zero(value), upper)
-    end
-end
-
-@kernel function _write_enqueued_detector_integer_output_kernel!(
-    output,
-    frame,
-    count::Int,
-)
-    index = @index(Global, Linear)
-    if index <= count
-        # Quantization has already clamped the floating frame to the exact ADC
-        # range represented by `output`. Avoid checked float-to-integer
-        # conversion in device code: the range proof belongs to graph
-        # admission and the immediately preceding quantization kernel.
-        value = round(@inbounds frame[index])
-        @inbounds output[index] = unsafe_trunc(eltype(output), value)
+    @inbounds begin
+        # Keep the gain and ADC multiplications in the same order as capture!.
+        value = frame[index] * gain
+        if adc !== nothing
+            value = clamp(value * adc.scale, zero(value), adc.upper)
+        end
+        frame[index] = value
+        if integer_output === nothing
+            output[index] = value
+        else
+            # Admission proves that the ADC range fits both output types.
+            sample = unsafe_trunc(eltype(integer_output), round(value))
+            integer_output[index] = sample
+            output[index] = sample
+        end
     end
 end
 
@@ -226,32 +219,18 @@ end
     return frame
 end
 
-@inline _enqueue_detector_photon_noise!(
-    style::AcceleratorStyle,
-    detector::Detector{NoiseNone},
-    rng::_PreparedCounterRNG,
-) = detector.products.frame
-
-@inline _enqueue_detector_photon_noise!(
-    style::AcceleratorStyle,
-    detector::Detector{<:NoiseReadout},
-    rng::_PreparedCounterRNG,
-) = detector.products.frame
-
-@inline function _enqueue_detector_photon_noise!(
-    style::AcceleratorStyle,
-    detector::Detector{NoisePhoton},
-    rng::_PreparedCounterRNG,
-)
-    return poisson_noise_async!(style, rng, detector.products.frame)
-end
-
-@inline function _enqueue_detector_photon_noise!(
-    style::AcceleratorStyle,
-    detector::Detector{<:NoisePhotonReadout},
-    rng::_PreparedCounterRNG,
-)
-    return poisson_noise_async!(style, rng, detector.products.frame)
+@inline function _enqueue_detector_signal!(style, detector, rng, rate, scale)
+    frame = detector.products.frame
+    isempty(frame) && return frame
+    if photon_noise_enabled(detector)
+        _queue_counter_draw!(style, rng)
+        launch_kernel_async!(style, _sample_detector_photons_kernel!, frame, rate,
+            scale, rng.plan.seed, rng.state.draw_sequence; ndrange=length(frame))
+    else
+        launch_kernel_async!(style, _copy_scaled_frame_kernel!, frame, rate,
+            scale, length(frame); ndrange=length(frame))
+    end
+    return frame
 end
 
 @inline function _enqueue_detector_sensor_statistics!(
@@ -383,73 +362,19 @@ end
     return frame
 end
 
-@inline function _enqueue_detector_gaussian_noise!(
-    style::AcceleratorStyle,
-    detector::Detector,
-    rng::_PreparedCounterRNG,
-    sigma,
-)
+@inline _enqueue_detector_readout_noise!(style::AcceleratorStyle,
+    detector::Detector{<:Union{NoiseNone,NoisePhoton}}, rng::_PreparedCounterRNG) =
+    detector.products.frame
+
+@inline function _enqueue_detector_readout_noise!(style::AcceleratorStyle,
+    detector::Detector{<:Union{NoiseReadout,NoisePhotonReadout}}, rng::_PreparedCounterRNG)
     frame = detector.products.frame
-    value = eltype(frame)(sigma)
-    value <= zero(value) && return frame
-    scratch = detector.workspace.noise_buffer
-    randn_backend_async!(style, rng, scratch)
-    launch_kernel_async!(
-        style,
-        _add_enqueued_detector_scratch_kernel!,
-        frame,
-        scratch,
-        value,
-        length(frame);
-        ndrange=length(frame),
-    )
+    sigma = eltype(frame)(effective_readout_sigma(detector.params.sensor, detector.noise.sigma))
+    (sigma <= zero(sigma) || isempty(frame)) && return frame
+    _queue_counter_draw!(style, rng)
+    launch_kernel_async!(style, _add_detector_readout_noise_kernel!, frame,
+        sigma, rng.plan.seed, rng.state.draw_sequence; ndrange=length(frame))
     return frame
-end
-
-@inline _enqueue_detector_readout_noise!(
-    style::AcceleratorStyle,
-    detector::Detector{NoiseNone},
-    rng::_PreparedCounterRNG,
-) = detector.products.frame
-
-@inline _enqueue_detector_readout_noise!(
-    style::AcceleratorStyle,
-    detector::Detector{NoisePhoton},
-    rng::_PreparedCounterRNG,
-) = detector.products.frame
-
-@inline function _enqueue_detector_readout_noise!(
-    style::AcceleratorStyle,
-    detector::Detector{<:NoiseReadout},
-    rng::_PreparedCounterRNG,
-)
-    sigma = effective_readout_sigma(
-        detector.params.sensor,
-        detector.noise.sigma,
-    )
-    return _enqueue_detector_gaussian_noise!(
-        style,
-        detector,
-        rng,
-        sigma,
-    )
-end
-
-@inline function _enqueue_detector_readout_noise!(
-    style::AcceleratorStyle,
-    detector::Detector{<:NoisePhotonReadout},
-    rng::_PreparedCounterRNG,
-)
-    sigma = effective_readout_sigma(
-        detector.params.sensor,
-        detector.noise.sigma,
-    )
-    return _enqueue_detector_gaussian_noise!(
-        style,
-        detector,
-        rng,
-        sigma,
-    )
 end
 
 @inline _enqueue_detector_sensor_readout_noise!(
@@ -497,67 +422,25 @@ end
     return frame
 end
 
-@inline function _enqueue_detector_post_readout_gain!(
-    style::AcceleratorStyle,
-    sensor::Union{CCDSensor,CMOSSensor,InGaAsSensor},
-    detector::Detector,
-)
-    return _enqueue_detector_scale!(style, detector, detector.params.gain)
-end
+# EM gain has already been applied before readout.
+@inline _post_readout_gain(::EMCCDSensor, gain) = one(gain)
+@inline _post_readout_gain(::Union{CCDSensor,CMOSSensor,InGaAsSensor}, gain) = gain
 
-@inline _enqueue_detector_post_readout_gain!(
-    style::AcceleratorStyle,
-    sensor::EMCCDSensor,
-    detector::Detector,
-) = detector.products.frame
-
-@inline function _enqueue_detector_quantization!(
-    style::AcceleratorStyle,
-    detector::Detector,
-)
-    bits = detector.params.bits
-    bits === nothing && return detector.products.frame
+@inline function _enqueue_detector_output!(style::AcceleratorStyle, detector::Detector, output)
+    params = detector.params
     frame = detector.products.frame
-    levels = exp2(eltype(frame)(bits))
-    upper = levels - one(levels)
-    scale = upper / something(detector.params.full_well)
-    launch_kernel_async!(
-        style,
-        _quantize_enqueued_detector_frame_kernel!,
-        frame,
-        scale,
-        upper,
-        length(frame);
-        ndrange=length(frame),
-    )
-    return frame
-end
-
-@inline function _enqueue_detector_output!(
-    style::AcceleratorStyle,
-    ::Nothing,
-    frame,
-    output,
-)
-    copyto_backend_async!(output, frame)
-    return output
-end
-
-@inline function _enqueue_detector_output!(
-    style::AcceleratorStyle,
-    detector_output::AbstractMatrix{T},
-    frame,
-    output,
-) where {T<:Integer}
-    launch_kernel_async!(
-        style,
-        _write_enqueued_detector_integer_output_kernel!,
-        detector_output,
-        frame,
-        length(frame);
-        ndrange=length(frame),
-    )
-    copyto_backend_async!(output, detector_output)
+    T = eltype(frame)
+    gain = T(_post_readout_gain(params.sensor, params.gain))
+    if params.bits === nothing && isone(gain)
+        copyto_backend_async!(output, frame)
+        return output
+    end
+    adc = if params.bits !== nothing
+        upper = exp2(T(params.bits)) - one(T)
+        (; scale=upper / something(params.full_well), upper)
+    end
+    launch_kernel_async!(style, _write_detector_frame_kernel!, output, frame,
+        detector.products.output_buffer, gain, adc; ndrange=length(frame))
     return output
 end
 
@@ -579,16 +462,7 @@ function _enqueue_detector_acquisition!(
     style = execution_style(frame)
     scale = prepared.plan.quantum_efficiency * prepared.plan.rate_scale *
         params.exposure_duration
-    launch_kernel_async!(
-        style,
-        _copy_scaled_frame_kernel!,
-        frame,
-        prepared.input.values,
-        scale,
-        length(frame);
-        ndrange=length(frame),
-    )
-    _enqueue_detector_photon_noise!(style, detector, rng)
+    _enqueue_detector_signal!(style, detector, rng, prepared.input.values, scale)
     dark_signal = effective_dark_current(detector) *
         effective_dark_current_duration(
             params.sensor,
@@ -605,14 +479,7 @@ function _enqueue_detector_acquisition!(
         detector,
         rng,
     )
-    _enqueue_detector_post_readout_gain!(style, params.sensor, detector)
-    _enqueue_detector_quantization!(style, detector)
-    return _enqueue_detector_output!(
-        style,
-        detector.products.output_buffer,
-        frame,
-        output,
-    )
+    return _enqueue_detector_output!(style, detector, output)
 end
 
 @inline function _preflight_enqueued_detector_acquisition!(

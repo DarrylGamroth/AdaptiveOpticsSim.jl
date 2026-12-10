@@ -66,10 +66,13 @@ launch_fixture!(f::KernelFixture, workgroupsize::Tuple) =
     f.kernel(f.output, f.inputs...; ndrange=f.ndrange, workgroupsize)
 
 hostcopy(x::AbstractArray) = copy(Array(x))
+hostcopy(x::Tuple) = map(hostcopy, x)
 hostcopy(x) = x
 readback(x::AbstractArray) = Array(x)
+readback(x::Tuple) = map(readback, x)
 readback(x) = x
 devicecopy(x::AbstractArray) = CuArray(x)
+devicecopy(x::Tuple) = map(devicecopy, x)
 devicecopy(x) = x
 function device_fixture(f::KernelFixture, kernel)
     output = CUDA.zeros(eltype(f.output), size(f.output)...)
@@ -90,10 +93,11 @@ pupil(n) = [(i - (n + 1) / 2)^2 + (j - (n + 1) / 2)^2 <= (0.45n)^2
 
 function atmosphere_case(n)
     k = AOS.Atmospheres.moving_layer_replay_kernel!
+    screens = ((field(2n, 2n), 1f0, 0.7f0),)
     f = fixture("atmosphere_n$(n)", k, "src/atmosphere/multilayer.jl",
         zeros(Float32, n, n),
-        (field(2n, 2n), Float32[1.25], Float32[2.5], 1, 1f0, 0.7f0,
-            false, n, 2n), (n, n), (; n, screen_n=2n))
+        (screens, Float32[1.25], Float32[2.5], 0, nothing),
+        (n, n), (; n, screen_n=2n))
     return (f, device_fixture(f, k))
 end
 
