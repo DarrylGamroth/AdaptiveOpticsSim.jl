@@ -173,6 +173,7 @@ import ..Backends:
     ExecutionStyle,
     ScalarCPUStyle,
     _enqueue_mul!,
+    _prepare_inplace_fft,
     _throw_compute_device_error,
     _with_compute_device,
     _resolve_array_backend,
@@ -224,6 +225,7 @@ include("electric_field.jl")
 include("propagation.jl")
 include("fraunhofer.jl")
 include("fresnel.jl")
+include("optical_train.jl")
 include("asterism.jl")
 include("extended_source.jl")
 include("direct_imaging.jl")

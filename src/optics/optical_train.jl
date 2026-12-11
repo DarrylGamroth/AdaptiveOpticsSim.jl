@@ -1,0 +1,80 @@
+struct _OpticalTrainPlan{P<:Tuple} <: AbstractPropagationPlan
+    stages::P
+end
+
+propagation_input_metadata(plan::_OpticalTrainPlan) = propagation_input_metadata(first(plan.stages))
+propagation_output_metadata(plan::_OpticalTrainPlan) = propagation_output_metadata(last(plan.stages))
+
+struct _PreparedOpticalTrain{P<:_OpticalTrainPlan,S<:Tuple,W<:Tuple} <: AbstractPropagationModel
+    plan::P
+    stages::S
+    workspace::W  # ElectricField at each junction, in propagation order
+end
+
+_prepare_optical_stage(field, model::AbstractPropagationModel) = model
+_prepare_optical_stage(field, builder) = builder(field)::AbstractPropagationModel
+
+_train_parts(model::AbstractPropagationModel) = ((model,), ())
+_train_parts(train::_PreparedOpticalTrain) = (train.stages, train.workspace)
+
+function _prepare_train_parts(field::ElectricField, stage, rest...)
+    model = _prepare_optical_stage(field, stage)
+    _require_model_match(field, model)
+    stages, fields = _train_parts(model)
+    isempty(rest) && return stages, fields
+    junction = propagation_output(field, model)
+    next_stages, next_fields = _prepare_train_parts(junction, rest...)
+    return (stages..., next_stages...), (fields..., junction, next_fields...)
+end
+
+"""
+    prepare_optical_train(field::ElectricField, stages...)
+
+Prepare a nonempty sequence of coherent propagation stages. Each stage can be
+a prepared propagation model (including a train) or a callable that prepares a
+model from its input field's metadata and storage. Field values need only be
+populated at execution.
+
+The train shares the supplied models' single-writer FFT workspaces and nested
+trains' intermediate fields. Execute these owners serially. Use
+`propagation_output(field, train)` to allocate the final complex field.
+A terminal Fraunhofer stage also accepts an intensity destination directly.
+"""
+function prepare_optical_train(field::ElectricField, stages...)
+    isempty(stages) && throw(InvalidConfiguration("an optical train requires at least one stage"))
+    models, fields = _prepare_train_parts(field, stages...)
+    plan = _OpticalTrainPlan(map(propagation_plan, models))
+    return _PreparedOpticalTrain(plan, models, fields)
+end
+
+_train_terminal_input(field, ::Tuple{}) = field
+_train_terminal_input(field, fields::Tuple) = last(fields)
+
+function IntensityMap(field::ElectricField, train::_PreparedOpticalTrain)
+    _require_model_match(field, train)
+    return IntensityMap(_train_terminal_input(field, train.workspace), last(train.stages))
+end
+
+_propagate_train_prefix!(field, stages, ::Tuple{}) = field
+function _propagate_train_prefix!(field, stages, fields::Tuple)
+    next = first(fields)
+    propagate!(next, field, first(stages))
+    return _propagate_train_prefix!(next, Base.tail(stages), Base.tail(fields))
+end
+
+function _propagate_train!(out, field, train)
+    _require_model_match(field, train)
+    terminal_input = _propagate_train_prefix!(field, train.stages, train.workspace)
+    return propagate!(out, terminal_input, last(train.stages))
+end
+
+function propagate!(out::ElectricField, field::ElectricField, train::_PreparedOpticalTrain)
+    _require_propagation_output(out, train)
+    return _propagate_train!(out, field, train)
+end
+
+propagate!(out::AbstractMatrix{Complex{T}}, field::ElectricField,
+    train::_PreparedOpticalTrain) where {T<:AbstractFloat} = _propagate_train!(out, field, train)
+
+propagate!(out::Union{IntensityMap,AbstractMatrix{<:AbstractFloat}}, field::ElectricField,
+    train::_PreparedOpticalTrain) = _propagate_train!(out, field, train)

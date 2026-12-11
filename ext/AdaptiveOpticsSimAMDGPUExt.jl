@@ -327,6 +327,57 @@ function Backends.enqueue_fft_plan!(
     plan * buffer
     return buffer
 end
+
+# Single-writer propagation workspaces retain rocFFT's execution info and its
+# one-element input pointer table. Refresh pointers and the current task's
+# stream on submission, including after a task switches streams or threads.
+mutable struct PreparedInplaceROCFFT{P,W,S}
+    const plan::P
+    const workarea::W
+    const scale::S
+    const input::Base.RefValue{Ptr{Cvoid}}
+    const info::AMDGPU.rocFFT.rocfft_execution_info
+end
+
+function _prepare_rocfft(plan, scale)
+    fft = AMDGPU.rocFFT
+    input = Ref{Ptr{Cvoid}}(C_NULL)
+    info = Ref{fft.rocfft_execution_info}()
+    fft.rocfft_execution_info_create(info)
+    prepared = PreparedInplaceROCFFT(plan, plan.workarea, scale, input, info[])
+    return finalizer(prepared) do p
+        AMDGPU.rocFFT.rocfft_execution_info_destroy(p.info)
+    end
+end
+
+Backends._prepare_inplace_fft(plan::AMDGPU.rocFFT.cROCFFTPlan{T,K,true}) where {T,K} =
+    _prepare_rocfft(plan, nothing)
+function Backends._prepare_inplace_fft(plan::AbstractFFTs.ScaledPlan{Complex{T},P,T}) where
+        {T,K,P<:AMDGPU.rocFFT.cROCFFTPlan{Complex{T},K,true}}
+    return _prepare_rocfft(plan.p, plan.scale)
+end
+
+function Backends.enqueue_fft_plan!(buffer::AMDGPU.ROCArray{T,N},
+    prepared::PreparedInplaceROCFFT{P}) where {T,K,N,P<:AMDGPU.rocFFT.cROCFFTPlan{T,K,true,N}}
+    fft = AMDGPU.rocFFT
+    fft.assert_applicable(prepared.plan, buffer)
+    GC.@preserve buffer prepared begin
+        prepared.input[] = pointer(buffer)
+        if !isempty(prepared.workarea)
+            fft.rocfft_execution_info_set_work_buffer(prepared.info,
+                pointer(prepared.workarea), sizeof(prepared.workarea))
+        end
+        # A pointer acquisition may wait on another stream. Bind only after
+        # those waits so rocFFT sets and uses its stream on the same OS thread.
+        fft.rocfft_execution_info_set_stream(prepared.info, AMDGPU.stream())
+        fft.rocfft_execute(prepared.plan, prepared.input, C_NULL, prepared.info)
+    end
+    if !isnothing(prepared.scale)
+        buffer .*= prepared.scale
+    end
+    return buffer
+end
+
 Calibration.default_build_backend(::AMDGPU.ROCArray) =
     Calibration.GPUArrayBuildBackend(Backends.AMDGPUBackendTag)
 Calibration.prepare_build_matrix(

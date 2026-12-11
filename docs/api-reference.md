@@ -87,6 +87,26 @@ directly to a focal-plane `IntensityMap`. Complex and real matrix destinations
 are supported for the corresponding outputs. To measure an already propagated
 field in its current plane, call `Optics.intensity!(values, field)`.
 
+`Optics.prepare_optical_train(input, stages...)` combines one or more stages
+into a model for `Optics.propagate!`. Pass a prepared model, another train, or
+a function that prepares a model from the preceding stage's output field.
+Preparation checks the plane metadata at every junction and retains the
+intermediate fields on their device.
+
+```julia
+relay = Optics.prepare_optical_train(input,
+    f -> FresnelPropagation(f; distance_m=17.0),
+    f -> FresnelPropagation(f; distance_m=3.0))
+camera = Optics.prepare_optical_train(input, relay, FraunhoferPropagation)
+image = IntensityMap(input, camera)
+Optics.propagate!(image, input, camera)
+```
+
+Here the final Fraunhofer stage writes the image directly. Use
+`propagation_output(input, camera)` for a complex focal field. The train and
+its supplied stages share FFT resources and intermediate storage. Run them
+serially, or prepare independent stages for concurrent execution.
+
 ### Spectral synthesis
 
 `prepare_spectral_synthesis(envelopes, basis, coefficients, visibility,

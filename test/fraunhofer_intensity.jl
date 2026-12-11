@@ -99,12 +99,138 @@ function test_propagation_output_grid(backend)
         @test compute_device(out.values) == compute_device(field.values)
         @test Optics.propagate!(out, field, model) === out
         @test Array(out.values) == ComplexF32.(samples[1:3, 1:5])
+
+        drift = FresnelPropagation(field; distance_m=2e5)
+        intermediate = propagation_output(field, drift)
+        intermediate_metadata = intermediate.metadata
+        cropped = OpticalPlaneMetadata(intermediate_metadata.kind, grid;
+            intermediate_metadata.coordinate_domain, intermediate_metadata.sampling,
+            intermediate_metadata.origin, intermediate_metadata.orientation,
+            intermediate_metadata.spectral, intermediate_metadata.normalization,
+            intermediate_metadata.spatial_measure, intermediate_metadata.coherence)
+        crop = TestCropModel(TestCropPlan(intermediate_metadata, cropped))
+        Optics.propagate!(intermediate, field, drift)
+        expected = propagation_output(intermediate, crop)
+        Optics.propagate!(expected, intermediate, crop)
+
+        keep = TestCropModel(TestCropPlan(cropped, cropped))
+        train = Optics.prepare_optical_train(field, drift, crop, keep)
+        result = propagation_output(field, train)
+        @test result.metadata === cropped
+        @test size(result.values) == (3, 5)
+        @test eltype(result.values) === ComplexF32
+        @test Optics.propagate!(result, field, train) === result
+        @test Array(result.values) == Array(expected.values)
+    end
+end
+
+train_pool_refresh_time(::Backends.CPUBackend) = nothing
+function train_pool_refresh_time(::Backends.AMDGPUBackend)
+    amdgpu = Base.get_extension(AdaptiveOpticsSim, :AdaptiveOpticsSimAMDGPUExt).AMDGPU
+    return amdgpu.memory_stats().last_updated
+end
+
+function optical_train_host_allocations(output, field, train, selector)
+    Optics.propagate!(output, field, train)
+    before = train_pool_refresh_time(selector)
+    bytes = @allocated Optics.propagate!(output, field, train)
+    # Stock AMDGPU can allocate when a wait refreshes its memory-pool stats.
+    # Qualify an ordinary warmed call separately from that timed refresh.
+    before == train_pool_refresh_time(selector) && return bytes
+    return @allocated Optics.propagate!(output, field, train)
+end
+
+function test_prepared_optical_train(selector)
+    @testset "Prepared optical train ($T)" for T in (Float32, Float64)
+        λ = T(800e-9)
+        telescope = Telescope(resolution=7, diameter=T(3.1), T=T, backend=selector)
+        pupil = PupilFunction(telescope; T, backend=selector)
+        source = Source(band=:custom, wavelength=λ, photon_irradiance=T(2), T=T)
+        field = ElectricField(pupil, source; zero_padding=2)
+        input = [Complex{T}(T(0.2 + i / 17), T(j / 37 - i / 41))
+            for i in axes(field.values, 1), j in axes(field.values, 2)]
+        copyto!(field.values, input)
+
+        first_drift = FresnelPropagation(field; distance_m=T(2e5))
+        first_plane = propagation_output(field, first_drift)
+        second_drift = FresnelPropagation(first_plane; distance_m=T(-7e4))
+        second_plane = propagation_output(first_plane, second_drift)
+        focus = FraunhoferPropagation(second_plane)
+        expected_field = propagation_output(second_plane, focus)
+        expected_image = IntensityMap(second_plane, focus)
+        Optics.propagate!(first_plane, field, first_drift)
+        Optics.propagate!(second_plane, first_plane, second_drift)
+        Optics.propagate!(expected_field, second_plane, focus)
+        Optics.propagate!(expected_image, second_plane, focus)
+
+        first_train = Optics.prepare_optical_train(field,
+            f -> FresnelPropagation(f; distance_m=T(2e5)))
+        prefix = Optics.prepare_optical_train(field, first_train, second_drift)
+        intermediate = propagation_output(field, prefix)
+        @test intermediate.metadata == second_plane.metadata
+        @test intermediate.metadata.origin == field.metadata.origin
+        @test intermediate.metadata.centering == (Optics.SampleCentered, Optics.SampleCentered)
+        @test Optics.propagate!(intermediate, field, prefix) === intermediate
+        tolerance = 64eps(T)
+        @test Array(intermediate.values) ≈ Array(second_plane.values) rtol=tolerance
+
+        tail = Optics.prepare_optical_train(first_plane, second_drift, FraunhoferPropagation)
+        train = Optics.prepare_optical_train(field, first_train, tail)
+        left_nested = Optics.prepare_optical_train(field, prefix, focus)
+        focal = propagation_output(field, train)
+        image = IntensityMap(field, train)
+        complex_output = similar(focal.values)
+        real_output = similar(image.values)
+        @test focal.metadata == expected_field.metadata
+        @test image.metadata == expected_image.metadata
+        @test Optics.propagate!(focal, field, train) === focal
+        @test Optics.propagate!(complex_output, field, left_nested) === complex_output
+        @test Optics.propagate!(image, field, train) === image
+        @test Optics.propagate!(real_output, field, left_nested) === real_output
+        @test Array(focal.values) ≈ Array(expected_field.values) rtol=tolerance
+        @test Array(complex_output) ≈ Array(expected_field.values) rtol=tolerance
+        @test Array(image.values) ≈ Array(expected_image.values) rtol=tolerance
+        @test Array(real_output) ≈ abs2.(Array(focal.values)) rtol=tolerance
+        @test sum(Array(image.values)) ≈ sum(abs2, input) rtol=tolerance
+        @test Array(field.values) == input
+
+        other_source = Source(band=:custom, wavelength=λ / 2, photon_irradiance=T(2), T=T)
+        other_field = ElectricField(pupil, other_source; zero_padding=2)
+        different_wavelength = FresnelPropagation(other_field; distance_m=T(2e5))
+        other_telescope = Telescope(resolution=7, diameter=T(3.2), T=T, backend=selector)
+        other_pupil = PupilFunction(other_telescope; T, backend=selector)
+        other_grid = ElectricField(other_pupil, source; zero_padding=2)
+        different_grid = FresnelPropagation(other_grid; distance_m=T(2e5))
+        @test_throws InvalidConfiguration Optics.prepare_optical_train(field)
+        @test_throws InvalidConfiguration Optics.prepare_optical_train(field, different_wavelength)
+        @test_throws InvalidConfiguration Optics.prepare_optical_train(field, different_grid)
+        @test_throws InvalidConfiguration Optics.prepare_optical_train(field, first_drift,
+            FraunhoferPropagation(field))
+        @test_throws InvalidConfiguration propagation_output(other_field, train)
+        @test_throws InvalidConfiguration IntensityMap(other_field, train)
+        @test_throws InvalidConfiguration Optics.propagate!(focal, other_grid, train)
+        @test_throws InvalidConfiguration Optics.propagate!(intermediate, field, train)
+        @test_throws MethodError IntensityMap(field, prefix)
+
+        copyto!(field.values, -input)
+        Optics.propagate!(focal, field, train)
+        @test Array(focal.values) ≈ -Array(expected_field.values) rtol=tolerance
+
+        if selector isa Union{Backends.CPUBackend,Backends.AMDGPUBackend} &&
+                !(isdefined(@__MODULE__, :coverage_instrumented) && coverage_instrumented())
+            @test optical_train_host_allocations(intermediate, field, prefix, selector) == 0
+            @test optical_train_host_allocations(focal, field, train, selector) == 0
+            @test optical_train_host_allocations(complex_output, field, left_nested, selector) == 0
+            @test optical_train_host_allocations(image, field, train, selector) == 0
+            @test optical_train_host_allocations(real_output, field, left_nested, selector) == 0
+        end
     end
 end
 
 function test_fraunhofer_normalization(selector)
     test_propagation_output_grid(selector)
     test_padded_pupil_coordinates(selector)
+    test_prepared_optical_train(selector)
     @testset "Fraunhofer physical coordinates ($T, n=$n)" for T in (Float32, Float64), n in (7, 8)
         λ = T(800e-9)
         telescope = Telescope(resolution=n, diameter=T(6), T=T, backend=selector)

@@ -125,7 +125,7 @@ function FraunhoferPropagation(field::ElectricField)
     n = field.metadata.dimensions[1]
     input_sampling = field.metadata.sampling[1]
     scratch = similar(field.values)
-    fft_plan = plan_fft_backend!(scratch)
+    fft_plan = _prepare_inplace_fft(plan_fft_backend!(scratch))
     wavelength_m = electric_field_wavelength(field)
     output_sampling = _fraunhofer_output_sampling(field)
     params = FraunhoferPropagationParams{T}(
@@ -156,7 +156,7 @@ function FraunhoferPropagationWorkspace(
         prototype, plan.input_metadata, "Fraunhofer workspace prototype")
     scratch = similar(prototype)
     workspace = FraunhoferPropagationWorkspace(
-        scratch, plan_fft_backend!(scratch))
+        scratch, _prepare_inplace_fft(plan_fft_backend!(scratch)))
     return _require_propagation_plan_workspace(plan, workspace)
 end
 

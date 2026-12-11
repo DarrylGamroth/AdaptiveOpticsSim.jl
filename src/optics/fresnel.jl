@@ -146,8 +146,10 @@ function _fresnel_backward_axis!(values, dims)
 end
 
 function _prepare_fresnel_fft(values)
-    _prefer_transposed_fft(values) && return _plan_transposed_fft(values, _fresnel_backward_axis!)
-    return _NativeFresnelFFT(plan_fft_backend!(values), plan_ifft_backend!(values))
+    _prefer_transposed_fft(values) && return _prepare_inplace_fft(
+        _plan_transposed_fft(values, _fresnel_backward_axis!))
+    return _NativeFresnelFFT(_prepare_inplace_fft(plan_fft_backend!(values)),
+        _prepare_inplace_fft(plan_ifft_backend!(values)))
 end
 
 function FresnelPropagationWorkspace(

@@ -102,9 +102,14 @@ function propagate! end
     model::AbstractPropagationModel) where {T<:AbstractFloat} =
     propagate!(out, field, propagation_plan(model), propagation_workspace(model))
 
-function propagate!(out::ElectricField, field::ElectricField, model::AbstractPropagationModel)
+@inline function _require_propagation_output(out::ElectricField, model)
     out.metadata == propagation_output_metadata(model) || throw(InvalidConfiguration(
         "destination ElectricField metadata does not match the prepared propagation output"))
+    return nothing
+end
+
+function propagate!(out::ElectricField, field::ElectricField, model::AbstractPropagationModel)
+    _require_propagation_output(out, model)
     propagate!(out.values, field, model)
     return out
 end

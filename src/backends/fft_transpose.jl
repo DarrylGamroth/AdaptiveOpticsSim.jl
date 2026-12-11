@@ -18,6 +18,11 @@ end
 # A backend may opt in when the paired axis plans use less FFT scratch.
 _prefer_transposed_fft(values) = false
 
+function _prepare_inplace_fft(fft::_TransposedFFT)
+    return _TransposedFFT(fft.spectrum, map(_prepare_inplace_fft, fft.forward),
+        map(_prepare_inplace_fft, fft.backward))
+end
+
 @kernel function transpose_fft_planes_kernel!(destination, source)
     x, y, _ = @index(Local, NTuple)
     bx, by, plane = @index(Group, NTuple)

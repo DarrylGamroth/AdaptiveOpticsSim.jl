@@ -83,7 +83,7 @@ const REVIEWED_SUPPORTED_API = (
             :intensity_values, :mechanical_coupling, :microlens_array, :n_actuators, :opd_map,
             :on_axis_strehl, :optical_path, :photon_irradiance, :plane_metadata, :prepare_direct_imaging,
             :prepare_direct_imaging_batch, :prepare_incoherent_sum,
-            :prepare_microlens_propagation, :prepare_pupil_field, :prepare_spatial_filter,
+            :prepare_microlens_propagation, :prepare_optical_train, :prepare_pupil_field, :prepare_spatial_filter,
             :prepare_second_order_response,
             :propagate!, :propagation_output, :pupil_amplitude, :pupil_mask, :reset_response!,
             :pupil_photon_rate_map, :pupil_reflectivity, :pupil_support, :reset_opd!,

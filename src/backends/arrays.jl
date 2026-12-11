@@ -649,6 +649,9 @@ plan_repeated_bfft_backend!(buffer, dims) = plan_bfft_backend!(buffer, dims)
 set_fft_provider_threads!(n::Integer) = FFTW.set_num_threads(n)
 execute_fft_plan!(buffer, plan) = (mul!(buffer, plan, buffer); buffer)
 
+# A single-writer workspace may retain backend FFT submission resources.
+_prepare_inplace_fft(plan) = plan
+
 """
     enqueue_fft_plan!(buffer, plan)
 
