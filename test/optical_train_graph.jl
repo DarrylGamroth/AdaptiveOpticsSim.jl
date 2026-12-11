@@ -27,16 +27,17 @@ function train_graph_field(values::AbstractMatrix{Complex{T}}; kind=PupilPlane()
     return ElectricField(metadata, values)
 end
 
-function train_graph_optics(field)
+function train_graph_optics(field; second_distance_m=5001)
     first_drift = FresnelPropagation(field; distance_m=745)
     mid = propagation_output(field, first_drift)
-    second_drift = FresnelPropagation(mid; distance_m=5001)
+    second_drift = FresnelPropagation(mid; distance_m=second_distance_m)
     relay = propagation_output(mid, second_drift)
     science = FraunhoferPropagation(relay)
     extra_drift = FresnelPropagation(relay; distance_m=-320)
     sensor_plane = propagation_output(relay, extra_drift)
     sensor = FraunhoferPropagation(sensor_plane)
-    return (; field, first_drift, mid, second_drift, relay, science, extra_drift, sensor_plane, sensor,
+    return (; field, first_drift, mid, second_drift, second_distance_m, relay, science,
+        extra_drift, sensor_plane, sensor,
         focal=propagation_output(relay, science), image=IntensityMap(sensor_plane, sensor))
 end
 
@@ -49,8 +50,8 @@ function explicit_train_graph!(p)
     return (Array(p.relay.values), Array(p.focal.values), Array(p.image.values))
 end
 
-# Use the represented physical inputs. Widening decimal literals instead would
-# include the error from rounding the grid and wavelength to the field type.
+# Read the supplied grid, wavelength and distance independently of the plan
+# so the reference also catches any loss of precision during construction.
 function train_graph_errors(p, products)
     input = Array(p.field.values)
     transfer = Array(p.second_drift.plan.transfer)
@@ -61,7 +62,7 @@ function train_graph_errors(p, products)
         λ = BigFloat(p.field.metadata.spectral.wavelength_m)
         incident = Complex{BigFloat}.(input)
         mid = drift_reference(incident, dx, λ, 745)
-        expected = drift_reference(mid, dx, λ, 5001)
+        expected = drift_reference(mid, dx, λ, p.second_distance_m)
         sensor = drift_reference(expected, dx, λ, -320)
         # Unitary focal-plane sum about the physical center of the grid.
         positions = (0:n-1) .- BigFloat(n - 1) / 2
@@ -71,7 +72,7 @@ function train_graph_errors(p, products)
         flux = sum(abs2, incident)
         energies = (sum(abs2, Complex{BigFloat}.(relay)), sum(abs2, Complex{BigFloat}.(focal)),
             sum(BigFloat, image))
-        return (; transfer=relative(transfer, drift_transfer_reference(n, dx, λ, 5001)),
+        return (; transfer=relative(transfer, drift_transfer_reference(n, dx, λ, p.second_distance_m)),
             relay=relative(relay, expected), focal=relative(focal, focus(expected)),
             image=relative(image, abs2.(focus(sensor))),
             flux=Float64(maximum(e -> abs(e / flux - 1), energies)))
@@ -87,6 +88,28 @@ function test_fresnel_precision(p, products)
     @test errors.focal < tolerance
     @test errors.image < tolerance
     @test errors.flux < 16eps(T)
+end
+
+function test_mixed_fresnel_parameters(selector)
+    storage = Backends.array_backend_type(selector)
+    values = storage(randn(Xoshiro(21), ComplexF32, 16, 16))
+    @testset "Float64 $parameter with Float32 samples" for (parameter, pitch, wavelength, distance_m) in (
+            (:pitch, 0.003, 800f-9, 5001f0),
+            (:wavelength, 0.003f0, 800e-9, 5001f0),
+            (:distance, 0.003f0, 800f-9, 5001.0002))
+        field = train_graph_field(values; pitch, wavelength)
+        plan = Optics.FresnelPropagationPlan(field.metadata; distance_m)
+        @test plan.params.wavelength == wavelength
+        @test plan.params.input_sampling_m == plan.params.output_sampling_m == pitch
+        @test plan.params.distance_m == distance_m
+        @test eltype(plan.transfer) === ComplexF32
+        transfer = Array(plan.transfer)
+        setprecision(BigFloat, 256) do
+            reference = drift_transfer_reference(size(values, 1), BigFloat(pitch),
+                BigFloat(wavelength), BigFloat(distance_m))
+            @test norm(transfer - reference) / norm(reference) < 5e-8
+        end
+    end
 end
 
 function train_graph_definition(p, first_stage=p.first_drift)
@@ -112,7 +135,7 @@ function test_train_plans(p)
     first = Optics.FresnelPropagationPlan(p.field; distance_m=745)
     prefix = Optics.OpticalTrainPlan(p.field, first)
     relay = Optics.OpticalTrainPlan(p.field.metadata, prefix,
-        m -> Optics.FresnelPropagationPlan(m; distance_m=5001))
+        m -> Optics.FresnelPropagationPlan(m; distance_m=p.second_distance_m))
     junction = Optics.propagation_output_metadata(relay)
     science = Optics.FraunhoferPropagationPlan(junction)
     sensor = Optics.OpticalTrainPlan(junction,
@@ -225,17 +248,23 @@ end
 
 function test_optical_train_graph(selector)
     storage = Backends.array_backend_type(selector)
-    @testset "Shared optical train graph ($T)" for T in (Float32, Float64)
+    test_mixed_fresnel_parameters(selector)
+    @testset "Shared optical train graph ($T samples, $P parameters)" for (T, P) in
+            ((Float32, Float32), (Float64, Float64), (Float32, Float64))
+        # The mixed-precision distance rounds to exactly 5001 m in Float32.
+        second_distance_m = T === P ? 5001 : 5001.0002
+        optics(values) = train_graph_optics(
+            train_graph_field(values; pitch=P(0.003), wavelength=P(800e-9)); second_distance_m)
         @testset "Odd-grid Fresnel precision" begin
-            odd = train_graph_optics(train_graph_field(storage(randn(Xoshiro(21), Complex{T}, 15, 15))))
+            odd = optics(storage(randn(Xoshiro(21), Complex{T}, 15, 15)))
             test_fresnel_precision(odd, explicit_train_graph!(odd))
         end
         rng = Xoshiro(21)
         frames = ntuple(_ -> randn(rng, Complex{T}, 16, 16), 2)
-        p = train_graph_optics(train_graph_field(storage(copy(first(frames)))))
-        cpu = train_graph_optics(train_graph_field(copy(first(frames))))
+        p = optics(storage(copy(first(frames))))
+        cpu = optics(copy(first(frames)))
         target = Backends.compute_device(p.field.values)
-        T === Float32 && test_train_graph_contracts(p, target, selector)
+        P === Float32 && test_train_graph_contracts(p, target, selector)
         plans = test_train_plans(p)
         native = train_graph_definition(p.field, plans...)
         if selector isa Backends.CPUBackend

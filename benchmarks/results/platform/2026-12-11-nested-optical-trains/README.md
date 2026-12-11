@@ -244,14 +244,6 @@ passed after the change. On the 16² grid the relative Float32 relay error
 fell from 4.18 × 10⁻⁵ to 2.01 × 10⁻⁷ on CPU and from 4.33 × 10⁻⁵ to
 2.85 × 10⁻⁷ on CUDA.
 
-The plan still converts wavelength, pitch and distance to the field's
-real type before coefficient preparation. A separate 16² check kept the
-Float32 pitch and wavelength and passed 5001.0002 m as Float64. The plan
-stored 5001 m. On both backends the relative L₂ transfer error was
-2.07 × 10⁻⁸ against the stored distance and 1.11 × 10⁻⁵ against the
-supplied distance. Retaining the supplied parameter precision is a
-separate opportunity.
-
 For the 480² replay, a separate NumPy 2.2.4 calculation used extended
 precision (64-bit significand), signed FFT frequencies, the total drift
 distance to each branch, and a direct centered Fourier matrix for the
@@ -294,6 +286,34 @@ six device copies and three Fresnel multiplications. The profiler's context
 synchronization followed `cuProfilerStop`.
 The sibling archive `aos-fresnel-coefficients-20261211-szZJA35L` holds
 the paired harness, frame dumps, extended-precision calculation and traces.
+
+### Mixed-precision Fresnel plans
+
+At `1803eecb`, a Float32 field caused the plan to round a Float64 distance
+of 5001.0002 m to 5001 m. The plan now promotes the supplied wavelength,
+pitch and distance together to at least Float64 before computing the phase
+scale. Field samples and transfer coefficients retain their storage type.
+This preserves the precision supplied to the plan. Earlier rounding during
+source or grid construction cannot be recovered.
+
+The [tests](../../../../test/optical_train_graph.jl) vary each parameter
+independently against the 256-bit reference. With Float32 pitch and
+wavelength on a 16² grid, the relative L₂ transfer error for 5001.0002 m
+fell from 1.11 × 10⁻⁵ to 2.10 × 10⁻⁸ on CPU and CUDA. With all three
+parameters supplied in Float64, the CUDA relay field error fell from
+1.23 × 10⁻⁵ to 2.93 × 10⁻⁷ on the same grid.
+
+The 480² replay used a 0.003 m pitch, 800 nm wavelength and 5001.0002 m
+second drift, all in Float64. Against the extended-precision reference
+above, the largest relative error across both fields and the image on
+CPU and CUDA was 7.27 × 10⁻⁷ with Float32 samples and 2.29 × 10⁻¹⁴ with
+Float64 samples. Maximum relative flux errors were 2.31 × 10⁻⁷ and
+9.31 × 10⁻¹⁶. Both precisions matched explicit propagation exactly on each
+backend, including after reset. Each 256-step run of explicit propagation
+and graph replay recorded zero host and device allocations. CUDA captured
+all three nodes with one graph launch, 32 kernels and no host transfers
+per frame. The sibling archive `aos-fresnel-params-20261211-VtblRBH2`
+contains the reference calculations, replay harness and Nsight traces.
 
 ## Earlier environment and reproduction
 

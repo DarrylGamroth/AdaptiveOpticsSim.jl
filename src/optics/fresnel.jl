@@ -60,19 +60,20 @@ end
     return cispi(scale * bin^2)
 end
 
-_supports_float64(::ScalarCPUStyle) = true
-_supports_float64(style::AcceleratorStyle) = KernelAbstractions.supports_float64(style.backend)
+_fresnel_axis_type(::ScalarCPUStyle, scale) = typeof(scale)
+_fresnel_axis_type(style::AcceleratorStyle, scale) =
+    KernelAbstractions.supports_float64(style.backend) ? Float64 : Float32
 
-function _build_fresnel_transfer!(transfer, params::FresnelPropagationParams{T}) where {T}
+function _build_fresnel_transfer!(transfer, params::FresnelPropagationParams)
     # H(k,l) = h(k) h(l), h(k) = exp(-iπ λ z k² / (N Δx)²).
-    # Widen before forming the phase and round only the final product to the
-    # field precision. Both the temporary axis and the plane stay on device.
-    style = execution_style(transfer)
-    W = _supports_float64(style) ? promote_type(Float64, T) : T
+    # Form the scale in physical parameter precision before converting it
+    # to the backend's axis precision. The product is stored in field precision.
     n = params.padded_resolution
-    scale = -W(params.wavelength) * W(params.distance_m) / (n * W(params.input_sampling_m))^2
+    scale = -params.wavelength * params.distance_m / (n * params.input_sampling_m)^2
+    style = execution_style(transfer)
+    W = _fresnel_axis_type(style, scale)
     axis = similar(transfer, Complex{W}, n)
-    axis .= _fresnel_axis_phase.(0:(n - 1), n, scale)
+    axis .= _fresnel_axis_phase.(0:(n - 1), n, W(scale))
     transfer .= axis .* transpose(axis)
     synchronize_backend!(style)
     return transfer
@@ -122,19 +123,24 @@ end
 FresnelPropagationPlan(field::ElectricField; kwargs...) =
     FresnelPropagationPlan(field.metadata; kwargs...)
 
-"""Build Fresnel transfer coefficients from an input plane without preparing an FFT."""
+"""
+Build Fresnel transfer coefficients from an input plane without preparing an FFT.
+Wavelength, pitch and distance share a promoted type of at least Float64.
+The input field determines the storage precision of the transfer plane.
+"""
 function FresnelPropagationPlan(input::OpticalPlaneMetadata; distance_m::Real,
     output_kind::AbstractOpticalPlaneKind=IntermediatePlane())
     _require_propagation_grid(input, "Fresnel propagation")
-    T = real(input.numeric_type)
     n = input.dimensions[1]
+    wavelength = electric_field_wavelength(input.spectral)
     input_sampling = input.sampling[1]
+    T = promote_type(Float64, typeof(wavelength), typeof(input_sampling), typeof(distance_m))
     params = FresnelPropagationParams{T}(
         n,
-        electric_field_wavelength(input.spectral),
+        wavelength,
         input_sampling,
         input_sampling,
-        T(distance_m),
+        distance_m,
     )
     transfer = _with_compute_device(input.device) do
         values = allocate_array(input.backend, input.numeric_type, n, n)
