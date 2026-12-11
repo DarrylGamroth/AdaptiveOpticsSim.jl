@@ -231,8 +231,6 @@ end
 function prepare_spatial_filter(tel::Telescope,
     spatial_filter::SpatialFilter, input::ElectricField,
     output::PupilFunction)
-    require_centered_plane_geometry(input.metadata;
-        label="spatial-filter input ElectricField")
     require_centered_plane_geometry(output.metadata;
         label="spatial-filter output PupilFunction")
     require_metric_coordinates(input.metadata;
@@ -249,6 +247,8 @@ function prepare_spatial_filter(tel::Telescope,
         spatial_filter.params.pupil_resolution,
     ) || throw(DimensionMismatchError(
         "PupilFunction dimensions must match the spatial-filter pupil grid"))
+    require_centered_plane_geometry(input.metadata; centering=output.metadata.centering,
+        label="spatial-filter input ElectricField")
     output.metadata.dimensions == size(pupil_mask(tel)) ||
         throw(DimensionMismatchError(
             "spatial-filter output must match the telescope aperture"))

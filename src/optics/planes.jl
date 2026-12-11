@@ -148,23 +148,28 @@ end
 @inline axis_centering(n::Int) =
     isodd(n) ? SampleCentered : InterSampleCentered
 
+# Twice the zero-based index of the optical axis. Integer padding puts any
+# extra cell on the high side, so a padded on-sample axis stays on the lower
+# of the two middle samples of an even grid.
+@inline _twice_axis_center(n::Int, centering::PlaneCentering) =
+    centering == SampleCentered ? 2fld(n - 1, 2) : n - 1
+
 @inline function centered_grid_origin(dimensions::NTuple{2,Int},
-    sampling::NTuple{2,T}) where {T<:AbstractFloat}
-    return (
-        -T(dimensions[1] - 1) * sampling[1] / T(2),
-        -T(dimensions[2] - 1) * sampling[2] / T(2),
-    )
+    sampling::NTuple{2,T}, centering=map(axis_centering, dimensions)) where {T<:AbstractFloat}
+    return map(dimensions, sampling, centering) do n, pitch, alignment
+        -T(_twice_axis_center(n, alignment)) * pitch / T(2)
+    end
 end
 
 function OpticalPlaneMetadata(kind::AbstractOpticalPlaneKind,
     storage::AbstractMatrix{E};
     coordinate_domain::AbstractPlaneCoordinateDomain,
     sampling::NTuple{2,T},
-    origin::NTuple{2,T}=centered_grid_origin(size(storage), sampling),
     centering::NTuple{2,PlaneCentering}=(
         axis_centering(size(storage, 1)),
         axis_centering(size(storage, 2)),
     ),
+    origin::NTuple{2,T}=centered_grid_origin(size(storage), sampling, centering),
     orientation::PlaneAxisOrientation=PlaneAxisOrientation(),
     spectral::AbstractSpectralCoordinate=UnspecifiedSpectralCoordinate(),
     normalization::AbstractOpticalNormalization=UnspecifiedNormalization(),
@@ -277,16 +282,13 @@ function _require_incoherent_policy(::AbstractCombinationPolicy,
 end
 
 function require_centered_plane_geometry(metadata::OpticalPlaneMetadata;
+    centering=map(axis_centering, metadata.dimensions),
     label::AbstractString="optical plane")
-    expected_centering = (
-        axis_centering(metadata.dimensions[1]),
-        axis_centering(metadata.dimensions[2]),
-    )
-    metadata.centering == expected_centering ||
+    metadata.centering == centering ||
         throw(InvalidConfiguration(
             "$label centering is incompatible with its dimensions"))
     expected_origin = centered_grid_origin(metadata.dimensions,
-        metadata.sampling)
+        metadata.sampling, centering)
     metadata.origin == expected_origin || throw(InvalidConfiguration(
         "$label origin is incompatible with centered-grid propagation"))
     return metadata

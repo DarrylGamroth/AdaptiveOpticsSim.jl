@@ -35,6 +35,14 @@ mask, sample the transmission at `origin + (index - 1) * sampling` on each
 axis. Zero angle is on the middle sample of an odd grid and halfway between
 the two middle samples on each axis of an even grid.
 
+Zero padding preserves the metric coordinates of the original pupil samples.
+When an odd pupil is padded to an even size, the extra row and column go on
+the high-index side. The pupil axis stays on the lower of the two middle
+samples. Fresnel propagation carries that origin forward, and Fraunhofer
+propagation uses it as the phase reference at every focal-plane sample.
+For a centered Shack–Hartmann lenslet layout, supply the pupil on its native
+grid. The asymmetrically padded field has a different registration.
+
 Update the path-owned pupil with `apply_opd!`, `render_atmosphere!`, or
 `apply_surface!` before the next `form_direct_image!`.
 

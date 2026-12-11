@@ -15,7 +15,8 @@ struct FraunhoferPropagationPlan{
     params::P
     input_metadata::I
     output_metadata::O
-    centering_phases::V
+    pre_fft_phases::V
+    post_fft_phases::V
 end
 
 """Replaceable single-writer scratch and FFT resource for Fraunhofer propagation."""
@@ -41,13 +42,15 @@ struct FraunhoferPropagation{
     end
 end
 
-# For zero-based indices and c=(N-1)/2, the unitary centered DFT is
-# F[p,q] = P(p+q-2c) FFT(U[i,j] P(i+j))[p,q] / N,  P(s)=exp(2πi c s/N).
-# Reduce the angle before evaluating P so Float32 precision holds on large grids.
-function _fraunhofer_centering_phases(prototype::AbstractArray{Complex{T}}, n::Int) where {T}
+# With zero-based indices, pupil center a and focal center b=(N-1)/2,
+# F[p,q] = P(a,p+q-2b) FFT(U[i,j] P(b,i+j))[p,q] / N, P(c,s)=exp(2πi c s/N).
+function _fraunhofer_centering_phases(prototype::AbstractArray{Complex{T}}, n::Int,
+    centering::PlaneCentering=axis_centering(n)) where {T}
     phases = FixedSizeVectorDefault{Complex{T}}(undef, 2n - 1)
+    # P(c,s) = (-1)^s cispi(-(N-2c)s/N). Keep the angle small before rounding to T.
+    gap = n - _twice_axis_center(n, centering)
     for s in 0:(2n - 2)
-        phase = cispi(-s / n)
+        phase = cispi(-gap * s / n)
         phases[s + 1] = isodd(s) ? -phase : phase
     end
     return _store_fraunhofer_phases(execution_style(prototype), prototype, phases)
@@ -100,32 +103,27 @@ function _require_propagation_plan_workspace(
     n = plan.params.padded_resolution
     plan.input_metadata.dimensions == (n, n) == plan.output_metadata.dimensions ||
         _propagation_size_error(n)
-    Base.require_one_based_indexing(workspace.scratch, plan.centering_phases)
+    Base.require_one_based_indexing(workspace.scratch)
     _require_propagation_array_contract(
         workspace.scratch,
         plan.output_metadata,
         "Fraunhofer workspace scratch",
     )
-    _require_propagation_array_contract(plan.centering_phases, plan.input_metadata,
-        "Fraunhofer centering phases"; dimensions=(2n - 1,))
-    Base.mightalias(workspace.scratch, plan.centering_phases) && throw(
-        InvalidConfiguration("Fraunhofer scratch and centering phases must have separate storage"))
+    for phases in (plan.pre_fft_phases, plan.post_fft_phases)
+        Base.require_one_based_indexing(phases)
+        _require_propagation_array_contract(phases, plan.input_metadata,
+            "Fraunhofer centering phases"; dimensions=(2n - 1,))
+        Base.mightalias(workspace.scratch, phases) && throw(
+            InvalidConfiguration("Fraunhofer scratch and centering phases must have separate storage"))
+    end
     return workspace
 end
 
 function FraunhoferPropagation(field::ElectricField)
-    require_centered_plane_geometry(field.metadata;
-        label="Fraunhofer input ElectricField")
-    require_metric_coordinates(field.metadata;
-        label="Fraunhofer input ElectricField")
+    _require_propagation_grid(field.metadata, "Fraunhofer propagation")
     T = real(eltype(field.values))
     n = field.metadata.dimensions[1]
-    n == field.metadata.dimensions[2] || throw(DimensionMismatchError(
-        "Fraunhofer propagation requires a square ElectricField"))
     input_sampling = field.metadata.sampling[1]
-    field.metadata.sampling[2] == input_sampling ||
-        throw(InvalidConfiguration(
-            "Fraunhofer propagation currently requires equal axis sampling"))
     scratch = similar(field.values)
     fft_plan = plan_fft_backend!(scratch)
     wavelength_m = electric_field_wavelength(field)
@@ -142,8 +140,10 @@ function FraunhoferPropagation(field::ElectricField)
         output_sampling,
         field.metadata.coherence,
     )
-    phases = _fraunhofer_centering_phases(field.values, n)
-    plan = FraunhoferPropagationPlan(params, field.metadata, output_metadata, phases)
+    pre_fft_phases = _fraunhofer_centering_phases(field.values, n)
+    post_fft_phases = field.metadata.centering == output_metadata.centering ? pre_fft_phases :
+        _fraunhofer_centering_phases(field.values, n, field.metadata.centering[1])
+    plan = FraunhoferPropagationPlan(params, field.metadata, output_metadata, pre_fft_phases, post_fft_phases)
     workspace = FraunhoferPropagationWorkspace(scratch, fft_plan)
     return FraunhoferPropagation(plan, workspace)
 end
@@ -190,11 +190,10 @@ function propagate_field!(out::AbstractMatrix{Complex{T}},
         _propagation_size_error(plan.params.padded_resolution)
     require_same_backend(out, field)
     _require_propagation_plan_workspace(plan, workspace)
-    phases = plan.centering_phases
-    spectrum = _enqueue_fraunhofer_fft!(workspace, field.values, phases)
+    spectrum = _enqueue_fraunhofer_fft!(workspace, field.values, plan.pre_fft_phases)
     n = plan.params.padded_resolution
     style = execution_style(out)
-    _enqueue_fraunhofer_phase_copy!(style, out, spectrum, phases, n - 1, inv(T(n)))
+    _enqueue_fraunhofer_phase_copy!(style, out, spectrum, plan.post_fft_phases, n - 1, inv(T(n)))
     synchronize_backend!(style)
     return out
 end
@@ -233,8 +232,8 @@ function fraunhofer_intensity_from_field!(out::AbstractMatrix{T},
         throw(DimensionMismatchError("Fraunhofer intensity output must match ElectricField size"))
     require_same_backend(out, field)
     _require_propagation_plan_workspace(plan, workspace)
-    # The output origin contributes a unit phasor and drops out of intensity.
-    spectrum = _enqueue_fraunhofer_fft!(workspace, field.values, plan.centering_phases)
+    # The post-FFT phase from the pupil origin drops out of intensity.
+    spectrum = _enqueue_fraunhofer_fft!(workspace, field.values, plan.pre_fft_phases)
     scale = inv(T(size(spectrum, 1)))
     _intensity!(execution_style(out), out, spectrum, z -> _scaled_abs2(z, scale))
     return out

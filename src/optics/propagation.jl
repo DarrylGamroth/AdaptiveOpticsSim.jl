@@ -53,6 +53,19 @@ function _propagation_size_error(resolution::Int)
     throw(DimensionMismatchError("propagated field size must match propagation resolution $resolution"))
 end
 
+function _require_propagation_grid(metadata::OpticalPlaneMetadata, label)
+    n, m = metadata.dimensions
+    n == m || throw(DimensionMismatchError("$label requires a square ElectricField"))
+    require_metric_coordinates(metadata; label)
+    metadata.sampling[1] == metadata.sampling[2] || throw(InvalidConfiguration(
+        "$label requires equal axis sampling"))
+    # A padded odd pupil can put the optical axis on a sample of an even grid.
+    # Both axes must use the same convention.
+    centering = metadata.centering[1] == SampleCentered ? SampleCentered : axis_centering(n)
+    require_centered_plane_geometry(metadata; centering=(centering, centering), label)
+    return nothing
+end
+
 function _require_plan_match(field::ElectricField, plan::AbstractPropagationPlan)
     field.metadata == propagation_input_metadata(plan) || throw(InvalidConfiguration(
         "ElectricField metadata does not match the prepared propagation input"))

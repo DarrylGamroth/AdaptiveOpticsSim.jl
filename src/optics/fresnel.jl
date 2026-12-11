@@ -108,18 +108,10 @@ function FresnelPropagation(field::ElectricField; distance_m::Real,
 end
 
 function _fresnel_plan(field::ElectricField, distance_m, output_kind)
-    require_centered_plane_geometry(field.metadata;
-        label="Fresnel input ElectricField")
-    require_metric_coordinates(field.metadata;
-        label="Fresnel input ElectricField")
+    _require_propagation_grid(field.metadata, "Fresnel propagation")
     T = real(eltype(field.values))
     n = field.metadata.dimensions[1]
-    n == field.metadata.dimensions[2] || throw(DimensionMismatchError(
-        "Fresnel propagation requires a square ElectricField"))
     input_sampling = field.metadata.sampling[1]
-    field.metadata.sampling[2] == input_sampling ||
-        throw(InvalidConfiguration(
-            "Fresnel propagation currently requires equal axis sampling"))
     freqs = similar(field.values, T, n)
     transfer = similar(field.values)
     params = FresnelPropagationParams{T}(
@@ -132,6 +124,8 @@ function _fresnel_plan(field::ElectricField, distance_m, output_kind)
     output_metadata = OpticalPlaneMetadata(output_kind, transfer;
         coordinate_domain=MetricCoordinates(),
         sampling=field.metadata.sampling,
+        origin=field.metadata.origin,
+        centering=field.metadata.centering,
         orientation=field.metadata.orientation,
         spectral=field.metadata.spectral,
         normalization=field.metadata.normalization,

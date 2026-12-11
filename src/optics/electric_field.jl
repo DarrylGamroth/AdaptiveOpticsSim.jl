@@ -108,6 +108,7 @@ function _pupil_field_metadata(
         values;
         coordinate_domain=MetricCoordinates(),
         sampling=sampling,
+        centering=wavefront.metadata.centering,
         orientation=wavefront.metadata.orientation,
         spectral=MonochromaticChannel(T(wavelength(src))),
         normalization=normalization,
@@ -184,8 +185,6 @@ function _prepare_pupil_field(wavefront::PupilFunction, src::AbstractSource,
         label="electric field")
     require_centered_plane_geometry(wavefront.metadata;
         label="PupilFunction")
-    require_centered_plane_geometry(field.metadata;
-        label="ElectricField")
     require_metric_coordinates(wavefront.metadata;
         label="pupil-field input PupilFunction")
     require_metric_coordinates(field.metadata;
@@ -222,6 +221,8 @@ function _prepare_pupil_field(wavefront::PupilFunction, src::AbstractSource,
         "pupil-field formation requires square input and output grids"))
     n_pad % n == 0 || throw(DimensionMismatchError(
         "ElectricField dimensions must be an integer multiple of the pupil grid"))
+    require_centered_plane_geometry(field.metadata; centering=wavefront.metadata.centering,
+        label="ElectricField")
     T = eltype(wavefront.opd)
     ox, oy = field_embedding_offsets(n, n_pad)
     pixel_area = wavefront.metadata.sampling[1] *

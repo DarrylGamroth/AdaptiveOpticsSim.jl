@@ -74,22 +74,16 @@ end
         @test pupil.opd == opd_before
         _, serial = direct_imaging_batch_reference([pupil, pupil], sources;
             zero_padding=zero_padding)
-        pad = n * zero_padding
-        offset = div(pad - n, 2)
         for sample in eachindex(sources)
             source = sources[sample]
             # Directly evaluate the centered physical-coordinate DFT. This
             # oracle does not use FFTs or the implementation's phase table.
-            physical = zeros(ComplexF64, pad, pad)
             scale = sqrt(Float64(photon_irradiance(source)) *
                 prod(Float64.(pupil.metadata.sampling)))
-            for j in 1:n, i in 1:n
-                physical[i + offset, j + offset] = scale *
-                    Float64(pupil.amplitude[i, j]) *
-                    cispi(2Float64(pupil.opd[i, j]) / Float64(wavelength(source)))
-            end
-            expected = abs2.(fraunhofer_coordinate_sum(physical,
-                prepared.fields[sample].metadata, products[sample].metadata, wavelength(source)))
+            physical = scale .* pupil.amplitude .*
+                cispi.(2 .* Float64.(pupil.opd) ./ Float64(wavelength(source)))
+            expected = abs2.(fraunhofer_coordinate_sum(physical, pupil.metadata,
+                products[sample].metadata, wavelength(source)))
             tolerance = 100eps(T)
             @test isapprox(products[sample].values, expected;
                 rtol=tolerance, atol=tolerance * maximum(expected))

@@ -4,13 +4,69 @@ function fraunhofer_coordinate_sum(values, input_metadata, output_metadata, λ)
         Float64(plane.sampling[axis]) .* (0:plane.dimensions[axis]-1)
     x, y = coordinates(input_metadata, 1), coordinates(input_metadata, 2)
     θx, θy = coordinates(output_metadata, 1), coordinates(output_metadata, 2)
-    n = size(values, 1)
+    n = output_metadata.dimensions[1]  # Unitary normalization uses the FFT grid.
     return [sum(ComplexF64(values[i, j]) *
         cispi(-2 * (x[i] * u + y[j] * v) / Float64(λ))
         for i in eachindex(x), j in eachindex(y)) / n for u in θx, v in θy]
 end
 
+function test_padded_pupil_coordinates(selector)
+    @testset "Padded pupil coordinates ($T, $n × $padding)" for
+            T in (Float32, Float64), (n, padding) in ((7, 2), (5, 4), (7, 3), (6, 2))
+        λ = T(800e-9)
+        telescope = Telescope(resolution=n, diameter=T(3.1), T=T, backend=selector)
+        pupil = PupilFunction(telescope; T, backend=selector)
+        source = Source(band=:custom, wavelength=λ, photon_irradiance=T(2), T=T)
+        field = ElectricField(pupil, source; zero_padding=padding)
+        formation = prepare_pupil_field(pupil, source, field)
+        model = FraunhoferPropagation(field)
+        focal = propagation_output(field, model)
+        m = n * padding
+        offset = (m - n) ÷ 2
+        @test field.metadata.centering == pupil.metadata.centering
+        focal_centering = isodd(m) ? Optics.SampleCentered : Optics.InterSampleCentered
+        @test focal.metadata.centering == (focal_centering, focal_centering)
+        for axis in 1:2
+            first_sample = field.metadata.origin[axis] + offset * field.metadata.sampling[axis]
+            @test first_sample ≈ pupil.metadata.origin[axis] rtol=8eps(T)
+            angular_pitch = λ / (m * pupil.metadata.sampling[axis])
+            @test focal.metadata.origin[axis] ≈ -(m - 1) * angular_pitch / 2 rtol=8eps(T)
+        end
+        for pattern in (:point, :tilt)
+            amplitude = [pattern === :point ? T(i == j == cld(n, 2)) :
+                T(0.3 + (2i + j) / (3n)) for i in 1:n, j in 1:n]
+            opd = [pattern === :point ? zero(T) :
+                λ * T((0.37i - 0.21j) / n) for i in 1:n, j in 1:n]
+            copyto!(pupil.amplitude, amplitude)
+            copyto!(pupil.opd, opd)
+            fill_electric_field!(field, pupil, formation)
+            propagate_field!(focal, field, model)
+            # Sum only original pupil samples at their original metric coordinates.
+            scale = sqrt(Float64(photon_irradiance(source)) * prod(Float64.(pupil.metadata.sampling)))
+            physical = scale .* amplitude .* cispi.(2 .* Float64.(opd) ./ Float64(λ))
+            expected = fraunhofer_coordinate_sum(physical, pupil.metadata, focal.metadata, λ)
+            actual = Array(focal.values)
+            @test actual ≈ expected rtol=32eps(T)
+            @test sum(abs2, actual) ≈ sum(abs2, physical) rtol=32eps(T)
+            if pattern === :point && isodd(n)
+                @test all(z -> isapprox(z, scale / m; rtol=8eps(T)), actual)
+            elseif pattern === :tilt && isodd(n) && iseven(m)
+                # A zero-distance drift is the identity, including its phase reference.
+                drift = FresnelPropagation(field; distance_m=zero(T))
+                intermediate = propagation_output(field, drift)
+                propagate_field!(intermediate, field, drift)
+                @test intermediate.metadata.origin == field.metadata.origin
+                @test intermediate.metadata.centering == field.metadata.centering
+                to_focus = FraunhoferPropagation(intermediate)
+                propagate_field!(focal, intermediate, to_focus)
+                @test Array(focal.values) ≈ expected rtol=32eps(T)
+            end
+        end
+    end
+end
+
 function test_fraunhofer_normalization(selector)
+    test_padded_pupil_coordinates(selector)
     @testset "Fraunhofer physical coordinates ($T, n=$n)" for T in (Float32, Float64), n in (7, 8)
         λ = T(800e-9)
         telescope = Telescope(resolution=n, diameter=T(6), T=T, backend=selector)

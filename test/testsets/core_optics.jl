@@ -1565,6 +1565,22 @@ end
         prepared_spatial_filter)) == 0
 end
 
+@testset "Spatial filter crops the original odd pupil from an even field" begin
+    tel = Telescope(resolution=7, diameter=7.0)
+    src = Source(band=:custom, wavelength=800e-9, photon_irradiance=1.0)
+    pupil = PupilFunction(tel)
+    pupil.amplitude .*= [1 + (i + 2j) / 21 for i in 1:7, j in 1:7]
+    pupil.opd .= [1e-8 * (2i - j) for i in 1:7, j in 1:7]
+    field = ElectricField(pupil, src; zero_padding=2)
+    fill_electric_field!(field, pupil, prepare_pupil_field(pupil, src, field))
+    spatial = SpatialFilter(tel; zero_padding=2)
+    fill!(spatial.mask_shifted, 1)  # An all-pass mask isolates the crop geometry.
+    recovered = PupilFunction(tel)
+    filter!(prepare_spatial_filter(tel, spatial, field, recovered))
+    @test recovered.amplitude ≈ pupil.amplitude
+    @test recovered.opd[pupil.support] ≈ pupil.opd[pupil.support]
+end
+
 @testset "Optical-plane compatibility validation" begin
     tel = Telescope(resolution=8, diameter=8.0, central_obstruction=0.0)
     src = Source(band=:I, magnitude=0.0)
