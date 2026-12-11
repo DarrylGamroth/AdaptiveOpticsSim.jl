@@ -1,0 +1,9 @@
+backend,execution,method,run,median_ms,p95_ms,host_bytes_256,device_bytes_256,kernels_per_step,copies_per_step
+cpu,stream,cell_overlap,1,26.088381,27.07706745,0,,,
+cpu,stream,fourier,1,28.806373999999998,30.656473399999996,0,,,
+cuda,captured,cell_overlap,1,0.2547065,0.26121144999999996,0,0,4,0
+cuda,captured,fourier,1,0.38731950000000004,0.39818314999999993,0,0,5,0
+amd,captured,cell_overlap,1,7.9961555,8.285380349999997,0,0,6,0
+amd,captured,fourier,1,7.9975179999999995,8.813038799999998,0,0,7,0
+amd,captured,cell_overlap,2,5.3981745,5.67997875,0,0,6,0
+amd,captured,fourier,2,6.90188,7.08229445,0,0,7,0

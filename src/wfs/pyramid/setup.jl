@@ -78,17 +78,17 @@ end
 end
 
 @kernel function pyramid_modulation_batch_intensity_kernel!(out, stack,
-    intensity_scale, first_point::Int)
+    amplitude_scale, first_point::Int)
     i, j = @index(Global, NTuple)
     # Sum weighted intensities, never fields. The first batch owns the
     # initial write, so a previous frame cannot contribute to this one.
     batch_intensity = zero(eltype(out))
     @inbounds for k in axes(stack, 3)
-        batch_intensity += abs2(stack[i, j, k])
+        batch_intensity += Optics._scaled_abs2(stack[i, j, k], amplitude_scale)
     end
     @inbounds begin
         previous = first_point == 1 ? zero(eltype(out)) : out[i, j]
-        out[i, j] = previous + intensity_scale * batch_intensity
+        out[i, j] = previous + batch_intensity
     end
 end
 

@@ -475,6 +475,50 @@ end
     @test 0.75 < measured_structure / kolmogorov_structure < 1.30
 end
 
+@testset "Finite von Kármán phase-screen modal power" begin
+    resolution = 12
+    diameter_m = 3.0
+    r0 = 0.22
+    L0 = 5.0
+    telescope = Telescope(; resolution, diameter=diameter_m)
+    atmosphere = KolmogorovAtmosphere(telescope; r0, L0,
+        reference_wavelength_m=TEST_ATMOSPHERE_REFERENCE_WAVELENGTH_M)
+    modes = ((1, 0), (2, -3), (resolution ÷ 2, 0))
+    waves = map(modes) do (kx, ky)
+        [cispi(2 * (kx * i + ky * j) / resolution)
+         for i in 0:(resolution - 1), j in 0:(resolution - 1)]
+    end
+
+    # Project the regenerated screens directly onto the sampled harmonics.
+    # The mean-square Fourier coefficient is the PSD integrated over one bin.
+    sample_count = 512
+    rng = Xoshiro(0x8734)
+    power = zeros(length(modes))
+    relative_piston = 0.0
+    for _ in 1:sample_count
+        advance_by!(atmosphere, TEST_ATMOSPHERE_STEP; rng)
+        phase_rad = atmosphere.state.phase_rad
+        for k in eachindex(modes)
+            power[k] += abs2(dot(waves[k], phase_rad) / length(phase_rad))
+        end
+        relative_piston = max(relative_piston,
+            abs(mean(phase_rad)) / maximum(abs, phase_rad))
+    end
+    @test relative_piston <= 64eps(Float64)
+
+    frequency_spacing = inv(diameter_m)
+    for (k, (kx, ky)) in pairs(modes)
+        frequency_sq = (kx^2 + ky^2) * frequency_spacing^2
+        expected_power = 0.023 * r0^(-5 / 3) *
+            (frequency_sq + L0^(-2))^(-11 / 6) * frequency_spacing^2
+        # Ordinary coefficients have two Gaussian components. The Nyquist
+        # coefficient is real, so its squared value has twice the variance.
+        degrees_of_freedom = kx == resolution ÷ 2 ? 1 : 2
+        relative_limit = 6 * sqrt(2 / (degrees_of_freedom * sample_count))
+        @test power[k] / sample_count ≈ expected_power rtol=relative_limit
+    end
+end
+
 @testset "Infinite atmosphere boundary math" begin
     tel = Telescope(resolution=32, diameter=8.0, central_obstruction=0.0)
     @test AdaptiveOpticsSim.Atmospheres.default_infinite_screen_resolution(tel.params.resolution) == 3 * tel.params.resolution

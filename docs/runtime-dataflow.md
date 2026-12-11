@@ -500,11 +500,14 @@ the binding tuple does not become execution state. Detector factories use
 `(name, config, props; detector)` with the scientific selector as a keyword.
 
 The `shack_hartmann_rate_f32` node accepts
-`detector_sampling: fourier` for scalar CPU execution. This integrates a
+`detector_sampling: fourier` on CPU, CUDA and AMDGPU. This integrates a
 band-limited focal intensity over each detector pixel at the existing
 FFT resolution. The native FFT must resolve the full lenslet pupil
 autocorrelation, and the requested detector window must fit within one
-FFT period. Omit the option to use the existing `cell_overlap` method.
+FFT period. GPU execution uploads the integration weights once and uses
+the native intensity stack for the first axis. The second axis writes the
+spot cube and detector mosaic together. Streamed and captured execution
+use the same kernels. Omit the option to use the default `cell_overlap` method.
 
 For finite frozen-flow layers, `multilayer_atmosphere_opd_f32` accepts
 `low_frequency_completion: true`. The native screen spans three pupil

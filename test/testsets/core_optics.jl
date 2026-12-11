@@ -1376,6 +1376,40 @@ end
     @test sum(normalized_spectral_intensity) ≈ 2.0 rtol=1e-10
 end
 
+@testset "Fresnel propagation of sampled plane waves" begin
+    amplitudes = (0.8 - 0.3im, 0.35 + 0.5im, -0.2 + 0.15im)
+    modes = ((0, 0), (1, -2), (-3, 1))
+    for T in (Float32, Float64), n in (7, 8)
+        wavelength_m = T(650e-9)
+        sampling_m = T(0.03)
+        period_m = n * Float64(sampling_m)
+        waves = map(modes) do (kx, ky)
+            [cispi(2 * (kx * i + ky * j) / n) for i in 0:(n - 1), j in 0:(n - 1)]
+        end
+        values = Complex{T}.(sum(amplitudes .* waves))
+        metadata = OpticalPlaneMetadata(PupilPlane(), values;
+            coordinate_domain=MetricCoordinates(), sampling=(sampling_m, sampling_m),
+            spectral=MonochromaticChannel(wavelength_m))
+        field = ElectricField(metadata, values)
+        tolerance = 70eps(T)
+
+        for distance_m in (-26_000.0, 26_000.0)
+            # In the carrier-removed paraxial equation, a plane wave gains
+            # phase -z (kₓ² + kᵧ²)/(2 k₀) with angular wavenumbers.
+            phase_factors = map(modes) do (kx, ky)
+                transverse_wavenumber_sq = (2pi / period_m)^2 * (kx^2 + ky^2)
+                cis(-distance_m * transverse_wavenumber_sq / (2 * (2pi / wavelength_m)))
+            end
+            expected = sum(amplitudes .* phase_factors .* waves)
+            propagation = FresnelPropagation(field; distance_m)
+            output = propagation_output(field, propagation)
+            propagate_field!(output, field, propagation)
+            @test output.values ≈ expected atol=tolerance rtol=tolerance
+            @test sum(abs2, output.values) ≈ n^2 * sum(abs2, amplitudes) rtol=tolerance
+        end
+    end
+end
+
 @testset "Direct-imaging exact target ownership" begin
     optics = AdaptiveOpticsSim.Optics
     backends = AdaptiveOpticsSim.Backends

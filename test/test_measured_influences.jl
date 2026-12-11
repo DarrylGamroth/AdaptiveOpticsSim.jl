@@ -46,6 +46,39 @@ end
         precise; precision_options...))
 end
 
+@testset "Measured deformable-mirror OPD from bilinear influence functions" begin
+    first_influence(x, row) = 2 + x - 3row + 0.5x * row
+    second_influence(x, row) = -4 + 2x + row - 0.25x * row
+    source_x = 1.25:0.75:8.0
+    source_rows = 0.75:1.25:5.75
+    samples = [influence(x, row) for x in source_x, row in source_rows,
+        influence in (first_influence, second_influence)]
+    modes = InfluenceOptics.resample_measured_influences(samples;
+        grid_shape=(8, 6), sample_origin=(1.25, 0.75), sample_pitch=(0.75, 1.25),
+        pupil_resolution=4, actuator_pitch_pupil_radius=0.5, command_indices=(2, 1),
+        opd_scale_m=6e-6, reference_command_m=-2e-6)
+
+    # The four pupil centres span three actuator pitches. Native +y goes
+    # up, so the same pupil samples have descending source-row coordinates.
+    pupil_x = (3, 4, 5, 6)
+    pupil_rows = (5, 4, 3, 2)
+    expected_modes = -3 .* hcat(
+        vec([second_influence(x, row) for x in pupil_x, row in pupil_rows]),
+        vec([first_influence(x, row) for x in pupil_x, row in pupil_rows]))
+    @test modes ≈ expected_modes rtol=4eps(Float32)
+
+    telescope = InfluenceOptics.Telescope(resolution=4, diameter=8.0)
+    mirror = InfluenceOptics.DeformableMirror(telescope;
+        topology=InfluenceOptics.SampledActuatorTopology([-0.25 0.25; 0.0 0.0]),
+        influence_model=InfluenceOptics.MeasuredInfluenceFunctions(modes))
+    command_m = [2e-7, -3e-7]
+    InfluenceOptics.set_command!(mirror, command_m)
+    InfluenceOptics.update_surface!(mirror)
+    expected_opd = [-3 * (command_m[1] * second_influence(x, row) +
+        command_m[2] * first_influence(x, row)) for x in pupil_x, row in pupil_rows]
+    @test InfluenceOptics.surface_opd(mirror) ≈ expected_opd rtol=4eps(Float32)
+end
+
 @testset "measured influence input admission" begin
     options = influence_sampling_options()
     samples = ones(Float64, 3, 3, 2)

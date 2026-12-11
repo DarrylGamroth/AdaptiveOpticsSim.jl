@@ -364,12 +364,14 @@ function build_sh_phasor!(optics::ShackHartmannOptics,
         return optics
     end
     n = size(propagation.phasor, 1)
-    scale = -T(π) * (T(n) + one(T) + ratio) / T(n)
-    isfinite(scale * T(2n - 2)) || throw(InvalidConfiguration(
+    # Form the fixed centering ramp in half-turns, then round the phasor
+    # once. A rounded Float32 radian step accumulates error across the grid.
+    half_turns = -(n + 1 + Float64(ratio))
+    isfinite(T(π * half_turns * (2n - 2) / n)) || throw(InvalidConfiguration(
         "detector-to-FFT sampling ratio exceeds the representable phasor range"))
     host = Matrix{Complex{T}}(undef, n, n)
     @inbounds for j in 1:n, i in 1:n
-        host[i, j] = cis(scale * (i + j - 2))
+        host[i, j] = cispi(half_turns * (i + j - 2) / n)
     end
     copyto!(propagation.phasor, host)
     propagation.phasor_ratio = ratio
@@ -442,8 +444,8 @@ function _sh_microlens_sampling_configuration(
     pixel_scale_init = sh_pixel_scale_init(d_subap, padding, wavelength_m)
 
     T = microlens_numeric_type(microlens)
-    # The FFT is at least as fine as the detector grid. Requested detector
-    # sampling is represented by pixel-cell overlap, never integer rounding.
+    # Keep the FFT at least as fine as the detector grid. Both integration
+    # methods use the fractional ratio of detector pitch to FFT pitch.
     if pixel_scale_req !== nothing
         while pixel_scale_req < pixel_scale_init
             padding += 1

@@ -2,23 +2,23 @@
 # Prepared Shack-Hartmann stage composition
 #
 
-@inline sh_fft_intensity_scale(::Type{T}, pad::Integer) where {T} =
-    inv(T(pad) * T(pad))
+@inline sh_fft_amplitude_scale(::Type{T}, pad::Integer) where {T} =
+    inv(T(pad))
 
 # A focal field contributes |F|² / pad² per FFT cell. Source models that
 # operate on intensities have already applied this normalization.
-@inline _sh_cell_rate(field::Complex, scale) = abs2(field) * scale
+@inline _sh_cell_rate(field::Complex, scale) = Optics._scaled_abs2(field, scale)
 @inline _sh_cell_rate(rate::Real, scale) = rate
 
 @inline sh_stacked_asterism_compatible(source::Asterism) =
     !isempty(source.sources) && all(!is_lgs_source, source.sources)
 
 @kernel function complex_abs2_stack_kernel!(intensity_stack, fft_stack,
-    intensity_scale, pad::Int, n_spots::Int)
+    amplitude_scale, pad::Int, n_spots::Int)
     x, y, index = @index(Global, NTuple)
     if x <= pad && y <= pad && index <= n_spots
         @inbounds intensity_stack[x, y, index] =
-            _sh_cell_rate(fft_stack[x, y, index], intensity_scale)
+            _sh_cell_rate(fft_stack[x, y, index], amplitude_scale)
     end
 end
 
@@ -44,7 +44,7 @@ end
     first_y = max(1, floor(Int, left_y) + 1)
     last_x = min(pad, ceil(Int, right_x))
     last_y = min(pad, ceil(Int, right_y))
-    scale = sh_fft_intensity_scale(T, pad)
+    scale = sh_fft_amplitude_scale(T, pad)
     value = zero(T)
     @inbounds for y in first_y:last_y, x in first_x:last_x
         weight_x = min(right_x, T(x)) - max(left_x, T(x - 1))
@@ -52,6 +52,14 @@ end
         value += weight_x * weight_y * _sh_cell_rate(stack[x, y, index], scale)
     end
     return value
+end
+
+@inline function _sh_write_sample!(spots, rate_map, value, i, j, u, v, n_sub, n_out)
+    @inbounds spots[sh_lenslet_index(i, j, n_sub), u, v] = value
+    if rate_map !== nothing
+        @inbounds rate_map[(i - 1) * n_out + u, (j - 1) * n_out + v] = value
+    end
+    return nothing
 end
 
 @kernel function sh_sample_spot_stack_kernel!(spot_cube, rate_map, stack,
@@ -64,10 +72,7 @@ end
             value = _sh_sample_detector_cell(stack, index,
                 u, v, pad, n_out, ratio)
         end
-        @inbounds spot_cube[index, u, v] = value
-        if rate_map !== nothing
-            @inbounds rate_map[(i - 1) * n_out + u, (j - 1) * n_out + v] = value
-        end
+        _sh_write_sample!(spot_cube, rate_map, value, i, j, u, v, n_sub, n_out)
     end
 end
 
@@ -104,8 +109,8 @@ end
 # Fourier integration of the pupil autocorrelation evaluates the focal-plane
 # intensity without a finer FFT. The separable matrix formulation is related
 # to Soummer et al. (2007), https://doi.org/10.1364/OE.15.015935.
-struct ShackHartmannFourierIntegration{T<:AbstractFloat}
-    weights::Matrix{T}
+struct ShackHartmannFourierIntegration{W<:AbstractMatrix}
+    weights::W
 end
 
 struct ShackHartmannFourierWorkspace{T<:AbstractFloat}
@@ -137,9 +142,8 @@ function _prepare_sh_pixel_integration(::Val{:fourier}, optics, input,
     workspace)
     T = eltype(workspace.intensity_stack)
     input isa PupilFunction && optics.front_end.source isa Source &&
-        execution_style(_sh_input_storage(input)) isa ScalarCPUStyle &&
         T in (Float32, Float64) || throw(WFSPreparationError(:wfs_optics,
-        :detector_sampling, "Fourier detector sampling requires a scalar CPU Float32 or Float64 pupil and a monochromatic natural guide star"))
+        :detector_sampling, "Fourier detector sampling requires a Float32 or Float64 pupil and a monochromatic natural guide star"))
     fft_samples = size(workspace.intensity_stack, 1)
     pixels = size(workspace.sampled_spot_cube, 2)
     ratio = workspace.sampling_ratio
@@ -150,9 +154,49 @@ function _prepare_sh_pixel_integration(::Val{:fourier}, optics, input,
         :wfs_optics, :detector_sampling, "the detector window must fit within the native FFT period for Fourier detector sampling"))
     weights = _sh_fourier_pixel_weights(T, fft_samples, pixels,
         bandwidth, Float64(ratio))
+    return _sh_fourier_storage(execution_style(workspace.fft_stack), weights, workspace)
+end
+
+function _sh_fourier_storage(::ScalarCPUStyle, weights::Matrix{T}, workspace) where {T}
+    pixels, fft_samples = size(weights)
     return ShackHartmannFourierIntegration(weights),
         ShackHartmannFourierWorkspace(Matrix{T}(undef, pixels, fft_samples),
             Matrix{T}(undef, pixels, pixels))
+end
+
+function _sh_fourier_storage(::AcceleratorStyle, weights, workspace)
+    # The FFT is at least as fine as the detector. The first pass can reuse
+    # the native intensity stack for its pixels × fft_samples row integrals.
+    size(weights, 1) <= size(workspace.intensity_stack, 1) ||
+        throw(WFSPreparationError(:wfs_optics, :detector_sampling,
+            "the Fourier detector grid exceeds the native intensity workspace"))
+    resident = copyto!(similar(workspace.intensity_stack, size(weights)), weights)
+    return ShackHartmannFourierIntegration(resident), nothing
+end
+
+# For each lenslet, integrate W |F / N|² Wᵀ. Keep signed row integrals until
+# both axes have been integrated. Only the final intensity is nonnegative.
+@kernel function sh_fourier_rows_kernel!(rows, fields, weights, mask, scale)
+    u, y, index = @index(Global, NTuple)
+    value = zero(eltype(rows))
+    @inbounds if mask[index]
+        for x in axes(fields, 1)
+            value += weights[u, x] * _sh_cell_rate(fields[x, y, index], scale)
+        end
+    end
+    @inbounds rows[u, y, index] = value
+end
+
+@kernel function sh_fourier_pixels_kernel!(spots, rate_map, rows, weights, n_sub::Int)
+    u, v, index = @index(Global, NTuple)
+    value = zero(eltype(rows))
+    @inbounds for y in axes(weights, 2)
+        value += rows[u, y, index] * weights[v, y]
+    end
+    i = mod1(index, n_sub)
+    j = cld(index, n_sub)
+    _sh_write_sample!(spots, rate_map, max(zero(value), value), i, j, u, v,
+        n_sub, size(weights, 1))
 end
 
 @inline _sample_sh_detector!(style, optics, ::Nothing, ::Nothing) =
@@ -651,8 +695,8 @@ end
         detector_sampling=Val(:cell_overlap))
 
 Prepare the Shack–Hartmann rate mosaic. Use `Val(:fourier)` to integrate a
-band-limited focal-plane intensity over each detector pixel for scalar CPU
-Float32 or Float64 propagation with a monochromatic natural guide star.
+band-limited focal-plane intensity over each detector pixel for Float32 or
+Float64 propagation with a monochromatic natural guide star on CPU or GPU.
 """
 function prepare_wfs_optics(
     optics::ShackHartmannOptics, input,
@@ -920,7 +964,7 @@ function _form_sh_explicit_stack!(::ScalarCPUStyle,
         source, integration, pixel_workspace)
 end
 
-function _form_sh_explicit_stack!(style::AcceleratorStyle,
+function _enqueue_sh_pupil_stack!(style::AcceleratorStyle,
     sensor::ShackHartmannOptics, input::PupilFunction,
     source::AbstractSource, wavelength_m)
     workspace = microlens_propagation_workspace(sensor.propagation)
@@ -939,6 +983,13 @@ function _form_sh_explicit_stack!(style::AcceleratorStyle,
         workspace.fft_stack, sensor.front_end.layout.valid_mask, input.amplitude,
         input.opd, workspace.phasor, amp_scale, opd_to_cycles, n_sub, sub,
         ox, oy, n, pad; ndrange=(pad, pad, n_sub, n_sub))
+    return nothing
+end
+
+function _form_sh_explicit_stack!(style::AcceleratorStyle,
+    sensor::ShackHartmannOptics, input::PupilFunction,
+    source::AbstractSource, wavelength_m)
+    _enqueue_sh_pupil_stack!(style, sensor, input, source, wavelength_m)
     synchronize_backend!(style)
     return _finish_sh_explicit_stack!(style, sensor, input, source)
 end
@@ -1046,10 +1097,10 @@ function _form_sh_explicit_asterism!(style::AcceleratorStyle,
         ndrange=(pad, pad, n_src, n_sub, n_sub))
     synchronize_backend!(style)
     execute_fft_plan!(fft_view, workspace.fft_asterism_plan)
-    intensity_scale = sh_fft_intensity_scale(T, pad)
+    amplitude_scale = sh_fft_amplitude_scale(T, pad)
     phase = begin_kernel_phase(style)
     queue_kernel!(phase, complex_abs2_stack_kernel!, intensity_view,
-        fft_view, intensity_scale, pad, total;
+        fft_view, amplitude_scale, pad, total;
         ndrange=size(intensity_view))
     queue_kernel!(phase, reduce_grouped_blocks_kernel!,
         workspace.intensity_stack, intensity_view, n_spots, n_src,
@@ -1078,8 +1129,8 @@ function _finish_sh_explicit_stack!(style::ExecutionStyle,
     execute_fft_plan!(workspace.fft_stack, workspace.fft_stack_plan)
     T = eltype(workspace.intensity_stack)
     pad = size(workspace.fft_stack, 1)
-    intensity_scale = sh_fft_intensity_scale(T, pad)
-    _sh_stack_intensity!(style, sensor, intensity_scale, pad)
+    amplitude_scale = sh_fft_amplitude_scale(T, pad)
+    _sh_stack_intensity!(style, sensor, amplitude_scale, pad)
     _apply_sh_source_spot_model!(style, sensor, input, source)
     _sample_sh_detector!(style, sensor, integration, pixel_workspace)
     return workspace.sampled_spot_cube
@@ -1131,81 +1182,69 @@ end
 
 function _sh_stack_intensity!(::ScalarCPUStyle,
     sensor::ShackHartmannOptics,
-    intensity_scale, ::Int)
+    amplitude_scale, ::Int)
     workspace = microlens_propagation_workspace(sensor.propagation)
     @inbounds for index in axes(workspace.fft_stack, 3),
             y in axes(workspace.fft_stack, 2),
             x in axes(workspace.fft_stack, 1)
         workspace.intensity_stack[x, y, index] =
-            abs2(workspace.fft_stack[x, y, index]) * intensity_scale
+            _sh_cell_rate(workspace.fft_stack[x, y, index], amplitude_scale)
     end
     return workspace.intensity_stack
 end
 
 function _sh_stack_intensity!(style::AcceleratorStyle,
-    sensor::ShackHartmannOptics, intensity_scale, pad::Int)
+    sensor::ShackHartmannOptics, amplitude_scale, pad::Int)
     workspace = microlens_propagation_workspace(sensor.propagation)
     launch_kernel!(style, complex_abs2_stack_kernel!,
         workspace.intensity_stack, workspace.fft_stack,
-        intensity_scale, pad, n_lenslets(sensor)^2;
+        amplitude_scale, pad, n_lenslets(sensor)^2;
         ndrange=size(workspace.intensity_stack))
     return workspace.intensity_stack
 end
 
-@inline function _enqueue_shack_hartmann_rate!(
-    style::AcceleratorStyle,
-    output::IntensityMap,
-    input::PupilFunction,
-    optics::ShackHartmannOptics,
-    source::Source,
-    wavelength_m,
-)
+function _enqueue_sh_detector!(style, rate_map, optics, ::Nothing)
     workspace = microlens_propagation_workspace(optics.propagation)
-    n = input.metadata.dimensions[1]
     n_sub = n_lenslets(optics)
-    sub = div(n, n_sub)
-    pad = size(workspace.fft_stack, 1)
-    offset_axis_1 = div(pad - sub, 2)
-    offset_axis_2 = div(pad - sub, 2)
-    T = eltype(workspace.intensity_stack)
-    pupil_cell_area = T(input.metadata.sampling[1] *
-        input.metadata.sampling[2])
-    amplitude_scale = sqrt(T(photon_irradiance(source)) * pupil_cell_area)
-    opd_to_cycles = T(2) / T(wavelength_m)
-
-    launch_kernel_async!(style, sh_explicit_pupil_stack_kernel!,
-        workspace.fft_stack, optics.front_end.layout.valid_mask,
-        input.amplitude, input.opd, workspace.phasor, amplitude_scale,
-        opd_to_cycles, n_sub, sub, offset_axis_1, offset_axis_2, n, pad;
-        ndrange=(pad, pad, n_sub, n_sub))
-    enqueue_fft_plan!(workspace.fft_stack, workspace.fft_stack_plan)
-
-    # A single source needs only the FFT cells covered by detector pixels.
     n_out = size(workspace.sampled_spot_cube, 2)
+    pad = size(workspace.fft_stack, 1)
     launch_kernel_async!(style, sh_sample_spot_stack_kernel!,
-        workspace.sampled_spot_cube, output.values, workspace.fft_stack,
+        workspace.sampled_spot_cube, rate_map, workspace.fft_stack,
         optics.front_end.layout.valid_mask, workspace.sampling_ratio,
         n_sub, pad, n_out; ndrange=(n_sub, n_sub, n_out, n_out))
-
-    return output
+    return nothing
 end
 
-function enqueue_wfs_optical_products!(
-    output::IntensityMap,
-    input::PupilFunction,
-    prepared::PreparedShackHartmannOptics,
-)
+function _enqueue_sh_detector!(style, rate_map, optics,
+    integration::ShackHartmannFourierIntegration)
+    workspace = microlens_propagation_workspace(optics.propagation)
+    rows = workspace.intensity_stack
+    weights = integration.weights
+    pixels, pad = size(weights)
+    count = size(workspace.fft_stack, 3)
+    launch_kernel_async!(style, sh_fourier_rows_kernel!, rows, workspace.fft_stack,
+        weights, optics.front_end.layout.valid_mask, sh_fft_amplitude_scale(eltype(rows), pad);
+        ndrange=(pixels, pad, count))
+    launch_kernel_async!(style, sh_fourier_pixels_kernel!, workspace.sampled_spot_cube,
+        rate_map, rows, weights, n_lenslets(optics); ndrange=(pixels, pixels, count))
+    return nothing
+end
+
+# Both streamed and captured single-source execution use the same prepared
+# sampler, with no intermediate host observation or separate mosaic copy.
+function enqueue_wfs_optical_products!(output::IntensityMap, input::PupilFunction,
+    prepared::PreparedShackHartmannOptics)
+    return _enqueue_sh_rate!(execution_style(input.opd), output, input, prepared,
+        prepared.optics.front_end.source)
+end
+
+function _enqueue_sh_rate!(style::AcceleratorStyle, output, input, prepared, source::Source)
     optics = prepared.optics
-    source = optics.front_end.source
-    wavelength_m = _sh_front_end_wavelength(optics, input)
-    return _enqueue_shack_hartmann_rate!(
-        execution_style(input.opd),
-        output,
-        input,
-        optics,
-        source,
-        wavelength_m,
-    )
+    workspace = prepared.workspace
+    _enqueue_sh_pupil_stack!(style, optics, input, source, _sh_front_end_wavelength(optics, input))
+    enqueue_fft_plan!(workspace.fft_stack, workspace.fft_stack_plan)
+    _enqueue_sh_detector!(style, output.values, optics, prepared.plan.pixel_integration)
+    return output
 end
 
 @inline _form_sh_prepared_stack!(style, optics, input, source, wavelength,
@@ -1222,10 +1261,21 @@ end
 function form_wfs_optical_products!(output::IntensityMap, input,
     prepared::PreparedShackHartmannOptics)
     _require_sh_optics_binding(output, input, prepared)
+    return _form_sh_rate!(execution_style(_sh_input_storage(input)), output,
+        input, prepared, prepared.optics.front_end.source)
+end
+
+function _form_sh_rate!(style::AcceleratorStyle, output, input::PupilFunction,
+    prepared, source::Source)
+    _enqueue_sh_rate!(style, output, input, prepared, source)
+    synchronize_backend!(style)
+    return output
+end
+
+function _form_sh_rate!(style, output, input, prepared, source)
     optics = prepared.optics
     wavelength_m = _sh_front_end_wavelength(optics, input)
-    _form_sh_prepared_stack!(execution_style(_sh_input_storage(input)),
-        optics, input, optics.front_end.source, wavelength_m,
+    _form_sh_prepared_stack!(style, optics, input, source, wavelength_m,
         prepared.plan.pixel_integration, prepared.pixel_workspace)
     _tile_shack_hartmann_spot_cube!(output.values,
         prepared.workspace.sampled_spot_cube, n_lenslets(optics))

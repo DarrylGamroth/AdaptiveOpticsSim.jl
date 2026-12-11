@@ -1715,7 +1715,7 @@ consumes a pupil-plane OPD map and writes a cell-integrated detector-plane
 photon-rate mosaic. Detector exposure/noise and slope estimation remain
 separate graph operations. The default `detector_sampling=:cell_overlap`
 uses native FFT cell overlap. Use `:fourier` to integrate band-limited
-intensity over detector pixels on the scalar CPU path.
+intensity over detector pixels on CPU or GPU.
 """
 function shack_hartmann_rate_node(
     name::Symbol;

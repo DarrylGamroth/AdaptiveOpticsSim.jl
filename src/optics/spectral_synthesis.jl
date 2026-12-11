@@ -44,9 +44,10 @@ struct SpectralSynthesisPlan{T,B,C,V,M,S,R,W,D,E,K}
 end
 
 """Replaceable interpolated field and accelerator packing scratch for spectral synthesis."""
-struct SpectralSynthesisWorkspace{F,A,P,C}
+struct SpectralSynthesisWorkspace{F,A,S,P,C}
     channel_fields::F
-    coherent_field::A
+    channel_sum::A
+    scaled_sum::S
     packed_envelopes::P
     packed_channel_fields::C
 end
@@ -318,13 +319,19 @@ function prepare_spectral_synthesis(envelopes::AbstractVector{<:AbstractMatrix},
         FixedSizeVectorDefault{SpectralSample{T}}(host_channels),
         FixedSizeVectorDefault{T}(host_response), FixedSizeVectorDefault{eltype(weights)}(weights),
         uniform_average, T(n_channel), backend(output), device, resident_calibration)
-    fields, coherent_field = _with_compute_device(device) do
-        return [similar(first(envelopes)) for _ in 1:n_path], similar(first(envelopes))
+    scaled = any(_needs_scaled_interpolation(weights[c], host_coefficients[c, k])
+        for c in 1:n_channel, k in 1:n_path)
+    fields, channel_sum, scaled_sum = _with_compute_device(device) do
+        scratch = summation === :coherent_modes ? similar(first(envelopes)) : similar(output)
+        # Only the broadcast reference needs a temporary image for extreme
+        # calibrations. The fused device kernel keeps its accumulator local.
+        sums = scaled ? similar(output, _SpectralSum{T}) : nothing
+        return [similar(first(envelopes)) for _ in 1:n_path], scratch, sums
     end
     return PreparedSpectralSynthesis(_SPECTRAL_SYNTHESIS_PREPARATION_TOKEN,
         FixedSizeVectorDefault{envelope_type}(envelopes), plan,
         SpectralSynthesisWorkspace(FixedSizeVectorDefault{eltype(fields)}(fields),
-            coherent_field, packed_envelopes, packed_channel_fields),
+            channel_sum, scaled_sum, packed_envelopes, packed_channel_fields),
         SpectralSynthesisProducts(output))
 end
 
@@ -378,18 +385,19 @@ function _synthesize_spectrum_reference!(owner::PreparedSpectralSynthesis)
         attenuation = _spectral_path_attenuation(weight, plan.summation === :coherent_modes)
         for k in 1:plan.n_path
             field = fields[k]
-            fill!(field, zero(eltype(field)))
             coefficient = plan.coefficients[c, k]
-            at_anchors = _coefficient_at_anchors(weight, coefficient)
+            scaled = _needs_scaled_interpolation(weight, coefficient)
+            acc = scaled ? owner.workspace.scaled_sum : field
+            fill!(acc, zero(eltype(acc)))
             for a in 1:plan.n_anchor
                 basis = plan.basis[c, a]
                 envelope = owner.envelopes[(k - 1) * plan.n_anchor + a]
-                @. field += _spectral_anchor(basis, envelope, coefficient, weight.anchor_scale, at_anchors)
+                @. acc = _spectral_add_anchor(acc, basis, envelope)
             end
-            @. field = _spectral_path_field(field, coefficient, at_anchors, attenuation)
+            @. field = _spectral_path_field(acc, coefficient, weight.anchor_scale, attenuation)
         end
         if plan.summation === :coherent_modes
-            coherent_field = owner.workspace.coherent_field
+            coherent_field = owner.workspace.channel_sum
             factor = plan.mode_factors[c]
             for mode in 1:plan.n_path
                 fill!(coherent_field, zero(eltype(coherent_field)))
@@ -402,19 +410,23 @@ function _synthesize_spectrum_reference!(owner::PreparedSpectralSynthesis)
             end
             continue
         end
+        # Finish all signed interference terms before adding this wavelength.
+        channel = owner.workspace.channel_sum
+        fill!(channel, zero(eltype(channel)))
         channel_weight = Ref(weight)
         for k in 1:plan.n_path
             field = fields[k]
             diagonal = real(plan.visibility[c][k, k])
-            @. out += _weighted_path_term(channel_weight, plan.channel_count, plan.uniform_average,
+            @. channel += _weighted_path_term(channel_weight, plan.channel_count, plan.uniform_average,
                 diagonal, field)
             for l in (k + 1):plan.n_path
                 other = fields[l]
                 cross = plan.visibility[c][k, l]
-                @. out += _weighted_path_term(channel_weight, plan.channel_count, plan.uniform_average,
+                @. channel += _weighted_path_term(channel_weight, plan.channel_count, plan.uniform_average,
                     cross, field, other)
             end
         end
+        out .+= channel
     end
     return out
 end
@@ -428,27 +440,52 @@ end
     end
 end
 
-# Normally C[c,k] multiplies the completed interpolation. With a split channel
-# weight or a sufficiently small C, applying C to each anchor can keep the sum
-# representable. Use unity after the sum when the anchors already contain C.
-@inline function _coefficient_at_anchors(weight, coefficient)
-    return !isone(weight.anchor_scale) ||
-        max(abs(real(coefficient)), abs(imag(coefficient))) <= weight.interpolation_limit
+# Keep C outside the interpolation. Rounding C × Eₐ separately can erase a
+# near-null, and shifting every Eₐ by the exponent of a large gain can overflow
+# even when the anchors cancel. Only extreme calibrations need a wider exponent.
+@inline function _needs_scaled_interpolation(weight, coefficient::Complex{T}) where {T}
+    magnitude = max(abs(real(coefficient)), abs(imag(coefficient)))
+    iszero(magnitude) && return false
+    return !isone(weight.anchor_scale) || magnitude <= weight.interpolation_limit ||
+        magnitude > inv(sqrt(floatmin(T)))
 end
 
-@inline function _spectral_anchor(basis, field, coefficient, anchor_scale, at_anchors)
-    at_anchors || return basis * field
-    # Evaluate B × E × C × anchor_scale by combining exponents before restoring scale.
-    iszero(coefficient) && return zero(field)
-    _, ef = frexp(max(abs(real(field)), abs(imag(field))))
-    _, ec = frexp(max(abs(real(coefficient)), abs(imag(coefficient))))
-    b, eb = frexp(basis)
-    m, es = frexp(anchor_scale)
-    f = complex(ldexp(real(field), -ef), ldexp(imag(field), -ef))
-    c = complex(ldexp(real(coefficient), -ec), ldexp(imag(coefficient), -ec))
-    z = (f * c) * (b * m)
-    exponent = ef + ec + eb + es
-    return complex(ldexp(real(z), exponent), ldexp(imag(z), exponent))
+# Each component represents mantissa × 2^exponent. A shared exponent could
+# erase a small imaginary component before large real components cancel.
+struct _SpectralSum{T}
+    re::Tuple{T,Int}
+    im::Tuple{T,Int}
+end
+
+Base.zero(::Type{_SpectralSum{T}}) where {T} = _SpectralSum((zero(T), 0), (zero(T), 0))
+@inline _spectral_add_anchor(sum::Complex, basis, field) = sum + basis * field
+
+@inline function _spectral_product(x, y)
+    return (x[1] * y[1], x[2] + y[2])
+end
+
+@inline function _spectral_add(x, y)
+    iszero(x[1]) && return y
+    iszero(y[1]) && return x
+    e = max(x[2], y[2])
+    return (ldexp(x[1], x[2] - e) + ldexp(y[1], y[2] - e), e)
+end
+
+@inline function _spectral_add_anchor(sum::_SpectralSum, basis, field)
+    b = frexp(basis)
+    return _SpectralSum(
+        _spectral_add(sum.re, _spectral_product(b, frexp(real(field)))),
+        _spectral_add(sum.im, _spectral_product(b, frexp(imag(field)))))
+end
+
+@inline function _spectral_path_field(sum::_SpectralSum, coefficient, anchor_scale, attenuation)
+    # Apply the complex coefficient after interpolation, then restore the
+    # exponent only once the channel's amplitude factors are accounted for.
+    a, b = frexp(real(coefficient)), frexp(imag(coefficient))
+    re = _spectral_add(_spectral_product(sum.re, a), _spectral_product(sum.im, (-b[1], b[2])))
+    im = _spectral_add(_spectral_product(sum.re, b), _spectral_product(sum.im, a))
+    scale, e = _spectral_product(frexp(anchor_scale), frexp(attenuation))
+    return complex(ldexp(re[1] * scale, re[2] + e), ldexp(im[1] * scale, im[2] + e))
 end
 
 # In a coherent mode, attenuate each path before summation and apply any gain
@@ -457,11 +494,20 @@ end
     min(one(weight.residual_amplitude), weight.residual_amplitude) : one(weight.residual_amplitude)
 @inline _spectral_mode_power(field, amplitude) = abs2(field * max(one(amplitude), amplitude))
 
-@inline function _spectral_path_field(field, coefficient, at_anchors, attenuation)
-    after_sum = at_anchors ? one(coefficient) : coefficient
-    path = field * after_sum
+@inline function _spectral_path_field(field::Complex, coefficient, anchor_scale, attenuation)
+    iszero(coefficient) && return zero(field)
+    path = field * coefficient
     isone(attenuation) && return path
-    return isfinite(path) ? path * attenuation : (field * attenuation) * after_sum
+    return isfinite(path) ? path * attenuation : (field * attenuation) * coefficient
+end
+
+@inline function _spectral_interpolate(sum, envelopes, basis, pixel, path, channel,
+        n_anchor, coefficient, anchor_scale, attenuation)
+    for anchor in 1:n_anchor
+        envelope = envelopes[pixel, (path - 1) * n_anchor + anchor]
+        sum = _spectral_add_anchor(sum, basis[channel, anchor], envelope)
+    end
+    return _spectral_path_field(sum, coefficient, anchor_scale, attenuation)
 end
 
 @kernel function _spectral_synthesis_fields_kernel!(fields, envelopes, basis,
@@ -469,17 +515,17 @@ end
     pixel, path, channel = @index(Global, NTuple)
     if pixel <= size(fields, 1) && path <= size(fields, 2) && channel <= size(fields, 3) &&
             !iszero(weights[channel].residual_amplitude)
-        field = zero(eltype(fields))
         weight = weights[channel]
         coefficient = coefficients[channel, path]
-        at_anchors = _coefficient_at_anchors(weight, coefficient)
-        for anchor in 1:n_anchor
-            b = basis[channel, anchor]
-            envelope = envelopes[pixel, (path - 1) * n_anchor + anchor]
-            field += _spectral_anchor(b, envelope, coefficient, weight.anchor_scale, at_anchors)
-        end
         attenuation = _spectral_path_attenuation(weight, coherent_modes)
-        fields[pixel, path, channel] = _spectral_path_field(field, coefficient, at_anchors, attenuation)
+        if _needs_scaled_interpolation(weight, coefficient)
+            initial = zero(_SpectralSum{eltype(basis)})
+            fields[pixel, path, channel] = _spectral_interpolate(initial, envelopes, basis,
+                pixel, path, channel, n_anchor, coefficient, weight.anchor_scale, attenuation)
+        else
+            fields[pixel, path, channel] = _spectral_interpolate(zero(eltype(fields)), envelopes,
+                basis, pixel, path, channel, n_anchor, coefficient, weight.anchor_scale, attenuation)
+        end
     end
 end
 
@@ -513,18 +559,19 @@ end
 
 @inline function _spectral_synthesis_accumulate(intensity, fields, visibility,
         pixel, channel, weight, divisor, uniform_average, ::Val{:path_pairs})
+    channel_power = zero(intensity)
     for path in axes(fields, 2)
         field = fields[pixel, path, channel]
         diagonal = real(visibility[path, path, channel])
-        intensity += _weighted_path_term(weight, divisor, uniform_average, diagonal, field)
+        channel_power += _weighted_path_term(weight, divisor, uniform_average, diagonal, field)
         for other_path in (path + 1):size(fields, 2)
             other = fields[pixel, other_path, channel]
             cross = visibility[path, other_path, channel]
-            intensity += _weighted_path_term(weight, divisor, uniform_average,
+            channel_power += _weighted_path_term(weight, divisor, uniform_average,
                 cross, field, other)
         end
     end
-    return intensity
+    return intensity + channel_power
 end
 
 @kernel function _spectral_synthesis_accumulate_kernel!(output, fields,

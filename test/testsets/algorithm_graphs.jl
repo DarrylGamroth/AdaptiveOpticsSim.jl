@@ -1652,6 +1652,9 @@ end
     )
 end
 
+test_sh_fourier_sampling(Array)
+test_wfs_fft_range(Array)
+
 @testset "Fourier detector sampling in the Shack–Hartmann rate node" begin
     wfs = AdaptiveOpticsSim.WavefrontSensors
     # Independent analytic pixel integrals of periodic, band-limited signals.

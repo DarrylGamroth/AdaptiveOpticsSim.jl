@@ -141,11 +141,10 @@ end
     wfs::PyramidWFS) =
     accumulate_pyramid_focal_intensity!(out, wfs.front_end)
 
-@inline function pyramid_bfft_intensity_scale(
+@inline function pyramid_bfft_amplitude_scale(
     ::Type{T}, pad::Integer,
 ) where {T<:AbstractFloat}
-    inverse_scale = inv(T(pad) * T(pad))
-    return inverse_scale * inverse_scale
+    return inv(T(pad) * T(pad))
 end
 
 @inline _finish_pyramid_transpose!(::typeof(launch_kernel_async!), style) = nothing
@@ -195,7 +194,7 @@ function _pyramid_modulation_batches!(out, front_end, input, resolution,
     offset = div(size(stack, 1) - resolution, 2)
     phases = Optics._modulation_phase_storage(front_end.modulation)
     style = execution_style(out)
-    scale = pyramid_bfft_intensity_scale(eltype(out), size(stack, 1))
+    scale = pyramid_bfft_amplitude_scale(eltype(out), size(stack, 1))
     for first_point in 1:batch.batch_size:modulation_point_count(front_end.modulation)
         launch(style, pyramid_modulation_batch_kernel!, stack, input, phases,
             batch.operating_weights, propagation.phasor, offset, resolution,
@@ -275,7 +274,7 @@ function pyramid_modulation_frame!(out::AbstractMatrix{T}, wfs::PyramidWFS, pupi
     propagation = pyramid_propagation_workspace(wfs)
     n = _pupil_resolution(pupil)
     pad = size(propagation.field, 1)
-    fft_scale2 = inv(T(pad) * T(pad))
+    fft_scale = inv(T(pad))
     if size(out) != (pad, pad)
         throw(DimensionMismatchError("modulation frame size must match pyramid sampling"))
     end
@@ -294,17 +293,14 @@ function pyramid_modulation_frame!(out::AbstractMatrix{T}, wfs::PyramidWFS, pupi
             view(propagation.field, ox+1:ox+n, oy+1:oy+n), amplitude,
             pupil.opd, modulation, p, amp_scale, opd_to_cycles)
         copyto!(propagation.focal_field, propagation.field)
-        if wfs.front_end.phase_mask.psf_centering
-            @. propagation.focal_field = propagation.focal_field * propagation.phasor
-            execute_fft_plan!(propagation.focal_field, propagation.fft_plan)
-        else
-            execute_fft_plan!(propagation.focal_field, propagation.fft_plan)
-            @. propagation.intensity = abs2(propagation.focal_field) * fft_scale2
-            fftshift2d!(propagation.temp, propagation.intensity)
-            out .+= propagation.temp
-            continue
+        centered = wfs.front_end.phase_mask.psf_centering
+        if centered
+            @. propagation.focal_field *= propagation.phasor
         end
-        @. propagation.temp = abs2(propagation.focal_field) * fft_scale2
+        execute_fft_plan!(propagation.focal_field, propagation.fft_plan)
+        intensity = centered ? propagation.temp : propagation.intensity
+        @. intensity = Optics._scaled_abs2(propagation.focal_field, fft_scale)
+        centered || fftshift2d!(propagation.temp, intensity)
         out .+= propagation.temp
     end
     return out

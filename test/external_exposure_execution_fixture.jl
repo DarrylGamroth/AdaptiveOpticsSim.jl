@@ -248,11 +248,21 @@ function test_external_exposure_pipeline(target)
         @test [p.metadata.chopped_image_kind for p in products if p.name == :second] == [:fringed,:unfringed]
         @test Array(graph_input(captured.observations.first.response.graph,:photon_rate)) ==
             Array(graph_input(original.observations.first.response.graph,:photon_rate))
+        # Both observations use a full overlap. The chopped observation is back
+        # in its first phase, and the retained partial-overlap inputs are untouched.
+        first_overlap = only(captured.exposure_execution.first).host_overlap
+        fringed_overlap = first(captured.exposure_execution.second).host_overlap
+        partial_overlaps = (only(first_overlap),only(fringed_overlap))
+        @test execution_feed!(collect_product(products),captured,8,4,6)
+        @test execution_feed!(collect_product(reference),original,8,4,6)
+        @test (only(first_overlap),only(fringed_overlap)) == partial_overlaps
+        @test products == reference
+        @test execution_snapshot(captured) == execution_snapshot(original)
         before = execution_snapshot(captured)
         values.first[] = 1f35
-        @test_throws AlgorithmGraphError execution_feed!((args...) -> nothing,captured,8,2,6)
+        @test_throws AlgorithmGraphError execution_feed!((args...) -> nothing,captured,12,2,7)
         @test execution_snapshot(captured) == before
-        @test length(products) == 4
+        @test length(products) == 6
         reset_external_pupil!(captured);reset_external_pupil!(original)
         @test execution_snapshot(captured) == execution_snapshot(original)
         @test all(e -> all(iszero,Array(e.integrated)) && all(iszero,Array(e.image)),Base.values(captured.exposures))

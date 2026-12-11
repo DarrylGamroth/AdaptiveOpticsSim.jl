@@ -126,14 +126,16 @@ _scaled_intensity_valid(::Type{T},intensity,scale) where {T} =
 # Exact graph bindings and replaceable scratch belong to this owner, separate
 # from the scientific Float64 exposure state. Each owner is externally serialized
 # together with its optical graphs and uses their prepared publication stream.
-struct _ExternalExposureExecution{C,V,H,D,O,G,A,F,R,S}
+struct _ExternalExposureExecution{C,V,H,D,O,G,A,B,F,R,S}
     context::C
     validation::V
     host_validation::H
     overlap::D
     host_overlap::O
+    duration_ns::Int64
     validate::G
     accumulate::A
+    accumulate_full::B
     finish::F
     clear::R
     finish_response::S
@@ -167,10 +169,13 @@ end
     end
 end
 
+_exposure_overlap_ns(overlap::Int64) = overlap
+_exposure_overlap_ns(overlap) = overlap[1]
+
 @kernel function _accumulate_external_intensity_kernel!(integrated, intensity, overlap)
     index = @index(Global, Linear)
     if index <= length(integrated)
-        integrated[index] = integrated[index] + Float64(intensity[index]) * overlap[1]
+        integrated[index] = integrated[index] + Float64(intensity[index]) * _exposure_overlap_ns(overlap)
     end
 end
 
@@ -192,8 +197,8 @@ function _prepare_external_exposure_execution(::Type{T}, graph, exposure, intens
         host_validation = FixedSizeVector{UInt8,Vector{UInt8}}(undef,length(validation))
         overlap = allocate_device_array(target, Int64, 1)
         host_overlap = FixedSizeVector{Int64,Vector{Int64}}(undef,1)
-        host_overlap[1] = 0
-        copyto!(overlap,parent(host_overlap))
+        fill!(overlap,0)
+        duration_ns = exposure.duration_ns
         style = execution_style(intensity)
         rate_type = response === nothing ? Float64 : eltype(graph_input(response.graph,response.input))
         rate_scale = response === nothing ? 1 : response.normalized_to_photon_rate
@@ -201,6 +206,8 @@ function _prepare_external_exposure_execution(::Type{T}, graph, exposure, intens
             validation,intensity,rate_type,rate_scale;ndrange=256length(validation))
         accumulate = () -> launch_kernel_async!(style, _accumulate_external_intensity_kernel!,
             exposure.integrated,intensity,overlap;ndrange=length(intensity))
+        accumulate_full = () -> launch_kernel_async!(style, _accumulate_external_intensity_kernel!,
+            exposure.integrated,intensity,duration_ns;ndrange=length(intensity))
         finish = () -> (exposure.image .= exposure.integrated ./ exposure.duration_ns; nothing)
         clear = () -> (fill!(exposure.integrated,0); nothing)
         # Publish the mean image and the derived photon rate on the same stream.
@@ -211,12 +218,12 @@ function _prepare_external_exposure_execution(::Type{T}, graph, exposure, intens
         end
         # Compile and warm each exact enqueue before capture. Only scratch and
         # zero-valued cold exposure buffers are touched; no history/RNG advances.
-        validate(); accumulate(); clear(); finish()
+        validate(); accumulate(); accumulate_full(); clear(); finish()
         response === nothing || finish_response()
         _synchronize_prepared_device_execution_context!(context)
         capture = f -> Backends._capture_prepared_device_kernel_graph(f,context)
-        return _ExternalExposureExecution(context,validation,host_validation,overlap,host_overlap,
-            capture(validate),capture(accumulate),capture(finish),capture(clear),
+        return _ExternalExposureExecution(context,validation,host_validation,overlap,host_overlap,duration_ns,
+            capture(validate),capture(accumulate),capture(accumulate_full),capture(finish),capture(clear),
             response === nothing ? nothing : capture(finish_response))
     end
 end
@@ -250,6 +257,12 @@ end
 _accumulate_exposure!(::Nothing,exposure,intensity,overlap) =
     (exposure.integrated .+= Float64.(intensity) .* overlap; nothing)
 function _accumulate_exposure!(execution::_ExternalExposureExecution,exposure,intensity,overlap)
+    # A full overlap can replay with the prepared duration passed by value.
+    if overlap == execution.duration_ns
+        _launch_prepared_device_graph!(execution.accumulate_full,execution.context,
+            (exposure.integrated,intensity))
+        return nothing
+    end
     execution.host_overlap[1] = overlap
     copyto!(execution.overlap,parent(execution.host_overlap))
     _launch_prepared_device_graph!(execution.accumulate,execution.context,

@@ -321,6 +321,18 @@ end
     end
 end
 
+@testset "Pyramid gain-sensing FFT range" for T in (Float32, Float64), centered in (false, true)
+    telescope = Telescope(resolution=16, diameter=1, T=T)
+    pupil = PupilFunction(telescope)
+    sensor = PyramidWFS(telescope; pupil_samples=4, modulation=0, T, psf_centering=centered)
+    source(flux) = Source(; band=:custom, wavelength=T(800e-9), photon_irradiance=flux, T)
+    flux = floatmax(T) / 32
+    expected = pyramid_modulation_frame(sensor, pupil, source(one(T)))
+    bright = pyramid_modulation_frame(sensor, pupil, source(flux))
+    @test all(isfinite, bright)
+    @test bright ./ flux ≈ expected rtol=64eps(T)
+end
+
 @testset "Fractional Pyramid mask in AOC gain sensing" begin
     tel = Telescope(resolution=16, diameter=8.0, central_obstruction=0.0)
     pupil = PupilFunction(tel)

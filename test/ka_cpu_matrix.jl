@@ -553,12 +553,12 @@ end
         @test fft_stack[1, 1, 1] == 0.0 + 0.0im
 
         intensity_stack = zeros(Float64, pad, pad, n_spots)
-        intensity_scale = WavefrontSensors.sh_fft_intensity_scale(Float64, pad)
+        amplitude_scale = WavefrontSensors.sh_fft_amplitude_scale(Float64, pad)
         AdaptiveOpticsSim.Backends.launch_kernel!(KA_CPU_STYLE, WavefrontSensors.complex_abs2_stack_kernel!,
-            intensity_stack, fft_stack, intensity_scale, pad, n_spots;
+            intensity_stack, fft_stack, amplitude_scale, pad, n_spots;
             ndrange=size(intensity_stack))
         mark_ka_cpu_kernel!(:complex_abs2_stack_kernel!)
-        @test intensity_stack[2, 2, 1] == 4.0 * intensity_scale
+        @test intensity_stack[2, 2, 1] == 4.0 / pad^2
         @test intensity_stack[2, 2, 3] == 0.0
 
         amp_scales = [2.0, 3.0]
@@ -624,7 +624,7 @@ end
         # Integrating |F|² / pad² on demand must match the full intensity pass.
         for T in (Float32, Float64)
             fields = complex.(T.(sample_input), T.(reverse(sample_input; dims=2)))
-            rates = abs2.(fields) .* WavefrontSensors.sh_fft_intensity_scale(T, 4)
+            rates = abs2.(fields) ./ T(16)
             for ratio in T[0.75, 1, 1.25, 3]
                 function integrate(stack)
                     spots, tile = zeros(T, n_spots, 2, 2), zeros(T, 2n_sub, 2n_sub)
@@ -635,6 +635,24 @@ end
                 end
                 @test integrate(fields) == integrate(rates)
             end
+            # The first pass uses only the leading rows of the native stack.
+            # The second must mask dark lenslets and ignore poisoned padding.
+            weights = WavefrontSensors._sh_fourier_pixel_weights(T, pad, 2, 1, 1.25)
+            rows = fill(T(NaN), size(fields))
+            spots, tile = fill(T(NaN), n_spots, 2, 2), fill(T(NaN), 4, 4)
+            Backends.launch_kernel!(KA_CPU_STYLE, WavefrontSensors.sh_fourier_rows_kernel!,
+                rows, fields, weights, valid_mask, inv(T(pad)); ndrange=(2, pad, n_spots))
+            Backends.launch_kernel!(KA_CPU_STYLE, WavefrontSensors.sh_fourier_pixels_kernel!,
+                spots, tile, rows, weights, n_sub; ndrange=(2, 2, n_spots))
+            @test all(isnan, rows[3:4, :, :])
+            for j in 1:n_sub, i in 1:n_sub
+                k = i + n_sub * (j - 1)
+                expected = valid_mask[i, j] ?
+                    max.(zero(T), weights * rates[:, :, k] * transpose(weights)) : zeros(T, 2, 2)
+                @test spots[k, :, :] ≈ expected
+                @test tile[2i-1:2i, 2j-1:2j] == spots[k, :, :]
+            end
+            mark_ka_cpu_kernel!(:sh_fourier_rows_kernel!, :sh_fourier_pixels_kernel!)
         end
 
     end
@@ -1321,7 +1339,7 @@ end
                     end
                     @test stack ≈ expected rtol=rtol atol=atol
                     Backends.launch_kernel!(KA_CPU_STYLE, WavefrontSensors.pyramid_modulation_batch_intensity_kernel!,
-                        out, stack, T(0.25), first_point; ndrange=size(out))
+                        out, stack, T(0.5), first_point; ndrange=size(out))
                     intensity = zeros(T, 8, 8)
                     intensity[2:6, 2:6] .= T(0.25) .* abs2.(field) .*
                         sum(abs2, weights[1:first_point+1])

@@ -91,9 +91,9 @@ end
 
 function cuda_spectral_poison_scratch!(owner)
     fill!(owner.products.output, NaN)
-    nan = eltype(owner.workspace.coherent_field)(NaN, NaN)
+    nan = eltype(owner.workspace.packed_envelopes)(NaN, NaN)
     foreach(field -> fill!(field, nan), owner.workspace.channel_fields)
-    fill!(owner.workspace.coherent_field, nan)
+    fill!(owner.workspace.channel_sum, NaN)
     fill!(owner.workspace.packed_envelopes, nan)
     fill!(owner.workspace.packed_channel_fields, nan)
     return nothing

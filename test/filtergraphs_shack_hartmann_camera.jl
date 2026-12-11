@@ -22,7 +22,7 @@ else
     target = B.HostComputeDevice()
 end
 policy = selection == "cpu" ? A.StreamGraphExecution() : A.CapturedGraphExecution()
-sampling_modes = selection == "cpu" ? (:cell_overlap, :fourier) : (:cell_overlap,)
+sampling_modes = (:cell_overlap, :fourier)
 
 @testset "Full Shack–Hartmann CMOS camera ($detector_sampling)" for detector_sampling in sampling_modes
     schema = "test.shwfs/"

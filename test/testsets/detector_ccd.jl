@@ -263,3 +263,44 @@ end
     test_ccd_moments(combined_samples, combined_poisson_mean,
         combined_variance, combined_fourth)
 end
+
+@testset "CCD shot-noise covariance from interpixel capacitance" begin
+    a, b = 0.75, 0.25
+    read_sigma = 4.0
+    detector = Detector(exposure_duration=0.5, qe=0.8,
+        noise=NoisePhotonReadout(read_sigma), sensor=CCDSensor(),
+        charge_coupling_model=InterpixelCapacitance([0.0 0.0 0.0; 0.0 a b; 0.0 0.0 0.0]))
+    rates = fill(75.0, 32, 32)
+    acquisition = prepare_detector_acquisition(detector,
+        detector_test_intensity_map(rates; kind=DetectorPlane()))
+
+    # Each interior pair shares one Poisson draw. Spacing the pairs by three
+    # columns gives disjoint charge footprints, so the pairs are independent.
+    rng = Xoshiro(3106)
+    frame_count = 32
+    rows = 1:size(rates, 1)
+    columns = 2:3:(size(rates, 2) - 2)
+    sample_count = frame_count * length(rows) * length(columns)
+    left = Vector{Float64}(undef, sample_count)
+    right = similar(left)
+    sample = 0
+    for _ in 1:frame_count
+        frame = capture!(acquisition, rng)
+        for j in columns, i in rows
+            sample += 1
+            left[sample] = frame[i, j]
+            right[sample] = frame[i, j + 1]
+        end
+    end
+
+    charge_mean = 30.0
+    variance = charge_mean * (a^2 + b^2) + read_sigma^2
+    fourth_central = charge_mean * (a^4 + b^4) + 3variance^2
+    test_ccd_moments(left, charge_mean, variance, fourth_central)
+
+    expected_covariance = a * b * charge_mean
+    covariance = mean((left .- charge_mean) .* (right .- charge_mean))
+    # For a shared Poisson input the joint fourth cumulant is μ(a b)².
+    product_variance = variance^2 + expected_covariance^2 + charge_mean * (a * b)^2
+    @test abs(covariance - expected_covariance) <= 6 * sqrt(product_variance / sample_count)
+end

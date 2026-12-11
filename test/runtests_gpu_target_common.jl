@@ -55,6 +55,7 @@ for name in names(WavefrontSensors; all=true)
 end
 
 include("backend_optional_common.jl")
+include("shack_hartmann_fourier.jl")
 include(normpath(joinpath(@__DIR__, "..", "benchmarks", "support", "revolt_like_hil_common.jl")))
 include(normpath(joinpath(@__DIR__, "..", "scripts", "gpu_builder_contract.jl")))
 
@@ -142,6 +143,8 @@ function run_gpu_backend_target(::Type{B}) where {B<:Backends.GPUBackendTag}
         run_captured_wfs_replay_smoke(B)
         run_pyramid_fft_checks(Backends.gpu_backend_array_type(B))
         run_shack_hartmann_sampling_parity(B)
+        test_sh_fourier_sampling(Backends.gpu_backend_array_type(B))
+        test_wfs_fft_range(Backends.gpu_backend_array_type(B))
         run_captured_detector_replay_smoke(B)
         run_constant_poisson_frame_checks(Backends.gpu_backend_array_type(B))
         run_emccd_multiplication_checks(Backends.gpu_backend_array_type(B))

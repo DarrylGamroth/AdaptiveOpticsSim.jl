@@ -1020,7 +1020,7 @@ end
         @inbounds begin
             source_i = mod(i - shift_axis1[sample] - 1, n1) + 1
             source_j = mod(j - shift_axis2[sample] - 1, n2) + 1
-            output[i, j, sample] = _fraunhofer_intensity(
+            output[i, j, sample] = _scaled_abs2(
                 field_stack[source_i, source_j, sample], amplitude_scale)
         end
     end
@@ -1043,7 +1043,7 @@ function _direct_imaging_batch_intensity!(
             source_j = mod(j - shift2 - 1, n2) + 1
             for i in 1:n1
                 source_i = mod(i - shift1 - 1, n1) + 1
-                output[i, j, sample] = _fraunhofer_intensity(
+                output[i, j, sample] = _scaled_abs2(
                     field_stack[source_i, source_j, sample], amplitude_scale)
             end
         end

@@ -1184,15 +1184,7 @@ function compute_reference_actual_ka_cpu(case::ReferenceCase)
         rate = shack_hartmann_rate_map(wfs, pupil, src)
         prepared = prepare_wfs_optics(shack_hartmann_optics(wfs, src),
             pupil, rate)
-        optics = prepared.optics
-        WavefrontSensors._enqueue_shack_hartmann_rate!(
-            KA_CPU_STYLE,
-            rate,
-            pupil,
-            optics,
-            src,
-            WavefrontSensors._sh_front_end_wavelength(optics, pupil),
-        )
+        WavefrontSensors._enqueue_sh_rate!(KA_CPU_STYLE, rate, pupil, prepared, src)
         Backends.synchronize_backend!(KA_CPU_STYLE)
         return copy(rate.values)
     end
