@@ -54,15 +54,28 @@ end
     end
 end
 
-@kernel function fresnel_transfer_kernel!(transfer, freqs, coeff, n::Int)
-    i, j = @index(Global, NTuple)
-    if i <= n && j <= n
-        @inbounds begin
-            fx = freqs[i]
-            fy = freqs[j]
-            transfer[i, j] = cis(coeff * (fx * fx + fy * fy))
-        end
-    end
+@inline function _fresnel_axis_phase(k, n, scale::T) where {T}
+    # Only the magnitude of the signed FFT bin enters the quadratic phase.
+    bin = T(min(k, n - k))
+    return cispi(scale * bin^2)
+end
+
+_supports_float64(::ScalarCPUStyle) = true
+_supports_float64(style::AcceleratorStyle) = KernelAbstractions.supports_float64(style.backend)
+
+function _build_fresnel_transfer!(transfer, params::FresnelPropagationParams{T}) where {T}
+    # H(k,l) = h(k) h(l), h(k) = exp(-iπ λ z k² / (N Δx)²).
+    # Widen before forming the phase and round only the final product to the
+    # field precision. Both the temporary axis and the plane stay on device.
+    style = execution_style(transfer)
+    W = _supports_float64(style) ? promote_type(Float64, T) : T
+    n = params.padded_resolution
+    scale = -W(params.wavelength) * W(params.distance_m) / (n * W(params.input_sampling_m))^2
+    axis = similar(transfer, Complex{W}, n)
+    axis .= _fresnel_axis_phase.(0:(n - 1), n, scale)
+    transfer .= axis .* transpose(axis)
+    synchronize_backend!(style)
+    return transfer
 end
 
 _require_fresnel_spectrum(::_NativeFresnelFFT, scratch, plan) = nothing
@@ -124,11 +137,8 @@ function FresnelPropagationPlan(input::OpticalPlaneMetadata; distance_m::Real,
         T(distance_m),
     )
     transfer = _with_compute_device(input.device) do
-        freqs = allocate_array(input.backend, T, n)
         values = allocate_array(input.backend, input.numeric_type, n, n)
-        coeff = -T(pi) * params.wavelength * params.distance_m
-        fftfreq!(freqs, params.padded_resolution; d=params.input_sampling_m)
-        build_fresnel_transfer!(execution_style(values), values, freqs, coeff)
+        _build_fresnel_transfer!(values, params)
     end
     output_metadata = OpticalPlaneMetadata(output_kind, transfer;
         coordinate_domain=MetricCoordinates(),
@@ -181,21 +191,6 @@ function _complex_hadamard!(style, out, weights)
     _complex_hadamard_async!(style, out, weights)
     synchronize_backend!(style)
     return out
-end
-
-function build_fresnel_transfer!(::ScalarCPUStyle, transfer::AbstractMatrix{Complex{T}}, freqs::AbstractVector{T}, coeff::T) where {T<:AbstractFloat}
-    n = length(freqs)
-    @inbounds for j in 1:n, i in 1:n
-        fx = freqs[i]
-        fy = freqs[j]
-        transfer[i, j] = cis(coeff * (fx * fx + fy * fy))
-    end
-    return transfer
-end
-
-function build_fresnel_transfer!(style::AcceleratorStyle, transfer::AbstractMatrix{Complex{T}}, freqs::AbstractVector{T}, coeff::T) where {T<:AbstractFloat}
-    launch_kernel!(style, fresnel_transfer_kernel!, transfer, freqs, coeff, length(freqs); ndrange=size(transfer))
-    return transfer
 end
 
 # Consecutive drifts update the same field and reuse the prepared FFT resources

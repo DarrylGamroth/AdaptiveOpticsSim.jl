@@ -184,8 +184,8 @@ propagation over the three products was 1.19 × 10⁻⁵ in Float32 and
 and 8.89 × 10⁻¹⁶. The AMDGPU results match the earlier table. In a separate
 Float32 diagnostic, copying the CPU Fresnel transfer coefficients to CUDA
 reduced the relative relay error from 1.19 × 10⁻⁵ to 5.37 × 10⁻⁷.
-The ordinary and captured CUDA paths agreed exactly. The production
-coefficient formula and comparison tolerances are unchanged.
+The ordinary and captured CUDA paths agreed exactly. This measurement
+predates the coefficient change below.
 
 At 640² in Float64 the RTX 3080 required 6,553,600 bytes of work storage
 per cuFFT transform. The previous inverse execution allocated that amount
@@ -225,6 +225,75 @@ julia --project=. --threads=1 "$script" cpu 15
 julia --project=test/cuda --threads=1 "$script" cuda 15
 julia --project=test/amdgpu --threads=1 "$script" amd 15
 ```
+
+## Fresnel coefficient precision
+
+The [transfer builder](../../../../src/optics/fresnel.jl) evaluates
+h(k) = exp(−iπ λ z k² / (N Δx)²) once per axis bin and forms
+H(k, ℓ) = h(k) h(ℓ). CPU and CUDA use Float64 arithmetic through the
+complex product, then store it in the field precision. The temporary axis
+and transfer plane live on the selected backend. Replay uses the same
+stored plane and FFT resources as before.
+
+The [regression tests](../../../../test/optical_train_graph.jl) use
+[direct Fourier sums](../../../../test/layered_fresnel.jl) at 256-bit
+precision on 15² and 16² grids. They start from the same represented
+samples, pitch and wavelength as the plan. On both CPU and CUDA, seven
+Float32 checks failed at `ccc21a6d` and all 20 checks across both precisions
+passed after the change. On the 16² grid the relative Float32 relay error
+fell from 4.18 × 10⁻⁵ to 2.01 × 10⁻⁷ on CPU and from 4.33 × 10⁻⁵ to
+2.85 × 10⁻⁷ on CUDA.
+
+The plan still converts wavelength, pitch and distance to the field's
+real type before coefficient preparation. A separate 16² check kept the
+Float32 pitch and wavelength and passed 5001.0002 m as Float64. The plan
+stored 5001 m. On both backends the relative L₂ transfer error was
+2.07 × 10⁻⁸ against the stored distance and 1.11 × 10⁻⁵ against the
+supplied distance. Retaining the supplied parameter precision is a
+separate opportunity.
+
+For the 480² replay, a separate NumPy 2.2.4 calculation used extended
+precision (64-bit significand), signed FFT frequencies, the total drift
+distance to each branch, and a direct centered Fourier matrix for the
+focal planes. The [errors](fresnel-errors.csv) are relative L₂ norms.
+The flux column gives the largest relative deviation from incident power
+across the two fields and the sensor image.
+
+| Backend | Precision | Relay field | Focal field | Sensor image | Flux |
+|---|---|---:|---:|---:|---:|
+| CPU | Float32 | 3.19 × 10⁻⁷ | 3.55 × 10⁻⁷ | 4.97 × 10⁻⁷ | 2.32 × 10⁻⁷ |
+| CUDA | Float32 | 4.39 × 10⁻⁷ | 4.93 × 10⁻⁷ | 7.29 × 10⁻⁷ | 2.23 × 10⁻⁷ |
+| CPU | Float64 | 3.08 × 10⁻¹⁴ | 3.08 × 10⁻¹⁴ | 7.69 × 10⁻¹⁵ | 9.45 × 10⁻¹⁶ |
+| CUDA | Float64 | 3.08 × 10⁻¹⁴ | 3.08 × 10⁻¹⁴ | 7.72 × 10⁻¹⁵ | 8.93 × 10⁻¹⁶ |
+
+The [paired timings](fresnel-preparation.csv) compare the original and
+separable builders in the same process. Each entry is the median of 15
+alternating pairs after two warm-ups, with collection before timing and
+device completion inside the measurement. The single plan uses 5001 m.
+Total preparation includes all three drifts, graph binding and CUDA capture.
+
+| Backend | Precision | Single plan, ms | Total preparation, ms |
+|---|---|---:|---:|
+| CPU | Float32 | 3.088 → 0.153 | 9.732 → 2.847 |
+| CPU | Float64 | 3.521 → 0.240 | 13.820 → 5.377 |
+| CUDA | Float32 | 0.073 → 0.081 | 0.823 → 0.831 |
+| CUDA | Float64 | 0.131 → 0.083 | 10.303 → 9.583 |
+
+The CUDA Float32 plan cost about 8 μs more. The GPU was shared, and the
+interquartile ranges for total CUDA preparation overlap in both precisions.
+The wider temporary axes added 17,280 device bytes across the three
+Float32 plans and 11,520 bytes in Float64. The allocation count stayed
+at 19 for graph preparation.
+
+All three CUDA nodes were captured. Both backends and precisions matched
+explicit propagation bit for bit, including after reset and collection.
+Each 256-step warmed run recorded zero host and device allocations.
+Nsight Systems counted one graph launch, one event wait, 32 kernels
+and no host transfers per frame in each precision. The 32 kernels include
+six device copies and three Fresnel multiplications. The profiler's context
+synchronization followed `cuProfilerStop`.
+The sibling archive `aos-fresnel-coefficients-20261211-szZJA35L` holds
+the paired harness, frame dumps, extended-precision calculation and traces.
 
 ## Earlier environment and reproduction
 

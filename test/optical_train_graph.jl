@@ -49,6 +49,46 @@ function explicit_train_graph!(p)
     return (Array(p.relay.values), Array(p.focal.values), Array(p.image.values))
 end
 
+# Use the represented physical inputs. Widening decimal literals instead would
+# include the error from rounding the grid and wavelength to the field type.
+function train_graph_errors(p, products)
+    input = Array(p.field.values)
+    transfer = Array(p.second_drift.plan.transfer)
+    relay, focal, image = map(Array, products)
+    return setprecision(BigFloat, 256) do
+        n = size(input, 1)
+        dx = BigFloat(p.field.metadata.sampling[1])
+        λ = BigFloat(p.field.metadata.spectral.wavelength_m)
+        incident = Complex{BigFloat}.(input)
+        mid = drift_reference(incident, dx, λ, 745)
+        expected = drift_reference(mid, dx, λ, 5001)
+        sensor = drift_reference(expected, dx, λ, -320)
+        # Unitary focal-plane sum about the physical center of the grid.
+        positions = (0:n-1) .- BigFloat(n - 1) / 2
+        dft = [cispi(-2u * x / n) for u in positions, x in positions]
+        focus(field) = dft * field * transpose(dft) / n
+        relative(a, b) = Float64(norm(a - b) / norm(b))
+        flux = sum(abs2, incident)
+        energies = (sum(abs2, Complex{BigFloat}.(relay)), sum(abs2, Complex{BigFloat}.(focal)),
+            sum(BigFloat, image))
+        return (; transfer=relative(transfer, drift_transfer_reference(n, dx, λ, 5001)),
+            relay=relative(relay, expected), focal=relative(focal, focus(expected)),
+            image=relative(image, abs2.(focus(sensor))),
+            flux=Float64(maximum(e -> abs(e / flux - 1), energies)))
+    end
+end
+
+function test_fresnel_precision(p, products)
+    T = real(eltype(p.field.values))
+    errors = train_graph_errors(p, products)
+    @test errors.transfer < (T === Float32 ? 5e-8 : 1e-13)
+    tolerance = T === Float32 ? 2e-6 : 2e-13
+    @test errors.relay < tolerance
+    @test errors.focal < tolerance
+    @test errors.image < tolerance
+    @test errors.flux < 16eps(T)
+end
+
 function train_graph_definition(p, first_stage=p.first_drift)
     prefix = prepare_optical_train(p.field, first_stage)
     relay = prepare_optical_train(p.field, prefix, p.second_drift)
@@ -186,6 +226,10 @@ end
 function test_optical_train_graph(selector)
     storage = Backends.array_backend_type(selector)
     @testset "Shared optical train graph ($T)" for T in (Float32, Float64)
+        @testset "Odd-grid Fresnel precision" begin
+            odd = train_graph_optics(train_graph_field(storage(randn(Xoshiro(21), Complex{T}, 15, 15))))
+            test_fresnel_precision(odd, explicit_train_graph!(odd))
+        end
         rng = Xoshiro(21)
         frames = ntuple(_ -> randn(rng, Complex{T}, 16, 16), 2)
         p = train_graph_optics(train_graph_field(storage(copy(first(frames)))))
@@ -235,6 +279,7 @@ function test_train_graph_frames(graph, p, cpu, frames, selector)
         wait_graph_step!(ticket)
         @test !graph_step_pending(graph) && graph_step_sequence(graph) == step
         @test Array(p.field.values) == values
+        step == 1 && test_fresnel_precision(p, products)
         expected = explicit_train_graph!(p)
         cpu_expected = explicit_train_graph!(cpu)
         for (actual, reference, cpu_reference) in zip(products, expected, cpu_expected)

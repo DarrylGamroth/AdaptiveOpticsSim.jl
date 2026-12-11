@@ -1,11 +1,17 @@
 # Direct Fourier sums on a small periodic grid, independent of AOS propagation
 # plans, FFT frequency ordering, screen extraction and centering code.
+function drift_transfer_reference(n, sampling, wavelength, distance)
+    bins = [k <= (n - 1) ÷ 2 ? k : k - n for k in 0:n-1]
+    frequencies = bins ./ (n * sampling)
+    return [cispi(-wavelength * distance * (fx^2 + fy^2))
+        for fx in frequencies, fy in frequencies]
+end
+
 function drift_reference(field, sampling, wavelength, distance)
     n = size(field, 1)
-    bins = [k <= (n - 1) ÷ 2 ? k : k - n for k in 0:n-1]
-    transform = [cispi(-2k * x / n) for k in bins, x in 0:n-1]
-    phase = [cispi(-wavelength * distance * (k^2 + l^2) / (n * sampling)^2)
-        for k in bins, l in bins]
+    T = promote_type(Float64, real(eltype(field)))
+    transform = [cispi(T(-2k * x) / n) for k in 0:n-1, x in 0:n-1]
+    phase = drift_transfer_reference(n, T(sampling), T(wavelength), T(distance))
     spectrum = transform * field * transpose(transform)
     return adjoint(transform) * (spectrum .* phase) * conj(transform) / n^2
 end

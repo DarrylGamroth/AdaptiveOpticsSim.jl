@@ -157,7 +157,6 @@ import ..AdaptiveOpticsSim:
     _union_members_are_concrete,
     circshift2d!,
     config_value,
-    fftfreq!,
     fftshift2d!
 
 import ..Backends:

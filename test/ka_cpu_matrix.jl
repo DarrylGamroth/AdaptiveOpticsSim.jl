@@ -935,14 +935,6 @@ end
         mark_ka_cpu_kernel!(:complex_hadamard_kernel!)
         @test ka_copy == scalar_copy
 
-        freqs = collect(range(0.0, 1.0; length=4))
-        scalar_transfer = similar(input)
-        ka_transfer = similar(input)
-        AdaptiveOpticsSim.Optics.build_fresnel_transfer!(SCALAR_CPU_STYLE, scalar_transfer, freqs, -0.1)
-        AdaptiveOpticsSim.Optics.build_fresnel_transfer!(KA_CPU_STYLE, ka_transfer, freqs, -0.1)
-        mark_ka_cpu_kernel!(:fresnel_transfer_kernel!)
-        @test ka_cpu_close(ka_transfer, scalar_transfer)
-
         pupil = fill(true, 4, 4)
         pupil[1, 2] = false
         basis = reshape(collect(range(0.0, 1.0; length=32)), 4, 4, 2)
