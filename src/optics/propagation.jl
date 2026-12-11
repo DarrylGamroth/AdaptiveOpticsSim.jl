@@ -83,13 +83,26 @@ function propagation_output(field::ElectricField,
     return ElectricField(propagation_output_metadata(model), values)
 end
 
-@inline propagate_field!(out::AbstractMatrix{Complex{T}}, field::ElectricField,
-    model::AbstractPropagationModel) where {T<:AbstractFloat} =
-    propagate_field!(out, field, propagation_plan(model), propagation_workspace(model))
+"""
+    propagate!(out, field::ElectricField, model)
 
-function propagate_field!(out::ElectricField, field::ElectricField, model::AbstractPropagationModel)
+Propagate `field` with a prepared optical model and return `out`.
+`FraunhoferPropagation` and `FresnelPropagation` write the complex output
+field to an `ElectricField` or complex matrix. `FraunhoferPropagation` also
+writes focal-plane intensity directly to an `IntensityMap` or real matrix.
+Optical products carry the destination plane metadata.
+
+Use [`intensity!`](@ref) to measure a field in its current plane.
+"""
+function propagate! end
+
+@inline propagate!(out::AbstractMatrix{Complex{T}}, field::ElectricField,
+    model::AbstractPropagationModel) where {T<:AbstractFloat} =
+    propagate!(out, field, propagation_plan(model), propagation_workspace(model))
+
+function propagate!(out::ElectricField, field::ElectricField, model::AbstractPropagationModel)
     out.metadata == propagation_output_metadata(model) || throw(InvalidConfiguration(
         "destination ElectricField metadata does not match the prepared propagation output"))
-    propagate_field!(out.values, field, model)
+    propagate!(out.values, field, model)
     return out
 end

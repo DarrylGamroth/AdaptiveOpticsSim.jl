@@ -661,7 +661,7 @@ end
 
     physical_propagation = FraunhoferPropagation(physical_field)
     physical_intensity = IntensityMap(physical_field, physical_propagation)
-    fraunhofer_intensity_from_field!(physical_intensity, physical_field,
+    Optics.propagate!(physical_intensity, physical_field,
         physical_propagation)
     @test physical_intensity.metadata.normalization isa
         PhotonRateNormalization
@@ -723,7 +723,7 @@ end
     normalized_propagation = FraunhoferPropagation(normalized_field)
     normalized_intensity = IntensityMap(normalized_field,
         normalized_propagation)
-    fraunhofer_intensity_from_field!(normalized_intensity, normalized_field,
+    Optics.propagate!(normalized_intensity, normalized_field,
         normalized_propagation)
     @test normalized_intensity.metadata.normalization isa
         DimensionlessNormalization
@@ -1187,7 +1187,7 @@ end
     @test Optics.propagation_output_metadata(fraunhofer).coordinate_domain isa
         AngularCoordinates
     centered_rate = similar(field.values, Float64)
-    fraunhofer_intensity_from_field!(centered_rate, field, fraunhofer)
+    Optics.propagate!(centered_rate, field, fraunhofer)
     direct = prepare_direct_imaging(wavefront, src;
         zero_padding=2)
     rate_map = form_direct_image!(direct)
@@ -1245,7 +1245,7 @@ end
     @test intensity_buffer ≈ abs2.(field_simple.values)
 
     propagated = propagation_output(field, fraunhofer)
-    propagate_field!(propagated, field, fraunhofer)
+    Optics.propagate!(propagated, field, fraunhofer)
     propagated_intensity = similar(propagated.values, Float64)
     @. propagated_intensity = abs2(propagated.values)
     @test propagated_intensity ≈ centered_rate atol=1e-10 rtol=1e-10
@@ -1256,18 +1256,19 @@ end
 
     fresnel = FresnelPropagation(field; distance_m=25.0)
     fresnel_out = propagation_output(field, fresnel)
-    propagate_field!(fresnel_out, field, fresnel)
+    @test Optics.propagate!(fresnel_out, field, fresnel) === fresnel_out
+    @test Atmospheres.propagate! === Optics.propagate!
     @test size(fresnel_out.values) == size(field.values)
     @test isfinite(sum(abs, fresnel_out.values))
     reverse_fresnel = FresnelPropagation(fresnel_out; distance_m=-25.0,
         output_kind=PupilPlane())
     reverse_output = propagation_output(fresnel_out, reverse_fresnel)
-    propagate_field!(reverse_output, fresnel_out, reverse_fresnel)
+    Optics.propagate!(reverse_output, fresnel_out, reverse_fresnel)
     @test reverse_output.values ≈ field.values atol=1e-9 rtol=1e-9
 
     zero_fresnel = FresnelPropagation(field; distance_m=0.0)
     zero_out = propagation_output(field, zero_fresnel)
-    propagate_field!(zero_out, field, zero_fresnel)
+    Optics.propagate!(zero_out, field, zero_fresnel)
     @test zero_out.values ≈ field.values atol=1e-10 rtol=1e-10
 
     atm_tel = Telescope(resolution=16, diameter=8.0, central_obstruction=0.0)
@@ -1412,7 +1413,7 @@ end
             expected = sum(amplitudes .* phase_factors .* waves)
             propagation = FresnelPropagation(field; distance_m)
             output = propagation_output(field, propagation)
-            propagate_field!(output, field, propagation)
+            Optics.propagate!(output, field, propagation)
             @test output.values ≈ expected atol=tolerance rtol=tolerance
             @test sum(abs2, output.values) ≈ n^2 * sum(abs2, amplitudes) rtol=tolerance
         end

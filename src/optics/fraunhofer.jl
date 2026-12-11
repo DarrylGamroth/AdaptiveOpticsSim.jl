@@ -181,7 +181,7 @@ function _enqueue_fraunhofer_fft!(workspace::FraunhoferPropagationWorkspace, inp
     return scratch
 end
 
-function propagate_field!(out::AbstractMatrix{Complex{T}},
+function propagate!(out::AbstractMatrix{Complex{T}},
     field::ElectricField, plan::FraunhoferPropagationPlan,
     workspace::FraunhoferPropagationWorkspace) where {T<:AbstractFloat}
     _require_plan_match(field, plan)
@@ -223,7 +223,7 @@ end
 # The raw FFT magnitude can overflow when squared even if the intensity is finite.
 @inline _scaled_abs2(z, amplitude_scale) = abs2(z * amplitude_scale)
 
-function fraunhofer_intensity_from_field!(out::AbstractMatrix{T},
+function propagate!(out::AbstractMatrix{T},
     field::ElectricField, plan::FraunhoferPropagationPlan,
     workspace::FraunhoferPropagationWorkspace) where {T<:AbstractFloat}
     _require_plan_match(field, plan)
@@ -239,13 +239,12 @@ function fraunhofer_intensity_from_field!(out::AbstractMatrix{T},
     return out
 end
 
-@inline fraunhofer_intensity_from_field!(out::AbstractMatrix{T},
+@inline propagate!(out::AbstractMatrix{T},
     field::ElectricField, model::FraunhoferPropagation) where {
     T<:AbstractFloat,
-} = fraunhofer_intensity_from_field!(out, field, model.plan,
-    model.workspace)
+} = propagate!(out, field, propagation_plan(model), propagation_workspace(model))
 
-function fraunhofer_intensity_from_field!(out::IntensityMap,
+function propagate!(out::IntensityMap,
     field::ElectricField, model::FraunhoferPropagation)
     output_metadata = propagation_output_metadata(model)
     require_same_plane_grid(out.metadata, output_metadata;
@@ -255,7 +254,7 @@ function fraunhofer_intensity_from_field!(out::IntensityMap,
         label="Fraunhofer intensity destination")
     _require_incoherent_policy(out.metadata.coherence,
         "Fraunhofer intensity destination")
-    fraunhofer_intensity_from_field!(out.values, field, model)
+    propagate!(out.values, field, model)
     return out
 end
 

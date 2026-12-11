@@ -43,7 +43,8 @@ export prepare_incoherent_sum, accumulate_intensity!
 export PupilFieldFormationPlan, prepare_pupil_field
 export fill_electric_field!, fill_electric_field_async!
 export FraunhoferPropagation, FresnelPropagation
-export propagation_output, propagate_field!, fraunhofer_intensity_from_field!
+export propagation_output, propagate!
+public intensity!
 export prepare_direct_imaging, form_direct_image!, direct_imaging_output
 export direct_imaging_components, prepare_direct_imaging_batch
 

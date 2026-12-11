@@ -50,9 +50,9 @@ end
 
     first_fraunhofer = similar(field.values)
     second_fraunhofer = similar(field.values)
-    propagate_field!(first_fraunhofer, field, fraunhofer_plan,
+    Optics.propagate!(first_fraunhofer, field, fraunhofer_plan,
         Optics.propagation_workspace(fraunhofer))
-    propagate_field!(second_fraunhofer, field, fraunhofer_plan,
+    Optics.propagate!(second_fraunhofer, field, fraunhofer_plan,
         replacement_fraunhofer_workspace)
     @test first_fraunhofer ≈ second_fraunhofer
     @test replacement_fraunhofer_workspace !==
@@ -64,9 +64,9 @@ end
         Optics.FresnelPropagationWorkspace(fresnel_plan, field.values)
     first_fresnel = similar(field.values)
     second_fresnel = similar(field.values)
-    propagate_field!(first_fresnel, field, fresnel_plan,
+    Optics.propagate!(first_fresnel, field, fresnel_plan,
         Optics.propagation_workspace(fresnel))
-    propagate_field!(second_fresnel, field, fresnel_plan,
+    Optics.propagate!(second_fresnel, field, fresnel_plan,
         replacement_fresnel_workspace)
     @test first_fresnel ≈ second_fresnel
     @test fresnel_plan.transfer !== field.values
@@ -77,7 +77,7 @@ end
         propertynames(replacement_fresnel_workspace)) == 1
     @test !Base.mightalias(replacement_fresnel_workspace.scratch, fresnel.workspace.scratch)
     in_place = ElectricField(field.metadata, copy(field.values))
-    propagate_field!(in_place.values, in_place, fresnel_plan, replacement_fresnel_workspace)
+    Optics.propagate!(in_place.values, in_place, fresnel_plan, replacement_fresnel_workspace)
     @test in_place.values == first_fresnel
     aliased_workspace = Optics.FresnelPropagationWorkspace(fresnel_plan.transfer,
         replacement_fresnel_workspace.fft)

@@ -29,13 +29,14 @@ end
 
 function verify(stage)
     image = form_direct_image!(stage)
-    model = FraunhoferPropagation(stage.plan.propagation, stage.workspace.propagation)
+    model = FraunhoferPropagation(stage.field)
     focal = propagation_output(stage.field, model)
-    propagate_field!(focal, stage.field, model)
+    Optics.propagate!(focal, stage.field, model)
     reference = similar(image.values)
     Optics.intensity!(reference, focal)
     values = Array(image.values)
-    @assert values == Array(reference)
+    # Only the complex-field path rounds the final unit-magnitude phase.
+    @assert all(isapprox.(values, Array(reference); rtol=8eps(eltype(values)), atol=0))
     @assert all(isfinite, values) && sum(values) > 0
     println("digest ", eltype(values), " ", size(values, 1), " ",
         bytes2hex(sha256(reinterpret(UInt8, vec(values)))))

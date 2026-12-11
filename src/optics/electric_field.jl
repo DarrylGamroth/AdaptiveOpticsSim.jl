@@ -556,6 +556,7 @@ function _apply_amplitude!(style::AcceleratorStyle, field::ElectricField,
     return field
 end
 
+"""Write `abs2` of each sample of `field` in its current plane to `out`."""
 function intensity!(out::AbstractMatrix{T}, field::ElectricField) where {T<:AbstractFloat}
     size(out) == size(field.values) ||
         throw(DimensionMismatchError("intensity output must match ElectricField size"))

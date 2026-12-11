@@ -91,6 +91,7 @@ import ..Optics:
     intensity!,
     plane_metadata,
     prepare_pupil_field,
+    propagate!,
     pupil_mask,
     pupil_reflectivity,
     require_leaf_source,

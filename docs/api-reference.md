@@ -70,10 +70,16 @@ Major families:
 
 Prepared paths use names such as `prepare_direct_imaging`,
 `form_direct_image!`, `prepare_pupil_field`, `fill_electric_field!`,
-`propagate_field!`, `set_command!`, `update_surface!`, and `apply_surface!`.
+`Optics.propagate!`, `set_command!`, `update_surface!`, and `apply_surface!`.
 Prepared owners and immutable plan accessors are supported advanced seams;
 replaceable propagation/direct-imaging scratch and batch compatibility
 signatures are implementation details.
+
+`Optics.propagate!(out, field, model)` writes a complex `ElectricField` for
+either Fraunhofer or Fresnel propagation. A Fraunhofer model can also write
+directly to a focal-plane `IntensityMap`. Complex and real matrix destinations
+are supported for the corresponding outputs. To measure an already propagated
+field in its current plane, call `Optics.intensity!(values, field)`.
 
 ### Spectral synthesis
 

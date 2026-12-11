@@ -227,7 +227,7 @@ function propagate_fresnel_field!(out::AbstractMatrix{Complex{T}}, input::Abstra
     return out
 end
 
-function propagate_field!(out::AbstractMatrix{Complex{T}},
+function propagate!(out::AbstractMatrix{Complex{T}},
     field::ElectricField, plan::FresnelPropagationPlan,
     workspace::FresnelPropagationWorkspace) where {T<:AbstractFloat}
     _require_plan_match(field, plan)

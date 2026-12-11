@@ -364,17 +364,9 @@ function _prepare_direct_imaging(
         InvalidConfiguration(
             "direct-imaging field and output storage must not alias"))
     shift_samples = _direct_imaging_shift(output, src)
-    plan = DirectImagingPlan{
-        typeof(input_plan),typeof(field.metadata),typeof(output.metadata),
-        typeof(propagation.plan),
-    }(
-        input_plan,
-        field.metadata,
-        output.metadata,
-        propagation.plan,
-        shift_samples,
-    )
-    workspace = DirectImagingWorkspace(propagation.workspace, output.values, shift_samples)
+    plan = DirectImagingPlan(input_plan, field.metadata, output.metadata,
+        propagation_plan(propagation), shift_samples)
+    workspace = DirectImagingWorkspace(propagation_workspace(propagation), output.values, shift_samples)
     return (; plan, workspace)
 end
 
@@ -751,7 +743,7 @@ function _form_direct_image!(output::IntensityMap, field::ElectricField,
     plan::DirectImagingPlan, workspace::DirectImagingWorkspace)
     shifted = plan.shift_samples != (0, 0)
     destination = shifted ? something(workspace.unshifted_intensity) : output.values
-    fraunhofer_intensity_from_field!(destination, field, plan.propagation, workspace.propagation)
+    propagate!(destination, field, plan.propagation, workspace.propagation)
     shifted && shift_direct_image!(output.values, destination, plan.shift_samples)
     return output
 end

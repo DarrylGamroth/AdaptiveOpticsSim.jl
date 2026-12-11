@@ -1702,7 +1702,7 @@ function run_optional_plane_product_checks(tel::Telescope,
 
     fraunhofer = FraunhoferPropagation(field)
     propagated = propagation_output(field, fraunhofer)
-    propagate_field!(propagated, field, fraunhofer)
+    Optics.propagate!(propagated, field, fraunhofer)
     @test propagated.values isa BackendArray
     @test propagated.metadata.kind isa FocalPlane
 
@@ -2824,7 +2824,7 @@ function run_optional_atmospheric_field_plan_checks(tel, pupil, src, backend)
     geometric = propagate_atmosphere_field!(geom_prop, atm, epoch)
     @test Array(geometric.values) ≈ Array(receiver.values .* incident.values) rtol=1e-5
     expected = similar(incident.values)
-    propagate_field!(expected, incident, FresnelPropagation(incident; distance_m=altitude))
+    Optics.propagate!(expected, incident, FresnelPropagation(incident; distance_m=altitude))
     expected .*= receiver.values
     actual = propagate_atmosphere_field!(fresnel_prop, atm, epoch)
     @test Array(actual.values) ≈ Array(expected) rtol=10eps(T)

@@ -40,7 +40,7 @@ function test_padded_pupil_coordinates(selector)
             copyto!(pupil.amplitude, amplitude)
             copyto!(pupil.opd, opd)
             fill_electric_field!(field, pupil, formation)
-            propagate_field!(focal, field, model)
+            Optics.propagate!(focal, field, model)
             # Sum only original pupil samples at their original metric coordinates.
             scale = sqrt(Float64(photon_irradiance(source)) * prod(Float64.(pupil.metadata.sampling)))
             physical = scale .* amplitude .* cispi.(2 .* Float64.(opd) ./ Float64(λ))
@@ -54,11 +54,11 @@ function test_padded_pupil_coordinates(selector)
                 # A zero-distance drift is the identity, including its phase reference.
                 drift = FresnelPropagation(field; distance_m=zero(T))
                 intermediate = propagation_output(field, drift)
-                propagate_field!(intermediate, field, drift)
+                Optics.propagate!(intermediate, field, drift)
                 @test intermediate.metadata.origin == field.metadata.origin
                 @test intermediate.metadata.centering == field.metadata.centering
                 to_focus = FraunhoferPropagation(intermediate)
-                propagate_field!(focal, intermediate, to_focus)
+                Optics.propagate!(focal, intermediate, to_focus)
                 @test Array(focal.values) ≈ expected rtol=32eps(T)
             end
         end
@@ -76,6 +76,7 @@ function test_fraunhofer_normalization(selector)
         model = FraunhoferPropagation(field)
         focal = propagation_output(field, model)
         image = IntensityMap(field, model)
+        pupil_intensity = similar(image.values)
         tolerance = 128eps(T)
         for pattern in (:flat, :asymmetric_tilt)
             input = [pattern === :flat ? one(Complex{T}) :
@@ -84,11 +85,13 @@ function test_fraunhofer_normalization(selector)
                 for i in 1:n, j in 1:n]
             copyto!(field.values, input)
             expected = fraunhofer_coordinate_sum(input, field.metadata, focal.metadata, λ)
-            propagate_field!(focal, field, model)
+            @test Optics.propagate!(focal, field, model) === focal
             actual = Array(focal.values)
             @test actual ≈ expected rtol=tolerance atol=tolerance * n
             @test sum(abs2, actual) ≈ sum(abs2, input) rtol=tolerance
-            fraunhofer_intensity_from_field!(image, field, model)
+            @test Optics.intensity!(pupil_intensity, field) === pupil_intensity
+            @test Array(pupil_intensity) ≈ abs2.(input) rtol=tolerance
+            @test Optics.propagate!(image, field, model) === image
             @test Array(image.values) ≈ abs2.(expected) rtol=tolerance atol=tolerance * n^2
             @test sum(Array(image.values)) ≈ sum(abs2, input) rtol=tolerance
 
@@ -142,9 +145,9 @@ function test_fraunhofer_normalization(selector)
         # Squaring the unnormalized DC amplitude would overflow at the larger input.
         for amplitude in (one(T), sqrt(floatmax(T)) / (4n))
             fill!(field.values, complex(amplitude, -amplitude))
-            propagate_field!(focal, field, model)
+            Optics.propagate!(focal, field, model)
             Optics.intensity!(expected, focal)
-            @test fraunhofer_intensity_from_field!(image, field, model) === image
+            @test Optics.propagate!(image, field, model) === image
             values = Array(image.values)
             @test all(isfinite, values)
             @test values ≈ Array(expected) rtol=32eps(T)
