@@ -76,11 +76,13 @@ end
     model::AbstractPropagationModel) =
     (_require_plan_match(field, propagation_plan(model)); model)
 
+"""Allocate a complex field on the input backend using the model’s output grid and element type."""
 function propagation_output(field::ElectricField,
     model::AbstractPropagationModel)
     _require_model_match(field, model)
-    values = similar(field.values)
-    return ElectricField(propagation_output_metadata(model), values)
+    output = propagation_output_metadata(model)
+    values = similar(field.values, output.numeric_type, output.dimensions)
+    return ElectricField(output, values)
 end
 
 """

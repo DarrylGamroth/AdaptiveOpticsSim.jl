@@ -1186,6 +1186,14 @@ end
         tel,
         zeros(Float64, 31, 32),
     )
+    amplitude_parent = ones(Float64, 64, 64)
+    amplitude = @view amplitude_parent[1:2:63, 2:2:64]
+    live = @inferred PupilFunction(tel, bound_opd; amplitude)
+    @test pupil_amplitude(live) === amplitude
+    @test opd_map(live) === bound_opd
+    @test pupil_support(live) == pupil_mask(tel)
+    @test_throws DimensionMismatchError PupilFunction(tel, bound_opd; amplitude=zeros(31, 32))
+    @test_throws InvalidConfiguration PupilFunction(tel, bound_opd; amplitude=zeros(Float32, 32, 32))
     field = ElectricField(wavefront, src; zero_padding=2)
     formation = prepare_pupil_field(wavefront, src, field)
     fill_electric_field!(field, wavefront, formation)

@@ -65,7 +65,45 @@ function test_padded_pupil_coordinates(selector)
     end
 end
 
+# An extension model that crops the input field and changes its precision.
+struct TestCropPlan{I,O} <: Optics.AbstractPropagationPlan
+    input_metadata::I
+    output_metadata::O
+end
+struct TestCropModel{P} <: Optics.AbstractPropagationModel
+    plan::P
+end
+function Optics.propagate!(out::AbstractMatrix{ComplexF32}, field::ElectricField, ::TestCropModel)
+    out .= view(field.values, axes(out)...)
+    return out
+end
+
+function test_propagation_output_grid(backend)
+    @testset "Model-declared field storage" begin
+        telescope = Telescope(; resolution=8, diameter=2, backend)
+        pupil = PupilFunction(telescope)
+        src = Source(; band=:custom, wavelength=750e-9, photon_irradiance=1)
+        field = ElectricField(pupil, src)
+        samples = ComplexF64[complex(i/7, j/11) for i in 1:8, j in 1:8]
+        copyto!(field.values, samples)
+        grid = similar(field.values, ComplexF32, (3, 5))
+        input = field.metadata
+        declared = OpticalPlaneMetadata(input.kind, grid; input.coordinate_domain,
+            input.sampling, input.origin, input.orientation, input.spectral,
+            input.normalization, input.spatial_measure, input.coherence)
+        model = TestCropModel(TestCropPlan(input, declared))
+        out = propagation_output(field, model)
+        @test out.metadata === declared
+        @test size(out.values) == (3, 5)
+        @test eltype(out.values) === ComplexF32
+        @test compute_device(out.values) == compute_device(field.values)
+        @test Optics.propagate!(out, field, model) === out
+        @test Array(out.values) == ComplexF32.(samples[1:3, 1:5])
+    end
+end
+
 function test_fraunhofer_normalization(selector)
+    test_propagation_output_grid(selector)
     test_padded_pupil_coordinates(selector)
     @testset "Fraunhofer physical coordinates ($T, n=$n)" for T in (Float32, Float64), n in (7, 8)
         λ = T(800e-9)

@@ -1612,11 +1612,8 @@ function _amplitude_ports(config, T)
         config.amplitude_schema, :column_major),)
 end
 
-_sensor_pupil(telescope, inputs::NamedTuple{(:opd,)}) = PupilFunction(telescope, inputs.opd)
-function _sensor_pupil(telescope, inputs::NamedTuple{(:opd,:amplitude)})
-    return Optics._pupil_function_with_opd(telescope, inputs.opd,
-        Backends.backend(inputs.opd), inputs.amplitude)
-end
+_sensor_pupil(telescope, inputs) =
+    PupilFunction(telescope, inputs.opd; amplitude=get(inputs, :amplitude, nothing))
 
 struct ShackHartmannRateNode{T<:AbstractFloat} end
 

@@ -89,7 +89,43 @@ function layered_fresnel_checks(storage)
     end
 end
 
+function bound_sensor_pupil_checks(storage)
+    n = 16
+    opd = storage(zeros(Float32, n, n))
+    amplitude = similar(opd)
+    target = Backends.compute_device(opd)
+    options = (; resolution=n, telescope_diameter_m=2, source_wavelength_m=750e-9,
+        source_photon_irradiance_m2_s=8, opd_schema="test.opd/1",
+        amplitude_schema="test.amplitude/1", photon_rate_schema="test.rate/1", T=Float32)
+    sh = shack_hartmann_rate_node(:sensor; options..., n_lenslets=2,
+        n_pix_subap=4, pixel_scale_arcsec=0.15, detector_sampling=:fourier)
+    pyramid = pyramid_rate_node(:sensor; options..., pupil_samples=8, modulation=0)
+    @testset "$family live pupil" for (family, node) in ((:ShackHartmann, sh), (:Pyramid, pyramid))
+        fill!(opd, 0)
+        fill!(amplitude, 1)
+        definition = algorithm_graph((node,);
+            inputs=(graph_input(:opd, :sensor => :opd, opd),
+                graph_input(:amplitude, :sensor => :amplitude, amplitude)),
+            outputs=(graph_output(:rate, :sensor => :photon_rate),))
+        graph = prepare_algorithm_graph(definition; target, execution=StreamGraphExecution())
+        pupil = AlgorithmGraphs.prepared_graph_node(graph, Val(:sensor)).prepared.input
+        @test pupil.opd === opd
+        @test pupil.amplitude === amplitude
+        step_graph!(graph)
+        flat = Array(graph_output(graph, Val(:rate)))
+        copyto!(opd, Float32[50e-9 * (i - j) for i in 1:n, j in 1:n])
+        step_graph!(graph)
+        tilted = Array(graph_output(graph, Val(:rate)))
+        @test sum(tilted) > 0
+        @test !isapprox(tilted, flat; rtol=1e-3)
+        fill!(amplitude, 0.5f0)
+        step_graph!(graph)
+        @test Array(graph_output(graph, Val(:rate))) ≈ 0.25f0 .* tilted rtol=2f-5
+    end
+end
+
 function layered_graph_checks(storage)
+    bound_sensor_pupil_checks(storage)
     target = Backends.compute_device(storage(zeros(Float32, 1)))
     @testset "Layered pupil graph" for low_frequency_completion in (false, true)
         physical = (; resolution=16, telescope_diameter_m=1.22, central_obstruction_ratio=0.2,

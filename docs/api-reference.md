@@ -75,6 +75,12 @@ Prepared owners and immutable plan accessors are supported advanced seams;
 replaceable propagation/direct-imaging scratch and batch compatibility
 signatures are implementation details.
 
+`PupilFunction(telescope, opd; amplitude)` binds both supplied matrices by
+reference. Later writes to either matrix are visible to prepared sensors.
+Omitting `amplitude` derives the field amplitude from telescope reflectivity.
+
+`propagation_output(field, model)` allocates a complex destination with the
+model’s declared output dimensions and precision on the input backend.
 `Optics.propagate!(out, field, model)` writes a complex `ElectricField` for
 either Fraunhofer or Fresnel propagation. A Fraunhofer model can also write
 directly to a focal-plane `IntensityMap`. Complex and real matrix destinations
