@@ -549,8 +549,20 @@ function _ordered_graph_nodes(nodes::NamedTuple, links::Tuple)
     return NamedTuple{ordered_names}(map(name -> getproperty(nodes, name), ordered_names))
 end
 
-# Optional physical constraints between directly bound scientific products.
-_validate_direct_binding(source, source_port, destination, destination_port) = nothing
+# Physical compatibility can depend on the scientific products and link timing.
+_validate_link_binding(link, source, source_port, destination, destination_port) = nothing
+
+function _validated_link_format(nodes, link, kind)
+    source, output = _endpoint_contract(nodes, link.source)
+    destination, input = _endpoint_contract(nodes, link.destination)
+    _require_data_output(output, link.source)
+    _require_data_input(input, link.destination)
+    context = "$kind link $(_node_name(link.source)) => $(_node_name(link.destination))"
+    _require_matching_formats(output.format, input.format, context)
+    _validate_link_binding(link, source.config, _port_name(output),
+        destination.config, _port_name(input))
+    return input.format
+end
 
 @inline _validate_direct_links!(
     nodes,
@@ -565,26 +577,9 @@ _validate_direct_binding(source, source_port, destination, destination_port) = n
     target,
 )
     direct = first(links)
-    source_node, source_contract = _endpoint_contract(nodes, direct.source)
-    destination_node, destination_contract =
-        _endpoint_contract(nodes, direct.destination)
-    _require_data_output(source_contract, direct.source)
-    _require_data_input(destination_contract, direct.destination)
-    context = "direct link $(_node_name(direct.source)) => " *
-              "$(_node_name(direct.destination))"
-    _require_matching_formats(
-        source_contract.format,
-        destination_contract.format,
-        context,
-    )
-    _validate_direct_binding(source_node.config, _port_name(source_contract),
-        destination_node.config, _port_name(destination_contract))
+    format = _validated_link_format(nodes, direct, "direct")
     source_values = _endpoint_output(node_outputs, direct.source)
-    _validate_graph_buffer(
-        target,
-        destination_contract.format,
-        source_values,
-    )
+    _validate_graph_buffer(target, format, source_values)
     _validate_direct_links!(
         nodes,
         node_outputs,
@@ -607,37 +602,12 @@ function _prepare_delayed_link(
     node_outputs,
     target,
 )
-    _, source_contract = _endpoint_contract(nodes, definition.source)
-    _, destination_contract =
-        _endpoint_contract(nodes, definition.destination)
-    _require_data_output(source_contract, definition.source)
-    _require_data_input(destination_contract, definition.destination)
-    context = "delayed link $(_node_name(definition.source)) => " *
-              "$(_node_name(definition.destination))"
-    _require_matching_formats(
-        source_contract.format,
-        destination_contract.format,
-        context,
-    )
-    _validate_graph_buffer(
-        target,
-        destination_contract.format,
-        definition.initial,
-    )
+    format = _validated_link_format(nodes, definition, "delayed")
+    _validate_graph_buffer(target, format, definition.initial)
     source = _endpoint_output(node_outputs, definition.source)
-    _validate_graph_buffer(
-        target,
-        destination_contract.format,
-        source,
-    )
-    initial = _allocate_graph_buffer(
-        target,
-        destination_contract.format,
-    )
-    state = _allocate_graph_buffer(
-        target,
-        destination_contract.format,
-    )
+    _validate_graph_buffer(target, format, source)
+    initial = _allocate_graph_buffer(target, format)
+    state = _allocate_graph_buffer(target, format)
     _copy_graph_buffer!(
         initial,
         definition.initial,
@@ -650,7 +620,7 @@ function _prepare_delayed_link(
         definition.destination,
         source,
         initial,
-        destination_contract.format,
+        format,
     )
     return prepared, state
 end

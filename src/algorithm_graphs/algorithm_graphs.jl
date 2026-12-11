@@ -12,6 +12,7 @@ using FixedSizeArrays: FixedSizeVector, FixedSizeVectorDefault
 using KernelAbstractions
 using SHA: sha256
 import ..Backends
+import ..Optics
 
 import ..AdaptiveOpticsSim: AdaptiveOpticsSimError
 import ..Backends:
@@ -155,6 +156,7 @@ include("pixel_mtf_node.jl")
 include("captured_execution.jl")
 include("proper_node.jl")
 include("ideal_pupil_relay.jl")
+include("optical_train.jl")
 include("pixel_integration_node.jl")
 include("detector_frame_layout_node.jl")
 include("node_defaults.jl")

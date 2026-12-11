@@ -1977,7 +1977,7 @@ struct PyramidRateNodeConfig{T<:AbstractFloat,TD,S,MS}
     photon_rate_schema::String
 end
 
-function _validate_direct_binding(atmosphere::MultiLayerAtmosphereOPDNodeConfig,
+function _validate_link_binding(::AlgorithmLink, atmosphere::MultiLayerAtmosphereOPDNodeConfig,
         source_port, sensor::Union{ShackHartmannRateNodeConfig,PyramidRateNodeConfig},
         destination_port)
     isempty(atmosphere.amplitude_schema) && return nothing

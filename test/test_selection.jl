@@ -58,7 +58,9 @@ const TEST_SUITE_SPECS = (
         "testsets/boundary_contracts.jl",
         "testsets/ideal_pupil_relay.jl", "testsets/pyramid_field_graph.jl",
         "testsets/pixel_integration.jl", "test_detector_frame_layout.jl",
-        "testsets/external_pupil_validation.jl"; fixtures=("layered_fresnel.jl", "shack_hartmann_fourier.jl")),
+        "testsets/external_pupil_validation.jl";
+        fixtures=("layered_fresnel.jl", "shack_hartmann_fourier.jl",
+            "fraunhofer_intensity.jl", "optical_train_graph.jl")),
     TestSuiteSpec("spatial-ao-residual", "testsets/spatial_ao_residual.jl"),
     TestSuiteSpec("zemax", "test_zemax.jl", "test_zemax_gpi_records.jl", "test_zemax_components.jl", "test_zemax_variants.jl", "test_zemax_precision.jl"),
     TestSuiteSpec("second-order-response", "testsets/second_order_response.jl"),

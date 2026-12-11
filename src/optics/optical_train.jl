@@ -5,6 +5,9 @@ end
 propagation_input_metadata(plan::_OpticalTrainPlan) = propagation_input_metadata(first(plan.stages))
 propagation_output_metadata(plan::_OpticalTrainPlan) = propagation_output_metadata(last(plan.stages))
 
+_terminal_plan(plan::AbstractPropagationPlan) = plan
+_terminal_plan(plan::_OpticalTrainPlan) = last(plan.stages)
+
 struct _PreparedOpticalTrain{P<:_OpticalTrainPlan,S<:Tuple,W<:Tuple} <: AbstractPropagationModel
     plan::P
     stages::S
@@ -13,6 +16,15 @@ end
 
 _prepare_optical_stage(field, model::AbstractPropagationModel) = model
 _prepare_optical_stage(field, builder) = builder(field)::AbstractPropagationModel
+
+# A plan can be shared between graph preparations. Each use owns its FFT
+# resources and all writable intermediate fields.
+_prepare_optical_stage(field, plan::FresnelPropagationPlan) =
+    FresnelPropagation(plan, FresnelPropagationWorkspace(plan, field.values))
+_prepare_optical_stage(field, plan::FraunhoferPropagationPlan) =
+    FraunhoferPropagation(plan, FraunhoferPropagationWorkspace(plan, field.values))
+_prepare_optical_stage(field, plan::_OpticalTrainPlan) =
+    prepare_optical_train(field, plan.stages...)
 
 _train_parts(model::AbstractPropagationModel) = ((model,), ())
 _train_parts(train::_PreparedOpticalTrain) = (train.stages, train.workspace)
@@ -31,12 +43,13 @@ end
     prepare_optical_train(field::ElectricField, stages...)
 
 Prepare a nonempty sequence of coherent propagation stages. Each stage can be
-a prepared propagation model (including a train) or a callable that prepares a
-model from its input field's metadata and storage. Field values need only be
-populated at execution.
+a prepared propagation model (including a train), a Fresnel, Fraunhofer or
+train plan, or a callable that prepares a model from its input field's metadata
+and storage. Field values need only be populated at execution.
 
 The train shares the supplied models' single-writer FFT workspaces and nested
-trains' intermediate fields. Execute these owners serially. Use
+trains' intermediate fields. Execute these owners serially. Pass
+`propagation_plan(model)` for independent workspaces with shared coefficients. Use
 `propagation_output(field, train)` to allocate the final complex field.
 A terminal Fraunhofer stage also accepts an intensity destination directly.
 """

@@ -1,5 +1,3 @@
-import ..Optics
-
 """Declaration of an independent-coordinate physical response graph node."""
 struct SecondOrderResponseNode{T<:AbstractFloat} end
 

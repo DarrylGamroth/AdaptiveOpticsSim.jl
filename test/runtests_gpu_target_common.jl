@@ -56,6 +56,7 @@ end
 
 include("backend_optional_common.jl")
 include("layered_fresnel.jl")
+include("optical_train_graph.jl")
 include("shack_hartmann_fourier.jl")
 include(normpath(joinpath(@__DIR__, "..", "benchmarks", "support", "revolt_like_hil_common.jl")))
 include(normpath(joinpath(@__DIR__, "..", "scripts", "gpu_builder_contract.jl")))
@@ -143,6 +144,7 @@ function run_gpu_backend_target(::Type{B}) where {B<:Backends.GPUBackendTag}
         run_captured_atmosphere_replay_smoke(B)
         layered_fresnel_checks(Backends.gpu_backend_array_type(B))
         layered_graph_checks(Backends.gpu_backend_array_type(B))
+        test_optical_train_graph(backend_selector(B))
         run_captured_wfs_replay_smoke(B)
         run_pyramid_fft_checks(Backends.gpu_backend_array_type(B))
         run_shack_hartmann_sampling_parity(B)

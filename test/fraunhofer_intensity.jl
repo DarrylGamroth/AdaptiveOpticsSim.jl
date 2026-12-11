@@ -130,15 +130,18 @@ function train_pool_refresh_time(::Backends.AMDGPUBackend)
     return amdgpu.memory_stats().last_updated
 end
 
-function optical_train_host_allocations(output, field, train, selector)
-    Optics.propagate!(output, field, train)
+function optical_train_host_allocations(f::F, selector) where {F}
+    f()
     before = train_pool_refresh_time(selector)
-    bytes = @allocated Optics.propagate!(output, field, train)
+    bytes = @allocated f()
     # Stock AMDGPU can allocate when a wait refreshes its memory-pool stats.
     # Qualify an ordinary warmed call separately from that timed refresh.
     before == train_pool_refresh_time(selector) && return bytes
-    return @allocated Optics.propagate!(output, field, train)
+    return @allocated f()
 end
+
+optical_train_host_allocations(output, field, train, selector) =
+    optical_train_host_allocations(() -> Optics.propagate!(output, field, train), selector)
 
 function test_prepared_optical_train(selector)
     @testset "Prepared optical train ($T)" for T in (Float32, Float64)

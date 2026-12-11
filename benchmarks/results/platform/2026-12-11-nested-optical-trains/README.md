@@ -59,15 +59,43 @@ left and right nesting, changed input values, odd-pupil centering, and a
 rectangular precision-changing stage. The [FFT layout tests](../../../../test/amdgpu/fresnel_fft.jl)
 exercise both native and transposed FFTs on alternating streams.
 
-## Graph composition check
+## Native optical train graph
 
-A CPU prototype used the existing graph-node interface to run a common
-two-drift relay once and publish its complex output to two different focal
-branches. Both branches bound the same intermediate array. Their outputs
-matched separate propagation calls exactly, reset and replay reproduced the
-science image, and a warmed graph step allocated zero Julia heap bytes.
-This prototype exercised ordinary CPU graph execution. The separate AMDGPU
-capture and reset checks exercised the existing layered atmospheric node.
+The [graph regression](../../../../test/optical_train_graph.jl) counts calls
+to the first drift of a two-drift relay. On CPU and AMDGPU the relay ran once
+per frame, including after reset. Its output array was the input to both a
+Fraunhofer field branch and a −320 m Fresnel drift followed by a Fraunhofer
+intensity branch. Reset preserved the incident samples, cleared the output
+buffers in place and reproduced both products on replay. Separate graph
+preparations reused coefficients and owned independent FFT scratch.
+
+The 480 × 480 measurement used uninstrumented stages, 3 mm sampling and an
+800 nm wavelength. All three outputs agreed exactly with explicit propagation
+on the same backend. Relative errors below compare the AMDGPU results with
+explicit CPU calls. The last column is the largest relative flux error across
+the three AMDGPU outputs against the incident sum of squared amplitudes.
+
+| Precision | Relay field | Science field | Sensor intensity | Total flux |
+|---|---:|---:|---:|---:|
+| Float32 | 4.50 × 10⁻⁷ | 5.10 × 10⁻⁷ | 6.98 × 10⁻⁷ | 8.21 × 10⁻⁸ |
+| Float64 | 1.01 × 10⁻¹⁵ | 1.17 × 10⁻¹⁵ | 1.46 × 10⁻¹⁵ | 5.55 × 10⁻¹⁶ |
+
+For each precision, all 256 warmed CPU steps allocated zero host bytes.
+Stock AMDGPU.jl 2.9.2 recorded zero device allocations and 255 steps with
+zero host bytes. One step per precision allocated 112 host bytes during a
+pool refresh. A forced refresh reproduced 112 bytes for each precision.
+The isolated pool-query patch recorded zero host and device allocations for
+all 256 steps per precision and zero host bytes for each forced refresh with
+eager GC enabled.
+
+ROCprofiler recorded identical ordered dispatches for the explicit calls and
+the graph, with 36 compute launches for Float32 and 32 for Float64. Both
+precisions used six device copies, two per Fresnel drift, with no host
+transfers. Consecutive explicit calls synchronized five times per frame.
+The stream graph synchronized six times, including graph completion. The
+first frame after switching between the task and graph streams incurred
+six additional waits in either direction. These counts apply to ordinary
+stream execution. The optical train node does not opt into capture.
 
 ## Environment and reproduction
 
@@ -82,7 +110,13 @@ root, set `D` to the first archive.
 bash "$D/run.sh" cpu cpu-allocation "$D/repeat.jl" cpu train 480
 bash "$D/run.sh" amd amd-allocation "$D/repeat.jl" amd train 480
 bash "$D/run.sh" amd streams "$D/streams.jl"
-bash "$D/run.sh" cpu graph "$D/graph-prototype.jl"
+bash "$D/run.sh" cpu graph-cpu "$D/graph-check.jl" cpu
+bash "$D/run.sh" amd graph-amd "$D/adapter-final-amd.jl"
+bash "$D/run.sh" cpu adapter-repeat-cpu "$D/graph-measure.jl" cpu graph 480
+bash "$D/run.sh" amd adapter-repeat-amd "$D/graph-measure.jl" amd graph 480
+bash "$D/patched.sh" amd adapter-repeat-patched "$D/graph-measure.jl" amd graph 480
+bash "$D/graph-profile.sh" amd graph-steady 480 trace
+python3 "$D/graph-summary.py"
 bash "$D/run.sh" amd forced-stock "$D/refresh.jl" amd
 bash "$D/patched.sh" amd forced-patched "$D/refresh.jl" amd
 bash "$D/profile.sh" amd train 480 trace

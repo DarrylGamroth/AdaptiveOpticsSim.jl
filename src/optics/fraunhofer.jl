@@ -206,6 +206,10 @@ function IntensityMap(field::ElectricField,
     output_metadata = propagation_output_metadata(model)
     values = similar(field.values, T, output_metadata.dimensions...)
     fill!(values, zero(T))
+    return _fraunhofer_intensity_map(output_metadata, values)
+end
+
+function _fraunhofer_intensity_map(output_metadata, values)
     metadata = OpticalPlaneMetadata(output_metadata.kind, values;
         coordinate_domain=output_metadata.coordinate_domain,
         sampling=output_metadata.sampling,

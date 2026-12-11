@@ -106,6 +106,8 @@ Here the final Fraunhofer stage writes the image directly. Use
 `propagation_output(input, camera)` for a complex focal field. The train and
 its supplied stages share FFT resources and intermediate storage. Run them
 serially, or prepare independent stages for concurrent execution.
+To reuse coefficients with independent workspaces, pass
+`Optics.propagation_plan(model)` as a stage.
 
 ### Spectral synthesis
 
@@ -338,6 +340,40 @@ using AdaptiveOpticsSim.AlgorithmGraphs
 Use `load_algorithm_graph(path; bindings=...)` to compile a versioned YAML graph
 (after `using YAML` activates the optional extension)
 or construct the same definition directly in Julia.
+
+### Sharing an optical relay
+
+Use `optical_train_node` in a Julia graph to expose a coherent junction.
+For example, the `relay` from the optical train example can feed two branches
+with one propagation per frame.
+
+```julia
+junction = propagation_output(input, relay)
+science = FraunhoferPropagation(junction)
+sensor = prepare_optical_train(junction,
+    f -> FresnelPropagation(f; distance_m=-2.0), FraunhoferPropagation)
+nodes = (
+    optical_train_node(:relay, relay; input_schema="incident/1", output_schema="relay/1"),
+    optical_train_node(:science, science; input_schema="relay/1", output_schema="focal/1"),
+    optical_train_node(:sensor, sensor; input_schema="relay/1", output_schema="image/1",
+        output=IntensityMap))
+definition = algorithm_graph(nodes;
+    inputs=(graph_input(:light, :relay => :input, input.values),),
+    links=(link(:relay => :output, :science => :input),
+           link(:relay => :output, :sensor => :input)),
+    outputs=(graph_output(:field, :science => :output),
+             graph_output(:image, :sensor => :output)))
+graph = prepare_algorithm_graph(definition; target=Backends.compute_device(input.values))
+step_graph!(graph)
+```
+
+Both consumers read the same relay buffer. Each prepared node has its own
+FFT scratch and intermediate fields. Direct and delayed links between train
+nodes check the full plane metadata, including wavelength, sampling, origin
+and radiometry. Raw input arrays and initial delay values must already follow
+the declared physical convention. Reset clears the graph outputs in place
+and preserves the caller's input. Use stream execution for these nodes.
+The propagation stages synchronize and cannot be captured.
 
 ### Prepared input copies
 

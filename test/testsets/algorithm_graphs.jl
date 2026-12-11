@@ -1654,6 +1654,7 @@ end
 
 layered_fresnel_checks(Array)
 layered_graph_checks(Array)
+test_optical_train_graph(Backends.CPUBackend())
 test_sh_fourier_sampling(Array)
 test_wfs_fft_range(Array)
 

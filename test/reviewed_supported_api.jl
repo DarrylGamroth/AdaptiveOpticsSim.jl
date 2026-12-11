@@ -321,6 +321,7 @@ const REVIEWED_SUPPORTED_API = (
             :grid_gaussian_deformable_mirror_surface_node,
             :ingaas_detector_acquisition_node, :hgcdte_avalanche_detector_acquisition_node,
             :pixel_mtf_node, :pixel_integration_node, :hil_boundary_status, :ideal_pupil_relay_node,
+            :optical_train_node,
             :hil_command_buffer, :hil_frame_buffer, :link, :load_algorithm_graph,
             :modal_opd_expansion_node, :model_duration_seconds, :model_nanoseconds,
             :model_time_exhausted, :model_time_provenance, :model_time_seconds,
