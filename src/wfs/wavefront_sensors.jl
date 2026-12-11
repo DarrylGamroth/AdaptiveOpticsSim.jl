@@ -31,6 +31,8 @@ import ..AdaptiveOpticsSim:
     runtime_rng
 
 import ..Backends:
+    _plan_transposed_fft,
+    _transform_transposed!,
     AMDGPUBackend,
     AbstractArrayBackend,
     AbstractComputeDevice,

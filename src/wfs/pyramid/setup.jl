@@ -55,28 +55,6 @@ end
     end
 end
 
-@kernel function pyramid_modulation_transpose_kernel!(destination, source)
-    x, y, _ = @index(Local, NTuple)
-    bx, by, plane = @index(Group, NTuple)
-    tile = @localmem eltype(source) (33, 32)
-    source_x = (bx - 1) * 32 + x
-    source_y = (by - 1) * 32 + y
-    for offset in 0:8:24
-        if source_x <= size(source, 1) && source_y + offset <= size(source, 2)
-            @inbounds tile[x, y + offset] = source[source_x, source_y + offset, plane]
-        end
-    end
-    @synchronize
-    destination_x = (by - 1) * 32 + x
-    destination_y = (bx - 1) * 32 + y
-    for offset in 0:8:24
-        if destination_x <= size(destination, 1) && destination_y + offset <= size(destination, 2)
-            @inbounds destination[destination_x, destination_y + offset, plane] =
-                tile[y + offset, x]
-        end
-    end
-end
-
 @kernel function pyramid_modulation_batch_intensity_kernel!(out, stack,
     amplitude_scale, first_point::Int)
     i, j = @index(Global, NTuple)
@@ -261,13 +239,9 @@ end
 end
 
 function _prepare_pyramid_transpose_fft(field_stack)
-    transposed = similar(field_stack, eltype(field_stack), size(field_stack, 2),
-        size(field_stack, 1), size(field_stack, 3))
-    workspace = PyramidTransposeFFTWorkspace(transposed,
-        plan_repeated_fft_backend!(transposed, (1,)),
-        plan_repeated_bfft_backend!(transposed, (1,)))
-    return (plan_repeated_fft_backend!(field_stack, (1,)),
-        plan_repeated_bfft_backend!(field_stack, (1,)), workspace)
+    pair = _plan_transposed_fft(field_stack)
+    workspace = PyramidTransposeFFTWorkspace(pair.spectrum, last(pair.forward), first(pair.backward))
+    return first(pair.forward), last(pair.backward), workspace
 end
 
 @inline _prepare_pyramid_modulation_fft(::ExecutionStyle, field_stack,

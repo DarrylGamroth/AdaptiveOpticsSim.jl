@@ -1,0 +1,13 @@
+run,graph,padded_side,timed_frames,median_ms,p95_ms,allocation_frames,host_bytes,host_allocations,device_bytes,device_allocations
+before1,classic-fourier,960,64,21.792892,22.315643,128,0,0,0,0
+before1,classic-wide,2400,64,84.917246,85.623563,128,112,7,0,0
+before1,gpi-multi,480,64,49.117511,49.668094,128,0,0,0,0
+after1,classic-fourier,960,64,20.779651,21.870714,128,0,0,0,0
+after1,classic-wide,2400,64,72.49268,75.113441,128,112,7,0,0
+after1,gpi-multi,480,64,50.740493,51.640959,128,0,0,0,0
+after2,classic-fourier,960,64,20.191657,20.533824,128,112,7,0,0
+after2,classic-wide,2400,64,70.5004,71.051588,128,112,7,0,0
+after2,gpi-multi,480,64,49.441193,50.566418,128,112,7,0,0
+before2,classic-fourier,960,64,21.662536,21.853061,128,0,0,0,0
+before2,classic-wide,2400,64,82.656167,83.630685,128,112,7,0,0
+before2,gpi-multi,480,64,49.050439,49.607766,128,112,7,0,0

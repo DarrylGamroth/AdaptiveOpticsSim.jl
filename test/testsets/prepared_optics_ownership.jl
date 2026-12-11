@@ -67,8 +67,21 @@ end
     propagate_field!(in_place.values, in_place, fresnel_plan, replacement_fresnel_workspace)
     @test in_place.values == first_fresnel
     aliased_workspace = Optics.FresnelPropagationWorkspace(fresnel_plan.transfer,
-        replacement_fresnel_workspace.fft_plan, replacement_fresnel_workspace.ifft_plan)
+        replacement_fresnel_workspace.fft)
     @test_throws InvalidConfiguration FresnelPropagation(fresnel_plan, aliased_workspace)
+
+    fft = Backends._plan_transposed_fft(replacement_fresnel_workspace.scratch,
+        Optics._fresnel_backward_axis!)
+    for invalid in (replacement_fresnel_workspace.scratch, fresnel_plan.transfer,
+            zeros(Complex{T}, 3, 3))
+        bad_fft = Backends._TransposedFFT(invalid, fft.forward, fft.backward)
+        bad = Optics.FresnelPropagationWorkspace(replacement_fresnel_workspace.scratch, bad_fft)
+        if size(invalid) == size(fresnel_plan.transfer)
+            @test_throws InvalidConfiguration FresnelPropagation(fresnel_plan, bad)
+        else
+            @test_throws DimensionMismatchError FresnelPropagation(fresnel_plan, bad)
+        end
+    end
 
     output = IntensityMap(field, fraunhofer)
     direct = prepare_direct_imaging(pupil, src, field, output)

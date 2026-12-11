@@ -1,0 +1,4 @@
+graph,padding,native_forward_work_bytes,native_inverse_work_bytes,axis_plan_work_bytes_total,transposed_spectrum_bytes,net_fft_workspace_bytes_saved
+revolt-classic,2,7863808,7863808,0,7372800,8354816
+revolt-classic,5,46080000,46080000,0,46080000,46080000
+gpi2,2,1843200,1843200,0,1843200,1843200

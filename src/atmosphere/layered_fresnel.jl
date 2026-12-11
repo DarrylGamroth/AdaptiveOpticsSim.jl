@@ -1,12 +1,11 @@
 # The source illuminates the entire periodic screen. The telescope is at
 # the receiver, after the last drift. A focal-plane centering ramp during
 # a drift would act as a real tilt and translate the scintillation pattern.
-struct _LayeredWave{C,R,V,F,I,T}
+struct _LayeredWave{C,R,V,F,T}
     values::C
     phase_opd::R
     transfers::V
-    forward::F
-    inverse::I
+    fft::F
     opd_to_cycles::T
     crop_offset::Int
 end
@@ -37,7 +36,7 @@ function _prepare_layered_wave(field, pupil, distances, model)
         end
     end
     return _LayeredWave(values, _layer_opd_buffer(execution_style(values), values), transfers,
-        plan_fft_backend!(values), plan_ifft_backend!(values),
+        _prepare_fresnel_fft(values),
         T(2) / field.metadata.spectral.wavelength_m, div(n - size(pupil.opd, 1), 2))
 end
 
@@ -111,8 +110,7 @@ function _enqueue_layered_wave!(wave, order, screens, reference=nothing)
         _apply_layer_screen!(style, wave, screens, order[k], reference, k == 1)
         transfer = wave.transfers[k]
         # Uⱼ₊₁⁻ = IFFT(FFT(Uⱼ⁺) exp(−i π λ Δz (fₓ² + fᵧ²))).
-        isnothing(transfer) || _enqueue_fresnel!(wave.values, transfer,
-            wave.forward, wave.inverse)
+        isnothing(transfer) || _enqueue_fresnel!(wave.values, transfer, wave.fft)
     end
     return wave.values
 end

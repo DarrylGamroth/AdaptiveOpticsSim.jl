@@ -24,6 +24,7 @@ import ..AdaptiveOpticsSim:
     uniform01
 
 include("arrays.jl")
+include("fft_transpose.jl")
 include("output_snapshot.jl")
 include("reductions.jl")
 include("random.jl")

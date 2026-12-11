@@ -1387,14 +1387,17 @@ end
         mark_ka_cpu_kernel!(:pyramid_pupil_phase_kernel!,
             :pyramid_modulation_batch_mask_kernel!)
 
-        @testset "Transposed Pyramid FFT kernels" begin
-            for T in (ComplexF32, ComplexF64), shape in ((1,1,1),(17,35,3),(32,32,2),(65,33,2))
+        @testset "Transpose FFT planes and pyramid mask" begin
+            @test_throws ArgumentError Backends._plan_transposed_fft(zeros(ComplexF32, 2, 2, 2, 2))
+            shapes = ((7, 35), (1, 1, 1), (17, 35, 3), (32, 32, 2), (65, 33, 2))
+            for T in (ComplexF32, ComplexF64), shape in shapes
                 source = reshape(T.(1:prod(shape)), shape)
-                destination = similar(source, T, (shape[2],shape[1],shape[3]))
-                WavefrontSensors._pyramid_transpose!(KA_CPU_STYLE, destination, source,
+                permutation = length(shape) == 2 ? (2, 1) : (2, 1, 3)
+                destination = similar(source, T, map(i -> shape[i], permutation))
+                Backends._transpose_fft_planes!(KA_CPU_STYLE, destination, source,
                     Backends.launch_kernel!)
-                @test destination == permutedims(source,(2,1,3))
-                WavefrontSensors._pyramid_transpose!(KA_CPU_STYLE, source, destination,
+                @test destination == permutedims(source, permutation)
+                Backends._transpose_fft_planes!(KA_CPU_STYLE, source, destination,
                     Backends.launch_kernel!)
                 @test source == reshape(T.(1:prod(shape)), shape)
             end
@@ -1408,7 +1411,7 @@ end
             @test stack ≈ expected rtol=1e-14 atol=1e-14
             @test stack[:,:,3] == expected[:,:,3]
         end
-        mark_ka_cpu_kernel!(:pyramid_modulation_transpose_kernel!)
+        mark_ka_cpu_kernel!(:transpose_fft_planes_kernel!)
 
     end
 

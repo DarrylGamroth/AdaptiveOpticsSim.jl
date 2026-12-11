@@ -550,6 +550,14 @@ multiplies the field by the resulting phasor. Only the pupil crop needs the
 geometric OPD sum for phase recovery. Captured graphs keep the screens,
 transfer functions, FFT workspace and pupil products on the selected GPU.
 
+During preparation, AMDGPU checks the scratch sizes reported by rocFFT.
+When each native 2-D plan needs a full plane and the one-axis plans need
+no scratch, Fresnel and the pyramid sensor use the same tiled transpose.
+For each Fresnel drift, the forward FFT leaves the spectrum in (fᵧ, fₓ)
+order. The drift multiplies by the transfer function in that order, then
+the inverse FFT restores (x, y) and applies the usual 1/(nₓnᵧ) scale once.
+Other plan shapes keep the native 2-D transform.
+
 The received phase determines OPD modulo λ. The graph chooses the branch
 nearest the geometric OPD sum at each sample. This preserves phase at the
 declared wavelength. It cannot recover a unique unwrapped wavefront at

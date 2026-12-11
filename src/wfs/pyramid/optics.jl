@@ -147,19 +147,6 @@ end
     return inv(T(pad) * T(pad))
 end
 
-@inline _finish_pyramid_transpose!(::typeof(launch_kernel_async!), style) = nothing
-@inline _finish_pyramid_transpose!(::typeof(launch_kernel!), style) =
-    synchronize_backend!(style)
-
-@inline function _pyramid_transpose!(style::AcceleratorStyle, destination, source,
-    launch::L) where {L}
-    pyramid_modulation_transpose_kernel!(style.backend, (32, 8, 1))(
-        destination, source; ndrange=(cld(size(source, 1), 32) * 32,
-            cld(size(source, 2), 32) * 8, size(source, 3)))
-    _finish_pyramid_transpose!(launch, style)
-    return destination
-end
-
 @inline function _pyramid_fft_mask_bfft!(::NoPyramidModulationFFTWorkspace,
     batch, mask, style, launch::L, execute_fft!::F) where {L,F}
     execute_fft!(batch.field_stack, batch.fft_plan)
@@ -173,14 +160,12 @@ end
     batch, mask, style, launch::L, execute_fft!::F) where {L,F}
     stack = batch.field_stack
     transposed = workspace.field_stack
-    execute_fft!(stack, batch.fft_plan)
-    _pyramid_transpose!(style, transposed, stack, launch)
-    execute_fft!(transposed, workspace.fft_plan)
+    _transform_transposed!(transposed, stack, (batch.fft_plan, workspace.fft_plan),
+        style, launch, execute_fft!)
     launch(style, pyramid_modulation_batch_mask_kernel!, transposed, transpose(mask),
         size(mask, 1), batch.batch_size; ndrange=size(mask))
-    execute_fft!(transposed, workspace.bfft_plan)
-    _pyramid_transpose!(style, stack, transposed, launch)
-    execute_fft!(stack, batch.bfft_plan)
+    _transform_transposed!(stack, transposed, (workspace.bfft_plan, batch.bfft_plan),
+        style, launch, execute_fft!)
     return nothing
 end
 

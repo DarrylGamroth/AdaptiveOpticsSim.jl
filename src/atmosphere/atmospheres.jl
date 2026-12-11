@@ -67,6 +67,7 @@ import ..Optics:
     _complex_hadamard!,
     _fresnel_plan,
     _enqueue_fresnel!,
+    _prepare_fresnel_fft,
     MetricCoordinates,
     NonCombinableProduct,
     OpticalPlaneMetadata,

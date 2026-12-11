@@ -73,11 +73,15 @@ struct FresnelPropagationPlan{
     transfer::M
 end
 
+struct _NativeFresnelFFT{F,I}
+    forward::F
+    inverse::I
+end
+
 """Replaceable single-writer scratch and FFT resources for Fresnel propagation."""
-struct FresnelPropagationWorkspace{C<:AbstractMatrix,Pf,Pi}
+struct FresnelPropagationWorkspace{C<:AbstractMatrix,F}
     scratch::C
-    fft_plan::Pf
-    ifft_plan::Pi
+    fft::F
 end
 
 """Prepared Fresnel propagation plan/workspace pair."""
@@ -197,6 +201,16 @@ function _require_propagation_plan_workspace(
     return workspace
 end
 
+_require_fresnel_spectrum(::_NativeFresnelFFT, scratch, plan) = nothing
+
+function _require_fresnel_spectrum(fft::_TransposedFFT, scratch, plan)
+    _require_propagation_array_contract(fft.spectrum, plan.input_metadata,
+        "Fresnel transposed spectrum")
+    (Base.mightalias(fft.spectrum, scratch) || Base.mightalias(fft.spectrum, plan.transfer)) &&
+        throw(InvalidConfiguration("Fresnel transposed spectrum must have separate storage"))
+    return nothing
+end
+
 function _require_propagation_plan_workspace(
     plan::FresnelPropagationPlan,
     workspace::FresnelPropagationWorkspace,
@@ -219,6 +233,7 @@ function _require_propagation_plan_workspace(
     Base.mightalias(workspace.scratch, plan.transfer) && throw(
         InvalidConfiguration(
             "Fresnel scratch and transfer coefficients must not alias"))
+    _require_fresnel_spectrum(workspace.fft, workspace.scratch, plan)
     return workspace
 end
 
@@ -311,6 +326,18 @@ function FraunhoferPropagationWorkspace(
     return _require_propagation_plan_workspace(plan, workspace)
 end
 
+# The backward axis transforms are unscaled. Apply the complete 1/(nx*ny)
+# once, after the final axis, just as in a native two-dimensional IFFT.
+function _fresnel_backward_axis!(values, dims)
+    scale = one(real(eltype(values))) / length(values)
+    return scale * plan_bfft_backend!(values, dims)
+end
+
+function _prepare_fresnel_fft(values)
+    _prefer_transposed_fft(values) && return _plan_transposed_fft(values, _fresnel_backward_axis!)
+    return _NativeFresnelFFT(plan_fft_backend!(values), plan_ifft_backend!(values))
+end
+
 function FresnelPropagationWorkspace(
     plan::FresnelPropagationPlan,
     prototype::AbstractMatrix,
@@ -318,11 +345,7 @@ function FresnelPropagationWorkspace(
     _require_propagation_array_contract(
         prototype, plan.input_metadata, "Fresnel workspace prototype")
     scratch = similar(prototype)
-    workspace = FresnelPropagationWorkspace(
-        scratch,
-        plan_fft_backend!(scratch),
-        plan_ifft_backend!(scratch),
-    )
+    workspace = FresnelPropagationWorkspace(scratch, _prepare_fresnel_fft(scratch))
     return _require_propagation_plan_workspace(plan, workspace)
 end
 
@@ -402,22 +425,33 @@ function propagate_fraunhofer_field!(out::AbstractMatrix{Complex{T}}, input::Abs
     return out
 end
 
-# In-place propagation on the current stream. Several consecutive distances
-# can share one FFT pair and one field buffer. The caller owns completion.
-function _enqueue_fresnel!(values, transfer, forward, inverse)
-    enqueue_fft_plan!(values, forward)
+# Consecutive drifts update the same field and reuse the prepared FFT resources
+# on the current stream. The caller owns completion.
+function _enqueue_fresnel!(values, transfer, fft::_NativeFresnelFFT)
+    enqueue_fft_plan!(values, fft.forward)
     _complex_hadamard_async!(execution_style(values), values, transfer)
-    enqueue_fft_plan!(values, inverse)
+    enqueue_fft_plan!(values, fft.inverse)
+    return values
+end
+
+function _enqueue_fresnel!(values, transfer, fft::_TransposedFFT)
+    style = execution_style(values)
+    _transform_transposed!(fft.spectrum, values, fft.forward, style,
+        launch_kernel_async!, enqueue_fft_plan!)
+    # The spectrum is in (fy, fx) order. Transpose H without conjugating it.
+    _complex_hadamard_async!(style, fft.spectrum, transpose(transfer))
+    _transform_transposed!(values, fft.spectrum, fft.backward, style,
+        launch_kernel_async!, enqueue_fft_plan!)
     return values
 end
 
 function propagate_fresnel_field!(out::AbstractMatrix{Complex{T}}, input::AbstractMatrix{Complex{T}},
     scratch::AbstractMatrix{Complex{T}}, transfer::AbstractMatrix{Complex{T}},
-    fft_plan, ifft_plan) where {T<:AbstractFloat}
+    fft) where {T<:AbstractFloat}
     size(out) == size(input) == size(scratch) == size(transfer) ||
         _propagation_size_error(size(input, 1))
     copyto!(scratch, input)
-    _enqueue_fresnel!(scratch, transfer, fft_plan, ifft_plan)
+    _enqueue_fresnel!(scratch, transfer, fft)
     copyto!(out, scratch)
     synchronize_backend!(execution_style(out))
     return out
@@ -457,7 +491,7 @@ function propagate_field!(out::AbstractMatrix{Complex{T}},
     require_same_backend(out, field)
     _require_propagation_plan_workspace(plan, workspace)
     return propagate_fresnel_field!(out, field.values,
-        workspace.scratch, plan.transfer, workspace.fft_plan, workspace.ifft_plan)
+        workspace.scratch, plan.transfer, workspace.fft)
 end
 
 @inline propagate_field!(out::AbstractMatrix{Complex{T}},

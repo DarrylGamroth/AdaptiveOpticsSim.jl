@@ -62,7 +62,7 @@ function run_optics(T)
     two_planes = () -> fresnel_two_planes!(baseline, field, spectrum, propagated,
         model.plan.transfer, forward, inverse)
     single_plane = () -> O.propagate_fresnel_field!(variant, field, ws.scratch,
-        model.plan.transfer, ws.fft_plan, ws.ifft_plan)
+        model.plan.transfer, ws.fft)
     two_planes()
     single_plane()
     @assert isapprox(variant, baseline; rtol=32eps(T))

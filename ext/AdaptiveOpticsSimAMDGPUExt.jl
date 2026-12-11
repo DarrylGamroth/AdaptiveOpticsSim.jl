@@ -276,30 +276,31 @@ end
 # Query rocFFT at preparation without allocating the candidate work buffers.
 # create_plan returns an uncached handle and its required byte count. Only
 # the selected layout gets Julia plans and persistent device storage.
-function _pyramid_fft_work_bytes(stack, direction, axes)
+function _fft_work_bytes(stack, direction, axes)
     handle, bytes = AMDGPU.rocFFT.create_plan(direction, size(stack), eltype(stack), true, axes)
     AMDGPU.rocFFT.rocfft_plan_destroy(handle)
     return bytes
+end
+
+function Backends._prefer_transposed_fft(values::AMDGPU.ROCArray{T,N}) where {T<:Union{ComplexF32,ComplexF64},N}
+    N in (2, 3) && size(values, 1) == size(values, 2) || return false
+    fft = AMDGPU.rocFFT
+    isdefined(fft, :create_plan) || return false
+    fft.rocfft_setup_once()
+    directions = (fft.rocfft_transform_type_complex_forward, fft.rocfft_transform_type_complex_inverse)
+    # One transposed buffer replaces the full-plane work buffers of both
+    # native plans. Query on the actual device before allocating any of them.
+    return all(d -> _fft_work_bytes(values, d, (1, 2)) >= sizeof(values), directions) &&
+        all(d -> iszero(_fft_work_bytes(values, d, (1,))), directions)
 end
 
 function WavefrontSensors._prepare_pyramid_modulation_fft(
     ::Backends.AcceleratorStyle{AMDGPU.ROCBackend},
     stack::AMDGPU.ROCArray{ComplexF32,3}, ::Int,
 )
-    # Some 2-D transforms transpose each plane twice per FFT. When both
-    # need a full stack and axis FFTs need no scratch, keep the spectrum
-    # transposed across the mask and share one stack between the two FFTs.
-    fft = AMDGPU.rocFFT
-    if size(stack, 1) == size(stack, 2) && isdefined(fft, :create_plan)
-        fft.rocfft_setup_once()
-        directions = (fft.rocfft_transform_type_complex_forward,
-            fft.rocfft_transform_type_complex_inverse)
-        if all(d -> _pyramid_fft_work_bytes(stack, d, (1, 2)) >= sizeof(stack), directions) &&
-                all(d -> iszero(_pyramid_fft_work_bytes(stack, d, (1,))), directions)
-            return WavefrontSensors._prepare_pyramid_transpose_fft(stack)
-        end
-    end
-    return WavefrontSensors._prepare_pyramid_native_fft(stack)
+    return Backends._prefer_transposed_fft(stack) ?
+        WavefrontSensors._prepare_pyramid_transpose_fft(stack) :
+        WavefrontSensors._prepare_pyramid_native_fft(stack)
 end
 
 function Backends.execute_fft_plan!(buffer::AMDGPU.ROCArray, plan::AMDGPU.rocFFT.ROCFFTPlan)

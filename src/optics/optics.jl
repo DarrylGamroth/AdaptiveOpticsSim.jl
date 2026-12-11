@@ -161,6 +161,11 @@ import ..AdaptiveOpticsSim:
     fftshift2d!
 
 import ..Backends:
+    _TransposedFFT,
+    _plan_transposed_fft,
+    _prefer_transposed_fft,
+    _transform_transposed!,
+    plan_bfft_backend!,
     AbstractArrayBackend,
     AbstractComputeDevice,
     AcceleratorStyle,
