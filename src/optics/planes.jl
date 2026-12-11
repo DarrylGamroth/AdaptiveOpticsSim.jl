@@ -162,27 +162,29 @@ end
 end
 
 function OpticalPlaneMetadata(kind::AbstractOpticalPlaneKind,
-    storage::AbstractMatrix{E};
+    storage::AbstractMatrix; device::AbstractComputeDevice=compute_device(storage), kwargs...)
+    return _plane_metadata(kind, size(storage), eltype(storage), backend(storage), device; kwargs...)
+end
+
+# Plans can describe an output plane before it has storage. Apply the same
+# geometry checks and centering defaults used by materialized products.
+function _plane_metadata(kind::AbstractOpticalPlaneKind, dimensions::NTuple{2,Int},
+    ::Type{E}, selector::AbstractArrayBackend, device::AbstractComputeDevice;
     coordinate_domain::AbstractPlaneCoordinateDomain,
     sampling::NTuple{2,T},
-    centering::NTuple{2,PlaneCentering}=(
-        axis_centering(size(storage, 1)),
-        axis_centering(size(storage, 2)),
-    ),
-    origin::NTuple{2,T}=centered_grid_origin(size(storage), sampling, centering),
+    centering::NTuple{2,PlaneCentering}=map(axis_centering, dimensions),
+    origin::NTuple{2,T}=centered_grid_origin(dimensions, sampling, centering),
     orientation::PlaneAxisOrientation=PlaneAxisOrientation(),
     spectral::AbstractSpectralCoordinate=UnspecifiedSpectralCoordinate(),
     normalization::AbstractOpticalNormalization=UnspecifiedNormalization(),
     spatial_measure::AbstractSpatialMeasure=UnspecifiedSpatialMeasure(),
     coherence::AbstractCombinationPolicy=UnspecifiedCoherence(),
-    device::AbstractComputeDevice=compute_device(storage),
 ) where {T<:AbstractFloat,E}
     all(value -> isfinite(value) && value > zero(T), sampling) ||
         throw(InvalidConfiguration(
             "optical-plane sampling must be finite and positive"))
     all(isfinite, origin) || throw(InvalidConfiguration(
         "optical-plane origin must be finite"))
-    selector = backend(storage)
     return OpticalPlaneMetadata{
         T,E,typeof(kind),typeof(coordinate_domain),typeof(spectral),typeof(normalization),
         typeof(spatial_measure),typeof(coherence),typeof(selector),
@@ -190,7 +192,7 @@ function OpticalPlaneMetadata(kind::AbstractOpticalPlaneKind,
     }(
         kind,
         coordinate_domain,
-        size(storage),
+        dimensions,
         sampling,
         origin,
         centering,

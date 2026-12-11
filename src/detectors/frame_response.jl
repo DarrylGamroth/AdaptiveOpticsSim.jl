@@ -231,13 +231,6 @@ end
     end
 end
 
-@kernel function _scale_frame_kernel!(frame, scale, count::Int)
-    index = @index(Global, Linear)
-    if index <= count
-        @inbounds frame[index] *= scale
-    end
-end
-
 @inline _copy_frame!(frame, source) = copyto!(frame, source)
 @inline _scale_frame!(frame, scale) = (frame .*= scale; frame)
 

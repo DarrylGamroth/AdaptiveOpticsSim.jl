@@ -46,11 +46,10 @@ Set Julia, BLAS, FFT-provider, OpenMP, and vendor math-library thread counts
 deliberately. Deterministic evidence uses one thread. Performance evidence must
 record the complete thread configuration and avoid nested oversubscription.
 
-CUDA is the primary GPU performance-optimization target. AMDGPU is the
-secondary portability and qualification target. Apply the same correctness,
-device-residency, type-stability, and steady-state allocation gates to both;
-focused tuning and counter work defaults to CUDA unless backend-specific
-evidence identifies an AMDGPU defect or regression.
+Use CUDA for GPU performance benchmarks, profiling and tuning. Use AMDGPU
+to verify portability of the same algorithms and execution contracts.
+Check numerical correctness, device residency, type stability, capture
+where required, and steady-state allocations on both backends.
 
 Compiled optical paths batch independent fast-path/anchor fields over the third
 array axis; FFTs transform only canonical `(y,x)` axes `(1,2)`. Frozen filter
@@ -609,8 +608,8 @@ ADAPTIVEOPTICS_PROFILE_BACKEND=amdgpu ADAPTIVEOPTICS_PROFILE_STEPS=1000 \
 The AOS driver requires zero warmed CPU heap allocation and makes no standalone
 plant graph-capture claim. Registered FGA 0.5 evidence covers paired-image and
 paired-channel estimation, including captured CUDA/HIP Graph replay. The
-selected AOS profiler region is `aos_curvature_plant`; CUDA is the primary
-optimization target and AMDGPU is the secondary portability target.
+selected AOS profiler region is `aos_curvature_plant`. Use CUDA for tuning
+and AMDGPU for portability checks.
 
 ## Release Entry Point
 

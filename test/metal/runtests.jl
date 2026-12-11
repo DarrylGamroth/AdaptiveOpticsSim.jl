@@ -37,6 +37,13 @@ using Metal
         @test iszero(sum(Array(zeros_array)))
         @test Array(filled) == fill(3.0f0, 2, 2)
         @test Backends.compute_device_identifier(zeros_array) isa UInt
+        device = Backends.compute_device(zeros_array)
+        @test Backends.compute_device_is_available(Backends.compute_device_availability(device))
+        original = Metal.device()
+        phases = Optics._fraunhofer_centering_phases(Metal.MtlArray(zeros(ComplexF32, 4, 4)), 4)
+        @test Backends.compute_device(phases) == device
+        @test Array(phases) == collect(Optics._fraunhofer_centering_phases(zeros(ComplexF32, 4, 4), 4))
+        @test Metal.device() == original
     else
         @test_skip "Metal device execution is unavailable on this host"
     end

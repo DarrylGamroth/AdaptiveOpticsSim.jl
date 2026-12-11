@@ -298,7 +298,7 @@ end
     isone(value) && return frame
     launch_kernel_async!(
         style,
-        _scale_frame_kernel!,
+        _scale_packed_array_kernel!,
         frame,
         value,
         length(frame);

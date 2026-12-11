@@ -921,7 +921,7 @@ end
         scalar_copy = similar(input)
         ka_copy = similar(input)
         phases = Optics._fraunhofer_centering_phases(input, 4)
-        ka_phases = Optics._store_fraunhofer_phases(KA_CPU_STYLE, input, phases)
+        ka_phases = collect(phases)
         for offset in (0, 3)
             Optics._enqueue_fraunhofer_phase_copy!(SCALAR_CPU_STYLE, scalar_copy, input, phases, offset, 0.25)
             Optics._enqueue_fraunhofer_phase_copy!(KA_CPU_STYLE, ka_copy, input, ka_phases, offset, 0.25)
@@ -1667,7 +1667,7 @@ end
             :_clamp_enqueued_detector_frame_kernel!,
             :_count_nonfinite_graph_values_kernel!,
             :_copy_scaled_frame_kernel!,
-            :_scale_frame_kernel!,
+            :_scale_packed_array_kernel!,
             :advance_moving_screen_replay_kernel!,
             :curvature_abs2_stack_kernel!,
             :curvature_branch_field_from_input_kernel!,

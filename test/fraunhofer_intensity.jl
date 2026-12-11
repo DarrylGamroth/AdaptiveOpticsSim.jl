@@ -124,7 +124,7 @@ function test_propagation_output_grid(backend)
     end
 end
 
-train_pool_refresh_time(::Backends.CPUBackend) = nothing
+train_pool_refresh_time(::Union{Backends.CPUBackend,Backends.CUDABackend}) = nothing
 function train_pool_refresh_time(::Backends.AMDGPUBackend)
     amdgpu = Base.get_extension(AdaptiveOpticsSim, :AdaptiveOpticsSimAMDGPUExt).AMDGPU
     return amdgpu.memory_stats().last_updated
@@ -223,8 +223,7 @@ function test_prepared_optical_train(selector)
         Optics.propagate!(focal, field, train)
         @test Array(focal.values) ≈ -Array(expected_field.values) rtol=tolerance
 
-        if selector isa Union{Backends.CPUBackend,Backends.AMDGPUBackend} &&
-                !(isdefined(@__MODULE__, :coverage_instrumented) && coverage_instrumented())
+        if !(isdefined(@__MODULE__, :coverage_instrumented) && coverage_instrumented())
             @test optical_train_host_allocations(intermediate, field, prefix, selector) == 0
             @test optical_train_host_allocations(focal, field, train, selector) == 0
             @test optical_train_host_allocations(complex_output, field, left_nested, selector) == 0

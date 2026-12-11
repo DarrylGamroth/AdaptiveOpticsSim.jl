@@ -168,6 +168,7 @@ import ..Backends:
     plan_bfft_backend!,
     AbstractArrayBackend,
     AbstractComputeDevice,
+    HostComputeDevice,
     AcceleratorStyle,
     CPUBackend,
     ExecutionStyle,

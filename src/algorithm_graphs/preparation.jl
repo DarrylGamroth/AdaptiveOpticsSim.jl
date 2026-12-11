@@ -1074,9 +1074,20 @@ mutable struct PreparedAlgorithmGraph{
     const state::State
 end
 
+_requires_graph_capture(::Type, ::AbstractComputeDevice) = false
+
+function _resolve_graph_execution(definition, target, execution)
+    required = any(node -> _requires_graph_capture(_node_type(node), target), definition.nodes)
+    if required
+        isnothing(execution) || execution isa CapturedGraphExecution || throw(AlgorithmGraphError(
+            "this graph requires CapturedGraphExecution() on the selected device"))
+        return CapturedGraphExecution()
+    end
+    return something(execution, StreamGraphExecution())
+end
+
 """
-    prepare_algorithm_graph(definition; target=HostComputeDevice(),
-                            execution=StreamGraphExecution())
+    prepare_algorithm_graph(definition; target=HostComputeDevice(), execution=nothing)
 
 Admit every node's fixed ports, validate all exact formats and connections,
 allocate intermediate and delayed storage, then prepare every node against its
@@ -1085,6 +1096,9 @@ single-writer graph owner. Direct dependencies determine a fixed topological
 order, with declaration order breaking ties among ready nodes; direct cycles
 are rejected and delayed links do not constrain same-frame order. Every graph buffer must be native packed storage on
 the exact `target`; preparation never inserts an implicit host/device transfer.
+Execution defaults to a stream unless a node requires capture. An optical train
+on an accelerator requires capture of the entire graph, including both direct
+and delayed dependencies. Explicit stream policies are rejected in that case.
 `CapturedGraphExecution()` records the complete node and delayed-link sequence
 as one native device graph. Every node owner must explicitly satisfy the
 device-command-graph capture contract. `GroupedStreamGraphExecution` retains
@@ -1192,12 +1206,13 @@ function prepare_algorithm_graph(
     definition::AlgorithmGraphDefinition;
     target::AbstractComputeDevice=HostComputeDevice(),
     execution::Union{
+        Nothing,
         StreamGraphExecution,
         GroupedStreamGraphExecution,
         CapturedGraphExecution,
-    }=
-        StreamGraphExecution(),
+    }=nothing,
 )
+    policy = _resolve_graph_execution(definition, target, execution)
     context = _prepare_device_execution_context(target)
     return _with_prepared_device_execution_context(context) do
         try
@@ -1205,7 +1220,7 @@ function prepare_algorithm_graph(
                 definition,
                 target,
                 context,
-                execution,
+                policy,
             )
         finally
             _synchronize_prepared_device_execution_context!(context)

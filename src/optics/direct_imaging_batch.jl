@@ -396,10 +396,10 @@ function _prepare_direct_imaging_batch_component(
     )
     field = ElectricField(field_metadata, field_values)
     formation_plan = _prepare_pupil_field(input, source, field, centering_phases)
-    output_sampling = _fraunhofer_output_sampling(field)
+    output_sampling = _fraunhofer_output_sampling(field_metadata)
     output_metadata = _fraunhofer_output_metadata(
-        field,
-        output_values,
+        field_metadata,
+        T,
         output_sampling,
         IncoherentIntensityAddition(),
     )

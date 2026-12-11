@@ -54,7 +54,12 @@ function _propagation_size_error(resolution::Int)
 end
 
 function _require_propagation_grid(metadata::OpticalPlaneMetadata, label)
+    metadata.numeric_type <: Complex{<:AbstractFloat} || throw(InvalidConfiguration(
+        "$label requires complex floating-point field samples"))
+    typeof(metadata.backend) === typeof(compute_device_backend(metadata.device)) ||
+        throw(InvalidConfiguration("$label backend and device must match"))
     n, m = metadata.dimensions
+    n > 0 || throw(DimensionMismatchError("$label requires a nonempty grid"))
     n == m || throw(DimensionMismatchError("$label requires a square ElectricField"))
     require_metric_coordinates(metadata; label)
     metadata.sampling[1] == metadata.sampling[2] || throw(InvalidConfiguration(
@@ -67,7 +72,11 @@ function _require_propagation_grid(metadata::OpticalPlaneMetadata, label)
 end
 
 function _require_plan_match(field::ElectricField, plan::AbstractPropagationPlan)
-    field.metadata == propagation_input_metadata(plan) || throw(InvalidConfiguration(
+    return _require_plan_match(field.metadata, plan)
+end
+
+function _require_plan_match(input::OpticalPlaneMetadata, plan::AbstractPropagationPlan)
+    input == propagation_input_metadata(plan) || throw(InvalidConfiguration(
         "ElectricField metadata does not match the prepared propagation input"))
     return plan
 end
@@ -81,7 +90,9 @@ function propagation_output(field::ElectricField,
     model::AbstractPropagationModel)
     _require_model_match(field, model)
     output = propagation_output_metadata(model)
-    values = similar(field.values, output.numeric_type, output.dimensions)
+    values = _with_compute_device(output.device) do
+        similar(field.values, output.numeric_type, output.dimensions)
+    end
     return ElectricField(output, values)
 end
 

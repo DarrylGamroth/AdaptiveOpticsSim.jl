@@ -101,41 +101,40 @@ function _require_propagation_plan_workspace(
     return workspace
 end
 
-function FresnelPropagation(field::ElectricField; distance_m::Real,
-    output_kind::AbstractOpticalPlaneKind=IntermediatePlane())
-    plan = _fresnel_plan(field, distance_m, output_kind)
+function FresnelPropagation(field::ElectricField; kwargs...)
+    plan = FresnelPropagationPlan(field; kwargs...)
     return FresnelPropagation(plan, FresnelPropagationWorkspace(plan, field.values))
 end
 
-function _fresnel_plan(field::ElectricField, distance_m, output_kind)
-    _require_propagation_grid(field.metadata, "Fresnel propagation")
-    T = real(eltype(field.values))
-    n = field.metadata.dimensions[1]
-    input_sampling = field.metadata.sampling[1]
-    freqs = similar(field.values, T, n)
-    transfer = similar(field.values)
+FresnelPropagationPlan(field::ElectricField; kwargs...) =
+    FresnelPropagationPlan(field.metadata; kwargs...)
+
+"""Build Fresnel transfer coefficients from an input plane without preparing an FFT."""
+function FresnelPropagationPlan(input::OpticalPlaneMetadata; distance_m::Real,
+    output_kind::AbstractOpticalPlaneKind=IntermediatePlane())
+    _require_propagation_grid(input, "Fresnel propagation")
+    T = real(input.numeric_type)
+    n = input.dimensions[1]
+    input_sampling = input.sampling[1]
     params = FresnelPropagationParams{T}(
         n,
-        electric_field_wavelength(field),
+        electric_field_wavelength(input.spectral),
         input_sampling,
         input_sampling,
         T(distance_m),
     )
+    transfer = _with_compute_device(input.device) do
+        freqs = allocate_array(input.backend, T, n)
+        values = allocate_array(input.backend, input.numeric_type, n, n)
+        coeff = -T(pi) * params.wavelength * params.distance_m
+        fftfreq!(freqs, params.padded_resolution; d=params.input_sampling_m)
+        build_fresnel_transfer!(execution_style(values), values, freqs, coeff)
+    end
     output_metadata = OpticalPlaneMetadata(output_kind, transfer;
         coordinate_domain=MetricCoordinates(),
-        sampling=field.metadata.sampling,
-        origin=field.metadata.origin,
-        centering=field.metadata.centering,
-        orientation=field.metadata.orientation,
-        spectral=field.metadata.spectral,
-        normalization=field.metadata.normalization,
-        spatial_measure=field.metadata.spatial_measure,
-        coherence=field.metadata.coherence)
-    coeff = -T(pi) * params.wavelength * params.distance_m
-    fftfreq!(freqs, params.padded_resolution; d=params.input_sampling_m)
-    build_fresnel_transfer!(execution_style(transfer), transfer, freqs,
-        coeff)
-    return FresnelPropagationPlan(params, field.metadata, output_metadata, transfer)
+        input.sampling, input.origin, input.centering, input.orientation, input.spectral,
+        input.normalization, input.spatial_measure, input.coherence)
+    return FresnelPropagationPlan(params, input, output_metadata, transfer)
 end
 
 # The backward axis transforms are unscaled. Apply the complete 1/(nx*ny)
@@ -158,8 +157,10 @@ function FresnelPropagationWorkspace(
 )
     _require_propagation_array_contract(
         prototype, plan.input_metadata, "Fresnel workspace prototype")
-    scratch = similar(prototype)
-    workspace = FresnelPropagationWorkspace(scratch, _prepare_fresnel_fft(scratch))
+    workspace = _with_compute_device(plan.input_metadata.device) do
+        scratch = similar(prototype)
+        FresnelPropagationWorkspace(scratch, _prepare_fresnel_fft(scratch))
+    end
     return _require_propagation_plan_workspace(plan, workspace)
 end
 
@@ -235,8 +236,10 @@ function _enqueue_propagation!(out, field, plan::FresnelPropagationPlan, workspa
         workspace.scratch, plan.transfer, workspace.fft)
 end
 
+_copy_fresnel_samples!(out, input) = copyto!(out, input)
+
 function propagate_fresnel_field!(out, input, scratch, transfer, fft)
-    _apply_fresnel_field!(copyto!, out, input, scratch, transfer, fft)
+    _apply_fresnel_field!(_copy_fresnel_samples!, out, input, scratch, transfer, fft)
     synchronize_backend!(execution_style(out))
     return out
 end

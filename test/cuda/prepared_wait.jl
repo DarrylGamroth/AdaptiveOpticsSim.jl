@@ -78,12 +78,21 @@ _grouped_wait_host_bytes(ticket) = @allocated wait_graph_step!(ticket)
         # Finish unrelated CUDA resource retirement before the measured frame.
         CUDA.reclaim()
 
-        # Leave a write to the secondary lane's input queued on a third stream.
-        # A warmed frame must acquire it and publish the result before reuse.
-        _prepared_wait_regression_launch!(scratch, 100_000_000)
-        fill!(b, 2.0f0)
-        ticket = step_graph_async!(graph)
-        @test !CUDA.isdone(graph.context.stream)
+        # A completed ticket can skip cooperative polling entirely. Exercise
+        # the pending wait, including Julia event processing, before measuring.
+        function pending_ticket(value)
+            _prepared_wait_regression_launch!(scratch, 100_000_000)
+            fill!(b, value)
+            ticket = step_graph_async!(graph)
+            @test !CUDA.isdone(graph.context.stream)
+            return ticket
+        end
+        _grouped_wait_host_bytes(pending_ticket(1.0f0))
+        reset_graph!(graph)
+
+        # The secondary lane must acquire the third stream's write and publish
+        # its result before reuse.
+        ticket = pending_ticket(2.0f0)
         @test _grouped_wait_host_bytes(ticket) == 0
         @test CUDA.stream() === producer
         copyto!(observed, output)

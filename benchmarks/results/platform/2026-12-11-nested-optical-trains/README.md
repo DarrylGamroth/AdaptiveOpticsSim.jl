@@ -61,7 +61,12 @@ exercise both native and transposed FFTs on alternating streams.
 
 ## Native optical train graph
 
-The [graph regression](../../../../test/optical_train_graph.jl) counts calls
+These measurements describe the stream and capture comparison through
+`fe5e8824`. The [plan-only results](#plan-only-construction-and-mandatory-gpu-capture)
+below cover the current GPU policy. To reproduce the original stream
+comparison, use that earlier revision.
+
+The original graph regression counted calls
 to the first drift of a two-drift relay in stream execution. On CPU and AMDGPU
 the relay ran once per frame, including after reset. Its output array fed both a
 Fraunhofer field branch and a −320 m Fresnel drift followed by a Fraunhofer
@@ -116,7 +121,112 @@ A separate 16 × 16 Float32 stream test initially
 recorded 96 bytes. The same test passed on rerun. Neither 256 further steps
 nor allocation profiling reproduced that result, so its cause is unresolved.
 
-## Environment and reproduction
+## Plan-only construction and mandatory GPU capture
+
+The [paired benchmark](preparation.jl) uses the same 480 × 480 two-branch
+graph in both cases. The eager builder prepares models to describe each
+node, then graph preparation creates its own workspaces. The plan-only
+builder passes output metadata to the next stage and retains only optical
+coefficients. On an accelerator, any graph containing an optical train now
+requires capture of the entire frame. Unsupported stages or an explicit
+stream policy fail preparation. CPU graphs use ordinary stream execution.
+
+The table compares eager → plan-only medians from 15 pairs per precision
+and backend. Declaration includes the coefficients. Total preparation
+includes declaration, graph binding and, on GPU, warm-up and capture.
+Allocation columns cover total preparation. Each case ran twice before
+sampling, then the order alternated. Full Julia collection and device
+synchronization preceded each sample. The timed region included completion.
+The [raw summaries](preparation.csv) include quartiles and host allocation
+counts. Device counters measure requests to the Julia GPU package allocators
+and exclude private driver reservations.
+
+| Backend | Precision | Declaration ms | Total ms | Host bytes | Device bytes | Device allocations |
+|---|---|---:|---:|---:|---:|---:|
+| CPU | Float32 | 9.666 → 9.072 | 11.027 → 8.899 | 37,879,656 → 23,127,064 | — | — |
+| CPU | Float64 | 9.134 → 8.508 | 10.339 → 9.806 | 75,696,832 → 46,198,000 | — | — |
+| CUDA | Float32 | 0.291 → 0.183 | 0.883 → 0.778 | 176,528 → 142,960 | 42,001,008 → 27,255,408 | 27 → 19 |
+| CUDA | Float64 | 0.456 → 0.376 | 10.046 → 9.192 | 225,344 → 187,296 | 79,807,712 → 50,316,512 | 27 → 19 |
+| AMDGPU | Float32 | 48.169 → 24.278 | 102.773 → 65.833 | 194,032 → 144,864 | 56,238,704 → 32,277,104 | 60 → 35 |
+| AMDGPU | Float64 | 43.628 → 24.199 | 99.336 → 87.137 | 242,496 → 188,800 | 112,477,408 → 64,554,208 | 60 → 35 |
+
+The allocation reductions are more stable than the timings. At 480² each
+Float32 complex plane occupies 1,843,200 bytes. The GPU builders avoid eight
+such planes on CUDA and thirteen on AMDGPU, where the transposed FFTs also
+have a spectrum buffer. The live graph retains its FFT resources and
+intermediate fields. The comparison measures construction, so it does not
+establish a replay speedup.
+
+### Replay and precision
+
+The [graph tests](../../../../test/optical_train_graph.jl) change the incident
+samples, exercise delayed publication, refuse reset during a pending ticket,
+and verify that reset preserves output addresses. The CPU-only counter
+confirms one shared relay per frame. Both GPUs reject that host side effect.
+On the native path all three nodes were captured. For each precision the
+relay field, science field and sensor intensity were bitwise identical to
+explicit propagation on the same backend, including after reset and garbage
+collection.
+
+Each backend and precision recorded zero host and device allocations in
+256 warmed steps. Nsight Systems counted one `cuGraphLaunch` and one
+`cuEventSynchronize` inside each frame. It also recorded a context
+synchronization after `cuProfilerStop`, outside the frame. ROCprofiler
+counted one `hipGraphLaunch` and one `hipStreamSynchronize`. No host
+transfers occurred. CUDA executed 32 kernels in each precision and AMDGPU
+executed 42 in Float32 and 38 in Float64. Each trace contained six device
+copy kernels and exactly three Fresnel transfer multiplications, two in
+the shared relay and one in the sensor branch.
+
+For the 480² CUDA run, maximum relative L₂ error against explicit CPU
+propagation over the three products was 1.19 × 10⁻⁵ in Float32 and
+2.18 × 10⁻¹⁴ in Float64. Maximum relative flux errors were 2.74 × 10⁻⁷
+and 8.89 × 10⁻¹⁶. The AMDGPU results match the earlier table. In a separate
+Float32 diagnostic, copying the CPU Fresnel transfer coefficients to CUDA
+reduced the relative relay error from 1.19 × 10⁻⁵ to 5.37 × 10⁻⁷.
+The ordinary and captured CUDA paths agreed exactly. The production
+coefficient formula and comparison tolerances are unchanged.
+
+At 640² in Float64 the RTX 3080 required 6,553,600 bytes of work storage
+per cuFFT transform. The previous inverse execution allocated that amount
+per call. The [CUDA regression](../../../../test/cuda/optical_train.jl)
+checks that preparation retains the work area, warmed propagation and
+replay allocate nothing, and reset plus collection preserve the recorded
+result. A plan may need no work area at other sizes or on other hardware.
+
+The original standalone CUDA intensity path still allocated 512 host bytes
+after the copy and FFT changes. Allocation samples showed the captured scale
+closure being boxed during kernel argument conversion. Passing the scalar
+amplitude scale directly removed those allocations. In one earlier AMDGPU
+run, five standalone Float64 checks each observed 64 host bytes. The same
+checks passed on rerun and 64-call allocation probes at four sizes did not
+reproduce it. Its cause remains unresolved.
+
+The separate [CUDA grouped wait test](../../../../test/cuda/prepared_wait.jl)
+sometimes observed 112 host bytes after other GPU tests. Profiling located
+the allocations in Julia event processing during cooperative polling.
+A completed warm-up ticket can skip that path. The test now requires a
+pending ticket during both warm-up and measurement, with the same zero-byte
+limit on the measured wait.
+
+### Reproduction
+
+Use Julia 1.13.4 with this checkout in the active environment, one Julia
+thread and one BLAS thread. The GPU projects used CUDA.jl 6.6.0, CUDA runtime
+13.5, cuFFT 12.5.0 on a GeForce RTX 3080 and AMDGPU.jl 2.9.2, ROCm 7.2.1 on
+a Radeon 680M with `HSA_OVERRIDE_GFX_VERSION=10.3.0`. The sibling archive
+`aos-plan-only-20261211-x6cdK4fb` holds the local environment wrappers,
+coefficient diagnostic, allocation profiles, Nsight Systems reports and
+ROCprofiler traces.
+
+```sh
+script=benchmarks/results/platform/2026-12-11-nested-optical-trains/preparation.jl
+julia --project=. --threads=1 "$script" cpu 15
+julia --project=test/cuda --threads=1 "$script" cuda 15
+julia --project=test/amdgpu --threads=1 "$script" amd 15
+```
+
+## Earlier environment and reproduction
 
 Julia 1.13.4, AMDGPU.jl 2.9.2, ROCm 7.2.1, Radeon 680M,
 `HSA_OVERRIDE_GFX_VERSION=10.3.0`, one Julia thread and one BLAS thread.

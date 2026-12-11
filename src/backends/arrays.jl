@@ -744,6 +744,13 @@ end
     end
 end
 
+@kernel function _scale_packed_array_kernel!(values, scale, count::Int)
+    index = @index(Global, Linear)
+    if index <= count
+        @inbounds values[index] *= scale
+    end
+end
+
 """
 Queue a same-backend copy between fixed-shape packed arrays without imposing an
 accelerator completion boundary. Callers own shape and device admission before

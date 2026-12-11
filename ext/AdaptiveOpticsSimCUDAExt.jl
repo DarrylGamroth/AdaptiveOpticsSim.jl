@@ -2,6 +2,7 @@ module AdaptiveOpticsSimCUDAExt
 
 import AdaptiveOpticsSim
 import AdaptiveOpticsSim: AlgorithmGraphs, Backends, Calibration, Detectors, WavefrontSensors, Optics
+import AbstractFFTs
 using CUDA
 using LinearAlgebra
 
@@ -306,9 +307,12 @@ end
 const _PackedGraphKernel = Union{
     typeof(Calibration.combine_basis_kernel!),
     typeof(Backends._copy_packed_array_kernel!),
+    typeof(Backends._scale_packed_array_kernel!),
+    typeof(Optics.complex_hadamard_kernel!),
+    typeof(Optics.fraunhofer_phase_copy_kernel!),
+    typeof(Optics.intensity_kernel!),
     typeof(AlgorithmGraphs._detector_frame_layout_kernel!),
     typeof(Detectors._copy_scaled_frame_kernel!),
-    typeof(Detectors._scale_frame_kernel!),
 }
 
 function Backends.launch_kernel_async!(
@@ -332,10 +336,61 @@ function Backends.launch_kernel_async!(
     return nothing
 end
 
-@inline function Detectors._copy_frame!(
+# cuFFT.jl obtains temporary work storage per execution when the transform
+# needs it. A prepared optical workspace is single-writer and must keep that
+# storage at a fixed address for the lifetime of a recorded graph.
+struct PreparedInplaceCuFFT{P,W,S}
+    plan::P
+    workarea::W
+    scale::S
+end
+
+function _prepare_cufft(plan, scale)
+    isnothing(plan.perm) || throw(ArgumentError("prepared cuFFT requires a dense transform layout"))
+    workarea = iszero(plan.workspace_size) ? nothing :
+        CUDA.CuVector{UInt8,CUDA.DeviceMemory}(undef, plan.workspace_size)
+    return PreparedInplaceCuFFT(plan, workarea, scale)
+end
+
+Backends._prepare_inplace_fft(plan::CUDA.cuFFT.CuFFTPlan{T,T,K,true}) where {T,K} =
+    _prepare_cufft(plan, nothing)
+function Backends._prepare_inplace_fft(plan::AbstractFFTs.ScaledPlan{T,P}) where
+        {T,K,P<:CUDA.cuFFT.CuFFTPlan{T,T,K,true}}
+    return _prepare_cufft(plan.p, plan.scale)
+end
+
+function Backends.enqueue_fft_plan!(buffer::CUDA.CuArray{T,N},
+    prepared::PreparedInplaceCuFFT{P}) where {T,N,K,P<:CUDA.cuFFT.CuFFTPlan{T,T,K,true,N}}
+    plan = prepared.plan
+    if isnothing(prepared.workarea)
+        mul!(buffer, plan, buffer)
+    else
+        fft = CUDA.cuFFT
+        fft.assert_applicable(plan, buffer, buffer)
+        # The execution call uses the pointer installed by the preceding call.
+        GC.@preserve prepared buffer @lock plan.lock begin
+            fft.cufftSetStream(plan, CUDA.stream())
+            fft.cufftSetWorkArea(plan, prepared.workarea)
+            fft.cufftXtExec(plan, buffer, buffer, K)
+        end
+    end
+    if !isnothing(prepared.scale)
+        _scale_cuda_array!(buffer, prepared.scale)
+    end
+    return buffer
+end
+
+@inline Detectors._copy_frame!(frame::CUDA.CuMatrix{T,CUDA.DeviceMemory},
+    source::CUDA.CuMatrix{T,CUDA.DeviceMemory}) where {T<:Union{Float32,Float64}} =
+    _copy_cuda_matrix!(frame, source)
+@inline Optics._copy_fresnel_samples!(out::CUDA.CuMatrix{T,CUDA.DeviceMemory},
+    input::CUDA.CuMatrix{T,CUDA.DeviceMemory}) where {T<:Union{ComplexF32,ComplexF64}} =
+    _copy_cuda_matrix!(out, input)
+
+@inline function _copy_cuda_matrix!(
     frame::CUDA.CuArray{T,2,CUDA.DeviceMemory},
     source::CUDA.CuArray{T,2,CUDA.DeviceMemory},
-) where {T<:Union{Float32,Float64}}
+) where {T}
     size(frame) == size(source) && CUDA.context(frame) == CUDA.context(source) == CUDA.context() ||
         return copyto!(frame, source)
     isempty(frame) && return frame
@@ -351,10 +406,14 @@ end
 @inline function Detectors._scale_frame!(
     frame::CUDA.CuArray{T,2,CUDA.DeviceMemory}, scale::T,
 ) where {T<:Union{Float32,Float64}}
+    return _scale_cuda_array!(frame, scale)
+end
+
+@inline function _scale_cuda_array!(frame, scale)
     CUDA.context(frame) == CUDA.context() || return (frame .*= scale)
     isempty(frame) && return frame
     Backends.launch_kernel_async!(Backends.execution_style(frame),
-        Detectors._scale_frame_kernel!, frame, scale, length(frame); ndrange=length(frame))
+        Backends._scale_packed_array_kernel!, frame, scale, length(frame); ndrange=length(frame))
     return frame
 end
 

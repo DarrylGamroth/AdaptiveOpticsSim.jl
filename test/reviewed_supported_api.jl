@@ -96,7 +96,7 @@ const REVIEWED_SUPPORTED_API = (
         (),
         public_advanced =
         (
-            :DirectImagingPlan, :FraunhoferPropagationPlan, :FresnelPropagationPlan,
+            :DirectImagingPlan, :FraunhoferPropagationPlan, :FresnelPropagationPlan, :OpticalTrainPlan,
             :MicrolensPropagationPlan, :PreparedBundledDirectImaging, :PreparedDirectImaging,
             :PreparedDirectImagingBatch, :PreparedIncoherentDirectImaging,
             :PreparedMicrolensPropagation, :PreparedSpatialFilter, :PreparedSecondOrderResponse,

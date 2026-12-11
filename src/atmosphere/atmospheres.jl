@@ -65,7 +65,7 @@ import ..Optics:
     ElectricField,
     ExtendedSource,
     _complex_hadamard!,
-    _fresnel_plan,
+    FresnelPropagationPlan,
     _enqueue_fresnel!,
     _prepare_fresnel_fft,
     MetricCoordinates,

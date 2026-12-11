@@ -1,5 +1,7 @@
 struct _OpticalTrainNode end
 
+_requires_graph_capture(::Type{_OpticalTrainNode}, ::AcceleratorComputeDevice) = true
+
 struct _OpticalTrainConfig{P<:Optics.AbstractPropagationPlan,T}
     plan::P
     output_type::Type{T}
@@ -15,10 +17,10 @@ _train_output_type(::Type{IntensityMap}, plan) = throw(AlgorithmGraphError(
     "an optical train intensity output requires a terminal Fraunhofer stage"))
 
 """
-    optical_train_node(name, model; input_schema, output_schema, output=ElectricField)
+    optical_train_node(name, plan_or_model; input_schema, output_schema, output=ElectricField)
 
-Declare a monochromatic propagation node from a Fresnel or Fraunhofer model
-or a prepared train of these stages. The definition retains the immutable
+Declare a monochromatic propagation node from a Fresnel, Fraunhofer or
+optical train plan, or its prepared model. The definition retains the immutable
 plan. Each graph preparation creates independent FFT resources and intermediate
 fields on the plan's device.
 
@@ -30,12 +32,15 @@ Direct and delayed links between train nodes require matching plane metadata.
 For raw graph inputs, initial delay samples and links to other node types,
 the caller supplies samples consistent with the declared plane and schema.
 Native Fresnel and Fraunhofer stages share the graph completion boundary.
-AMDGPU also supports captured execution for these stages.
+Accelerator graphs containing an optical train require full-frame capture.
+CUDA and AMDGPU support native Fresnel and Fraunhofer trains.
 """
-function optical_train_node(name::Symbol, model::Optics.AbstractPropagationModel;
+optical_train_node(name::Symbol, model::Optics.AbstractPropagationModel; kwargs...) =
+    optical_train_node(name, Optics.propagation_plan(model); kwargs...)
+
+function optical_train_node(name::Symbol, plan::Optics.AbstractPropagationPlan;
         input_schema::AbstractString, output_schema::AbstractString,
         output::Union{Type{Optics.ElectricField},Type{IntensityMap}}=Optics.ElectricField)
-    plan = Optics.propagation_plan(model)
     input = Optics.propagation_input_metadata(plan)
     Optics._require_coherent_field(input.coherence)
     Optics.electric_field_wavelength(input.spectral)
@@ -97,6 +102,7 @@ end
 
 _train_capture_capability(backend) = GraphNodeCaptureUnsupported()
 _train_capture_capability(::Backends.AMDGPUBackend) = GraphNodeCaptureSafe()
+_train_capture_capability(::Backends.CUDABackend) = GraphNodeCaptureSafe()
 graph_node_capture_capability(owner::_EnqueueableTrainOwner) =
     _train_capture_capability(owner.input.metadata.backend)
 

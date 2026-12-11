@@ -88,7 +88,7 @@ are supported for the corresponding outputs. To measure an already propagated
 field in its current plane, call `Optics.intensity!(values, field)`.
 
 `Optics.prepare_optical_train(input, stages...)` combines one or more stages
-into a model for `Optics.propagate!`. Pass a prepared model, another train, or
+into a model for `Optics.propagate!`. Pass a plan, a prepared model, another train, or
 a function that prepares a model from the preceding stage's output field.
 Preparation checks the plane metadata at every junction and retains the
 intermediate fields on their device.
@@ -108,6 +108,16 @@ its supplied stages share FFT resources and intermediate storage. Run them
 serially, or prepare independent stages for concurrent execution.
 To reuse coefficients with independent workspaces, pass
 `Optics.propagation_plan(model)` as a stage.
+
+Use `Optics.OpticalTrainPlan(input, stages...)` to describe a train before
+binding it to storage. Supply an `ElectricField` or its plane metadata.
+Each stage can be a plan, a nested train plan, or a function that receives
+the preceding plane's **metadata** and returns a plan. The Fresnel transfer
+tables and Fraunhofer centering phases live on the input device. Intermediate
+fields, FFT handles and scratch are allocated only when you call
+`Optics.prepare_optical_train(input, plan)` or prepare the graph.
+For standalone GPU calls, make the plan's device current before invoking
+`Optics.propagate!`. A prepared graph activates its own device and stream.
 
 ### Spectral synthesis
 
@@ -344,14 +354,18 @@ or construct the same definition directly in Julia.
 ### Sharing an optical relay
 
 Use `optical_train_node` in a Julia graph to expose a coherent junction.
-For example, the `relay` from the optical train example can feed two branches
-with one propagation per frame.
+Plan the relay once and use its output metadata to declare both branches.
+This avoids preparing temporary fields and FFTs during graph construction.
 
 ```julia
-junction = propagation_output(input, relay)
-science = FraunhoferPropagation(junction)
-sensor = prepare_optical_train(junction,
-    f -> FresnelPropagation(f; distance_m=-2.0), FraunhoferPropagation)
+relay = Optics.OpticalTrainPlan(input,
+    m -> Optics.FresnelPropagationPlan(m; distance_m=17.0),
+    m -> Optics.FresnelPropagationPlan(m; distance_m=3.0))
+junction = Optics.propagation_output_metadata(relay)
+science = Optics.FraunhoferPropagationPlan(junction)
+sensor = Optics.OpticalTrainPlan(junction,
+    m -> Optics.FresnelPropagationPlan(m; distance_m=-2.0),
+    Optics.FraunhoferPropagationPlan)
 nodes = (
     optical_train_node(:relay, relay; input_schema="incident/1", output_schema="relay/1"),
     optical_train_node(:science, science; input_schema="relay/1", output_schema="focal/1"),
@@ -379,11 +393,12 @@ native Fresnel and Fraunhofer stages enqueue on the prepared stream and
 share the graph's completion wait. With `step_graph_async!`, wait for the
 ticket before reading the outputs or changing the input.
 
-On AMDGPU, pass `execution=CapturedGraphExecution()` to
-`prepare_algorithm_graph` to record the whole frame, including both branches.
+On CUDA and AMDGPU, a graph containing `optical_train_node` automatically
+requires `CapturedGraphExecution()`. Preparation records the whole frame,
+including both branches and any delayed links. It rejects explicit stream
+policies and fails if any stage or other node cannot be captured.
 Use `AlgorithmGraphs.copyto_graph_input!` to update the bound samples between
-frames. Capture requires every node to support replay. A train containing a
-custom stage keeps ordinary propagation dispatch and cannot be captured.
+frames. CPU graphs and standalone propagation can use custom stages.
 
 ### Prepared input copies
 
@@ -482,7 +497,8 @@ step_graph!(graph)
 reset_graph!(graph)
 ~~~
 
-`StreamGraphExecution()` is the default. A graph with independent branches may
+`StreamGraphExecution()` is the default unless a node requires capture.
+A graph with independent branches and no capture requirement may
 declare bounded coarse execution groups. On CUDA or AMDGPU, nodes in each group
 use distinct retained streams; the host preserves the same schedule serially:
 
@@ -521,7 +537,7 @@ or when the selected backend cannot capture the operation. The current built-in
 qualified operations are the finite multilayer-atmosphere node, coordinate and
 regular-grid Gaussian DM evaluation, pupil-OPD composition, diffractive
 Shack-Hartmann rate formation, and Pyramid rate formation with either
-maintained modulation strategy. On AMDGPU, optical train nodes consisting
+maintained modulation strategy. On CUDA and AMDGPU, optical train nodes consisting
 entirely of native Fresnel and Fraunhofer stages also qualify. Unit-binning
 full-frame CCD, global-shutter CMOS, and linear sequential EMCCD acquisition
 nodes qualify for their built-in simple response models. The coordinate-Gaussian node currently

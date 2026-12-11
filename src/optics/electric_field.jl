@@ -49,10 +49,15 @@ end
     end
 end
 
-@kernel function intensity_kernel!(out, field, intensity, n::Int, m::Int)
+# Normalize the amplitude before squaring. A raw FFT magnitude can overflow
+# when squared even if the resulting focal-plane intensity is finite.
+@inline _scaled_abs2(z, ::Nothing) = abs2(z)
+@inline _scaled_abs2(z, amplitude_scale) = abs2(z * amplitude_scale)
+
+@kernel function intensity_kernel!(out, field, amplitude_scale, n::Int, m::Int)
     i, j = @index(Global, NTuple)
     if i <= n && j <= m
-        @inbounds out[i, j] = intensity(field[i, j])
+        @inbounds out[i, j] = _scaled_abs2(field[i, j], amplitude_scale)
     end
 end
 
@@ -620,14 +625,14 @@ function _intensity!(style, out, field_values)
 end
 
 function _intensity_async!(::ScalarCPUStyle, out::AbstractMatrix{T},
-    field_values::AbstractMatrix{Complex{T}}, intensity::F=abs2) where {T<:AbstractFloat,F}
-    out .= intensity.(field_values)
+    field_values::AbstractMatrix{Complex{T}}, amplitude_scale=nothing) where {T<:AbstractFloat}
+    out .= _scaled_abs2.(field_values, amplitude_scale)
     return out
 end
 
 function _intensity_async!(style::AcceleratorStyle, out::AbstractMatrix{T},
-    field_values::AbstractMatrix{Complex{T}}, intensity::F=abs2) where {T<:AbstractFloat,F}
-    launch_kernel_async!(style, intensity_kernel!, out, field_values, intensity,
+    field_values::AbstractMatrix{Complex{T}}, amplitude_scale=nothing) where {T<:AbstractFloat}
+    launch_kernel_async!(style, intensity_kernel!, out, field_values, amplitude_scale,
         size(out, 1), size(out, 2); ndrange=size(out))
     return out
 end

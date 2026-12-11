@@ -15,4 +15,38 @@ Backends.backend_fill(::Type{Backends.MetalBackendTag}, value, dims::Vararg{Int}
 Backends.compute_device_identifier(array::Metal.MtlArray) =
     UInt(pointer(Metal.device(array)))
 
+function _metal_device(device)
+    identifier = Backends.compute_device_identifier(device)
+    current = Metal.device()
+    UInt(pointer(current)) == identifier && return current
+    for candidate in Metal.devices()
+        UInt(pointer(candidate)) == identifier && return candidate
+    end
+    return nothing
+end
+
+function Backends.compute_device_availability(
+    device::Backends.AcceleratorComputeDevice{Backends.MetalBackend},
+)
+    Metal.functional() || return Backends.ComputeDeviceUnavailable(:backend_runtime_unavailable)
+    isnothing(_metal_device(device)) && return Backends.ComputeDeviceUnavailable(:device_unavailable)
+    return Backends.ComputeDeviceAvailable()
+end
+
+function Backends._with_compute_device(
+    f::F, device::Backends.AcceleratorComputeDevice{Backends.MetalBackend},
+) where {F}
+    selected = _metal_device(device)
+    isnothing(selected) && Backends._throw_compute_device_error(:select,
+        :device_unavailable, device, "Metal cannot address the requested device")
+    current = Metal.device()
+    selected == current && return f()
+    Metal.device!(selected)
+    try
+        return f()
+    finally
+        Metal.device!(current)
+    end
+end
+
 end

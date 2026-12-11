@@ -46,6 +46,10 @@ end
 # F[p,q] = P(a,p+q-2b) FFT(U[i,j] P(b,i+j))[p,q] / N, P(c,s)=exp(2πi c s/N).
 function _fraunhofer_centering_phases(prototype::AbstractArray{Complex{T}}, n::Int,
     centering::PlaneCentering=axis_centering(n)) where {T}
+    return _fraunhofer_centering_phases(compute_device(prototype), T, n, centering)
+end
+
+function _fraunhofer_centering_phases(device, ::Type{T}, n::Int, centering::PlaneCentering) where {T}
     phases = FixedSizeVectorDefault{Complex{T}}(undef, 2n - 1)
     # P(c,s) = (-1)^s cispi(-(N-2c)s/N). Keep the angle small before rounding to T.
     gap = n - _twice_axis_center(n, centering)
@@ -53,12 +57,16 @@ function _fraunhofer_centering_phases(prototype::AbstractArray{Complex{T}}, n::I
         phase = cispi(-gap * s / n)
         phases[s + 1] = isodd(s) ? -phase : phase
     end
-    return _store_fraunhofer_phases(execution_style(prototype), prototype, phases)
+    return _store_fraunhofer_phases(device, phases)
 end
 
-_store_fraunhofer_phases(::ScalarCPUStyle, prototype, phases) = phases
-_store_fraunhofer_phases(::AcceleratorStyle, prototype, phases) =
-    copyto!(similar(prototype, eltype(phases), length(phases)), collect(phases))
+_store_fraunhofer_phases(::HostComputeDevice, phases) = phases
+function _store_fraunhofer_phases(device, phases)
+    return _with_compute_device(device) do
+        values = allocate_array(compute_device_backend(device), eltype(phases), length(phases))
+        copyto!(values, collect(phases))
+    end
+end
 
 @inline function _fraunhofer_phase_sample(value, phases, s, scale)
     phase = @inbounds phases[abs(s) + 1]
@@ -70,29 +78,23 @@ end
     @inbounds out[i, j] = _fraunhofer_phase_sample(input[i, j], phases, i + j - 2 - offset, scale)
 end
 
-@inline function _fraunhofer_output_sampling(field::ElectricField)
-    T = real(eltype(field.values))
-    n = field.metadata.dimensions[1]
-    input_sampling = field.metadata.sampling[1]
-    return T(electric_field_wavelength(field) / (n * input_sampling))
+@inline function _fraunhofer_output_sampling(input::OpticalPlaneMetadata)
+    T = real(input.numeric_type)
+    n = input.dimensions[1]
+    return T(electric_field_wavelength(input.spectral) / (n * input.sampling[1]))
 end
 
 function _fraunhofer_output_metadata(
-    field::ElectricField,
-    storage::AbstractMatrix,
+    input::OpticalPlaneMetadata,
+    output_type::Type,
     output_sampling,
     coherence::AbstractCombinationPolicy,
 )
-    return OpticalPlaneMetadata(
-        FocalPlane(),
-        storage;
+    return _plane_metadata(
+        FocalPlane(), input.dimensions, output_type, input.backend, input.device;
         coordinate_domain=AngularCoordinates(),
         sampling=(output_sampling, output_sampling),
-        orientation=field.metadata.orientation,
-        spectral=field.metadata.spectral,
-        normalization=field.metadata.normalization,
-        spatial_measure=field.metadata.spatial_measure,
-        coherence=coherence,
+        input.orientation, input.spectral, input.normalization, input.spatial_measure, coherence,
     )
 end
 
@@ -120,32 +122,29 @@ function _require_propagation_plan_workspace(
 end
 
 function FraunhoferPropagation(field::ElectricField)
-    _require_propagation_grid(field.metadata, "Fraunhofer propagation")
-    T = real(eltype(field.values))
-    n = field.metadata.dimensions[1]
-    input_sampling = field.metadata.sampling[1]
-    scratch = similar(field.values)
-    fft_plan = _prepare_inplace_fft(plan_fft_backend!(scratch))
-    wavelength_m = electric_field_wavelength(field)
-    output_sampling = _fraunhofer_output_sampling(field)
+    plan = FraunhoferPropagationPlan(field)
+    return FraunhoferPropagation(plan, FraunhoferPropagationWorkspace(plan, field.values))
+end
+
+FraunhoferPropagationPlan(field::ElectricField) = FraunhoferPropagationPlan(field.metadata)
+
+"""Plan the focal grid and centering phases without allocating a field or preparing an FFT."""
+function FraunhoferPropagationPlan(input::OpticalPlaneMetadata)
+    _require_propagation_grid(input, "Fraunhofer propagation")
+    T = real(input.numeric_type)
+    n = input.dimensions[1]
+    output_sampling = _fraunhofer_output_sampling(input)
     params = FraunhoferPropagationParams{T}(
         n,
-        wavelength_m,
-        input_sampling,
+        electric_field_wavelength(input.spectral),
+        input.sampling[1],
         output_sampling,
     )
-    output_metadata = _fraunhofer_output_metadata(
-        field,
-        scratch,
-        output_sampling,
-        field.metadata.coherence,
-    )
-    pre_fft_phases = _fraunhofer_centering_phases(field.values, n)
-    post_fft_phases = field.metadata.centering == output_metadata.centering ? pre_fft_phases :
-        _fraunhofer_centering_phases(field.values, n, field.metadata.centering[1])
-    plan = FraunhoferPropagationPlan(params, field.metadata, output_metadata, pre_fft_phases, post_fft_phases)
-    workspace = FraunhoferPropagationWorkspace(scratch, fft_plan)
-    return FraunhoferPropagation(plan, workspace)
+    output = _fraunhofer_output_metadata(input, input.numeric_type, output_sampling, input.coherence)
+    pre_fft_phases = _fraunhofer_centering_phases(input.device, T, n, output.centering[1])
+    post_fft_phases = input.centering == output.centering ? pre_fft_phases :
+        _fraunhofer_centering_phases(input.device, T, n, input.centering[1])
+    return FraunhoferPropagationPlan(params, input, output, pre_fft_phases, post_fft_phases)
 end
 
 function FraunhoferPropagationWorkspace(
@@ -154,9 +153,10 @@ function FraunhoferPropagationWorkspace(
 )
     _require_propagation_array_contract(
         prototype, plan.input_metadata, "Fraunhofer workspace prototype")
-    scratch = similar(prototype)
-    workspace = FraunhoferPropagationWorkspace(
-        scratch, _prepare_inplace_fft(plan_fft_backend!(scratch)))
+    workspace = _with_compute_device(plan.input_metadata.device) do
+        scratch = similar(prototype)
+        FraunhoferPropagationWorkspace(scratch, _prepare_inplace_fft(plan_fft_backend!(scratch)))
+    end
     return _require_propagation_plan_workspace(plan, workspace)
 end
 
@@ -193,8 +193,9 @@ function IntensityMap(field::ElectricField,
     _require_coherent_field(field.metadata.coherence)
     T = real(eltype(field.values))
     output_metadata = propagation_output_metadata(model)
-    values = similar(field.values, T, output_metadata.dimensions...)
-    fill!(values, zero(T))
+    values = _with_compute_device(output_metadata.device) do
+        fill!(similar(field.values, T, output_metadata.dimensions...), zero(T))
+    end
     return _fraunhofer_intensity_map(output_metadata, values)
 end
 
@@ -213,13 +214,10 @@ function _fraunhofer_intensity_map(output_metadata, values)
     return IntensityMap(metadata, values)
 end
 
-# The raw FFT magnitude can overflow when squared even if the intensity is finite.
-@inline _scaled_abs2(z, amplitude_scale) = abs2(z * amplitude_scale)
-
 function _enqueue_fraunhofer_output!(out::AbstractMatrix{T}, spectrum, plan) where {T<:AbstractFloat}
     # The post-FFT phase from the pupil origin drops out of intensity.
     scale = inv(T(plan.params.padded_resolution))
-    return _intensity_async!(execution_style(out), out, spectrum, z -> _scaled_abs2(z, scale))
+    return _intensity_async!(execution_style(out), out, spectrum, scale)
 end
 
 function _enqueue_propagation!(out, field, plan::FraunhoferPropagationPlan, workspace)

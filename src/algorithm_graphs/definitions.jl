@@ -7,7 +7,7 @@ end
     StreamGraphExecution()
 
 Execute every algorithm node directly on the retained host or accelerator
-stream. This is the default graph execution policy.
+stream. This is the default unless a node requires graph capture.
 """
 struct StreamGraphExecution end
 

@@ -1,14 +1,42 @@
-struct _OpticalTrainPlan{P<:Tuple} <: AbstractPropagationPlan
+"""
+    OpticalTrainPlan(input, stages...)
+
+Plan a coherent train from an `ElectricField` or its `OpticalPlaneMetadata`.
+Each stage is a propagation plan, a nested train plan, or a function of
+the preceding plane's metadata that returns a plan. Only coefficients are
+materialized. Call `prepare_optical_train(field, plan)` or prepare a graph to
+allocate the intermediate fields, FFT handles and scratch.
+"""
+struct OpticalTrainPlan{P<:Tuple} <: AbstractPropagationPlan
     stages::P
+
+    function OpticalTrainPlan(input::OpticalPlaneMetadata, stages...)
+        isempty(stages) && throw(InvalidConfiguration("an optical train requires at least one stage"))
+        plans = _plan_train_stages(input, stages...)
+        return new{typeof(plans)}(plans)
+    end
 end
 
-propagation_input_metadata(plan::_OpticalTrainPlan) = propagation_input_metadata(first(plan.stages))
-propagation_output_metadata(plan::_OpticalTrainPlan) = propagation_output_metadata(last(plan.stages))
+OpticalTrainPlan(input::ElectricField, stages...) = OpticalTrainPlan(input.metadata, stages...)
+propagation_input_metadata(plan::OpticalTrainPlan) = propagation_input_metadata(first(plan.stages))
+propagation_output_metadata(plan::OpticalTrainPlan) = propagation_output_metadata(last(plan.stages))
 
 _terminal_plan(plan::AbstractPropagationPlan) = plan
-_terminal_plan(plan::_OpticalTrainPlan) = last(plan.stages)
+_terminal_plan(plan::OpticalTrainPlan) = last(plan.stages)
 
-struct _PreparedOpticalTrain{P<:_OpticalTrainPlan,S<:Tuple,W<:Tuple} <: AbstractPropagationModel
+_plan_stage(input, plan::AbstractPropagationPlan) = plan
+_plan_stage(input, builder) = builder(input)::AbstractPropagationPlan
+_stage_plans(plan::AbstractPropagationPlan) = (plan,)
+_stage_plans(plan::OpticalTrainPlan) = plan.stages
+
+function _plan_train_stages(input, stage, rest...)
+    plan = _require_plan_match(input, _plan_stage(input, stage))
+    stages = _stage_plans(plan)
+    isempty(rest) && return stages
+    return (stages..., _plan_train_stages(propagation_output_metadata(plan), rest...)...)
+end
+
+struct _PreparedOpticalTrain{P<:OpticalTrainPlan,S<:Tuple,W<:Tuple} <: AbstractPropagationModel
     plan::P
     stages::S
     workspace::W  # ElectricField at each junction, in propagation order
@@ -23,8 +51,7 @@ _prepare_optical_stage(field, plan::FresnelPropagationPlan) =
     FresnelPropagation(plan, FresnelPropagationWorkspace(plan, field.values))
 _prepare_optical_stage(field, plan::FraunhoferPropagationPlan) =
     FraunhoferPropagation(plan, FraunhoferPropagationWorkspace(plan, field.values))
-_prepare_optical_stage(field, plan::_OpticalTrainPlan) =
-    prepare_optical_train(field, plan.stages...)
+_prepare_optical_stage(field, plan::OpticalTrainPlan) = prepare_optical_train(field, plan)
 
 _train_parts(model::AbstractPropagationModel) = ((model,), ())
 _train_parts(train::_PreparedOpticalTrain) = (train.stages, train.workspace)
@@ -56,7 +83,13 @@ A terminal Fraunhofer stage also accepts an intensity destination directly.
 function prepare_optical_train(field::ElectricField, stages...)
     isempty(stages) && throw(InvalidConfiguration("an optical train requires at least one stage"))
     models, fields = _prepare_train_parts(field, stages...)
-    plan = _OpticalTrainPlan(map(propagation_plan, models))
+    plan = OpticalTrainPlan(field, map(propagation_plan, models)...)
+    return _PreparedOpticalTrain(plan, models, fields)
+end
+
+function prepare_optical_train(field::ElectricField, plan::OpticalTrainPlan)
+    _require_plan_match(field, plan)
+    models, fields = _prepare_train_parts(field, plan.stages...)
     return _PreparedOpticalTrain(plan, models, fields)
 end
 

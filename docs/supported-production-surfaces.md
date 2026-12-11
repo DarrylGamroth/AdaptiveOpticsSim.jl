@@ -119,12 +119,10 @@ prevent partially initialized specification boxes on Julia 1.13.2
 ([Julia compiler defect](https://github.com/JuliaLang/julia/issues/62524)).
 These preparation claims apply to AOC 0.17.1 and separately qualified successors.
 
-CUDA.jl 6.6 or newer within major version 6 is required. CUDA is the primary
-GPU performance-optimization target. AMDGPU is the
-secondary portability and qualification target and remains the automated
-release-gated accelerator because the maintained local ROCm target is
-continuously available. CUDA validation uses the local NVIDIA device. Both
-targets require:
+CUDA.jl 6.6 or newer within major version 6 is required. CUDA is the GPU
+performance target. AMDGPU is the portability target. Its automated release
+checks use the continuously available local ROCm device. CUDA validation
+uses the local NVIDIA device. Both targets require the following guarantees.
 
 - scalar indexing disabled
 - exact device residency for inputs, plans, state, workspace, and products,
@@ -153,13 +151,18 @@ retain every physical tilt and both FFTs; they do not select a reduced optical
 model. Prepared factors and pupil-phase scratch remain device-resident and bound
 to captured execution. CPU and Bi-O-edge dense modulation APIs are unchanged.
 
-The accelerator graph surface includes opt-in CUDA Graph and HIP Graph replay
-of a complete graph step when every node is qualified. The maintained captured
-fixtures cover finite multilayer atmosphere replay, the regular-grid separable
+`CapturedGraphExecution()` records a complete step, including delayed-link
+commits, as one CUDA or HIP graph. Every adapter must support fixed-address
+replay. Accelerator graphs containing `optical_train_node` require capture.
+Preparation rejects explicit stream policies and unsupported stages. Other
+graphs retain their choice of execution policy.
+
+The hardware tests cover native Fresnel and Fraunhofer stages with a shared
+relay feeding complex-field and intensity branches. Other captured fixtures
+cover finite multilayer atmosphere replay, the regular-grid separable
 Gaussian DM, pupil-OPD composition, diffractive Shack-Hartmann optics, physical
 Pyramid modulation, and the built-in CCD, CMOS, and EMCCD complete-frame detector
-nodes. Captured execution does not interleave
-unqualified stream nodes.
+nodes.
 
 Dense and measured influence-matrix DM nodes also admit captured execution
 with built-in linear-static, clipping, and actuator-health stages or their
@@ -232,9 +235,7 @@ synchronizes and is outside captured-graph replay. The [live integration
 profile](../benchmarks/results/platform/2026-09-22-lift-aoc-adapter-profile.toml)
 records these performance boundaries.
 
-`CapturedGraphExecution()` requires every adapter to prove the fixed-address
-device replay contract, then records the complete node and delayed-link sequence
-as one executable. CUDA and AMDGPU hardware tests replay the two-node DM and
+CUDA and AMDGPU hardware tests replay the two-node DM and
 composition graph with changed command contents. Prepared stochastic graph
 owners on both backends keep their counter state and normal, uniform, and
 Poisson array sampling on the selected device. Hardware tests also compare

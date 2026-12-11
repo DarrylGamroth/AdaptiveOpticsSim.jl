@@ -24,7 +24,7 @@ function _prepare_layered_wave(field, pupil, distances, model)
         if iszero(dz)
             transfers[k] = nothing
         else
-            transfer = _fresnel_plan(field, dz, field.metadata.kind).transfer
+            transfer = FresnelPropagationPlan(field; distance_m=dz, output_kind=field.metadata.kind).transfer
             # Optional rectangular passband as a fraction of each axis' Nyquist frequency.
             if model.band_limit_factor < one(T)
                 limit = model.band_limit_factor * T(n) / 2

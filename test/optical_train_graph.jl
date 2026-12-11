@@ -53,19 +53,56 @@ function train_graph_definition(p, first_stage=p.first_drift)
     prefix = prepare_optical_train(p.field, first_stage)
     relay = prepare_optical_train(p.field, prefix, p.second_drift)
     sensor = prepare_optical_train(p.relay, p.extra_drift, p.sensor)
+    return train_graph_definition(p.field, relay, p.science, sensor)
+end
+
+function train_graph_definition(input, relay, science, sensor)
     nodes = (
         optical_train_node(:relay, relay; input_schema="incident/1", output_schema="relay/1"),
-        optical_train_node(:science, p.science; input_schema="relay/1", output_schema="focal/1"),
+        optical_train_node(:science, science; input_schema="relay/1", output_schema="focal/1"),
         optical_train_node(:sensor, sensor; input_schema="relay/1", output_schema="intensity/1",
             output=IntensityMap))
     return algorithm_graph(nodes;
-        inputs=(graph_input(:light, :relay => :input, p.field.values),),
+        inputs=(graph_input(:light, :relay => :input, input.values),),
         links=(link(:relay => :output, :science => :input), link(:relay => :output, :sensor => :input)),
         outputs=(graph_output(:science, :science => :output), graph_output(:sensor, :sensor => :output)))
 end
 
-train_graph_executions(selector) = (StreamGraphExecution(),)
-train_graph_executions(::Backends.AMDGPUBackend) = (StreamGraphExecution(), CapturedGraphExecution())
+function test_train_plans(p)
+    first = Optics.FresnelPropagationPlan(p.field; distance_m=745)
+    prefix = Optics.OpticalTrainPlan(p.field, first)
+    relay = Optics.OpticalTrainPlan(p.field.metadata, prefix,
+        m -> Optics.FresnelPropagationPlan(m; distance_m=5001))
+    junction = Optics.propagation_output_metadata(relay)
+    science = Optics.FraunhoferPropagationPlan(junction)
+    sensor = Optics.OpticalTrainPlan(junction,
+        m -> Optics.FresnelPropagationPlan(m; distance_m=-320), Optics.FraunhoferPropagationPlan)
+    @test length(relay.stages) == 2
+    @test relay.stages[1] === first
+    @test Optics.propagation_input_metadata(relay) == p.field.metadata
+    @test junction == p.relay.metadata
+    @test Optics.propagation_output_metadata(science) == p.focal.metadata
+    @test Optics.propagation_output_metadata(sensor) == Optics.propagation_output_metadata(p.sensor)
+
+    @test_throws InvalidConfiguration Optics.OpticalTrainPlan(p.field)
+    @test_throws InvalidConfiguration Optics.OpticalTrainPlan(p.field, sensor)
+    @test_throws InvalidConfiguration Optics.OpticalTrainPlan(p.field, relay, first)
+    @test_throws InvalidConfiguration Optics.FresnelPropagationPlan(p.focal.metadata; distance_m=1)
+    @test_throws InvalidConfiguration Optics.FraunhoferPropagationPlan(p.image.metadata)
+    @test_throws InvalidConfiguration prepare_optical_train(p.field, sensor)
+
+    # Nested plans can be prepared directly, with no dependency on a graph.
+    combined = Optics.OpticalTrainPlan(p.field, relay, sensor)
+    train = prepare_optical_train(p.field, combined)
+    @test Optics.propagation_plan(train) === combined
+    @test length(train.workspace) == 3
+    @test train.stages[1].plan.transfer === first.transfer
+    image = IntensityMap(p.field, train)
+    Optics.propagate!(image, p.field, train)
+    expected = explicit_train_graph!(p)
+    @test Array(image.values) ≈ expected[3] rtol=64eps(eltype(image.values))
+    return relay, science, sensor
+end
 
 function test_train_graph_contracts(p, target, selector)
     schemas = (; input_schema="incident/1", output_schema="relay/1")
@@ -99,17 +136,51 @@ function test_train_graph_contracts(p, target, selector)
         delayed_links=(delayed_link(endpoints..., initial),))
     Optics.propagate!(p.mid, p.field, p.first_drift)
     Optics.propagate!(p.relay, p.mid, p.second_drift)
-    for execution in train_graph_executions(selector)
-        graph = prepare_algorithm_graph(delayed; target, execution)
-        output = graph_output(graph, Val(:science))
+    execution = selector isa Backends.CPUBackend ? StreamGraphExecution() : CapturedGraphExecution()
+    graph = prepare_algorithm_graph(delayed; target, execution)
+    output = graph_output(graph, Val(:science))
+    step_graph!(graph)
+    @test all(iszero, Array(output))
+    step_graph!(graph)
+    @test Array(output) ≈ Array(p.relay.values) rtol=64eps(Float32)
+    reset_graph!(graph)
+    step_graph!(graph)
+    @test all(iszero, Array(output))
+end
+
+function test_counted_relay(p, target)
+    T = real(eltype(p.field.values))
+    probe = CountedDrift(p.first_drift)
+    definition = train_graph_definition(p, probe)
+    graph = prepare_algorithm_graph(definition; target, execution=StreamGraphExecution())
+    relay = AlgorithmGraphs.prepared_graph_node(graph, Val(:relay))
+    science = AlgorithmGraphs.prepared_graph_node(graph, Val(:science))
+    sensor = AlgorithmGraphs.prepared_graph_node(graph, Val(:sensor))
+    @test relay.input.values === p.field.values
+    @test relay.output.values === science.input.values === sensor.input.values
+    @test AlgorithmGraphs.graph_node_capture_capability(relay) isa AlgorithmGraphs.GraphNodeCaptureUnsupported
+    @test science.output.metadata == p.focal.metadata
+    @test sensor.output.metadata == p.image.metadata
+    @test first(relay.model.stages).drift.workspace.scratch !== p.first_drift.workspace.scratch
+    @test first(relay.model.stages).drift.plan.transfer === p.first_drift.plan.transfer
+    other = prepare_algorithm_graph(definition; target)
+    other_relay = AlgorithmGraphs.prepared_graph_node(other, Val(:relay))
+    @test first(other_relay.model.workspace).values !== first(relay.model.workspace).values
+    @test first(other_relay.model.stages).drift.workspace.scratch !==
+        first(relay.model.stages).drift.workspace.scratch
+    calls = first(relay.model.stages).calls
+    for step in 1:2
         step_graph!(graph)
-        @test all(iszero, Array(output))
-        step_graph!(graph)
-        @test Array(output) ≈ Array(p.relay.values) rtol=64eps(Float32)
-        reset_graph!(graph)
-        step_graph!(graph)
-        @test all(iszero, Array(output))
+        @test calls[] == graph_step_sequence(graph) == step
     end
+    reset_graph!(graph)
+    step_graph!(graph)
+    @test calls[] == 3 && graph_step_sequence(graph) == 1
+    expected = explicit_train_graph!(p)
+    @test Array(graph_output(graph, Val(:science))) ≈ expected[2] rtol=64eps(T)
+    @test Array(graph_output(graph, Val(:sensor))) ≈ expected[3] rtol=64eps(T)
+    @test iszero(probe.calls[])
+    @test iszero(first(other_relay.model.stages).calls[])
 end
 
 function test_optical_train_graph(selector)
@@ -121,50 +192,27 @@ function test_optical_train_graph(selector)
         cpu = train_graph_optics(train_graph_field(copy(first(frames))))
         target = Backends.compute_device(p.field.values)
         T === Float32 && test_train_graph_contracts(p, target, selector)
-        probe = CountedDrift(p.first_drift)
-        definition = train_graph_definition(p, probe)
-        graph = prepare_algorithm_graph(definition; target, execution=StreamGraphExecution())
-        relay = AlgorithmGraphs.prepared_graph_node(graph, Val(:relay))
-        science = AlgorithmGraphs.prepared_graph_node(graph, Val(:science))
-        sensor = AlgorithmGraphs.prepared_graph_node(graph, Val(:sensor))
-        @test relay.input.values === p.field.values
-        @test relay.output.values === science.input.values === sensor.input.values
-        @test AlgorithmGraphs.graph_node_capture_capability(relay) isa AlgorithmGraphs.GraphNodeCaptureUnsupported
-        @test science.output.metadata == p.focal.metadata
-        @test sensor.output.metadata == p.image.metadata
-        @test first(relay.model.stages).drift.workspace.scratch !== p.first_drift.workspace.scratch
-        @test first(relay.model.stages).drift.plan.transfer === p.first_drift.plan.transfer
-        other = prepare_algorithm_graph(definition; target)
-        other_relay = AlgorithmGraphs.prepared_graph_node(other, Val(:relay))
-        @test first(other_relay.model.workspace).values !== first(relay.model.workspace).values
-        @test first(other_relay.model.stages).drift.workspace.scratch !==
-            first(relay.model.stages).drift.workspace.scratch
-        calls = first(relay.model.stages).calls
-        # A host counter cannot be replayed by a device graph. Its train
-        # keeps ordinary dispatch and must be refused before capture.
-        if selector isa Backends.AMDGPUBackend
-            @test_throws AlgorithmGraphError prepare_algorithm_graph(definition;
-                target, execution=CapturedGraphExecution())
+        plans = test_train_plans(p)
+        native = train_graph_definition(p.field, plans...)
+        if selector isa Backends.CPUBackend
+            test_counted_relay(p, target)
+        else
+            # Neither explicit streams nor a host-only stage may bypass capture.
+            grouped = GroupedStreamGraphExecution((:relay,), (:science, :sensor))
+            for execution in (StreamGraphExecution(), grouped)
+                @test_throws AlgorithmGraphError prepare_algorithm_graph(native; target, execution)
+            end
+            counted = train_graph_definition(p, CountedDrift(p.first_drift))
+            @test_throws AlgorithmGraphError prepare_algorithm_graph(counted; target)
         end
-        for step in 1:2
-            step_graph!(graph)
-            @test calls[] == graph_step_sequence(graph) == step
-        end
-        reset_graph!(graph)
-        step_graph!(graph)
-        @test calls[] == 3 && graph_step_sequence(graph) == 1
-        expected = explicit_train_graph!(p)
-        @test Array(graph_output(graph, Val(:science))) ≈ expected[2] rtol=64eps(T)
-        @test Array(graph_output(graph, Val(:sensor))) ≈ expected[3] rtol=64eps(T)
-        @test iszero(probe.calls[])
-        @test iszero(first(other_relay.model.stages).calls[])
-
-        native = train_graph_definition(p)
-        for execution in train_graph_executions(selector)
-            prepared = prepare_algorithm_graph(native; target, execution)
-            @test captured_graph_node_count(prepared) == (execution isa CapturedGraphExecution ? 3 : 0)
-            test_train_graph_frames(prepared, p, cpu, frames, selector)
-        end
+        prepared = prepare_algorithm_graph(native; target)
+        captured = !(selector isa Backends.CPUBackend)
+        @test graph_execution_policy(prepared) == (captured ? CapturedGraphExecution() : StreamGraphExecution())
+        @test captured_graph_node_count(prepared) == (captured ? 3 : 0)
+        bound = AlgorithmGraphs.prepared_graph_node(prepared, Val(:relay))
+        @test Optics.propagation_plan(bound.model) === first(plans)
+        @test first(bound.model.stages).workspace.scratch !== p.first_drift.workspace.scratch
+        test_train_graph_frames(prepared, p, cpu, frames, selector)
     end
 end
 
@@ -207,8 +255,7 @@ function test_train_graph_frames(graph, p, cpu, frames, selector)
     step_graph!(graph)
     @test graph_step_sequence(graph) == 1
     @test map(Array, products) == before
-    if selector isa Union{Backends.CPUBackend,Backends.AMDGPUBackend} &&
-            !(isdefined(@__MODULE__, :coverage_instrumented) && coverage_instrumented())
+    if !(isdefined(@__MODULE__, :coverage_instrumented) && coverage_instrumented())
         @test optical_train_host_allocations(() -> step_graph!(graph), selector) == 0
     end
 end
