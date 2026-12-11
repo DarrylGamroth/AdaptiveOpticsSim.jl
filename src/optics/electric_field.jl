@@ -613,26 +613,21 @@ function intensity_async!(out::AbstractMatrix{T}, field::ElectricField) where {T
     return out
 end
 
-function _intensity!(::ScalarCPUStyle, out::AbstractMatrix{T},
+function _intensity!(style, out, field_values)
+    _intensity_async!(style, out, field_values)
+    synchronize_backend!(style)
+    return out
+end
+
+function _intensity_async!(::ScalarCPUStyle, out::AbstractMatrix{T},
     field_values::AbstractMatrix{Complex{T}}, intensity::F=abs2) where {T<:AbstractFloat,F}
     out .= intensity.(field_values)
     return out
 end
 
-function _intensity!(style::AcceleratorStyle, out::AbstractMatrix{T},
+function _intensity_async!(style::AcceleratorStyle, out::AbstractMatrix{T},
     field_values::AbstractMatrix{Complex{T}}, intensity::F=abs2) where {T<:AbstractFloat,F}
-    launch_kernel!(style, intensity_kernel!, out, field_values, intensity,
-        size(out, 1), size(out, 2); ndrange=size(out))
-    return out
-end
-
-function _intensity_async!(::ScalarCPUStyle, out::AbstractMatrix{T}, field_values::AbstractMatrix{Complex{T}}) where {T<:AbstractFloat}
-    @. out = abs2(field_values)
-    return out
-end
-
-function _intensity_async!(style::AcceleratorStyle, out::AbstractMatrix{T}, field_values::AbstractMatrix{Complex{T}}) where {T<:AbstractFloat}
-    launch_kernel_async!(style, intensity_kernel!, out, field_values, abs2,
+    launch_kernel_async!(style, intensity_kernel!, out, field_values, intensity,
         size(out, 1), size(out, 2); ndrange=size(out))
     return out
 end

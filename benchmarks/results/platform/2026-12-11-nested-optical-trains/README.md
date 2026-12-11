@@ -62,40 +62,59 @@ exercise both native and transposed FFTs on alternating streams.
 ## Native optical train graph
 
 The [graph regression](../../../../test/optical_train_graph.jl) counts calls
-to the first drift of a two-drift relay. On CPU and AMDGPU the relay ran once
-per frame, including after reset. Its output array was the input to both a
+to the first drift of a two-drift relay in stream execution. On CPU and AMDGPU
+the relay ran once per frame, including after reset. Its output array fed both a
 Fraunhofer field branch and a −320 m Fresnel drift followed by a Fraunhofer
 intensity branch. Reset preserved the incident samples, cleared the output
 buffers in place and reproduced both products on replay. Separate graph
-preparations reused coefficients and owned independent FFT scratch.
+preparations reused coefficients and owned independent FFT scratch. The test
+counter is a host side effect, so only the native stages enter capture. The
+AMDGPU replay checked changing inputs, delayed publication, pending tickets
+and reset with all three native nodes recorded.
 
 The 480 × 480 measurement used uninstrumented stages, 3 mm sampling and an
 800 nm wavelength. All three outputs agreed exactly with explicit propagation
-on the same backend. Relative errors below compare the AMDGPU results with
-explicit CPU calls. The last column is the largest relative flux error across
-the three AMDGPU outputs against the incident sum of squared amplitudes.
+on the same backend in both stream and captured runs. Relative errors below
+compare the AMDGPU results with explicit CPU calls. The last column gives
+the largest relative flux error across the three AMDGPU outputs against
+the incident sum of squared amplitudes.
 
 | Precision | Relay field | Science field | Sensor intensity | Total flux |
 |---|---:|---:|---:|---:|
 | Float32 | 4.50 × 10⁻⁷ | 5.10 × 10⁻⁷ | 6.98 × 10⁻⁷ | 8.21 × 10⁻⁸ |
 | Float64 | 1.01 × 10⁻¹⁵ | 1.17 × 10⁻¹⁵ | 1.46 × 10⁻¹⁵ | 5.55 × 10⁻¹⁶ |
 
-For each precision, all 256 warmed CPU steps allocated zero host bytes.
-Stock AMDGPU.jl 2.9.2 recorded zero device allocations and 255 steps with
-zero host bytes. One step per precision allocated 112 host bytes during a
-pool refresh. A forced refresh reproduced 112 bytes for each precision.
-The isolated pool-query patch recorded zero host and device allocations for
-all 256 steps per precision and zero host bytes for each forced refresh with
-eager GC enabled.
+### Completion and capture
 
-ROCprofiler recorded identical ordered dispatches for the explicit calls and
-the graph, with 36 compute launches for Float32 and 32 for Float64. Both
-precisions used six device copies, two per Fresnel drift, with no host
-transfers. Consecutive explicit calls synchronized five times per frame.
-The stream graph synchronized six times, including graph completion. The
-first frame after switching between the task and graph streams incurred
-six additional waits in either direction. These counts apply to ordinary
-stream execution. The optical train node does not opt into capture.
+ROCprofiler counted HIP stream synchronizations for consecutive warmed
+frames. The baseline was the synchronous adapter in `9a661063`.
+
+| AMDGPU execution | Waits per frame | Compute dispatches, Float32 / Float64 | Device copies |
+|---|---:|---:|---:|
+| Five standalone `propagate!` calls | 5 | 36 / 32 | 6 |
+| Original stream graph | 6 | 36 / 32 | 6 |
+| Stream graph with deferred completion | 1 | 36 / 32 | 6 |
+| Captured replay | 1 | 36 / 32 | 6 |
+
+Ordinary ROCArray copies used `hipMemcpyWithStream`, which rejected capture.
+The prepared graph now uses asynchronous packed copies. With those copies
+counted as the same operation, the order of device work was identical in all
+four cases. There were no host transfers. Captured replay issued a single
+`hipGraphLaunch` per frame. The first ordinary graph step after sharing input
+and coefficient buffers with the task stream incurred six additional waits.
+The CPU probe counted five no-op completion calls for standalone propagation,
+zero during graph submission and one on ticket completion.
+
+For each precision all 256 CPU and captured AMDGPU steps allocated zero host
+bytes. The ordinary AMDGPU stream had 255 zero-byte steps and one 112-byte
+pool refresh per precision. Neither mode allocated device memory. Forcing
+a pool refresh on stock AMDGPU.jl 2.9.2 reproduced 112 host bytes in both
+modes. With the isolated pool-query patch and eager GC enabled, all 256
+frames per mode and precision and each forced refresh used zero host bytes.
+
+A separate 16 × 16 Float32 stream test initially
+recorded 96 bytes. The same test passed on rerun. Neither 256 further steps
+nor allocation profiling reproduced that result, so its cause is unresolved.
 
 ## Environment and reproduction
 
@@ -111,12 +130,14 @@ bash "$D/run.sh" cpu cpu-allocation "$D/repeat.jl" cpu train 480
 bash "$D/run.sh" amd amd-allocation "$D/repeat.jl" amd train 480
 bash "$D/run.sh" amd streams "$D/streams.jl"
 bash "$D/run.sh" cpu graph-cpu "$D/graph-check.jl" cpu
-bash "$D/run.sh" amd graph-amd "$D/adapter-final-amd.jl"
-bash "$D/run.sh" cpu adapter-repeat-cpu "$D/graph-measure.jl" cpu graph 480
-bash "$D/run.sh" amd adapter-repeat-amd "$D/graph-measure.jl" amd graph 480
-bash "$D/patched.sh" amd adapter-repeat-patched "$D/graph-measure.jl" amd graph 480
-bash "$D/graph-profile.sh" amd graph-steady 480 trace
-python3 "$D/graph-summary.py"
+bash "$D/run.sh" amd wait-final-amd "$D/wait-final-amd.jl"
+bash "$D/run.sh" cpu cpu-waits "$D/cpu-waits.jl"
+bash "$D/run.sh" amd wait-alloc "$D/wait-alloc.jl"
+bash "$D/run.sh" cpu wait-measure-cpu "$D/wait-measure.jl" cpu optical 480
+bash "$D/run.sh" amd wait-measure-amd "$D/wait-measure.jl" amd optical 480
+bash "$D/patched.sh" amd wait-patched "$D/wait-measure.jl" amd optical 480
+bash "$D/wait-profile.sh" amd waits 480 trace
+python3 "$D/wait-summary.py"
 bash "$D/run.sh" amd forced-stock "$D/refresh.jl" amd
 bash "$D/patched.sh" amd forced-patched "$D/refresh.jl" amd
 bash "$D/profile.sh" amd train 480 trace

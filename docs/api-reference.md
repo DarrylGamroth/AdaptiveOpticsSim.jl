@@ -372,8 +372,18 @@ FFT scratch and intermediate fields. Direct and delayed links between train
 nodes check the full plane metadata, including wavelength, sampling, origin
 and radiometry. Raw input arrays and initial delay values must already follow
 the declared physical convention. Reset clears the graph outputs in place
-and preserves the caller's input. Use stream execution for these nodes.
-The propagation stages synchronize and cannot be captured.
+and preserves the caller's input.
+
+Standalone `Optics.propagate!` completes before returning. Inside a graph,
+native Fresnel and Fraunhofer stages enqueue on the prepared stream and
+share the graph's completion wait. With `step_graph_async!`, wait for the
+ticket before reading the outputs or changing the input.
+
+On AMDGPU, pass `execution=CapturedGraphExecution()` to
+`prepare_algorithm_graph` to record the whole frame, including both branches.
+Use `AlgorithmGraphs.copyto_graph_input!` to update the bound samples between
+frames. Capture requires every node to support replay. A train containing a
+custom stage keeps ordinary propagation dispatch and cannot be captured.
 
 ### Prepared input copies
 
@@ -511,9 +521,10 @@ or when the selected backend cannot capture the operation. The current built-in
 qualified operations are the finite multilayer-atmosphere node, coordinate and
 regular-grid Gaussian DM evaluation, pupil-OPD composition, diffractive
 Shack-Hartmann rate formation, and Pyramid rate formation with either
-maintained modulation strategy. Unit-binning full-frame CCD, global-shutter
-CMOS, and linear sequential EMCCD acquisition nodes also qualify for their
-built-in simple response models. The coordinate-Gaussian node currently
+maintained modulation strategy. On AMDGPU, optical train nodes consisting
+entirely of native Fresnel and Fraunhofer stages also qualify. Unit-binning
+full-frame CCD, global-shutter CMOS, and linear sequential EMCCD acquisition
+nodes qualify for their built-in simple response models. The coordinate-Gaussian node currently
 qualifies only with the built-in linear-static actuator response. Preparation
 rejects richer or unsupported detector and actuator models instead of mixing
 stream execution into the captured graph. A downstream package must qualify its

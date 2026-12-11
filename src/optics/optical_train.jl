@@ -68,17 +68,31 @@ function IntensityMap(field::ElectricField, train::_PreparedOpticalTrain)
     return IntensityMap(_train_terminal_input(field, train.workspace), last(train.stages))
 end
 
-_propagate_train_prefix!(field, stages, ::Tuple{}) = field
-function _propagate_train_prefix!(field, stages, fields::Tuple)
+_propagate_train_prefix!(apply!, field, stages, ::Tuple{}) = field
+function _propagate_train_prefix!(apply!, field, stages, fields::Tuple)
     next = first(fields)
-    propagate!(next, field, first(stages))
-    return _propagate_train_prefix!(next, Base.tail(stages), Base.tail(fields))
+    apply!(next, field, first(stages))
+    return _propagate_train_prefix!(apply!, next, Base.tail(stages), Base.tail(fields))
 end
 
-function _propagate_train!(out, field, train)
+function _propagate_train!(out, field, train, apply! = propagate!)
     _require_model_match(field, train)
-    terminal_input = _propagate_train_prefix!(field, train.stages, train.workspace)
-    return propagate!(out, terminal_input, last(train.stages))
+    terminal_input = _propagate_train_prefix!(apply!, field, train.stages, train.workspace)
+    return apply!(out, terminal_input, last(train.stages))
+end
+
+# Only these stages have a stream-ordered implementation. The graph has
+# already validated and bound every plane, including the terminal product.
+const _EnqueueableTrain = _PreparedOpticalTrain{<:Any,
+    <:Tuple{Vararg{Union{FresnelPropagation,FraunhoferPropagation}}}}
+
+function _enqueue_optical_stage!(out, field, model)
+    _enqueue_propagation!(out.values, field, propagation_plan(model), propagation_workspace(model))
+    return out
+end
+
+function _enqueue_optical_train!(out, field, train::_EnqueueableTrain)
+    return _propagate_train!(out, field, train, _enqueue_optical_stage!)
 end
 
 function propagate!(out::ElectricField, field::ElectricField, train::_PreparedOpticalTrain)

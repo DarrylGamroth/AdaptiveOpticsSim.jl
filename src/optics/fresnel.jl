@@ -217,14 +217,26 @@ function _enqueue_fresnel!(values, transfer, fft::_TransposedFFT)
     return values
 end
 
-function propagate_fresnel_field!(out::AbstractMatrix{Complex{T}}, input::AbstractMatrix{Complex{T}},
+function _apply_fresnel_field!(copy_samples!, out::AbstractMatrix{Complex{T}}, input::AbstractMatrix{Complex{T}},
     scratch::AbstractMatrix{Complex{T}}, transfer::AbstractMatrix{Complex{T}},
     fft) where {T<:AbstractFloat}
     size(out) == size(input) == size(scratch) == size(transfer) ||
         _propagation_size_error(size(input, 1))
-    copyto!(scratch, input)
+    copy_samples!(scratch, input)
     _enqueue_fresnel!(scratch, transfer, fft)
-    copyto!(out, scratch)
+    copy_samples!(out, scratch)
+    return out
+end
+
+function _enqueue_propagation!(out, field, plan::FresnelPropagationPlan, workspace)
+    # Graph buffers are packed. Ordinary ROCArray copyto! uses a synchronous
+    # HIP copy, which cannot be recorded during stream capture.
+    return _apply_fresnel_field!(copyto_backend_async!, out, field.values,
+        workspace.scratch, plan.transfer, workspace.fft)
+end
+
+function propagate_fresnel_field!(out, input, scratch, transfer, fft)
+    _apply_fresnel_field!(copyto!, out, input, scratch, transfer, fft)
     synchronize_backend!(execution_style(out))
     return out
 end

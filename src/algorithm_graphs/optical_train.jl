@@ -29,7 +29,8 @@ output to multiple inputs to share its propagation within a frame.
 Direct and delayed links between train nodes require matching plane metadata.
 For raw graph inputs, initial delay samples and links to other node types,
 the caller supplies samples consistent with the declared plane and schema.
-Use stream execution. The propagation stages synchronize and do not support capture.
+Native Fresnel and Fraunhofer stages share the graph completion boundary.
+AMDGPU also supports captured execution for these stages.
 """
 function optical_train_node(name::Symbol, model::Optics.AbstractPropagationModel;
         input_schema::AbstractString, output_schema::AbstractString,
@@ -86,6 +87,18 @@ function step_graph_node!(owner::_OpticalTrainOwner)
     Optics.propagate!(owner.output, owner.input, owner.model)
     return nothing
 end
+
+const _EnqueueableTrainOwner = _OpticalTrainOwner{<:Any,<:Any,<:Optics._EnqueueableTrain}
+
+function enqueue_graph_node!(owner::_EnqueueableTrainOwner)
+    Optics._enqueue_optical_train!(owner.output, owner.input, owner.model)
+    return nothing
+end
+
+_train_capture_capability(backend) = GraphNodeCaptureUnsupported()
+_train_capture_capability(::Backends.AMDGPUBackend) = GraphNodeCaptureSafe()
+graph_node_capture_capability(owner::_EnqueueableTrainOwner) =
+    _train_capture_capability(owner.input.metadata.backend)
 
 function reset_graph_node!(owner::_OpticalTrainOwner)
     fill!(owner.output.values, zero(eltype(owner.output.values)))

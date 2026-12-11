@@ -181,21 +181,10 @@ function _enqueue_fraunhofer_fft!(workspace::FraunhoferPropagationWorkspace, inp
     return scratch
 end
 
-function propagate!(out::AbstractMatrix{Complex{T}},
-    field::ElectricField, plan::FraunhoferPropagationPlan,
-    workspace::FraunhoferPropagationWorkspace) where {T<:AbstractFloat}
-    _require_plan_match(field, plan)
-    Base.require_one_based_indexing(out, field.values)
-    size(out) == size(field.values) ||
-        _propagation_size_error(plan.params.padded_resolution)
-    require_same_backend(out, field)
-    _require_propagation_plan_workspace(plan, workspace)
-    spectrum = _enqueue_fraunhofer_fft!(workspace, field.values, plan.pre_fft_phases)
+function _enqueue_fraunhofer_output!(out::AbstractMatrix{Complex{T}}, spectrum, plan) where {T<:AbstractFloat}
     n = plan.params.padded_resolution
-    style = execution_style(out)
-    _enqueue_fraunhofer_phase_copy!(style, out, spectrum, plan.post_fft_phases, n - 1, inv(T(n)))
-    synchronize_backend!(style)
-    return out
+    return _enqueue_fraunhofer_phase_copy!(execution_style(out), out, spectrum,
+        plan.post_fft_phases, n - 1, inv(T(n)))
 end
 
 function IntensityMap(field::ElectricField,
@@ -227,19 +216,30 @@ end
 # The raw FFT magnitude can overflow when squared even if the intensity is finite.
 @inline _scaled_abs2(z, amplitude_scale) = abs2(z * amplitude_scale)
 
+function _enqueue_fraunhofer_output!(out::AbstractMatrix{T}, spectrum, plan) where {T<:AbstractFloat}
+    # The post-FFT phase from the pupil origin drops out of intensity.
+    scale = inv(T(plan.params.padded_resolution))
+    return _intensity_async!(execution_style(out), out, spectrum, z -> _scaled_abs2(z, scale))
+end
+
+function _enqueue_propagation!(out, field, plan::FraunhoferPropagationPlan, workspace)
+    spectrum = _enqueue_fraunhofer_fft!(workspace, field.values, plan.pre_fft_phases)
+    return _enqueue_fraunhofer_output!(out, spectrum, plan)
+end
+
 function propagate!(out::AbstractMatrix{T},
     field::ElectricField, plan::FraunhoferPropagationPlan,
-    workspace::FraunhoferPropagationWorkspace) where {T<:AbstractFloat}
+    workspace::FraunhoferPropagationWorkspace) where {T<:Union{AbstractFloat,Complex{<:AbstractFloat}}}
     _require_plan_match(field, plan)
     Base.require_one_based_indexing(out, field.values)
-    size(out) == size(field.values) ||
+    if size(out) != size(field.values)
+        T <: Complex && _propagation_size_error(plan.params.padded_resolution)
         throw(DimensionMismatchError("Fraunhofer intensity output must match ElectricField size"))
+    end
     require_same_backend(out, field)
     _require_propagation_plan_workspace(plan, workspace)
-    # The post-FFT phase from the pupil origin drops out of intensity.
-    spectrum = _enqueue_fraunhofer_fft!(workspace, field.values, plan.pre_fft_phases)
-    scale = inv(T(size(spectrum, 1)))
-    _intensity!(execution_style(out), out, spectrum, z -> _scaled_abs2(z, scale))
+    _enqueue_propagation!(out, field, plan, workspace)
+    synchronize_backend!(execution_style(out))
     return out
 end
 
