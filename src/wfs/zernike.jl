@@ -248,48 +248,6 @@ function build_zernike_phase_mask!(wfs::ZernikeWFS, pupil::PupilFunction)
     return phase_mask
 end
 
-function sample_zernike_frame!(out::AbstractMatrix{T}, nominal::AbstractMatrix{T}, wfs::ZernikeWFS,
-    input::AbstractMatrix{T}, pupil::PupilFunction) where {T<:AbstractFloat}
-    plan = zernike_propagation_plan(wfs)
-    sub = div(_pupil_resolution(pupil), plan.pupil_samples)
-    bin2d!(nominal, input, sub)
-    binning = zernike_acquisition_plan(wfs).binning
-    if binning == 1
-        copyto!(out, nominal)
-    else
-        bin2d!(out, nominal, binning)
-    end
-    return out
-end
-
-function zernike_pupil_intensity!(wfs::ZernikeWFS, pupil::PupilFunction, src::AbstractSource)
-    require_leaf_source(src, "ZernikeWFS")
-    _require_zernike_pupil_geometry(wfs, pupil)
-    propagation = zernike_propagation_workspace(wfs)
-    T = eltype(zernike_acquisition_products(wfs).frame)
-    n = _pupil_resolution(pupil)
-    pad = size(propagation.field, 1)
-    ox = div(pad - n, 2)
-    oy = div(pad - n, 2)
-    opd_to_cycles = T(2) / wavelength(src)
-    amp_scale = sqrt(T(
-        photon_irradiance(src) * (_pupil_diameter_m(pupil) / _pupil_resolution(pupil))^2
-    ))
-    amplitude = pupil.amplitude
-    fill!(propagation.field, zero(eltype(propagation.field)))
-    @views @. propagation.field[ox+1:ox+n, oy+1:oy+n] = amp_scale * amplitude *
-        cispi(opd_to_cycles * pupil.opd)
-    copyto!(propagation.focal_field, propagation.field)
-    @. propagation.focal_field *= propagation.phasor
-    execute_fft_plan!(propagation.focal_field, propagation.fft_plan)
-    @. propagation.focal_field *= propagation.phase_mask
-    copyto!(propagation.pupil_field, propagation.focal_field)
-    execute_fft_plan!(propagation.pupil_field, propagation.ifft_plan)
-    @views @. propagation.pupil_intensity =
-        abs2(propagation.pupil_field[ox+1:ox+n, oy+1:oy+n])
-    return propagation.pupil_intensity
-end
-
 @inline supports_prepared_runtime(::ZernikeWFS, src::AbstractSource) =
     is_leaf_source(src)
 @inline supports_detector_output(::ZernikeWFS, ::AbstractDetector) = true

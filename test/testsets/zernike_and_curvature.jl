@@ -3,6 +3,8 @@
 @inline wfs_optical_rate_storage(wfs) =
     wfs.acquisition.products.frame
 
+zernike_field_checks(CPUBackend())
+
 @testset "Zernike optical front end" begin
     tel = Telescope(resolution=32, diameter=8.0, central_obstruction=0.0)
     pupil = PupilFunction(tel)
@@ -10,6 +12,9 @@
     wfs = ZernikeWFS(tel; pupil_samples=8, diffraction_padding=2)
     front_end = ZernikeOpticalFrontEnd(wfs, source)
     rate = zernike_rate_map(front_end, pupil)
+    normalized = Source(band=:custom, wavelength=wavelength(source), normalized_power=1)
+    @test_throws InvalidConfiguration prepare_wfs_optics(
+        ZernikeOpticalFrontEnd(wfs, normalized), pupil, rate)
     plan = prepare_wfs_optics(front_end, pupil, rate)
     form_wfs_optical_products!(rate, pupil, plan)
     @test all(isfinite, rate.values)

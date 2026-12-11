@@ -659,6 +659,15 @@ end
     @test physical_field.metadata.coherence isa CoherentFieldCombination
     @test sum(abs2, physical_field.values) ≈ expected_rate
 
+    samples = similar(physical_field.values, ComplexF32)
+    raw = prepare_pupil_field(wavefront, physical_source, samples)
+    @test fill_electric_field_async!(raw) === samples
+    @test samples ≈ physical_field.values rtol=2eps(Float32)
+    @test_throws DimensionMismatchError prepare_pupil_field(wavefront, physical_source,
+        zeros(ComplexF32, 7, 7))
+    @test_throws InvalidConfiguration prepare_pupil_field(wavefront, physical_source,
+        reinterpret(ComplexF32, wavefront.opd))
+
     physical_propagation = FraunhoferPropagation(physical_field)
     physical_intensity = IntensityMap(physical_field, physical_propagation)
     Optics.propagate!(physical_intensity, physical_field,

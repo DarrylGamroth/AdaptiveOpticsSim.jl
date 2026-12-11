@@ -137,13 +137,6 @@ end
     @test alias_error isa WFSPreparationError
     @test alias_error.reason === :aliasing
 
-    WavefrontSensors.zernike_pupil_intensity!(sensor, pupil, source)
-    WavefrontSensors.sample_zernike_frame!(
-        sensor.acquisition.products.frame,
-        sensor.front_end.propagation.workspace.nominal_frame, sensor,
-        sensor.front_end.propagation.workspace.pupil_intensity, pupil)
-    @test rate.values ≈ sensor.acquisition.products.frame rtol=T(2e-12) atol=T(2e-12)
-
     field = ElectricField(pupil, source;
         zero_padding=sensor.front_end.phase_spot.diffraction_padding, T=T)
     field_plan = prepare_pupil_field(pupil, source, field;

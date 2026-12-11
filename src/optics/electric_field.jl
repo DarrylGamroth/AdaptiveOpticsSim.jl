@@ -1,3 +1,6 @@
+@inline _pupil_field_sample(amplitude, opd, amplitude_scale, opd_to_cycles) =
+    amplitude_scale * amplitude * cispi(opd_to_cycles * opd)
+
 @inline _pupil_sample_phase(value, ::Nothing, i, j) = value
 @inline _pupil_sample_phase(value, phases::AbstractVector, i, j) =
     value * @inbounds(phases[i + j - 1])
@@ -10,8 +13,8 @@
         yj = j - oy
         value = zero(eltype(out))
         if 1 <= xi <= n && 1 <= yj <= n
-            @inbounds value = amplitude_scale * amplitude[xi, yj] *
-                cispi(opd_to_cycles * opd[xi, yj])
+            @inbounds value = _pupil_field_sample(amplitude[xi, yj], opd[xi, yj],
+                amplitude_scale, opd_to_cycles)
             value = _pupil_sample_phase(value, phases, i, j)
         end
         @inbounds out[i, j] = value
@@ -166,8 +169,7 @@ function prepare_pupil_field(wavefront::PupilFunction, src::AbstractSource,
     return _prepare_pupil_field(wavefront, src, field, phases; amplitude_scale)
 end
 
-function _prepare_pupil_field(wavefront::PupilFunction, src::AbstractSource,
-    field::ElectricField, phases; amplitude_scale=nothing)
+function _validate_formation_pupil(wavefront::PupilFunction)
     validate_plane_storage(wavefront.metadata, wavefront.amplitude;
         label="pupil-wavefront amplitude")
     validate_plane_storage(wavefront.metadata, wavefront.opd;
@@ -181,17 +183,23 @@ function _prepare_pupil_field(wavefront::PupilFunction, src::AbstractSource,
     compute_device(wavefront.support) == wavefront.metadata.device || throw(
         InvalidConfiguration(
             "pupil-wavefront support must occupy the same compute device as its optical storage"))
+    require_metric_coordinates(wavefront.metadata;
+        label="pupil-field input PupilFunction")
+    typeof(wavefront.metadata.kind) === PupilPlane ||
+        throw(InvalidConfiguration(
+            "pupil-field formation requires a pupil-plane wavefront"))
+    return nothing
+end
+
+function _prepare_pupil_field(wavefront::PupilFunction, src::AbstractSource,
+    field::ElectricField, phases; amplitude_scale=nothing)
+    _validate_formation_pupil(wavefront)
     validate_plane_storage(field.metadata, field.values;
         label="electric field")
     require_centered_plane_geometry(wavefront.metadata;
         label="PupilFunction")
-    require_metric_coordinates(wavefront.metadata;
-        label="pupil-field input PupilFunction")
     require_metric_coordinates(field.metadata;
         label="pupil-field output ElectricField")
-    typeof(wavefront.metadata.kind) === PupilPlane ||
-        throw(InvalidConfiguration(
-            "pupil-field formation requires a pupil-plane wavefront"))
     typeof(field.metadata.kind) === PupilPlane ||
         throw(InvalidConfiguration(
             "pupil-field formation requires a pupil-plane ElectricField"))
@@ -225,8 +233,7 @@ function _prepare_pupil_field(wavefront::PupilFunction, src::AbstractSource,
         label="ElectricField")
     T = eltype(wavefront.opd)
     ox, oy = field_embedding_offsets(n, n_pad)
-    pixel_area = wavefront.metadata.sampling[1] *
-        wavefront.metadata.sampling[2]
+    pixel_area = _pupil_cell_area(wavefront)
     resolved_amplitude_scale = _resolve_pupil_amplitude_scale(
         source_radiometry(src), wavefront, field.metadata, src,
         pixel_area, amplitude_scale, T)
@@ -324,6 +331,10 @@ end
 @inline function _default_pupil_amplitude_scale(
     ::PhysicalPhotonIrradianceSource, ::PupilFunction, src::AbstractSource,
     pixel_area, ::Type{T}) where {T<:AbstractFloat}
+    return _photon_amplitude_scale(src, pixel_area, T)
+end
+
+@inline function _photon_amplitude_scale(src, pixel_area, ::Type{T}) where {T<:AbstractFloat}
     rate_per_sample = _converted_nonnegative_finite(
         photon_irradiance(src) * pixel_area, T,
         "pupil-field photon rate per sample")
@@ -343,70 +354,93 @@ function _default_pupil_amplitude_scale(::NormalizedTestSource,
     return sqrt(source_value / transmitted)
 end
 
+# A raw FFT consumer supplies its own grid convention and phase modulation.
+# Bind its samples directly so it can also choose its FFT precision.
+struct PreparedPupilSamples{A<:AbstractMatrix,P<:PupilFunction,T<:AbstractFloat}
+    destination::A
+    pupil::P
+    amplitude_scale::T
+    opd_to_cycles::T
+end
+
+"""
+    prepare_pupil_field(pupil, source, samples::AbstractMatrix{<:Complex})
+
+Bind a monochromatic physical source and live pupil to a caller-owned square FFT
+buffer. The squared magnitude of each sample is its cell-integrated photon rate.
+Each fill embeds the pupil at integer offsets and clears the padding. The FFT
+consumer supplies any centering phasor.
+Execute with `fill_electric_field_async!(prepared)`.
+"""
+function prepare_pupil_field(pupil::PupilFunction, src::AbstractSource,
+    samples::AbstractMatrix{Complex{T}}) where {T<:AbstractFloat}
+    require_leaf_source(src, "pupil FFT sample formation")
+    Base.require_one_based_indexing(samples, pupil.amplitude, pupil.opd)
+    _validate_formation_pupil(pupil)
+    n, m = pupil.metadata.dimensions
+    pad = size(samples, 1)
+    n == m && n > 0 &&
+        size(samples, 2) == pad && pad >= n && rem(pad, n) == 0 ||
+        throw(DimensionMismatchError(
+            "pupil samples require a square pupil and an integer-padded square destination"))
+    require_same_backend(samples, pupil)
+    compute_device(samples) == pupil.metadata.device || throw(InvalidConfiguration(
+        "pupil and FFT samples must occupy the same compute device"))
+    any(a -> Base.mightalias(samples, a), (pupil.amplitude, pupil.opd, pupil.support)) &&
+        throw(InvalidConfiguration("FFT samples must not alias the input pupil"))
+    scale = _photon_amplitude_scale(src, _pupil_cell_area(pupil), T)
+    λ = _converted_positive_finite(wavelength(src), T, "pupil-field wavelength")
+    return PreparedPupilSamples(samples, pupil, scale, T(2) / λ)
+end
+
+function fill_electric_field_async!(prepared::PreparedPupilSamples)
+    out, pupil = prepared.destination, prepared.pupil
+    offsets = field_embedding_offsets(size(pupil.opd, 1), size(out, 1))
+    _fill_pupil_samples!(execution_style(out), launch_kernel_async!, out, pupil,
+        nothing, prepared.amplitude_scale, prepared.opd_to_cycles, offsets)
+    return out
+end
+
 function fill_electric_field!(field::ElectricField,
     wavefront::PupilFunction, plan::PupilFieldFormationPlan)
-    field.metadata == plan.output_metadata || throw(InvalidConfiguration(
-        "ElectricField metadata does not match its prepared formation plan"))
-    wavefront.metadata == plan.input_metadata || throw(InvalidConfiguration(
-        "PupilFunction metadata does not match its prepared formation plan"))
-    _fill_electric_field!(execution_style(field.values), field, wavefront,
-        plan)
-    return field
+    return _fill_electric_field!(execution_style(field.values), field, wavefront, plan)
 end
 
 function fill_electric_field_async!(field::ElectricField,
     wavefront::PupilFunction, plan::PupilFieldFormationPlan)
+    return _fill_electric_field!(execution_style(field.values), field, wavefront,
+        plan, launch_kernel_async!)
+end
+
+function _fill_electric_field!(style, field::ElectricField, wavefront::PupilFunction,
+    plan::PupilFieldFormationPlan, launch!::F=launch_kernel!) where {F}
     field.metadata == plan.output_metadata || throw(InvalidConfiguration(
         "ElectricField metadata does not match its prepared formation plan"))
     wavefront.metadata == plan.input_metadata || throw(InvalidConfiguration(
         "PupilFunction metadata does not match its prepared formation plan"))
-    _fill_electric_field_async!(execution_style(field.values), field,
-        wavefront, plan)
+    _fill_pupil_samples!(style, launch!, field.values,
+        wavefront, plan.centering_phases, plan.amplitude_scale, plan.opd_to_cycles,
+        plan.embedding_offsets)
     return field
 end
 
-function _fill_electric_field!(::ScalarCPUStyle, field::ElectricField,
-    wavefront::PupilFunction, plan::PupilFieldFormationPlan)
-    out = field.values
+function _fill_pupil_samples!(::ScalarCPUStyle, launch!, out, pupil, phases,
+    amplitude_scale, opd_to_cycles, (ox, oy))
     fill!(out, zero(eltype(out)))
-    ox, oy = plan.embedding_offsets
-    @inbounds for j in axes(wavefront.opd, 2), i in axes(wavefront.opd, 1)
-        value = plan.amplitude_scale * wavefront.amplitude[i, j] *
-            cispi(plan.opd_to_cycles * wavefront.opd[i, j])
-        out[i + ox, j + oy] = _pupil_sample_phase(value, plan.centering_phases, i + ox, j + oy)
+    @inbounds for j in axes(pupil.opd, 2), i in axes(pupil.opd, 1)
+        value = _pupil_field_sample(pupil.amplitude[i, j], pupil.opd[i, j],
+            amplitude_scale, opd_to_cycles)
+        out[i + ox, j + oy] = _pupil_sample_phase(value, phases, i + ox, j + oy)
     end
-    return field
+    return out
 end
 
-
-function _fill_electric_field!(style::AcceleratorStyle,
-    field::ElectricField, wavefront::PupilFunction,
-    plan::PupilFieldFormationPlan)
-    n = plan.input_metadata.dimensions[1]
-    n_pad = plan.output_metadata.dimensions[1]
-    ox, oy = plan.embedding_offsets
-    launch_kernel!(style, fill_pupil_field_kernel!, field.values,
-        wavefront.amplitude, wavefront.opd, plan.centering_phases,
-        plan.amplitude_scale, plan.opd_to_cycles, ox, oy, n, n_pad; ndrange=size(field.values))
-    return field
-end
-
-function _fill_electric_field_async!(::ScalarCPUStyle,
-    field::ElectricField, wavefront::PupilFunction,
-    plan::PupilFieldFormationPlan)
-    return _fill_electric_field!(ScalarCPUStyle(), field, wavefront, plan)
-end
-
-function _fill_electric_field_async!(style::AcceleratorStyle,
-    field::ElectricField, wavefront::PupilFunction,
-    plan::PupilFieldFormationPlan)
-    n = plan.input_metadata.dimensions[1]
-    n_pad = plan.output_metadata.dimensions[1]
-    ox, oy = plan.embedding_offsets
-    launch_kernel_async!(style, fill_pupil_field_kernel!, field.values,
-        wavefront.amplitude, wavefront.opd, plan.centering_phases,
-        plan.amplitude_scale, plan.opd_to_cycles, ox, oy, n, n_pad; ndrange=size(field.values))
-    return field
+function _fill_pupil_samples!(style::AcceleratorStyle, launch!::F, out, pupil,
+    phases, amplitude_scale, opd_to_cycles, (ox, oy)) where {F}
+    launch!(style, fill_pupil_field_kernel!, out, pupil.amplitude, pupil.opd, phases,
+        amplitude_scale, opd_to_cycles, ox, oy, size(pupil.opd, 1), size(out, 1);
+        ndrange=size(out))
+    return out
 end
 
 function field_target_view(field::ElectricField, input::AbstractMatrix,

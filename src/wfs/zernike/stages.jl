@@ -12,12 +12,13 @@ struct ZernikeOpticsPlan{P,S} <: AbstractWFSOpticsPlan
 end
 
 """Exact live owner for one prepared Zernike optics execution."""
-struct PreparedZernikeOptics{P,F,W,I,O,R,B,D}
+struct PreparedZernikeOptics{P,F,W,I,O,S,R,B,D}
     plan::P
     front_end::F
     workspace::W
     input::I
     output::O
+    pupil_samples::S
     workspace_binding::R
     backend::B
     device::D
@@ -146,6 +147,10 @@ function _require_zernike_input_geometry(front_end::ZernikeOpticalFrontEnd,
     return nothing
 end
 
+_prepare_zernike_pupil_samples(field, pupil::PupilFunction, source) =
+    Optics.prepare_pupil_field(pupil, source, field)
+_prepare_zernike_pupil_samples(field, input::ElectricField, source) = nothing
+
 function prepare_wfs_optics(front_end::ZernikeOpticalFrontEnd,
     input::Union{PupilFunction,ElectricField}, output::IntensityMap)
     require_modulated_wfs_input(input)
@@ -164,7 +169,8 @@ function prepare_wfs_optics(front_end::ZernikeOpticalFrontEnd,
     propagation = front_end.propagation
     propagation_plan = zernike_propagation_plan(propagation)
     plan = ZernikeOpticsPlan(propagation_plan, front_end.source)
-    return PreparedZernikeOptics(plan, front_end, workspace, input, output,
+    samples = _prepare_zernike_pupil_samples(workspace.field, input, front_end.source)
+    return PreparedZernikeOptics(plan, front_end, workspace, input, output, samples,
         _zernike_propagation_workspace_binding(workspace),
         input.metadata.backend, input.metadata.device)
 end
@@ -220,37 +226,17 @@ end
     plan::PreparedZernikeOptics) =
     _require_zernike_optical_binding(plan, input, output)
 
-function _form_zernike_input_field!(front_end::ZernikeOpticalFrontEnd,
-    input::PupilFunction)
-    propagation = zernike_propagation_workspace(front_end)
-    propagation_plan = zernike_propagation_plan(front_end.propagation)
-    T = eltype(propagation.pupil_intensity)
-    n = propagation_plan.pupil_resolution
-    pad = size(propagation.field, 1)
-    ox = div(pad - n, 2)
-    oy = div(pad - n, 2)
-    cell_area = T(input.metadata.sampling[1] * input.metadata.sampling[2])
-    amplitude_scale = sqrt(T(photon_irradiance(front_end.source)) *
-        cell_area)
-    opd_to_cycles = T(2) / T(wavelength(front_end.source))
-    fill!(propagation.field, zero(eltype(propagation.field)))
-    @views @. propagation.field[ox+1:ox+n, oy+1:oy+n] =
-        amplitude_scale * input.amplitude * cispi(opd_to_cycles * input.opd)
-    return propagation.field
-end
+_form_zernike_input_field!(prepared, ::PupilFunction) =
+    Optics.fill_electric_field_async!(prepared.pupil_samples)
+_form_zernike_input_field!(prepared, input::ElectricField) =
+    copyto!(prepared.workspace.field, input.values)
 
-function _form_zernike_input_field!(front_end::ZernikeOpticalFrontEnd,
-    input::ElectricField)
-    workspace = zernike_propagation_workspace(front_end)
-    copyto!(workspace.field, input.values)
-    return workspace.field
-end
-
-function _form_zernike_rate!(output::AbstractMatrix,
-    front_end::ZernikeOpticalFrontEnd, input)
-    propagation = zernike_propagation_workspace(front_end)
-    propagation_plan = zernike_propagation_plan(front_end.propagation)
-    _form_zernike_input_field!(front_end, input)
+function form_wfs_optical_products!(product::IntensityMap,
+    input::Union{PupilFunction,ElectricField}, prepared::PreparedZernikeOptics)
+    validate_wfs_optics_binding(product, input, prepared)
+    propagation = prepared.workspace
+    propagation_plan = prepared.plan.propagation
+    _form_zernike_input_field!(prepared, input)
     copyto!(propagation.focal_field, propagation.field)
     @. propagation.focal_field *= propagation.phasor
     execute_fft_plan!(propagation.focal_field, propagation.fft_plan)
@@ -265,18 +251,10 @@ function _form_zernike_rate!(output::AbstractMatrix,
         abs2(propagation.pupil_field[ox+1:ox+n, oy+1:oy+n])
     sampling = div(n, propagation_plan.pupil_samples)
     bin2d!(propagation.nominal_frame, propagation.pupil_intensity, sampling)
-    if front_end.binning == 1
-        copyto!(output, propagation.nominal_frame)
+    if prepared.front_end.binning == 1
+        copyto!(product.values, propagation.nominal_frame)
     else
-        bin2d!(output, propagation.nominal_frame, front_end.binning)
+        bin2d!(product.values, propagation.nominal_frame, prepared.front_end.binning)
     end
-    return output
-end
-
-function form_wfs_optical_products!(output::IntensityMap,
-    input::Union{PupilFunction,ElectricField},
-    plan::PreparedZernikeOptics)
-    validate_wfs_optics_binding(output, input, plan)
-    _form_zernike_rate!(output.values, plan.front_end, input)
-    return output
+    return product
 end
