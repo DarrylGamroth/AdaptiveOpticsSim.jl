@@ -1,0 +1,13 @@
+backend,plant,median_ms,p95_ms,host_bytes_128,host_allocations_128,device_bytes_128,device_allocations_128,reset_identical
+cuda,classic-fourier,2.101397,2.10834835,0,0,0,0,True
+cuda,classic-wide,10.52693,10.5472986,0,0,0,0,True
+cuda,classic-overlap,1.9694805,1.9738085,0,0,0,0,True
+cuda,gpi-high,3.4066485,3.43262285,0,0,0,0,True
+cuda,gpi-ground,3.3497765,3.3645714,0,0,0,0,True
+cuda,gpi-multi,3.4370700000000003,3.4703374,0,0,0,0,True
+amd,classic-fourier,23.5211835,24.1226097,0,0,0,0,True
+amd,classic-wide,89.346083,90.20686255,112,7,0,0,True
+amd,classic-overlap,20.855042,21.1309365,0,0,0,0,True
+amd,gpi-high,49.4655195,50.7255521,0,0,0,0,True
+amd,gpi-ground,48.711145,49.494426700000005,112,7,0,0,True
+amd,gpi-multi,50.5906255,51.8316885,0,0,0,0,True

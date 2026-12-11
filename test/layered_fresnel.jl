@@ -1,0 +1,167 @@
+# Direct Fourier sums on a small periodic grid, independent of AOS propagation
+# plans, FFT frequency ordering, screen extraction and centering code.
+function drift_reference(field, sampling, wavelength, distance)
+    n = size(field, 1)
+    bins = [k <= (n - 1) ÷ 2 ? k : k - n for k in 0:n-1]
+    transform = [cispi(-2k * x / n) for k in bins, x in 0:n-1]
+    phase = [cispi(-wavelength * distance * (k^2 + l^2) / (n * sampling)^2)
+        for k in bins, l in bins]
+    spectrum = transform * field * transpose(transform)
+    return adjoint(transform) * (spectrum .* phase) * conj(transform) / n^2
+end
+
+function layered_fresnel_checks(storage)
+    target = Backends.compute_device(storage(zeros(Float32, 1)))
+    backend = Backends.compute_device_backend(target)
+    @testset "Layered Fresnel field ($T, $n samples, padding $padding)" for
+            T in (Float32, Float64), (n, padding) in ((8, 1), (8, 2), (7, 2), (8, 5))
+        dx = T(1 / 128)
+        λ = T(2.0^-20)
+        # At this distance odd harmonics acquire −i and even harmonics 1.
+        z = T((n * dx)^2 / (2λ))
+        tel = Telescope(; resolution=n, diameter=n * dx, central_obstruction=0.25, T, backend)
+        pupil = PupilFunction(tel)
+        # This local aberration must never travel through the atmosphere.
+        copyto!(pupil.opd, T[λ * (i - j) / 16 for i in 1:n, j in 1:n])
+        src = Source(; band=:custom, wavelength=λ, photon_irradiance=1, T)
+        tol = T === Float32 ? 2e-5 : 3e-13
+        m = padding * n
+        offset = (m - n) ÷ 2
+        phase(layer, i, j) = layer == 1 ? 0.12sinpi(2j/n) :
+            layer == 2 ? 0.31cospi(2i/n) : 0.23cospi(2(i - j)/n)
+        screen(layer, size, shift) =
+            [phase(layer, i-shift, j-shift) for i in 0:size-1, j in 0:size-1]
+        heights = T[0, z, 0.375z]
+        fractions = T[0.25, 0.25, 0.5]
+        expected = cis.(screen(2, m, offset))
+        expected = drift_reference(expected, dx, λ, heights[2] - heights[3])
+        expected .*= cis.(screen(3, m, offset))
+        expected = drift_reference(expected, dx, λ, heights[3])
+        expected .*= cis.(screen(1, m, offset))
+        first_field = nothing
+        for order in ([1, 2, 3], [3, 2, 1])
+            atm = MultiLayerAtmosphere(tel; r0=0.2, reference_wavelength_m=λ,
+                L0=25, fractional_cn2=fractions[order], wind_speed=zeros(T, 3),
+                wind_direction_deg=zeros(T, 3), altitude=heights[order], T, backend)
+            epoch = advance_by!(atm, zero(T), Backends._prepare_graph_rng(target, UInt64(21)))
+            plan = AtmosphericFieldPropagation(atm, pupil, src;
+                model=LayeredFresnelAtmosphericPropagation(; T), zero_padding=padding)
+            slice = only(plan.state.slices)
+            # A flat wave must arrive undisturbed. Diffraction by the telescope
+            # cannot occur before reception, even on the padded grid.
+            for layer in atm.layers
+                fill!(layer.generator.state.phase_rad, zero(T))
+            end
+            receiving = ElectricField(pupil, src; zero_padding=padding)
+            fill_electric_field!(receiving, pupil, prepare_pupil_field(pupil, src, receiving))
+            flat = Array(receiving.values)
+            propagate() = Array(propagate_atmosphere_field!(plan, atm, epoch).values)
+            @test propagate() ≈ flat rtol=tol
+            set_phase(k) = copyto!(atm.layers[findfirst(==(k), order)].generator.state.phase_rad,
+                T.(screen(k, 3n, n) ./ sqrt(fractions[k])))
+            set_phase(2)
+            if iseven(n)
+                # Even periods preserve the parity of wrapped harmonics.
+                # exp(i a cos θ) becomes cos(a cos θ) + sin(a cos θ).
+                scintillation = 1 .+ sin.(2 .* screen(2, m, offset))
+                @test abs2.(propagate()) ≈ abs2.(flat) .* scintillation rtol=tol
+            end
+            # A zero passband preserves only the mean complex phasor.
+            dc = AtmosphericFieldPropagation(atm, pupil, src;
+                model=LayeredFresnelAtmosphericPropagation(; band_limit_factor=0, T),
+                zero_padding=padding)
+            dc_field = propagate_atmosphere_field!(dc, atm, epoch)
+            @test Array(dc_field.values) ≈ flat .* mean(cis.(screen(2, m, offset))) rtol=tol
+            set_phase(1)
+            set_phase(3)
+            actual = propagate()
+            @test actual ≈ flat .* expected rtol=tol
+            @test all(iszero, actual[iszero.(flat)])
+            @test sum(abs2, Array(slice.wave.values)) ≈ m^2 rtol=tol
+            if isnothing(first_field)
+                first_field = actual
+            else
+                @test actual == first_field
+            end
+        end
+    end
+end
+
+function layered_graph_checks(storage)
+    target = Backends.compute_device(storage(zeros(Float32, 1)))
+    @testset "Layered pupil graph" for low_frequency_completion in (false, true)
+        physical = (; resolution=16, telescope_diameter_m=1.22, central_obstruction_ratio=0.2,
+            pupil_reflectivity=0.64)
+        settings = (; physical..., r0=0.15, reference_wavelength_m=500e-9,
+            fractional_cn2=(0.55, 0.20, 0.25), wind_speed=(10, 12, 15),
+            wind_direction_deg=(0, 45, 90), altitude=(0, 4500, 10000),
+            layer_ids=(:ground, :middle, :high), atmosphere_step=0.001, rng_seed=17,
+            source_separation_arcsec=8, source_position_angle_deg=35, low_frequency_completion,
+            atmosphere_opd_schema="test.opd/1")
+        fresnel = (; propagation=:fresnel, source_wavelength_m=800e-9,
+            amplitude_schema="test.amplitude/1")
+        # Exercise the default guard and a grid wider than one native period.
+        guard = low_frequency_completion ? (; padding=5) : (;)
+        atmosphere = multilayer_atmosphere_opd_node(:sky; settings..., fresnel..., guard...)
+        @test_throws AlgorithmGraphError multilayer_atmosphere_opd_node(:sky;
+            settings..., propagation=:fresnel)
+        @test_throws AlgorithmGraphError multilayer_atmosphere_opd_node(:sky;
+            settings..., fresnel..., padding=0)
+        @test_throws AlgorithmGraphError multilayer_atmosphere_opd_node(:sky;
+            settings..., padding=2)
+        sensor(λ; amplitude=fresnel.amplitude_schema) = shack_hartmann_rate_node(
+            :sh; physical..., n_lenslets=2,
+            n_pix_subap=4, pixel_scale_arcsec=0.15, detector_sampling=:fourier,
+            opd_schema=settings.atmosphere_opd_schema, amplitude_schema=amplitude,
+            source_wavelength_m=λ,
+            source_photon_irradiance_m2_s=100, photon_rate_schema="test.rate/1")
+        links = (link(:sky => :atmosphere_opd, :sh => :opd),
+            link(:sky => :atmosphere_amplitude, :sh => :amplitude))
+        build(sh, bindings=links) = algorithm_graph((atmosphere, sh); name=:layered,
+            links=bindings,
+            outputs=(graph_output(:opd, :sky => :atmosphere_opd),
+                graph_output(:amplitude, :sky => :atmosphere_amplitude),
+                graph_output(:rate, :sh => :photon_rate)))
+        @test_throws AlgorithmGraphError prepare_algorithm_graph(build(sensor(750e-9)); target)
+        @test_throws AlgorithmGraphError prepare_algorithm_graph(
+            build(sensor(800e-9; amplitude=""), (first(links),)); target)
+        definition = build(sensor(fresnel.source_wavelength_m))
+        streamed = prepare_algorithm_graph(definition; target, execution=StreamGraphExecution())
+        graphs = storage === Array ? (streamed,) : (streamed,
+            prepare_algorithm_graph(definition; target, execution=CapturedGraphExecution()))
+        if storage !== Array
+            @test captured_graph_node_count(last(graphs)) == 2
+        end
+        reference = nothing
+        for graph in graphs
+            sky = AlgorithmGraphs.prepared_graph_node(graph, Val(:sky))
+            sh = AlgorithmGraphs.prepared_graph_node(graph, Val(:sh)).prepared
+            @test sh.input.amplitude === graph_output(graph, Val(:amplitude))
+            frames = map(1:3) do _
+                step_graph!(graph)
+                amp = Array(graph_output(graph, Val(:amplitude)))
+                opd = Array(graph_output(graph, Val(:opd)))
+                offset = low_frequency_completion ? 32 : 8
+                crop = (offset + 1):(offset + 16)
+                relative = Array(sky.layered.wave.values)[crop, crop]
+                @test amp .* cispi.(2 .* opd ./ 800e-9) ≈
+                    Array(sky.pupil.amplitude) .* relative rtol=1e-5
+                rate = Array(graph_output(graph, Val(:rate)))
+                @test all(isfinite, rate) && sum(rate) > 0
+                rate
+            end
+            @test frames[1] != frames[2]
+            if isnothing(reference)
+                reference = frames
+            else
+                for (frame, expected) in zip(frames, reference)
+                    @test frame ≈ expected rtol=1e-4
+                end
+            end
+            reset_graph!(graph)
+            @test all(iszero, Array(graph_output(graph, Val(:amplitude))))
+            step_graph!(graph)
+            @test Array(graph_output(graph, Val(:rate))) == frames[1]
+        end
+    end
+end

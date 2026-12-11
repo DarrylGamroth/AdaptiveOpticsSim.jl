@@ -43,6 +43,7 @@ import ..Backends:
 import ..Calibration:
     ModalOPDExpansionPlan,
     combine_basis!
+import ..Atmospheres
 import ..Atmospheres:
     MultiLayerAtmosphereDefinition,
     SpatialAORejection,
@@ -56,8 +57,7 @@ import ..Atmospheres:
     _reset_moving_screen_replay!,
     advance_by!,
     prepare_atmosphere_renderer,
-    prepare_timed_atmosphere,
-    render_atmosphere!
+    prepare_timed_atmosphere
 import ..Optics:
     ActuatorGridTopology,
     influence_model,
@@ -146,6 +146,7 @@ include("definitions.jl")
 include("model_time_values.jl")
 include("preparation.jl")
 include("boundary_contracts.jl")
+include("layered_pupil.jl")
 include("native_nodes.jl")
 include("second_order_response_node.jl")
 include("ingaas_detector_node.jl")

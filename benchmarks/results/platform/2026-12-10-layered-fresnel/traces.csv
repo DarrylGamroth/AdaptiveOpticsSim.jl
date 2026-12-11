@@ -1,0 +1,17 @@
+backend,plant,step,kernels,completion,host_transfers,apply_layer_screen,receive_atmosphere,complex_hadamard
+cuda,classic-wide,1,55,cuEventSynchronize,0,5,1,4
+cuda,classic-wide,2,55,cuEventSynchronize,0,5,1,4
+cuda,classic-wide,3,55,cuEventSynchronize,0,5,1,4
+cuda,classic-wide,4,55,cuEventSynchronize,0,5,1,4
+cuda,gpi-multi,1,54,cuEventSynchronize,0,3,1,2
+cuda,gpi-multi,2,54,cuEventSynchronize,0,3,1,2
+cuda,gpi-multi,3,54,cuEventSynchronize,0,3,1,2
+cuda,gpi-multi,4,54,cuEventSynchronize,0,3,1,2
+amd,classic-wide,1,73,hipStreamSynchronize,0,5,1,4
+amd,classic-wide,2,73,hipStreamSynchronize,0,5,1,4
+amd,classic-wide,3,73,hipStreamSynchronize,0,5,1,4
+amd,classic-wide,4,73,hipStreamSynchronize,0,5,1,4
+amd,gpi-multi,1,64,hipStreamSynchronize,0,3,1,2
+amd,gpi-multi,2,64,hipStreamSynchronize,0,3,1,2
+amd,gpi-multi,3,64,hipStreamSynchronize,0,3,1,2
+amd,gpi-multi,4,64,hipStreamSynchronize,0,3,1,2

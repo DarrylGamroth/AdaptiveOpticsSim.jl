@@ -325,6 +325,10 @@ function _multilayer_atmosphere_opd_f32_node(
     props::NamedTuple,
 )
     config_fields = (
+        :amplitude_schema,
+        :propagation,
+        :source_wavelength_m,
+        :padding,
         :L0,
         :low_frequency_completion,
         :altitude,
@@ -425,6 +429,14 @@ function _multilayer_atmosphere_opd_f32_node(
             config.atmosphere_opd_schema,
             "$context.atmosphere_opd_schema",
         ),
+        amplitude_schema=hasproperty(config, :amplitude_schema) ?
+            _file_string(config.amplitude_schema, "$context.amplitude_schema") : "",
+        propagation=hasproperty(config, :propagation) ?
+            _file_identifier(config.propagation, "$context.propagation") : :geometric,
+        source_wavelength_m=hasproperty(config, :source_wavelength_m) ?
+            _file_real(config.source_wavelength_m, "$context.source_wavelength_m") : nothing,
+        padding=hasproperty(config, :padding) ?
+            _file_integer(config.padding, "$context.padding") : nothing,
         T=Float32,
     )
 end
@@ -447,6 +459,8 @@ function _spatial_ao_residual_f32_node(name::Symbol, config::NamedTuple,
     atmosphere_config = merge(Base.structdiff(config, NamedTuple{fields}),
         (atmosphere_opd_schema=config.residual_opd_schema,))
     atmosphere = _multilayer_atmosphere_opd_f32_node(name, atmosphere_config, props)
+    isempty(atmosphere.config.amplitude_schema) || throw(_file_error(context,
+        "spatial AO residual requires geometric propagation"))
     return algorithm_node(name, SpatialAOResidualNode{Float32},
         SpatialAOResidualNodeConfig(atmosphere.config, rejection); props)
 end
@@ -654,6 +668,7 @@ function _shack_hartmann_rate_f32_node(
     props::NamedTuple,
 )
     config_fields = (
+        :amplitude_schema,
         :aperture_revision,
         :central_obstruction_ratio,
         :detector_sampling,
@@ -799,6 +814,8 @@ function _shack_hartmann_rate_f32_node(
             config.photon_rate_schema,
             "$context.photon_rate_schema",
         ),
+        amplitude_schema=hasproperty(config, :amplitude_schema) ?
+            _file_string(config.amplitude_schema, "$context.amplitude_schema") : "",
         T=Float32,
     )
 end
@@ -809,6 +826,7 @@ function _pyramid_rate_f32_node(
     props::NamedTuple,
 )
     config_fields = (
+        :amplitude_schema,
         :aperture_revision,
         :binning,
         :central_obstruction_ratio,
@@ -982,6 +1000,8 @@ function _pyramid_rate_f32_node(
             config.photon_rate_schema,
             "$context.photon_rate_schema",
         ),
+        amplitude_schema=hasproperty(config, :amplitude_schema) ?
+            _file_string(config.amplitude_schema, "$context.amplitude_schema") : "",
         T=Float32,
     )
 end

@@ -178,6 +178,7 @@ import ..Backends:
     compute_device,
     compute_device_backend,
     copyto_backend_async!,
+    enqueue_fft_plan!,
     execute_fft_plan!,
     execution_style,
     finish_kernel_phase!,

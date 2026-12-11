@@ -35,6 +35,22 @@ end
             :inject_column_negative_kernel!, :inject_column_positive_kernel!,
             :inject_row_negative_kernel!, :inject_row_positive_kernel!,
             :moving_layer_replay_kernel!)
+        wave = fill(ComplexF64(NaN), 6, 6)
+        opd = fill(NaN, 4, 4)
+        for first in (true, false)
+            Backends.launch_kernel!(KA_CPU_STYLE, Atmospheres.apply_layer_screen_kernel!,
+                wave, fill(0.375, 6, 6), opd, 1, 2.0, first; ndrange=size(wave))
+        end
+        @test wave ≈ fill(-im, 6, 6)
+        @test opd == fill(0.75, 4, 4)
+        aperture = fill(0.6, 4, 4)
+        aperture[2, 3] = 0
+        amplitude = similar(aperture)
+        Backends.launch_kernel!(KA_CPU_STYLE, AlgorithmGraphs.receive_atmosphere_kernel!,
+            opd, amplitude, aperture, wave, 1, 1.0; ndrange=size(opd))
+        @test amplitude ≈ aperture
+        @test opd ≈ 0.75 .* (aperture .> 0)
+        mark_ka_cpu_kernel!(:apply_layer_screen_kernel!, :receive_atmosphere_kernel!)
     end
     @testset "Core kernels" begin
         src = reshape(collect(1.0:16.0), 4, 4)

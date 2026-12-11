@@ -186,6 +186,7 @@ end
         joinpath(dirname(@__DIR__), "detector_test_fixtures.jl"),
         joinpath(dirname(@__DIR__), "fraunhofer_intensity.jl"),
         joinpath(dirname(@__DIR__), "ka_cpu_style_fixture.jl"),
+        joinpath(dirname(@__DIR__), "layered_fresnel.jl"),
         joinpath(dirname(@__DIR__), "shack_hartmann_fourier.jl"),
         joinpath(dirname(@__DIR__), "sodium_layer_profile_wfs.jl"),
         joinpath(dirname(@__DIR__), "spectral_synthesis_range.jl"),

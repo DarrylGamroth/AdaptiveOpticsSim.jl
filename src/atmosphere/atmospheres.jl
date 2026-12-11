@@ -50,6 +50,7 @@ import ..Backends:
     finish_kernel_phase!,
     launch_kernel!,
     launch_kernel_async!,
+    plan_fft_backend!,
     plan_ifft_backend!,
     queue_kernel!,
     randn_backend!,
@@ -63,7 +64,9 @@ import ..Optics:
     Asterism,
     ElectricField,
     ExtendedSource,
-    FresnelPropagation,
+    _complex_hadamard!,
+    _fresnel_plan,
+    _enqueue_fresnel!,
     MetricCoordinates,
     NonCombinableProduct,
     OpticalPlaneMetadata,
@@ -87,7 +90,6 @@ import ..Optics:
     intensity!,
     plane_metadata,
     prepare_pupil_field,
-    propagate_field!,
     pupil_mask,
     pupil_reflectivity,
     require_leaf_source,
@@ -140,6 +142,7 @@ include("spatial_ao_residual.jl")
 include("definitions.jl")
 include("direction_batch.jl")
 include("phase_stats.jl")
+include("layered_fresnel.jl")
 include("atmospheric_field_propagation.jl")
 include("api.jl")
 

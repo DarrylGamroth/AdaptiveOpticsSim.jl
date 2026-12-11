@@ -2812,9 +2812,20 @@ function run_optional_atmospheric_field_plan_checks(tel, pupil, src, backend)
         fresnel_prop.params.model,
     ) isa AdaptiveOpticsSim.Atmospheres.LayeredFresnelFieldAsyncStrategy
     epoch = advance_by!(atm, T(1e-3); rng=MersenneTwister(12))
-    incident = propagate_atmosphere_field!(geom_prop, atm, epoch)
+    # Propagate an unmasked plane wave. The aperture and centering ramp
+    # belong to the receiver and must not diffract through the atmosphere.
+    incident = ElectricField(pupil, src; zero_padding=1, T)
+    fill!(incident.values, one(Complex{T}))
+    opd = similar(pupil.opd)
+    Atmospheres.render_layer!(opd, only(atm.layers), tel, src)
+    Optics.apply_phase!(incident, opd; units=:opd)
+    receiver = ElectricField(pupil, src; zero_padding=1, T)
+    fill_electric_field!(receiver, pupil, prepare_pupil_field(pupil, src, receiver))
+    geometric = propagate_atmosphere_field!(geom_prop, atm, epoch)
+    @test Array(geometric.values) ≈ Array(receiver.values .* incident.values) rtol=1e-5
     expected = similar(incident.values)
     propagate_field!(expected, incident, FresnelPropagation(incident; distance_m=altitude))
+    expected .*= receiver.values
     actual = propagate_atmosphere_field!(fresnel_prop, atm, epoch)
     @test Array(actual.values) ≈ Array(expected) rtol=10eps(T)
     return nothing

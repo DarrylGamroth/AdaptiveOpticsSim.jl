@@ -141,7 +141,7 @@ function ElectricField(wavefront::PupilFunction, src::AbstractSource;
     n, m = wavefront.metadata.dimensions
     n == m || throw(DimensionMismatchError(
         "PupilFunction must be square to prepare an ElectricField"))
-    n_pad = n * zero_padding
+    n_pad = Base.checked_mul(n, zero_padding)
     values = similar(wavefront.opd, Complex{T}, n_pad, n_pad)
     fill!(values, zero(eltype(values)))
     metadata = _pupil_field_metadata(

@@ -24,13 +24,27 @@ function atmosphere_axis_checks(selector, backend, style;
         pupil = T[isodd(i + j) for i in 1:5, j in 1:5]
         batch = ((screen, scale, one(T)), (screen, scale, T(2)))
         Backends.launch_kernel!(kernel_style, A.moving_layer_replay_kernel!,
-            out, batch, starts_x, starts_y, 0, nothing; ndrange=size(out))
+            out, batch, starts_x, starts_y, 0, nothing, true; ndrange=size(out))
         @test Array(out) ≈ 3expected
         Backends.launch_kernel!(kernel_style, A.moving_layer_replay_kernel!,
-            out, ((backend(2 .* screen_host), scale, one(T)),), starts_x, starts_y, 2, backend(pupil);
+            out, ((backend(2 .* screen_host), scale, one(T)),), starts_x, starts_y, 2, backend(pupil), false;
             ndrange=size(out))
         # The last screen is doubled and shifted by (+1, -1), giving 2(f - 5).
         @test Array(out) ≈ (5expected .- T(10)) .* pupil
+    end
+
+    # A subpixel shift can round to the upper endpoint on a full-width screen.
+    start = A._normalize_replay_start(1f0 - 1f-7, 48f0)
+    @test start == 49f0
+    full = reshape(Float32.(1:48^2), 48, 48)
+    wrapped = backend(zeros(Float32, size(full)))
+    # Float32 cancellation at a large displacement can also give index 0.
+    for x in (start, A._normalize_replay_start(-16_777_248f0, 48f0))
+        starts = backend([x])
+        Backends.launch_kernel!(kernel_style, A.moving_layer_replay_kernel!,
+            wrapped, ((backend(full), 1f0, 1f0),), starts, starts, 0, nothing, true;
+            ndrange=size(full))
+        @test Array(wrapped) == circshift(full, (1 - Int(x), 1 - Int(x)))
     end
 
     # Whole-pixel periodic wrapping, with different x/y markers.

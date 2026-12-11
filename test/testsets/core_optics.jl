@@ -1333,6 +1333,15 @@ end
     geom_single_field = propagate_atmosphere_field!(geom_single, fresnel_atm,
         current_epoch(fresnel_atm))
     @test fresnel_field.values ≈ geom_single_field.values atol=1e-8 rtol=1e-8
+    # No drift requires no guard samples, even for a large output field.
+    padded(model) = AtmosphericFieldPropagation(fresnel_atm, atm_pupil,
+        atm_src; model, zero_padding=4)
+    ground_field(model) = propagate_atmosphere_field!(padded(model), fresnel_atm,
+        current_epoch(fresnel_atm)).values
+    @test ground_field(LayeredFresnelAtmosphericPropagation()) ==
+        ground_field(GeometricAtmosphericPropagation())
+    @test_throws InvalidConfiguration AtmosphericFieldPropagation(atm, atm_pupil,
+        LGSSource(); model=LayeredFresnelAtmosphericPropagation())
 
     spectral = with_spectrum(atm_src, SpectralBundle([wavelength(atm_src), 1.1 * wavelength(atm_src)], [0.75, 0.25]))
     spectral_prop = AtmosphericFieldPropagation(atm, atm_pupil, spectral;

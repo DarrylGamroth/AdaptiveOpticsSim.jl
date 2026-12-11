@@ -518,6 +518,61 @@ Both screens exclude piston and move at the layer's physical wind velocity.
 This adds long-wavelength tilt power when the outer scale exceeds the native
 screen width. The combined field is still periodic. The default is `false`.
 
+### Layered Fresnel propagation
+
+The default `propagation: geometric` sums layer OPDs in metres. To model
+scintillation, set the following fields on `multilayer_atmosphere_opd_f32`
+alongside the existing atmosphere, source direction and OPD schema.
+
+```yaml
+propagation: fresnel
+source_wavelength_m: 8.0e-7
+amplitude_schema: pupil-amplitude-f32/1
+padding: 2
+```
+
+Give the Shack–Hartmann or pyramid rate node the same `amplitude_schema`,
+wavelength and physical aperture. Connect `atmosphere.atmosphere_amplitude`
+directly to the sensor's `amplitude` input. Keep the usual
+`atmosphere_opd` path through the mirror sum to the sensor's `opd` input.
+The amplitude already includes the aperture and square root of reflectivity.
+The pyramid's complex-field input already carries amplitude and cannot accept
+a second amplitude input.
+
+For each direction, a plane wave encounters the highest screen first.
+Each layer multiplies the field by exp(i 2π OPD / λ). Each nonzero descent
+Δz applies the Fourier transfer exp(−i π λ Δz (fₓ² + fᵧ²)) with spatial
+frequencies in cycles per metre. Telescope transmission and any local pupil
+phase enter only at reception. A ground-only atmosphere uses the geometric
+OPD and static aperture exactly. Captured graphs keep the screens, transfer
+functions, FFT workspace and pupil products on the selected GPU.
+
+The received phase determines OPD modulo λ. The graph chooses the branch
+nearest the geometric OPD sum at each sample. This preserves phase at the
+declared wavelength. It cannot recover a unique unwrapped wavefront at
+intensity nulls. For another wavelength, propagate the same screens at that
+wavelength before applying the mirror OPD. Nonzero Fresnel drifts require
+an infinite source. Finite-height propagation needs different sampling.
+
+Graph `padding` is a positive integer width in pupil diameters
+(default 2 for Fresnel). It extends the sampled atmosphere at fixed pitch.
+Beyond the three-diameter native screen, the same frozen-flow pattern
+repeats. Each low-frequency companion repeats at its own physical period.
+Increasing the width adds guard samples without adding independent turbulence.
+The graph publishes only the central pupil. The standalone
+`AtmosphericFieldPropagation` uses its explicit `zero_padding` for both
+propagation and output size. Validate the pitch and compare grid widths
+for the layer distances and wavelength of interest. Periodic wraparound
+can change the received field even when the full grid conserves power.
+For example, at 800 nm, 12 km and a 1.22 m pupil sampled at 480 points,
+the per-axis displacement λz/(2Δx) at Nyquist is about 1.89 m. A width
+of 5 gives 2.44 m of guard on each side. This scale helps choose trial
+widths. It does not bound the field error.
+
+The standalone infinite-screen model limits the grid to the current
+buffer. Its sampler still wraps a shifted footprint across buffer edges.
+Allow margin for direction and wind when selecting the grid.
+
 ### Idealized spatial AO residual
 
 `spatial_ao_residual_node` declares an independent simplified facility-AO

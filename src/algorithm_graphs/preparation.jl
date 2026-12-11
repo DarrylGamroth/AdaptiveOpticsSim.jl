@@ -549,6 +549,9 @@ function _ordered_graph_nodes(nodes::NamedTuple, links::Tuple)
     return NamedTuple{ordered_names}(map(name -> getproperty(nodes, name), ordered_names))
 end
 
+# Optional physical constraints between directly bound scientific products.
+_validate_direct_binding(source, source_port, destination, destination_port) = nothing
+
 @inline _validate_direct_links!(
     nodes,
     node_outputs,
@@ -562,8 +565,8 @@ end
     target,
 )
     direct = first(links)
-    _, source_contract = _endpoint_contract(nodes, direct.source)
-    _, destination_contract =
+    source_node, source_contract = _endpoint_contract(nodes, direct.source)
+    destination_node, destination_contract =
         _endpoint_contract(nodes, direct.destination)
     _require_data_output(source_contract, direct.source)
     _require_data_input(destination_contract, direct.destination)
@@ -574,6 +577,8 @@ end
         destination_contract.format,
         context,
     )
+    _validate_direct_binding(source_node.config, _port_name(source_contract),
+        destination_node.config, _port_name(destination_contract))
     source_values = _endpoint_output(node_outputs, direct.source)
     _validate_graph_buffer(
         target,

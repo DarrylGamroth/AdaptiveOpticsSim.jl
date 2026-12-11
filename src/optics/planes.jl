@@ -382,6 +382,7 @@ function _pupil_function_with_opd(
     tel::Telescope,
     opd::AbstractMatrix{T},
     selector::AbstractArrayBackend,
+    amplitude::Union{Nothing,AbstractMatrix{T}}=nothing,
 ) where {T<:AbstractFloat}
     Base.require_one_based_indexing(opd)
     expected = (tel.params.resolution, tel.params.resolution)
@@ -392,10 +393,15 @@ function _pupil_function_with_opd(
             "pupil OPD storage and telescope occupy different compute devices"))
     selector = require_same_backend(tel, selector)
     support = copy(pupil_mask(tel))
-    amplitude = similar(pupil_reflectivity(tel), T,
-        tel.params.resolution, tel.params.resolution)
-    reflectivity = pupil_reflectivity(tel)
-    @. amplitude = sqrt(reflectivity)
+    if isnothing(amplitude)
+        reflectivity = pupil_reflectivity(tel)
+        amplitude = similar(reflectivity, T, expected)
+        @. amplitude = sqrt(reflectivity)
+    else
+        Base.require_one_based_indexing(amplitude)
+        compute_device(amplitude) == compute_device(opd) || throw(
+            InvalidConfiguration("pupil amplitude and OPD occupy different compute devices"))
+    end
     sampling = (T(tel.aperture.sampling_m[1]),
         T(tel.aperture.sampling_m[2]))
     origin = (T(tel.aperture.origin_m[1]), T(tel.aperture.origin_m[2]))

@@ -198,6 +198,8 @@ struct MultiLayerAtmosphereOPDNodeConfig{TD,AD,S,T<:AbstractFloat}
     atmosphere_step::T
     rng_seed::UInt64
     atmosphere_opd_schema::String
+    amplitude_schema::String
+    padding::Int
 end
 
 function _multilayer_atmosphere_opd_config(
@@ -219,6 +221,10 @@ function _multilayer_atmosphere_opd_config(
     atmosphere_step::Real,
     rng_seed::Integer,
     atmosphere_opd_schema::AbstractString,
+    propagation::Symbol=:geometric,
+    source_wavelength_m::Union{Nothing,Real}=nothing,
+    amplitude_schema::AbstractString="",
+    padding::Union{Nothing,Integer}=nothing,
     source_separation_arcsec::Real=0,
     source_position_angle_deg::Real=0,
 ) where {T<:AbstractFloat}
@@ -242,6 +248,20 @@ function _multilayer_atmosphere_opd_config(
         "multilayer atmosphere OPD schema must not be empty",
     ))
 
+    if propagation === :fresnel
+        padding = something(padding, 2)
+        !isempty(amplitude_schema) && amplitude_schema != atmosphere_opd_schema ||
+            throw(AlgorithmGraphError("Fresnel propagation requires a distinct amplitude_schema"))
+        !isnothing(source_wavelength_m) && !(source_wavelength_m isa Bool) &&
+            isfinite(T(source_wavelength_m)) && T(source_wavelength_m) > zero(T) ||
+            throw(AlgorithmGraphError("Fresnel propagation requires a positive source_wavelength_m"))
+        !(padding isa Bool) && padding > 0 ||
+            throw(AlgorithmGraphError("Fresnel padding must be a positive integer"))
+    elseif propagation !== :geometric
+        throw(AlgorithmGraphError("atmosphere propagation must be geometric or fresnel"))
+    elseif !isempty(amplitude_schema) || !isnothing(source_wavelength_m) || !isnothing(padding)
+        throw(AlgorithmGraphError("amplitude_schema, source_wavelength_m and padding require Fresnel propagation"))
+    end
     telescope, atmosphere, source = try
         telescope = TelescopeDefinition(
             resolution=resolution,
@@ -263,10 +283,11 @@ function _multilayer_atmosphere_opd_config(
             layer_ids=layer_ids,
             T=T,
         )
-        # Only angular geometry is consumed by the atmosphere renderer. Optical
-        # radiometry and sensing wavelength remain with their own graph nodes.
-        source = Source(; separation_arcsec=source_separation_arcsec,
-            position_angle_deg=source_position_angle_deg, T=T)
+        geometry = (; separation_arcsec=source_separation_arcsec,
+            position_angle_deg=source_position_angle_deg, T)
+        source = propagation === :geometric ? Source(; geometry...) :
+            Source(; geometry..., band=:custom, wavelength=source_wavelength_m,
+                photon_irradiance=one(T))
         (telescope, atmosphere, source)
     catch error
         error isa AdaptiveOpticsSimError || rethrow()
@@ -279,6 +300,8 @@ function _multilayer_atmosphere_opd_config(
         step,
         UInt64(rng_seed),
         String(atmosphere_opd_schema),
+        String(amplitude_schema),
+        Int(something(padding, 1)),
     )
 end
 
@@ -296,6 +319,13 @@ polar convention as the optical source (default: on axis). Each invocation
 advances the single atmosphere writer by `atmosphere_step` seconds and publishes one
 complete pupil-plane atmospheric OPD map in metres. Set `low_frequency_completion=true`
 to advect an additional long-period screen with each layer.
+
+Set `propagation=:fresnel`, `source_wavelength_m`, and `amplitude_schema` to
+publish a wavelength-specific OPD and the matching `atmosphere_amplitude`
+including telescope transmission. Connect both to the sensor at this
+wavelength. `padding` extends the periodic propagation grid by an integer
+factor at fixed pitch (default 2 for Fresnel). The default
+`:geometric` publishes OPD only.
 
 The node owns its evolving atmosphere and RNG state. It does not infer cadence
 from a detector exposure or wall time, apply a deformable-mirror surface, or
@@ -315,6 +345,10 @@ function multilayer_atmosphere_opd_node(
     atmosphere_step::Real,
     rng_seed::Integer,
     atmosphere_opd_schema::AbstractString,
+    propagation::Symbol=:geometric,
+    source_wavelength_m::Union{Nothing,Real}=nothing,
+    amplitude_schema::AbstractString="",
+    padding::Union{Nothing,Integer}=nothing,
     L0::Real=25,
     low_frequency_completion::Bool=false,
     central_obstruction_ratio::Real=0,
@@ -343,6 +377,7 @@ function multilayer_atmosphere_opd_node(
         atmosphere_step,
         rng_seed,
         atmosphere_opd_schema,
+        propagation, source_wavelength_m, amplitude_schema, padding,
         source_separation_arcsec,
         source_position_angle_deg,
     )
@@ -359,17 +394,13 @@ function graph_node_ports(
     config::MultiLayerAtmosphereOPDNodeConfig,
 ) where {T}
     resolution = config.telescope.resolution
-    return (
-        graph_port_contract(
-            :atmosphere_opd,
-            :output,
-            :data,
-            T,
-            (resolution, resolution),
-            config.atmosphere_opd_schema,
-            :column_major,
-        ),
-    )
+    dims = (resolution, resolution)
+    opd = graph_port_contract(:atmosphere_opd, :output, :data, T, dims,
+        config.atmosphere_opd_schema, :column_major)
+    isempty(config.amplitude_schema) && return (opd,)
+    amplitude = graph_port_contract(:atmosphere_amplitude, :output, :data, T,
+        dims, config.amplitude_schema, :column_major)
+    return (opd, amplitude)
 end
 
 mutable struct _MultiLayerAtmosphereOPDOwner{
@@ -382,6 +413,7 @@ mutable struct _MultiLayerAtmosphereOPDOwner{
     RNG,
     REPLAY,
     REJECTION,
+    L,
     T<:AbstractFloat,
 }
     definition::D
@@ -393,6 +425,7 @@ mutable struct _MultiLayerAtmosphereOPDOwner{
     rng::RNG
     replay::REPLAY
     rejection::REJECTION
+    layered::L
     atmosphere_step::T
     rng_seed::UInt64
 end
@@ -402,15 +435,17 @@ function prepare_graph_node(
     config::MultiLayerAtmosphereOPDNodeConfig,
     ::NamedTuple{()},
     ::NamedTuple{()},
-    outputs::NamedTuple{(:atmosphere_opd,)},
+    outputs::NamedTuple,
     ::NamedTuple{()},
     target,
 ) where {T}
-    return _prepare_multilayer_atmosphere_opd(config, outputs.atmosphere_opd, target, nothing)
+    amplitude = isempty(config.amplitude_schema) ? nothing : outputs.atmosphere_amplitude
+    return _prepare_multilayer_atmosphere_opd(config, outputs.atmosphere_opd,
+        target, nothing, amplitude)
 end
 
 function _prepare_multilayer_atmosphere_opd(config::MultiLayerAtmosphereOPDNodeConfig,
-        output, target, rejection)
+        output, target, rejection, amplitude=nothing)
     T = eltype(output)
     telescope = prepare_telescope(config.telescope, target)
     atmosphere = prepare_timed_atmosphere(
@@ -424,10 +459,13 @@ function _prepare_multilayer_atmosphere_opd(config::MultiLayerAtmosphereOPDNodeC
     advance_by!(atmosphere, zero(T), rng)
     prepared_rejection = _prepare_spatial_ao_rejection(rejection, atmosphere)
     _apply_spatial_ao_rejection!(prepared_rejection)
+    layered = _prepare_layered_pupil(config, atmosphere, pupil, amplitude)
     replay = _prepare_moving_screen_replay(
         atmosphere,
         renderer,
-        config.atmosphere_step,
+        config.atmosphere_step;
+        resolution=_has_drift(layered) ? size(layered.wave.values, 1) : size(output, 1),
+        separate_layers=_has_drift(layered),
     )
     return _MultiLayerAtmosphereOPDOwner(
         config.atmosphere,
@@ -439,49 +477,37 @@ function _prepare_multilayer_atmosphere_opd(config::MultiLayerAtmosphereOPDNodeC
         rng,
         replay,
         prepared_rejection,
+        layered,
         config.atmosphere_step,
         config.rng_seed,
     )
 end
 
 @inline function step_graph_node!(owner::_MultiLayerAtmosphereOPDOwner)
-    epoch = advance_by!(
-        owner.atmosphere,
-        owner.atmosphere_step,
-        owner.rng,
-    )
-    render_atmosphere!(
-        owner.pupil,
-        owner.renderer,
-        owner.atmosphere,
-        epoch,
-    )
+    enqueue_graph_node!(owner)
+    Backends.synchronize_backend!(execution_style(owner.pupil.opd))
     return nothing
 end
 
 @inline function enqueue_graph_node!(owner::_MultiLayerAtmosphereOPDOwner)
-    epoch = advance_by!(
-        owner.atmosphere,
-        owner.atmosphere_step,
-        owner.rng,
-    )
-    _render_atmosphere_async!(
-        owner.pupil,
-        owner.renderer,
-        owner.atmosphere,
-        epoch,
-    )
+    epoch = advance_by!(owner.atmosphere, owner.atmosphere_step, owner.rng)
+    if _has_drift(owner.layered)
+        _enqueue_layered_pupil!(owner, (owner.atmosphere, owner.layered.contexts))
+    else
+        _render_atmosphere_async!(owner.pupil, owner.renderer, owner.atmosphere, epoch)
+        _publish_static_aperture!(owner.layered, owner.pupil)
+    end
     return nothing
 end
 
-@inline function enqueue_captured_graph_node!(
-    owner::_MultiLayerAtmosphereOPDOwner,
-)
-    _enqueue_moving_screen_replay!(
-        owner.pupil.opd,
-        owner.renderer,
-        owner.replay,
-    )
+@inline function enqueue_captured_graph_node!(owner::_MultiLayerAtmosphereOPDOwner)
+    if _has_drift(owner.layered)
+        Atmospheres._enqueue_screen_motion!(execution_style(owner.pupil.opd), owner.replay)
+        _enqueue_layered_pupil!(owner, owner.replay)
+    else
+        _enqueue_moving_screen_replay!(owner.pupil.opd, owner.renderer, owner.replay)
+        _publish_static_aperture!(owner.layered, owner.pupil)
+    end
     return nothing
 end
 
@@ -524,6 +550,7 @@ function reset_graph_node!(owner::_MultiLayerAtmosphereOPDOwner)
     _apply_spatial_ao_rejection!(owner.rejection)
     _reset_moving_screen_replay!(owner.replay)
     fill!(owner.pupil.opd, zero(eltype(owner.pupil.opd)))
+    isnothing(owner.layered) || fill!(owner.layered.amplitude, zero(eltype(owner.pupil.opd)))
     return nothing
 end
 
@@ -556,6 +583,7 @@ function spatial_ao_residual_node(name::Symbol; rejection::SpatialAORejection,
         "spatial AO residual uses residual_opd_schema, not atmosphere_opd_schema"))
     config = _multilayer_atmosphere_opd_config(T;
         atmosphere_opd_schema=residual_opd_schema, atmosphere_keywords...)
+    isempty(config.amplitude_schema) || throw(AlgorithmGraphError("spatial AO residual requires geometric propagation"))
     return algorithm_node(name, SpatialAOResidualNode{T},
         SpatialAOResidualNodeConfig(config, rejection); props=NamedTuple())
 end
@@ -1575,6 +1603,21 @@ end
     return nothing
 end
 
+function _amplitude_ports(config, T)
+    isempty(config.amplitude_schema) && return ()
+    config.amplitude_schema != config.opd_schema || throw(AlgorithmGraphError(
+        "pupil amplitude and OPD require distinct schemas"))
+    n = config.telescope.resolution
+    return (graph_port_contract(:amplitude, :input, :data, T, (n, n),
+        config.amplitude_schema, :column_major),)
+end
+
+_sensor_pupil(telescope, inputs::NamedTuple{(:opd,)}) = PupilFunction(telescope, inputs.opd)
+function _sensor_pupil(telescope, inputs::NamedTuple{(:opd,:amplitude)})
+    return Optics._pupil_function_with_opd(telescope, inputs.opd,
+        Backends.backend(inputs.opd), inputs.amplitude)
+end
+
 struct ShackHartmannRateNode{T<:AbstractFloat} end
 
 """Construction values for one diffractive Shack–Hartmann photon-rate node."""
@@ -1591,6 +1634,7 @@ struct ShackHartmannRateNodeConfig{T<:AbstractFloat,TD,S}
     shannon_sampling::Bool
     detector_sampling::Symbol
     opd_schema::String
+    amplitude_schema::String
     photon_rate_schema::String
 end
 
@@ -1617,6 +1661,7 @@ function _shack_hartmann_rate_config(
     source_separation_arcsec::Real,
     source_position_angle_deg::Real,
     opd_schema::AbstractString,
+    amplitude_schema::AbstractString="",
     photon_rate_schema::AbstractString,
 ) where {T<:AbstractFloat}
     lenslets = Int(n_lenslets)
@@ -1703,6 +1748,7 @@ function _shack_hartmann_rate_config(
         shannon_sampling,
         detector_sampling,
         String(opd_schema),
+        String(amplitude_schema),
         String(photon_rate_schema),
     )
 end
@@ -1727,6 +1773,7 @@ function shack_hartmann_rate_node(
     source_wavelength_m::Real,
     source_photon_irradiance_m2_s::Union{Nothing,Real}=nothing,
     opd_schema::AbstractString,
+    amplitude_schema::AbstractString="",
     photon_rate_schema::AbstractString,
     central_obstruction_ratio::Real=0,
     pupil_reflectivity::Real=1,
@@ -1766,6 +1813,7 @@ function shack_hartmann_rate_node(
         source_separation_arcsec,
         source_position_angle_deg,
         opd_schema,
+        amplitude_schema,
         photon_rate_schema,
     )
     return algorithm_node(
@@ -1791,6 +1839,7 @@ function graph_node_ports(
             config.opd_schema,
             :column_major,
         ),
+        _amplitude_ports(config, T)...,
         graph_port_contract(
             :photon_rate,
             :output,
@@ -1811,13 +1860,13 @@ function prepare_graph_node(
     ::Type{ShackHartmannRateNode{T}},
     config::ShackHartmannRateNodeConfig{T},
     ::NamedTuple{()},
-    inputs::NamedTuple{(:opd,)},
+    inputs::Union{NamedTuple{(:opd,)},NamedTuple{(:opd,:amplitude)}},
     outputs::NamedTuple{(:photon_rate,)},
     ::NamedTuple{()},
     target,
 ) where {T}
     telescope = prepare_telescope(config.telescope, target)
-    pupil = PupilFunction(telescope, inputs.opd)
+    pupil = _sensor_pupil(telescope, inputs)
     sensor = ShackHartmannWFS(
         telescope;
         n_lenslets=config.n_lenslets,
@@ -1926,8 +1975,26 @@ struct PyramidRateNodeConfig{T<:AbstractFloat,TD,S,MS}
     pupil_shift_y_pixels::NTuple{4,T}
     input_quantity::Symbol
     opd_schema::String
+    amplitude_schema::String
     field_schema::String
     photon_rate_schema::String
+end
+
+function _validate_direct_binding(atmosphere::MultiLayerAtmosphereOPDNodeConfig,
+        source_port, sensor::Union{ShackHartmannRateNodeConfig,PyramidRateNodeConfig},
+        destination_port)
+    isempty(atmosphere.amplitude_schema) && return nothing
+    isempty(sensor.amplitude_schema) && throw(AlgorithmGraphError(
+        "a directly connected Fresnel pupil requires a sensor amplitude input"))
+    (source_port === :atmosphere_amplitude) == (destination_port === :amplitude) ||
+        throw(AlgorithmGraphError("Fresnel amplitude and OPD cannot be interchanged"))
+    Optics.wavelength(atmosphere.source) == Optics.wavelength(sensor.source) ||
+        throw(AlgorithmGraphError("Fresnel pupil and sensor wavelengths differ"))
+    a, b = atmosphere.telescope, sensor.telescope
+    a.diameter == b.diameter && a.central_obstruction == b.central_obstruction &&
+        a.pupil_reflectivity == b.pupil_reflectivity ||
+        throw(AlgorithmGraphError("Fresnel pupil and sensor apertures differ"))
+    return nothing
 end
 
 function _pyramid_rate_config(
@@ -1957,6 +2024,7 @@ function _pyramid_rate_config(
     source_position_angle_deg::Real,
     input_quantity::Symbol,
     opd_schema::AbstractString,
+    amplitude_schema::AbstractString="",
     field_schema::AbstractString,
     photon_rate_schema::AbstractString,
 ) where {T<:AbstractFloat}
@@ -2016,6 +2084,8 @@ function _pyramid_rate_config(
     input_quantity in (:opd, :electric_field) || throw(AlgorithmGraphError(
         "Pyramid input_quantity must be opd or electric_field"))
     if input_quantity === :electric_field
+        isempty(amplitude_schema) || throw(AlgorithmGraphError(
+            "Pyramid electric-field input already contains amplitude"))
         isempty(field_schema) && throw(AlgorithmGraphError(
             "Pyramid electric-field input requires field_schema"))
         iszero(source_separation_arcsec) ||
@@ -2072,6 +2142,7 @@ function _pyramid_rate_config(
         shift_y,
         input_quantity,
         String(opd_schema),
+        String(amplitude_schema),
         String(field_schema),
         String(photon_rate_schema),
     )
@@ -2103,6 +2174,7 @@ function pyramid_rate_node(
     pupil_samples::Integer,
     source_wavelength_m::Real,
     opd_schema::AbstractString="",
+    amplitude_schema::AbstractString="",
     field_schema::AbstractString="",
     input_quantity::Symbol=:opd,
     photon_rate_schema::AbstractString,
@@ -2154,6 +2226,7 @@ function pyramid_rate_node(
         source_position_angle_deg,
         input_quantity,
         opd_schema,
+        amplitude_schema,
         field_schema,
         photon_rate_schema,
     )
@@ -2197,6 +2270,7 @@ function graph_node_ports(
             config.input_quantity === :opd ? config.opd_schema : config.field_schema,
             :column_major,
         ),
+        _amplitude_ports(config, T)...,
         graph_port_contract(
             :photon_rate,
             :output,
@@ -2252,14 +2326,14 @@ function prepare_graph_node(
     ::Type{PyramidRateNode{T}},
     config::PyramidRateNodeConfig{T},
     ::NamedTuple{()},
-    inputs::Union{NamedTuple{(:opd,)},NamedTuple{(:electric_field,)}},
+    inputs::Union{NamedTuple{(:opd,)},NamedTuple{(:opd,:amplitude)},NamedTuple{(:electric_field,)}},
     outputs::NamedTuple{(:photon_rate,)},
     ::NamedTuple{()},
     target,
 ) where {T}
     telescope = prepare_telescope(config.telescope, target)
     pupil = config.input_quantity === :opd ?
-        PupilFunction(telescope, inputs.opd) : PupilFunction(telescope)
+        _sensor_pupil(telescope, inputs) : PupilFunction(telescope)
     sensor = PyramidWFS(
         telescope;
         pupil_samples=config.pupil_samples,

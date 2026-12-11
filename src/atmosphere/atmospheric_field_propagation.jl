@@ -13,6 +13,13 @@ struct GeometricAtmosphericPropagation{T<:AbstractFloat} <: AbstractAtmosphericF
     chromatic_reference_wavelength::Union{Nothing,T}
 end
 
+"""
+Propagate an incident plane wave through descending phase screens to the
+receiving pupil. The telescope transmission, pupil OPD and any FFT centering
+phase are applied at the receiver. Padding extends the sampled atmosphere
+around the pupil at unchanged pitch. The optional `band_limit_factor` limits
+each frequency axis to that fraction of Nyquist on nonzero drifts.
+"""
 struct LayeredFresnelAtmosphericPropagation{T<:AbstractFloat} <: AbstractAtmosphericFieldModel
     band_limit_factor::T
     chromatic_reference_wavelength::Union{Nothing,T}
@@ -41,7 +48,7 @@ struct AtmosphericFieldSlice{
     field::F
     formation_plan::FP
     phase_buffer::P
-    propagators::V
+    wave::V
     contexts::C
 end
 
@@ -93,8 +100,8 @@ end
 @inline atmospheric_model_wavelength(model::AbstractAtmosphericFieldModel) = model.chromatic_reference_wavelength
 
 function _layer_order_and_distances(atm, ::Type{T}) where {T<:AbstractFloat}
-    order = sortperm(collect(1:length(atm.layers)); by=i -> atm.params.altitude[i], rev=true)
-    distances = Vector{T}(undef, length(order))
+    order = FixedSizeVectorDefault{Int}(sortperm(atm.params.altitude; rev=true))
+    distances = FixedSizeVectorDefault{T}(undef, length(order))
     @inbounds for k in eachindex(order)
         idx = order[k]
         next_alt = k == length(order) ? zero(T) : T(atm.params.altitude[order[k + 1]])
@@ -103,54 +110,54 @@ function _layer_order_and_distances(atm, ::Type{T}) where {T<:AbstractFloat}
     return order, distances
 end
 
-function _build_field_slice(atm, input::PupilFunction, src::AbstractSource, zero_padding::Int,
-    ::Type{T}, model::GeometricAtmosphericPropagation{T}) where {T<:AbstractFloat}
-    λ = _converted_positive_finite(wavelength(src), T,
-        "atmospheric source wavelength")
-    wavefront = input
-    field = ElectricField(wavefront, src; zero_padding=zero_padding, T=T)
-    formation_plan = prepare_pupil_field(wavefront, src, field)
-    phase_buffer = similar(wavefront.opd)
-    fill!(phase_buffer, zero(T))
-    contexts = _build_layer_contexts(atm, input, src, model, λ, T)
-    return AtmosphericFieldSlice{
-        T,typeof(src),typeof(wavefront),typeof(field),
-        typeof(formation_plan),typeof(phase_buffer),Nothing,typeof(contexts),
-    }(src, wavefront, field, formation_plan, phase_buffer, nothing, contexts)
+_prepare_atmospheric_wave(::GeometricAtmosphericPropagation, atm, input, src, distances, padding, T) =
+    nothing
+
+function _prepare_atmospheric_wave(model::LayeredFresnelAtmosphericPropagation,
+        atm, input, src, distances, padding, T)
+    all(iszero, distances) && return nothing
+    isinf(source_height_m(src)) || throw(InvalidConfiguration(
+        "layered Fresnel propagation requires a plane wave from an infinite source"))
+    n = size(input.opd, 1)
+    for layer in atm.layers
+        _validate_drift_grid(layer, n, padding)
+    end
+    field = ElectricField(input, src; zero_padding=padding, T=T)
+    return _prepare_layered_wave(field, input, distances, model)
+end
+
+# Frozen-flow screens repeat periodically. An evolving infinite screen
+# has only its current finite buffer available for the drift.
+_validate_drift_grid(::MovingAtmosphereLayer, n, padding) = nothing
+function _validate_drift_grid(layer::InfiniteAtmosphereLayer, n, padding)
+    padding <= div(size(layer.screen.state.phase_rad, 1), n) ||
+        throw(InvalidConfiguration("Fresnel propagation grid exceeds the infinite-screen buffer"))
+    return nothing
 end
 
 function _build_field_slice(atm, input::PupilFunction, src::AbstractSource, zero_padding::Int,
-    ::Type{T}, model::LayeredFresnelAtmosphericPropagation{T}) where {T<:AbstractFloat}
-    λ = _converted_positive_finite(wavelength(src), T,
-        "atmospheric source wavelength")
-    wavefront = input
-    field = ElectricField(wavefront, src; zero_padding=zero_padding, T=T)
-    formation_plan = prepare_pupil_field(wavefront, src, field)
-    phase_buffer = similar(wavefront.opd)
-    fill!(phase_buffer, zero(T))
-    _, distances = _layer_order_and_distances(atm, T)
-    propagators = map(distances) do dist
-        dist == zero(T) ? nothing : FresnelPropagation(field;
-            distance_m=dist, output_kind=field.metadata.kind)
-    end
-    contexts = _build_layer_contexts(atm, input, src, model, λ, T)
-    return AtmosphericFieldSlice{
-        T,typeof(src),typeof(wavefront),typeof(field),
-        typeof(formation_plan),typeof(phase_buffer),typeof(propagators),
-        typeof(contexts),
-    }(src, wavefront, field, formation_plan, phase_buffer, propagators, contexts)
+    ::Type{T}, model, distances) where {T<:AbstractFloat}
+    λ = _converted_positive_finite(wavelength(src), T, "atmospheric source wavelength")
+    wave = _prepare_atmospheric_wave(model, atm, input, src, distances, zero_padding, T)
+    field = ElectricField(input, src; zero_padding=zero_padding, T=T)
+    formation_plan = prepare_pupil_field(input, src, field)
+    phase_buffer = isnothing(wave) ? similar(input.opd) : wave.phase_opd
+    contexts = _build_layer_contexts(atm, input, src, model, λ, T, size(phase_buffer, 1))
+    return AtmosphericFieldSlice{T,typeof(src),typeof(input),typeof(field),
+        typeof(formation_plan),typeof(phase_buffer),typeof(wave),typeof(contexts)}(
+        src, input, field, formation_plan, phase_buffer, wave, contexts)
 end
 
 function _build_slices(atm, input::PupilFunction, src::AbstractSource, zero_padding::Int,
-    ::Type{T}, model::AbstractAtmosphericFieldModel) where {T<:AbstractFloat}
-    slice = _build_field_slice(atm, input, src, zero_padding, T, model)
-    slices = Vector{typeof(slice)}(undef, 1)
+    ::Type{T}, model::AbstractAtmosphericFieldModel, distances) where {T<:AbstractFloat}
+    slice = _build_field_slice(atm, input, src, zero_padding, T, model, distances)
+    slices = FixedSizeVectorDefault{typeof(slice)}(undef, 1)
     slices[1] = slice
     return slices
 end
 
 function _build_slices(atm, input::PupilFunction, src::SpectralSource, zero_padding::Int,
-    ::Type{T}, model::AbstractAtmosphericFieldModel) where {T<:AbstractFloat}
+    ::Type{T}, model::AbstractAtmosphericFieldModel, distances) where {T<:AbstractFloat}
     bundle = spectral_bundle(src)
     total_value = _converted_nonnegative_finite(
         source_radiometric_value(src), T,
@@ -163,8 +170,8 @@ function _build_slices(atm, input::PupilFunction, src::SpectralSource, zero_padd
         "spectral source radiometric value")
     first_src = source_with_wavelength_and_radiometric_value(src,
         first_wavelength, first_value)
-    first_slice = _build_field_slice(atm, input, first_src, zero_padding, T, model)
-    slices = Vector{typeof(first_slice)}(undef, length(bundle))
+    first_slice = _build_field_slice(atm, input, first_src, zero_padding, T, model, distances)
+    slices = FixedSizeVectorDefault{typeof(first_slice)}(undef, length(bundle))
     slices[1] = first_slice
     @inbounds for i in 2:length(bundle)
         sample = bundle.samples[i]
@@ -175,7 +182,7 @@ function _build_slices(atm, input::PupilFunction, src::SpectralSource, zero_padd
             "spectral source radiometric value")
         sample_src = source_with_wavelength_and_radiometric_value(src,
             sample_wavelength, sample_value)
-        slices[i] = _build_field_slice(atm, input, sample_src, zero_padding, T, model)
+        slices[i] = _build_field_slice(atm, input, sample_src, zero_padding, T, model, distances)
     end
     return slices
 end
@@ -194,7 +201,7 @@ function AtmosphericFieldPropagation(atm::AbstractTimedAtmosphere,
         "atmospheric field numeric type must match atmosphere layer storage"))
     frozen_source = freeze_source(src)
     order, distances = _layer_order_and_distances(atm, T)
-    slices = _build_slices(atm, input, frozen_source, zero_padding, T, model)
+    slices = _build_slices(atm, input, frozen_source, zero_padding, T, model, distances)
     intensity = similar(first(slices).field.values, T,
         size(first(slices).field.values)...)
     fill!(intensity, zero(T))
@@ -218,15 +225,16 @@ end
 
 function _build_layer_contexts(atm, input::PupilFunction, src::AbstractSource,
     model::AbstractAtmosphericFieldModel, λ::Real,
-    ::Type{T}) where {T<:AbstractFloat}
+    ::Type{T}, n=size(input.opd, 1)) where {T<:AbstractFloat}
+    crop_shift = T(isodd(n - size(input.opd, 1))) / 2
     shift_scale = _chromatic_shift_scale(model, T(λ))
-    contexts = Vector{LayerRenderContext{T}}(undef, length(atm.layers))
+    contexts = FixedSizeVectorDefault{LayerRenderContext{T}}(undef, length(atm.layers))
     @inbounds for i in eachindex(atm.layers)
         ctx = layer_render_context(src, layer_altitude(atm.layers[i]),
             input.metadata.sampling, T)
         contexts[i] = LayerRenderContext{T}(
-            ctx.shift_x * shift_scale,
-            ctx.shift_y * shift_scale,
+            ctx.shift_x * shift_scale + crop_shift * ctx.footprint_scale,
+            ctx.shift_y * shift_scale + crop_shift * ctx.footprint_scale,
             ctx.footprint_scale,
         )
     end
@@ -259,20 +267,12 @@ function _propagate_slice!(
     ::Union{LayeredFresnelFieldSynchronousStrategy,LayeredFresnelFieldAsyncStrategy},
     slice::AtmosphericFieldSlice{T}, prop::AtmosphericFieldPropagation,
     atm::AbstractTimedAtmosphere) where {T<:AbstractFloat}
-    style = execution_style(slice.field.values)
-    fill_electric_field_async!(slice.field, slice.wavefront,
-        slice.formation_plan)
-    @inbounds for k in eachindex(prop.params.layer_order)
-        idx = prop.params.layer_order[k]
-        layer = atm.layers[idx]
-        render_layer!(slice.phase_buffer, layer, slice.contexts[idx])
-        apply_phase_async!(slice.field, slice.phase_buffer,
-            slice.formation_plan; units=:opd)
-        synchronize_backend!(style)
-        local propagator = slice.propagators[k]
-        isnothing(propagator) || propagate_field!(slice.field.values,
-            slice.field, propagator)
-    end
+    isnothing(slice.wave) && return _propagate_slice!(GeometricFieldSynchronousStrategy(),
+        slice, prop, atm)
+    incident = _enqueue_layered_wave!(slice.wave, prop.params.layer_order,
+        (atm, slice.contexts))
+    fill_electric_field_async!(slice.field, slice.wavefront, slice.formation_plan)
+    _complex_hadamard!(execution_style(slice.field.values), slice.field.values, incident)
     return slice.field
 end
 

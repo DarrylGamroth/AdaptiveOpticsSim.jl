@@ -258,6 +258,11 @@ end
 
 function FresnelPropagation(field::ElectricField; distance_m::Real,
     output_kind::AbstractOpticalPlaneKind=IntermediatePlane())
+    plan = _fresnel_plan(field, distance_m, output_kind)
+    return FresnelPropagation(plan, FresnelPropagationWorkspace(plan, field.values))
+end
+
+function _fresnel_plan(field::ElectricField, distance_m, output_kind)
     require_centered_plane_geometry(field.metadata;
         label="Fresnel input ElectricField")
     require_metric_coordinates(field.metadata;
@@ -291,10 +296,7 @@ function FresnelPropagation(field::ElectricField; distance_m::Real,
     fftfreq!(freqs, params.padded_resolution; d=params.input_sampling_m)
     build_fresnel_transfer!(execution_style(transfer), transfer, freqs,
         coeff)
-    plan = FresnelPropagationPlan(params, field.metadata, output_metadata,
-        transfer)
-    workspace = FresnelPropagationWorkspace(plan, field.values)
-    return FresnelPropagation(plan, workspace)
+    return FresnelPropagationPlan(params, field.metadata, output_metadata, transfer)
 end
 
 function FraunhoferPropagationWorkspace(
@@ -351,7 +353,7 @@ function _complex_scale_copy!(style::AcceleratorStyle, out::AbstractMatrix{Compl
     return out
 end
 
-function _complex_hadamard!(::ScalarCPUStyle, out::AbstractMatrix{Complex{T}}, weights::AbstractMatrix{Complex{T}}) where {T<:AbstractFloat}
+function _complex_hadamard_async!(::ScalarCPUStyle, out::AbstractMatrix{Complex{T}}, weights::AbstractMatrix{Complex{T}}) where {T<:AbstractFloat}
     n, m = size(out)
     @inbounds for j in 1:m, i in 1:n
         out[i, j] *= weights[i, j]
@@ -359,8 +361,14 @@ function _complex_hadamard!(::ScalarCPUStyle, out::AbstractMatrix{Complex{T}}, w
     return out
 end
 
-function _complex_hadamard!(style::AcceleratorStyle, out::AbstractMatrix{Complex{T}}, weights::AbstractMatrix{Complex{T}}) where {T<:AbstractFloat}
-    launch_kernel!(style, complex_hadamard_kernel!, out, weights, size(out, 1); ndrange=size(out))
+function _complex_hadamard_async!(style::AcceleratorStyle, out::AbstractMatrix{Complex{T}}, weights::AbstractMatrix{Complex{T}}) where {T<:AbstractFloat}
+    launch_kernel_async!(style, complex_hadamard_kernel!, out, weights, size(out, 1); ndrange=size(out))
+    return out
+end
+
+function _complex_hadamard!(style, out, weights)
+    _complex_hadamard_async!(style, out, weights)
+    synchronize_backend!(style)
     return out
 end
 
@@ -394,16 +402,24 @@ function propagate_fraunhofer_field!(out::AbstractMatrix{Complex{T}}, input::Abs
     return out
 end
 
+# In-place propagation on the current stream. Several consecutive distances
+# can share one FFT pair and one field buffer. The caller owns completion.
+function _enqueue_fresnel!(values, transfer, forward, inverse)
+    enqueue_fft_plan!(values, forward)
+    _complex_hadamard_async!(execution_style(values), values, transfer)
+    enqueue_fft_plan!(values, inverse)
+    return values
+end
+
 function propagate_fresnel_field!(out::AbstractMatrix{Complex{T}}, input::AbstractMatrix{Complex{T}},
     scratch::AbstractMatrix{Complex{T}}, transfer::AbstractMatrix{Complex{T}},
     fft_plan, ifft_plan) where {T<:AbstractFloat}
     size(out) == size(input) == size(scratch) == size(transfer) ||
         _propagation_size_error(size(input, 1))
     copyto!(scratch, input)
-    execute_fft_plan!(scratch, fft_plan)
-    _complex_hadamard!(execution_style(scratch), scratch, transfer)
-    execute_fft_plan!(scratch, ifft_plan)
+    _enqueue_fresnel!(scratch, transfer, fft_plan, ifft_plan)
     copyto!(out, scratch)
+    synchronize_backend!(execution_style(out))
     return out
 end
 
