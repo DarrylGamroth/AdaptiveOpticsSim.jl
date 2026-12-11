@@ -11,7 +11,7 @@ if !isdefined(@__MODULE__, :check_sodium_layer_profile_wfs)
 end
 
 if !isdefined(@__MODULE__, :zernike_field_checks)
-    include(joinpath(@__DIR__, "zernike_field_formation.jl"))
+    include(joinpath(@__DIR__, "zernike_curvature_fields.jl"))
 end
 
 backend_package_name(::Type{AdaptiveOpticsSim.Backends.CUDABackendTag}) = "CUDA"
@@ -1284,6 +1284,7 @@ function run_optional_zernike_curvature_stages(
     ::Type{B}, BackendArray) where {B<:AdaptiveOpticsSim.Backends.GPUBackendTag}
     selector = backend_selector(B)
     zernike_field_checks(selector)
+    zernike_curvature_precision_checks(selector)
     T = Float32
     cpu_tel = Telescope(resolution=8, diameter=T(4),
         central_obstruction=zero(T), T=T, backend=CPUBackend())

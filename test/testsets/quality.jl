@@ -195,7 +195,7 @@ end
             "wfs_four_pupil_interface_conformance.jl",
         ),
         joinpath(dirname(@__DIR__), "wfs_stage_contract_fixtures.jl"),
-        joinpath(dirname(@__DIR__), "zernike_field_formation.jl"),
+        joinpath(dirname(@__DIR__), "zernike_curvature_fields.jl"),
     ]))
     fixture_users = Tuple(spec.name for spec in TEST_SUITE_SPECS
         if !isempty(spec.fixtures))

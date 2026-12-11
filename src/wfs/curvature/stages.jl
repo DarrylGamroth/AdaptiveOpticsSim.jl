@@ -2,26 +2,10 @@
 # Prepared Curvature WFS stages
 #
 
-@kernel function curvature_branch_field_from_pupil_kernel!(field_stack,
-    amplitude, opd, defocus_stack, phasor, amplitude_scale, opd_to_cycles,
-    ox::Int, oy::Int, n::Int, pad::Int)
-    x, y, branch = @index(Global, NTuple)
-    if x <= pad && y <= pad && branch <= size(field_stack, 3)
-        xi = x - ox
-        yi = y - oy
-        value = zero(eltype(field_stack))
-        if 1 <= xi <= n && 1 <= yi <= n
-            value = amplitude_scale * @inbounds(amplitude[xi, yi]) *
-                cispi(opd_to_cycles * @inbounds(opd[xi, yi]))
-        end
-        @inbounds field_stack[x, y, branch] = value *
-            defocus_stack[x, y, branch] * phasor[x, y]
-    end
-end
-
-struct CurvatureOpticsPlan{P,S} <: AbstractWFSOpticsPlan
+struct CurvatureOpticsPlan{P,S,C} <: AbstractWFSOpticsPlan
     propagation::P
     source::S
+    pupil_coefficients::C
 end
 
 struct PreparedCurvatureOptics{P,F,W,I,O,R,B,D}
@@ -233,6 +217,10 @@ function _require_curvature_rate_product(product::IntensityMap,
     return product
 end
 
+_curvature_pupil_coefficients(input::PupilFunction, source, T) =
+    Optics._pupil_field_coefficients(input, source, T)
+_curvature_pupil_coefficients(::ElectricField, ::Nothing, T) = nothing
+
 function prepare_wfs_optics(front_end::CurvatureOpticalFrontEnd,
     input::Union{PupilFunction,ElectricField},
     output::Tuple{<:IntensityMap,<:IntensityMap})
@@ -258,7 +246,8 @@ function prepare_wfs_optics(front_end::CurvatureOpticalFrontEnd,
             "Curvature output precision differs from prepared propagation"))
     _require_curvature_optics_aliases(input, output, workspace)
     propagation_plan = curvature_propagation_plan(front_end.propagation)
-    plan = CurvatureOpticsPlan(propagation_plan, front_end.source)
+    coefficients = _curvature_pupil_coefficients(input, front_end.source, T)
+    plan = CurvatureOpticsPlan(propagation_plan, front_end.source, coefficients)
     return PreparedCurvatureOptics(plan, front_end, workspace, input, output,
         _curvature_propagation_workspace_binding(workspace),
         input.metadata.backend, input.metadata.device)
@@ -285,7 +274,7 @@ function curvature_rate_maps(front_end::CurvatureOpticalFrontEnd,
         metadata = OpticalPlaneMetadata(DetectorPlane(), values;
             coordinate_domain=NormalizedPupilCoordinates(),
             sampling=(sampling_value, sampling_value),
-            spectral=MonochromaticChannel(T(wavelength_m)),
+            spectral=MonochromaticChannel(wavelength_m),
             normalization=PhotonRateNormalization(),
             spatial_measure=CellIntegratedMeasure(),
             coherence=IncoherentIntensityAddition())
@@ -323,22 +312,17 @@ end
     _require_curvature_optical_binding(plan, input, output)
 
 function _form_curvature_branch_fields!(::ScalarCPUStyle,
-    front_end::CurvatureOpticalFrontEnd, input::PupilFunction)
+    front_end::CurvatureOpticalFrontEnd, input::PupilFunction, coefficients)
     plan = curvature_propagation_plan(front_end.propagation)
     workspace = curvature_propagation_workspace(front_end)
-    T = eltype(workspace.intensity_stack)
     n = plan.pupil_resolution
     pad = size(workspace.field_stack, 1)
     ox = div(pad - n, 2)
     oy = div(pad - n, 2)
-    cell_area = T(input.metadata.sampling[1] * input.metadata.sampling[2])
-    amplitude_scale = sqrt(T(photon_irradiance(front_end.source)) *
-        cell_area)
-    opd_to_cycles = T(2) / T(wavelength(front_end.source))
     fill!(workspace.field_stack, zero(eltype(workspace.field_stack)))
     @inbounds for y in 1:n, x in 1:n
-        value = amplitude_scale * input.amplitude[x, y] *
-            cispi(opd_to_cycles * input.opd[x, y])
+        value = Optics._pupil_field_sample(input.amplitude[x, y], input.opd[x, y],
+            coefficients.amplitude_scale, coefficients.opd_to_cycles)
         xx = ox + x
         yy = oy + y
         common = value * workspace.phasor[xx, yy]
@@ -351,28 +335,23 @@ function _form_curvature_branch_fields!(::ScalarCPUStyle,
 end
 
 function _form_curvature_branch_fields!(style::AcceleratorStyle,
-    front_end::CurvatureOpticalFrontEnd, input::PupilFunction)
+    front_end::CurvatureOpticalFrontEnd, input::PupilFunction, coefficients)
     plan = curvature_propagation_plan(front_end.propagation)
     workspace = curvature_propagation_workspace(front_end)
-    T = eltype(workspace.intensity_stack)
     n = plan.pupil_resolution
     pad = size(workspace.field_stack, 1)
     ox = div(pad - n, 2)
     oy = div(pad - n, 2)
-    cell_area = T(input.metadata.sampling[1] * input.metadata.sampling[2])
-    amplitude_scale = sqrt(T(photon_irradiance(front_end.source)) *
-        cell_area)
-    opd_to_cycles = T(2) / T(wavelength(front_end.source))
-    launch_kernel!(style, curvature_branch_field_from_pupil_kernel!,
+    launch_kernel!(style, curvature_branch_field_stack_kernel!,
         workspace.field_stack, input.amplitude, input.opd,
-        workspace.defocus_stack, workspace.phasor, amplitude_scale,
-        opd_to_cycles, ox, oy, n, pad;
+        workspace.defocus_stack, workspace.phasor, coefficients.amplitude_scale,
+        coefficients.opd_to_cycles, ox, oy, n, pad;
         ndrange=size(workspace.field_stack))
     return workspace.field_stack
 end
 
 function _form_curvature_branch_fields!(style::ExecutionStyle,
-    front_end::CurvatureOpticalFrontEnd, input::ElectricField)
+    front_end::CurvatureOpticalFrontEnd, input::ElectricField, ::Nothing)
     workspace = curvature_propagation_workspace(front_end)
     return _form_curvature_field_input!(style, workspace, input)
 end
@@ -457,7 +436,7 @@ function form_wfs_optical_products!(
     plan::PreparedCurvatureOptics)
     validate_wfs_optics_binding(output, input, plan)
     style = execution_style(output[1].values)
-    _form_curvature_branch_fields!(style, plan.front_end, input)
+    _form_curvature_branch_fields!(style, plan.front_end, input, plan.plan.pupil_coefficients)
     workspace = plan.workspace
     fraunhofer_intensity_stack!(workspace.intensity_stack,
         workspace.field_stack, workspace.fft_stack_plan)

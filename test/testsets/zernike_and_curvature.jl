@@ -4,6 +4,7 @@
     wfs.acquisition.products.frame
 
 zernike_field_checks(CPUBackend())
+zernike_curvature_precision_checks(CPUBackend())
 
 @testset "Zernike optical front end" begin
     tel = Telescope(resolution=32, diameter=8.0, central_obstruction=0.0)
@@ -129,16 +130,16 @@ end
     accelerated_front_end = CurvatureOpticalFrontEnd(
         accelerated_sensor, source)
 
-    scalar_fields = copy(
-        WavefrontSensors._form_curvature_branch_fields!(
-            ScalarCPUStyle(), scalar_front_end, pupil))
-    accelerated_fields = copy(
-        WavefrontSensors._form_curvature_branch_fields!(
-            KA_CPU_STYLE, accelerated_front_end, pupil))
-    @test accelerated_fields ≈ scalar_fields rtol=T(2e-12) atol=T(2e-12)
-
     scalar_rates = curvature_rate_maps(scalar_front_end, pupil)
     accelerated_rates = curvature_rate_maps(accelerated_front_end, pupil)
+    scalar = prepare_wfs_optics(scalar_front_end, pupil, scalar_rates)
+    accelerated = prepare_wfs_optics(accelerated_front_end, pupil, accelerated_rates)
+    scalar_fields = copy(WavefrontSensors._form_curvature_branch_fields!(
+        ScalarCPUStyle(), scalar_front_end, pupil, scalar.plan.pupil_coefficients))
+    accelerated_fields = copy(WavefrontSensors._form_curvature_branch_fields!(
+        KA_CPU_STYLE, accelerated_front_end, pupil, accelerated.plan.pupil_coefficients))
+    @test accelerated_fields ≈ scalar_fields rtol=T(2e-12) atol=T(2e-12)
+
     scalar_workspace = scalar_sensor.front_end.propagation.workspace
     accelerated_workspace = accelerated_sensor.front_end.propagation.workspace
     intensity = reshape(T.(1:length(scalar_workspace.intensity_stack)),

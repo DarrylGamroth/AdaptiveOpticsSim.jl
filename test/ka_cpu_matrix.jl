@@ -310,11 +310,11 @@ end
         defocus_stack = ones(ComplexF64, 4, 4, 2)
         curvature_phasor = ones(ComplexF64, 4, 4)
         AdaptiveOpticsSim.Backends.launch_kernel!(KA_CPU_STYLE,
-            AdaptiveOpticsSim.WavefrontSensors.curvature_branch_field_from_pupil_kernel!,
+            AdaptiveOpticsSim.WavefrontSensors.curvature_branch_field_stack_kernel!,
             branch_fields, pupil_amplitude, pupil_opd, defocus_stack,
             curvature_phasor, 2.0, 1.0, 1, 1, 2, 4;
             ndrange=size(branch_fields))
-        mark_ka_cpu_kernel!(:curvature_branch_field_from_pupil_kernel!)
+        mark_ka_cpu_kernel!(:curvature_branch_field_stack_kernel!)
         @test branch_fields[2:3, 2:3, 1] == 2 .* pupil_amplitude
         @test branch_fields[:, :, 1] == branch_fields[:, :, 2]
 
@@ -1671,7 +1671,6 @@ end
             :advance_moving_screen_replay_kernel!,
             :curvature_abs2_stack_kernel!,
             :curvature_branch_field_from_input_kernel!,
-            :curvature_branch_field_stack_kernel!,
             :curvature_channel_pack_kernel!,
             :curvature_frame_pack_kernel!,
             :curvature_phasor_kernel!,

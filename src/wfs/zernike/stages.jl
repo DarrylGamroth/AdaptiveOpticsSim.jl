@@ -192,7 +192,7 @@ function zernike_rate_map(front_end::ZernikeOpticalFrontEnd,
     metadata = OpticalPlaneMetadata(DetectorPlane(), values;
         coordinate_domain=NormalizedPupilCoordinates(),
         sampling=(normalized_sampling, normalized_sampling),
-        spectral=MonochromaticChannel(T(wavelength_m)),
+        spectral=MonochromaticChannel(wavelength_m),
         normalization=PhotonRateNormalization(),
         spatial_measure=CellIntegratedMeasure(),
         coherence=IncoherentIntensityAddition())

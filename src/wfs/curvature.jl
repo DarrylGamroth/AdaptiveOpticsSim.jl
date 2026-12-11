@@ -26,8 +26,8 @@ end
         yi = y - oy
         val = zero(eltype(field_stack))
         if 1 <= xi <= n && 1 <= yi <= n
-            val = amp_scale * @inbounds(amplitude[xi, yi]) *
-                cispi(opd_to_cycles * @inbounds(opd[xi, yi]))
+            @inbounds val = Optics._pupil_field_sample(amplitude[xi, yi], opd[xi, yi],
+                amp_scale, opd_to_cycles)
         end
         @inbounds field_stack[x, y, branch] = val * defocus_stack[x, y, branch] * phasor[x, y]
     end
@@ -522,15 +522,12 @@ function curvature_intensity!(::ScalarCPUStyle, wfs::CurvatureWFS,
     ox = div(pad - n, 2)
     oy = div(pad - n, 2)
     opd_to_cycles = eltype(workspace.frame_plus)(2) / wavelength(src)
-    amp_scale = sqrt(eltype(workspace.frame_plus)(
-        photon_irradiance(src) * _pupil_cell_area(pupil)
-    ))
+    amp_scale = Optics._photon_amplitude_scale(src, _pupil_cell_area(pupil), eltype(workspace.frame_plus))
     amplitude = pupil.amplitude
     fill!(workspace.field_stack, zero(eltype(workspace.field_stack)))
     @inbounds for y in 1:n, x in 1:n
         if amplitude[x, y] > zero(eltype(amplitude))
-            val = amp_scale * amplitude[x, y] *
-                cispi(opd_to_cycles * pupil.opd[x, y])
+            val = Optics._pupil_field_sample(amplitude[x, y], pupil.opd[x, y], amp_scale, opd_to_cycles)
             xx = ox + x
             yy = oy + y
             common = val * workspace.phasor[xx, yy]
@@ -552,9 +549,7 @@ function curvature_intensity!(style::AcceleratorStyle, wfs::CurvatureWFS,
     ox = div(pad - n, 2)
     oy = div(pad - n, 2)
     opd_to_cycles = eltype(workspace.frame_plus)(2) / wavelength(src)
-    amp_scale = sqrt(eltype(workspace.frame_plus)(
-        photon_irradiance(src) * _pupil_cell_area(pupil)
-    ))
+    amp_scale = Optics._photon_amplitude_scale(src, _pupil_cell_area(pupil), eltype(workspace.frame_plus))
     phase = begin_kernel_phase(style)
     queue_kernel!(phase, curvature_branch_field_stack_kernel!,
         workspace.field_stack, pupil.amplitude, pupil.opd,

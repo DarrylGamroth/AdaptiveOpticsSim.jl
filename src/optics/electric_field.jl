@@ -354,6 +354,13 @@ function _default_pupil_amplitude_scale(::NormalizedTestSource,
     return sqrt(source_value / transmitted)
 end
 
+function _pupil_field_coefficients(pupil::PupilFunction, src::AbstractSource,
+    ::Type{T}) where {T<:AbstractFloat}
+    amplitude_scale = _photon_amplitude_scale(src, _pupil_cell_area(pupil), T)
+    λ = _converted_positive_finite(wavelength(src), T, "pupil-field wavelength")
+    return (; amplitude_scale, opd_to_cycles=T(2) / λ)
+end
+
 # A raw FFT consumer supplies its own grid convention and phase modulation.
 # Bind its samples directly so it can also choose its FFT precision.
 struct PreparedPupilSamples{A<:AbstractMatrix,P<:PupilFunction,T<:AbstractFloat}
@@ -388,9 +395,8 @@ function prepare_pupil_field(pupil::PupilFunction, src::AbstractSource,
         "pupil and FFT samples must occupy the same compute device"))
     any(a -> Base.mightalias(samples, a), (pupil.amplitude, pupil.opd, pupil.support)) &&
         throw(InvalidConfiguration("FFT samples must not alias the input pupil"))
-    scale = _photon_amplitude_scale(src, _pupil_cell_area(pupil), T)
-    λ = _converted_positive_finite(wavelength(src), T, "pupil-field wavelength")
-    return PreparedPupilSamples(samples, pupil, scale, T(2) / λ)
+    coefficients = _pupil_field_coefficients(pupil, src, T)
+    return PreparedPupilSamples(samples, pupil, coefficients.amplitude_scale, coefficients.opd_to_cycles)
 end
 
 function fill_electric_field_async!(prepared::PreparedPupilSamples)
