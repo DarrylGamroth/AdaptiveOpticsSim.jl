@@ -89,28 +89,32 @@ function _require_fresnel_spectrum(fft::_TransposedFFT, scratch, plan)
     return nothing
 end
 
-function _require_propagation_plan_workspace(
-    plan::FresnelPropagationPlan,
-    workspace::FresnelPropagationWorkspace,
-)
+function _require_fresnel_buffers(plan, buffer)
     _require_propagation_array_contract(
         plan.transfer,
         plan.output_metadata,
         "Fresnel transfer coefficients",
     )
     _require_propagation_array_contract(
-        workspace.scratch,
+        buffer,
         plan.input_metadata,
-        "Fresnel input scratch",
+        "Fresnel FFT input",
     )
     _require_propagation_array_contract(
-        workspace.scratch,
+        buffer,
         plan.output_metadata,
-        "Fresnel output scratch",
+        "Fresnel FFT output",
     )
-    Base.mightalias(workspace.scratch, plan.transfer) && throw(
-        InvalidConfiguration(
-            "Fresnel scratch and transfer coefficients must not alias"))
+    Base.mightalias(buffer, plan.transfer) && throw(
+        InvalidConfiguration("Fresnel FFT storage and transfer coefficients must not alias"))
+    return nothing
+end
+
+function _require_propagation_plan_workspace(
+    plan::FresnelPropagationPlan,
+    workspace::FresnelPropagationWorkspace,
+)
+    _require_fresnel_buffers(plan, workspace.scratch)
     _require_fresnel_spectrum(workspace.fft, workspace.scratch, plan)
     return workspace
 end
@@ -219,28 +223,51 @@ function _enqueue_fresnel!(values, transfer, fft::_TransposedFFT)
     return values
 end
 
-function _apply_fresnel_field!(copy_samples!, out::AbstractMatrix{Complex{T}}, input::AbstractMatrix{Complex{T}},
-    scratch::AbstractMatrix{Complex{T}}, transfer::AbstractMatrix{Complex{T}},
-    fft) where {T<:AbstractFloat}
-    size(out) == size(input) == size(scratch) == size(transfer) ||
-        _propagation_size_error(size(input, 1))
-    copy_samples!(scratch, input)
-    _enqueue_fresnel!(scratch, transfer, fft)
-    copy_samples!(out, scratch)
-    return out
+# A graph owns a fixed, packed destination for each drift. Plan on that
+# exact buffer so FFT alignment and the addresses recorded at capture agree.
+struct _BoundFresnel{P<:FresnelPropagationPlan,D<:AbstractMatrix,F} <: AbstractPropagationModel
+    plan::P
+    destination::D
+    workspace::F
 end
 
-function _enqueue_propagation!(out, field, plan::FresnelPropagationPlan, workspace)
-    # Graph buffers are packed. Ordinary ROCArray copyto! uses a synchronous
-    # HIP copy, which cannot be recorded during stream capture.
-    return _apply_fresnel_field!(copyto_backend_async!, out, field.values,
-        workspace.scratch, plan.transfer, workspace.fft)
+function _bind_fresnel(field, plan, out::ElectricField)
+    _require_plan_match(field, plan)
+    _require_propagation_output(out, plan)
+    _require_fresnel_buffers(plan, out.values)
+    Base.mightalias(out.values, field.values) && throw(
+        InvalidConfiguration("a graph Fresnel destination must preserve its input"))
+    fft = _with_compute_device(plan.input_metadata.device) do
+        _prepare_fresnel_fft(out.values)
+    end
+    _require_fresnel_spectrum(fft, out.values, plan)
+    return _BoundFresnel(plan, out.values, fft)
+end
+
+function _enqueue_bound_fresnel!(out, field, model::_BoundFresnel)
+    out === model.destination || throw(InvalidConfiguration("Fresnel graph destination changed"))
+    copyto_backend_async!(out, field.values)
+    return _enqueue_fresnel!(out, model.plan.transfer, model.workspace)
+end
+
+# A train containing a synchronous custom stage uses ordinary propagation.
+function propagate!(out::AbstractMatrix{Complex{T}}, field::ElectricField,
+        model::_BoundFresnel) where {T<:AbstractFloat}
+    _require_model_match(field, model)
+    _enqueue_bound_fresnel!(out, field, model)
+    synchronize_backend!(execution_style(out))
+    return out
 end
 
 _copy_fresnel_samples!(out, input) = copyto!(out, input)
 
-function propagate_fresnel_field!(out, input, scratch, transfer, fft)
-    _apply_fresnel_field!(_copy_fresnel_samples!, out, input, scratch, transfer, fft)
+function propagate_fresnel_field!(out::AbstractMatrix{Complex{T}}, input::AbstractMatrix{Complex{T}},
+        scratch::AbstractMatrix{Complex{T}}, transfer::AbstractMatrix{Complex{T}}, fft) where {T<:AbstractFloat}
+    size(out) == size(input) == size(scratch) == size(transfer) ||
+        _propagation_size_error(size(input, 1))
+    _copy_fresnel_samples!(scratch, input)
+    _enqueue_fresnel!(scratch, transfer, fft)
+    _copy_fresnel_samples!(out, scratch)
     synchronize_backend!(execution_style(out))
     return out
 end

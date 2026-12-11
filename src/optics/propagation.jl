@@ -89,7 +89,10 @@ end
 function propagation_output(field::ElectricField,
     model::AbstractPropagationModel)
     _require_model_match(field, model)
-    output = propagation_output_metadata(model)
+    return _allocate_propagation_output(field, propagation_output_metadata(model))
+end
+
+function _allocate_propagation_output(field, output)
     values = _with_compute_device(output.device) do
         similar(field.values, output.numeric_type, output.dimensions)
     end

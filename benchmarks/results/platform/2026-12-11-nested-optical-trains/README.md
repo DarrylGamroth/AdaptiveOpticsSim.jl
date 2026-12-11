@@ -315,6 +315,35 @@ all three nodes with one graph launch, 32 kernels and no host transfers
 per frame. The sibling archive `aos-fresnel-params-20261211-VtblRBH2`
 contains the reference calculations, replay harness and Nsight traces.
 
+### Direct Fresnel writes in optical train graphs
+
+Each graph drift now copies its input once into the field that feeds the
+next stage or branch. The FFT and transfer multiplication run in place on
+that field. This preserves shared inputs and removes three complex scratch
+planes from the 480² replay above. Standalone `propagate!` retains its
+scratch so callers can choose the destination at execution time.
+
+Compared with `b53b8a5b`, Nsight Systems counted **29 instead of 32 kernels**
+per captured CUDA frame in both precisions. Packed copies fell from six to
+three. All other kernels ran in the same order. All three nodes were captured,
+with one graph launch, one event wait and no host transfers per frame.
+
+The relay field, science field and sensor image matched the saved baseline
+bit for bit on each backend. Field and image errors are relative L₂ norms
+against explicit CPU propagation. The last column gives the largest
+relative difference in total flux between CUDA and CPU across those products,
+with sums accumulated in extended precision.
+
+| Precision | Relay field | Science field | Sensor image | Total flux |
+|---|---:|---:|---:|---:|
+| Float32 | 5.36 × 10⁻⁷ | 6.00 × 10⁻⁷ | 9.03 × 10⁻⁷ | 4.52 × 10⁻⁷ |
+| Float64 | 9.48 × 10⁻¹⁶ | 1.06 × 10⁻¹⁵ | 1.41 × 10⁻¹⁵ | 3.14 × 10⁻¹⁷ |
+
+Reset and garbage collection preserved replay results. Each 256-step run
+allocated zero host bytes on CPU and CUDA and zero device bytes on CUDA.
+The sibling archive `aos-fresnel-destinations-20261211-fSlSE1mx` contains
+the replay harness, frame dumps, reference checks and traces.
+
 ## Earlier environment and reproduction
 
 Julia 1.13.4, AMDGPU.jl 2.9.2, ROCm 7.2.1, Radeon 680M,

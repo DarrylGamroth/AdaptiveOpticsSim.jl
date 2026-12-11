@@ -56,13 +56,26 @@ _prepare_optical_stage(field, plan::OpticalTrainPlan) = prepare_optical_train(fi
 _train_parts(model::AbstractPropagationModel) = ((model,), ())
 _train_parts(train::_PreparedOpticalTrain) = (train.stages, train.workspace)
 
-function _prepare_train_parts(field::ElectricField, stage, rest...)
+function _prepare_train_stage(field, stage, output, terminal)
     model = _prepare_optical_stage(field, stage)
     _require_model_match(field, model)
+    return model, terminal ? output : propagation_output(field, model)
+end
+
+# Only the graph supplies a fixed final product. Its private junctions and
+# final field can both serve as in-place Fresnel destinations.
+function _prepare_train_stage(field, plan::FresnelPropagationPlan,
+        output::AbstractOpticalProduct, terminal)
+    destination = terminal ? output :
+        _allocate_propagation_output(field, propagation_output_metadata(plan))
+    return _bind_fresnel(field, plan, destination), destination
+end
+
+function _prepare_train_parts(field::ElectricField, output, stage, rest...)
+    model, junction = _prepare_train_stage(field, stage, output, isempty(rest))
     stages, fields = _train_parts(model)
     isempty(rest) && return stages, fields
-    junction = propagation_output(field, model)
-    next_stages, next_fields = _prepare_train_parts(junction, rest...)
+    next_stages, next_fields = _prepare_train_parts(junction, output, rest...)
     return (stages..., next_stages...), (fields..., junction, next_fields...)
 end
 
@@ -82,14 +95,21 @@ A terminal Fraunhofer stage also accepts an intensity destination directly.
 """
 function prepare_optical_train(field::ElectricField, stages...)
     isempty(stages) && throw(InvalidConfiguration("an optical train requires at least one stage"))
-    models, fields = _prepare_train_parts(field, stages...)
+    models, fields = _prepare_train_parts(field, nothing, stages...)
     plan = OpticalTrainPlan(field, map(propagation_plan, models)...)
     return _PreparedOpticalTrain(plan, models, fields)
 end
 
 function prepare_optical_train(field::ElectricField, plan::OpticalTrainPlan)
+    return _prepare_optical_train(field, nothing, plan)
+end
+
+_prepare_optical_train(field, output, plan::AbstractPropagationPlan) =
+    _prepare_optical_train(field, output, OpticalTrainPlan(field, plan))
+
+function _prepare_optical_train(field, output, plan::OpticalTrainPlan)
     _require_plan_match(field, plan)
-    models, fields = _prepare_train_parts(field, plan.stages...)
+    models, fields = _prepare_train_parts(field, output, plan.stages...)
     return _PreparedOpticalTrain(plan, models, fields)
 end
 
@@ -117,7 +137,12 @@ end
 # Only these stages have a stream-ordered implementation. The graph has
 # already validated and bound every plane, including the terminal product.
 const _EnqueueableTrain = _PreparedOpticalTrain{<:Any,
-    <:Tuple{Vararg{Union{FresnelPropagation,FraunhoferPropagation}}}}
+    <:Tuple{Vararg{Union{_BoundFresnel,FraunhoferPropagation}}}}
+
+function _enqueue_optical_stage!(out, field, model::_BoundFresnel)
+    _enqueue_bound_fresnel!(out.values, field, model)
+    return out
+end
 
 function _enqueue_optical_stage!(out, field, model)
     _enqueue_propagation!(out.values, field, propagation_plan(model), propagation_workspace(model))

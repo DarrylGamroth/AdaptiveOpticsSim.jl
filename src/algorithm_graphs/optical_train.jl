@@ -84,7 +84,7 @@ function prepare_graph_node(::Type{_OpticalTrainNode}, config::_OpticalTrainConf
         ::NamedTuple{()}, target)
     input = Optics.ElectricField(Optics.propagation_input_metadata(config.plan), inputs.input)
     output = _train_output(Optics.propagation_output_metadata(config.plan), outputs.output)
-    model = Optics.prepare_optical_train(input, config.plan)
+    model = Optics._prepare_optical_train(input, output, config.plan)
     return _OpticalTrainOwner(input, output, model)
 end
 

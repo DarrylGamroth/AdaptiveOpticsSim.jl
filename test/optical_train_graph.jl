@@ -284,9 +284,33 @@ function test_optical_train_graph(selector)
         @test captured_graph_node_count(prepared) == (captured ? 3 : 0)
         bound = AlgorithmGraphs.prepared_graph_node(prepared, Val(:relay))
         @test Optics.propagation_plan(bound.model) === first(plans)
-        @test first(bound.model.stages).workspace.scratch !== p.first_drift.workspace.scratch
+        test_graph_drift_destinations(prepared, p)
         test_train_graph_frames(prepared, p, cpu, frames, selector)
     end
+end
+
+function test_graph_drift_destinations(graph, p)
+    relay = AlgorithmGraphs.prepared_graph_node(graph, Val(:relay))
+    sensor = AlgorithmGraphs.prepared_graph_node(graph, Val(:sensor))
+    mid = only(relay.model.workspace)
+    sensor_plane = only(sensor.model.workspace)
+    for (stage, input, output, standalone) in (
+            (first(relay.model.stages), relay.input, mid, p.first_drift),
+            (last(relay.model.stages), mid, relay.output, p.second_drift),
+            (first(sensor.model.stages), sensor.input, sensor_plane, p.extra_drift))
+        @test stage.destination === output.values
+        @test !Base.mightalias(stage.destination, input.values)
+        @test !Base.mightalias(stage.destination, stage.plan.transfer)
+        @test stage.workspace !== standalone.workspace.fft
+    end
+
+    # Neither a shared input nor a coefficient plane is a writable destination.
+    drift = first(relay.model.stages)
+    for values in (relay.input.values, drift.plan.transfer)
+        invalid = ElectricField(mid.metadata, values)
+        @test_throws InvalidConfiguration Optics._bind_fresnel(relay.input, drift.plan, invalid)
+    end
+    @test_throws InvalidConfiguration Optics.propagate!(p.mid, relay.input, drift)
 end
 
 function test_train_graph_frames(graph, p, cpu, frames, selector)
@@ -311,6 +335,8 @@ function test_train_graph_frames(graph, p, cpu, frames, selector)
         step == 1 && test_fresnel_precision(p, products)
         expected = explicit_train_graph!(p)
         cpu_expected = explicit_train_graph!(cpu)
+        @test Array(only(relay.model.workspace).values) ≈ Array(cpu.mid.values) rtol=tol
+        @test Array(only(sensor.model.workspace).values) ≈ Array(cpu.sensor_plane.values) rtol=tol
         for (actual, reference, cpu_reference) in zip(products, expected, cpu_expected)
             result = Array(actual)
             @test result ≈ reference rtol=64eps(T)
