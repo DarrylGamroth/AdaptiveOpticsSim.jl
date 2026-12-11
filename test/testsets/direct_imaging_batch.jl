@@ -48,6 +48,58 @@ function AdaptiveOpticsSim.Backends.execute_fft_plan!(
     return AdaptiveOpticsSim.Backends.execute_fft_plan!(buffer, plan.plan)
 end
 
+@testset "Batched physically centered Fraunhofer intensity" begin
+    for T in (Float32, Float64), (n, zero_padding) in ((5, 1), (5, 2), (6, 1))
+        tel = Telescope(
+            resolution=n, diameter=T(3), central_obstruction=zero(T), T=T)
+        pupil = PupilFunction(tel; T=T)
+        # An asymmetric pupil and nonuniform phase distinguish centering from
+        # a wrapped peak shift or a symmetric-aperture special case.
+        @inbounds for j in 1:n, i in 1:n
+            pupil.amplitude[i, j] *= T(0.4) + T(i + 2j) / T(3n)
+            pupil.opd[i, j] = T(17e-9) * T(i * j - 2j + i)
+        end
+        sources = [
+            Source(band=:custom, wavelength=T(700e-9),
+                photon_irradiance=T(2), T=T),
+            Source(band=:custom, wavelength=T(900e-9),
+                photon_irradiance=T(0.7), T=T),
+        ]
+        prepared = prepare_direct_imaging_batch([pupil, pupil], sources;
+            zero_padding=zero_padding)
+        amplitude_before = copy(pupil.amplitude)
+        opd_before = copy(pupil.opd)
+        products = form_direct_image!(prepared)
+        @test pupil.amplitude == amplitude_before
+        @test pupil.opd == opd_before
+        _, serial = direct_imaging_batch_reference([pupil, pupil], sources;
+            zero_padding=zero_padding)
+        pad = n * zero_padding
+        offset = div(pad - n, 2)
+        for sample in eachindex(sources)
+            source = sources[sample]
+            # Directly evaluate the centered physical-coordinate DFT. This
+            # oracle does not use FFTs or the implementation's phase table.
+            physical = zeros(ComplexF64, pad, pad)
+            scale = sqrt(Float64(photon_irradiance(source)) *
+                prod(Float64.(pupil.metadata.sampling)))
+            for j in 1:n, i in 1:n
+                physical[i + offset, j + offset] = scale *
+                    Float64(pupil.amplitude[i, j]) *
+                    cispi(2Float64(pupil.opd[i, j]) / Float64(wavelength(source)))
+            end
+            expected = abs2.(fraunhofer_coordinate_sum(physical,
+                prepared.fields[sample].metadata, products[sample].metadata, wavelength(source)))
+            tolerance = 100eps(T)
+            @test isapprox(products[sample].values, expected;
+                rtol=tolerance, atol=tolerance * maximum(expected))
+            @test direct_imaging_batch_close(products[sample].values,
+                serial[sample].values)
+            @test sum(products[sample].values) ≈ sum(abs2, physical)
+        end
+    end
+end
+
 @testset "Prepared direct-imaging batch parity and signature" begin
     T = Float64
     n = 12

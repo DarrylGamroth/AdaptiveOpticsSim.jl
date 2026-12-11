@@ -384,6 +384,7 @@ function _prepare_direct_imaging_batch_component(
     source::Source,
     field_values::AbstractMatrix{Complex{T}},
     output_values::AbstractMatrix{T},
+    centering_phases::AbstractVector{Complex{T}},
 ) where {T<:AbstractFloat}
     field_metadata = _pupil_field_metadata(
         input,
@@ -394,7 +395,7 @@ function _prepare_direct_imaging_batch_component(
         CoherentFieldCombination(),
     )
     field = ElectricField(field_metadata, field_values)
-    formation_plan = prepare_pupil_field(input, source, field)
+    formation_plan = _prepare_pupil_field(input, source, field, centering_phases)
     output_sampling = _fraunhofer_output_sampling(field)
     output_metadata = _fraunhofer_output_metadata(
         field,
@@ -475,11 +476,15 @@ function _prepare_direct_imaging_batch(
     fill!(field_stack, zero(eltype(field_stack)))
     fill!(output_stack, zero(T))
 
+    # The field views are FFT scratch. Share the centered-transform input phase
+    # across all formation plans and fuse its application into each stack write.
+    centering_phases = _fraunhofer_centering_phases(field_stack, padded_resolution)
     first_component = _prepare_direct_imaging_batch_component(
         reference_input,
         first(sources),
         @view(field_stack[:, :, 1]),
         @view(output_stack[:, :, 1]),
+        centering_phases,
     )
     Field = typeof(first_component.field)
     Formation = typeof(first_component.formation_plan)
@@ -514,6 +519,7 @@ function _prepare_direct_imaging_batch(
             sources[index],
             @view(field_stack[:, :, index]),
             @view(output_stack[:, :, index]),
+            centering_phases,
         )
         typeof(component.field) === Field || throw(InvalidConfiguration(
             "direct-imaging batch fields have incompatible storage contracts",

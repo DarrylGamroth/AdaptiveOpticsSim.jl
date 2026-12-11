@@ -1,0 +1,246 @@
+struct FresnelPropagationParams{T<:AbstractFloat}
+    padded_resolution::Int
+    wavelength::T
+    input_sampling_m::T
+    output_sampling_m::T
+    distance_m::T
+end
+
+"""Run-immutable Fresnel contract and backend-resident transfer operator."""
+struct FresnelPropagationPlan{
+    P<:FresnelPropagationParams,
+    I<:OpticalPlaneMetadata,
+    O<:OpticalPlaneMetadata,
+    M<:AbstractMatrix,
+} <: AbstractPropagationPlan
+    params::P
+    input_metadata::I
+    output_metadata::O
+    transfer::M
+end
+
+struct _NativeFresnelFFT{F,I}
+    forward::F
+    inverse::I
+end
+
+"""Replaceable single-writer scratch and FFT resources for Fresnel propagation."""
+struct FresnelPropagationWorkspace{C<:AbstractMatrix,F}
+    scratch::C
+    fft::F
+end
+
+"""Prepared Fresnel propagation plan/workspace pair."""
+struct FresnelPropagation{
+    P<:FresnelPropagationPlan,
+    W<:FresnelPropagationWorkspace,
+} <: AbstractPropagationModel
+    plan::P
+    workspace::W
+
+    function FresnelPropagation(plan::P, workspace::W) where {
+        P<:FresnelPropagationPlan,
+        W<:FresnelPropagationWorkspace,
+    }
+        _require_propagation_plan_workspace(plan, workspace)
+        return new{P,W}(plan, workspace)
+    end
+end
+
+@kernel function complex_hadamard_kernel!(out, weights, n::Int)
+    i, j = @index(Global, NTuple)
+    if i <= n && j <= n
+        @inbounds out[i, j] *= weights[i, j]
+    end
+end
+
+@kernel function fresnel_transfer_kernel!(transfer, freqs, coeff, n::Int)
+    i, j = @index(Global, NTuple)
+    if i <= n && j <= n
+        @inbounds begin
+            fx = freqs[i]
+            fy = freqs[j]
+            transfer[i, j] = cis(coeff * (fx * fx + fy * fy))
+        end
+    end
+end
+
+_require_fresnel_spectrum(::_NativeFresnelFFT, scratch, plan) = nothing
+
+function _require_fresnel_spectrum(fft::_TransposedFFT, scratch, plan)
+    _require_propagation_array_contract(fft.spectrum, plan.input_metadata,
+        "Fresnel transposed spectrum")
+    (Base.mightalias(fft.spectrum, scratch) || Base.mightalias(fft.spectrum, plan.transfer)) &&
+        throw(InvalidConfiguration("Fresnel transposed spectrum must have separate storage"))
+    return nothing
+end
+
+function _require_propagation_plan_workspace(
+    plan::FresnelPropagationPlan,
+    workspace::FresnelPropagationWorkspace,
+)
+    _require_propagation_array_contract(
+        plan.transfer,
+        plan.output_metadata,
+        "Fresnel transfer coefficients",
+    )
+    _require_propagation_array_contract(
+        workspace.scratch,
+        plan.input_metadata,
+        "Fresnel input scratch",
+    )
+    _require_propagation_array_contract(
+        workspace.scratch,
+        plan.output_metadata,
+        "Fresnel output scratch",
+    )
+    Base.mightalias(workspace.scratch, plan.transfer) && throw(
+        InvalidConfiguration(
+            "Fresnel scratch and transfer coefficients must not alias"))
+    _require_fresnel_spectrum(workspace.fft, workspace.scratch, plan)
+    return workspace
+end
+
+function FresnelPropagation(field::ElectricField; distance_m::Real,
+    output_kind::AbstractOpticalPlaneKind=IntermediatePlane())
+    plan = _fresnel_plan(field, distance_m, output_kind)
+    return FresnelPropagation(plan, FresnelPropagationWorkspace(plan, field.values))
+end
+
+function _fresnel_plan(field::ElectricField, distance_m, output_kind)
+    require_centered_plane_geometry(field.metadata;
+        label="Fresnel input ElectricField")
+    require_metric_coordinates(field.metadata;
+        label="Fresnel input ElectricField")
+    T = real(eltype(field.values))
+    n = field.metadata.dimensions[1]
+    n == field.metadata.dimensions[2] || throw(DimensionMismatchError(
+        "Fresnel propagation requires a square ElectricField"))
+    input_sampling = field.metadata.sampling[1]
+    field.metadata.sampling[2] == input_sampling ||
+        throw(InvalidConfiguration(
+            "Fresnel propagation currently requires equal axis sampling"))
+    freqs = similar(field.values, T, n)
+    transfer = similar(field.values)
+    params = FresnelPropagationParams{T}(
+        n,
+        electric_field_wavelength(field),
+        input_sampling,
+        input_sampling,
+        T(distance_m),
+    )
+    output_metadata = OpticalPlaneMetadata(output_kind, transfer;
+        coordinate_domain=MetricCoordinates(),
+        sampling=field.metadata.sampling,
+        orientation=field.metadata.orientation,
+        spectral=field.metadata.spectral,
+        normalization=field.metadata.normalization,
+        spatial_measure=field.metadata.spatial_measure,
+        coherence=field.metadata.coherence)
+    coeff = -T(pi) * params.wavelength * params.distance_m
+    fftfreq!(freqs, params.padded_resolution; d=params.input_sampling_m)
+    build_fresnel_transfer!(execution_style(transfer), transfer, freqs,
+        coeff)
+    return FresnelPropagationPlan(params, field.metadata, output_metadata, transfer)
+end
+
+# The backward axis transforms are unscaled. Apply the complete 1/(nx*ny)
+# once, after the final axis, just as in a native two-dimensional IFFT.
+function _fresnel_backward_axis!(values, dims)
+    scale = one(real(eltype(values))) / length(values)
+    return scale * plan_bfft_backend!(values, dims)
+end
+
+function _prepare_fresnel_fft(values)
+    _prefer_transposed_fft(values) && return _plan_transposed_fft(values, _fresnel_backward_axis!)
+    return _NativeFresnelFFT(plan_fft_backend!(values), plan_ifft_backend!(values))
+end
+
+function FresnelPropagationWorkspace(
+    plan::FresnelPropagationPlan,
+    prototype::AbstractMatrix,
+)
+    _require_propagation_array_contract(
+        prototype, plan.input_metadata, "Fresnel workspace prototype")
+    scratch = similar(prototype)
+    workspace = FresnelPropagationWorkspace(scratch, _prepare_fresnel_fft(scratch))
+    return _require_propagation_plan_workspace(plan, workspace)
+end
+
+function _complex_hadamard_async!(::ScalarCPUStyle, out::AbstractMatrix{Complex{T}}, weights::AbstractMatrix{Complex{T}}) where {T<:AbstractFloat}
+    n, m = size(out)
+    @inbounds for j in 1:m, i in 1:n
+        out[i, j] *= weights[i, j]
+    end
+    return out
+end
+
+function _complex_hadamard_async!(style::AcceleratorStyle, out::AbstractMatrix{Complex{T}}, weights::AbstractMatrix{Complex{T}}) where {T<:AbstractFloat}
+    launch_kernel_async!(style, complex_hadamard_kernel!, out, weights, size(out, 1); ndrange=size(out))
+    return out
+end
+
+function _complex_hadamard!(style, out, weights)
+    _complex_hadamard_async!(style, out, weights)
+    synchronize_backend!(style)
+    return out
+end
+
+function build_fresnel_transfer!(::ScalarCPUStyle, transfer::AbstractMatrix{Complex{T}}, freqs::AbstractVector{T}, coeff::T) where {T<:AbstractFloat}
+    n = length(freqs)
+    @inbounds for j in 1:n, i in 1:n
+        fx = freqs[i]
+        fy = freqs[j]
+        transfer[i, j] = cis(coeff * (fx * fx + fy * fy))
+    end
+    return transfer
+end
+
+function build_fresnel_transfer!(style::AcceleratorStyle, transfer::AbstractMatrix{Complex{T}}, freqs::AbstractVector{T}, coeff::T) where {T<:AbstractFloat}
+    launch_kernel!(style, fresnel_transfer_kernel!, transfer, freqs, coeff, length(freqs); ndrange=size(transfer))
+    return transfer
+end
+
+# Consecutive drifts update the same field and reuse the prepared FFT resources
+# on the current stream. The caller owns completion.
+function _enqueue_fresnel!(values, transfer, fft::_NativeFresnelFFT)
+    enqueue_fft_plan!(values, fft.forward)
+    _complex_hadamard_async!(execution_style(values), values, transfer)
+    enqueue_fft_plan!(values, fft.inverse)
+    return values
+end
+
+function _enqueue_fresnel!(values, transfer, fft::_TransposedFFT)
+    style = execution_style(values)
+    _transform_transposed!(fft.spectrum, values, fft.forward, style,
+        launch_kernel_async!, enqueue_fft_plan!)
+    # The spectrum is in (fy, fx) order. Transpose H without conjugating it.
+    _complex_hadamard_async!(style, fft.spectrum, transpose(transfer))
+    _transform_transposed!(values, fft.spectrum, fft.backward, style,
+        launch_kernel_async!, enqueue_fft_plan!)
+    return values
+end
+
+function propagate_fresnel_field!(out::AbstractMatrix{Complex{T}}, input::AbstractMatrix{Complex{T}},
+    scratch::AbstractMatrix{Complex{T}}, transfer::AbstractMatrix{Complex{T}},
+    fft) where {T<:AbstractFloat}
+    size(out) == size(input) == size(scratch) == size(transfer) ||
+        _propagation_size_error(size(input, 1))
+    copyto!(scratch, input)
+    _enqueue_fresnel!(scratch, transfer, fft)
+    copyto!(out, scratch)
+    synchronize_backend!(execution_style(out))
+    return out
+end
+
+function propagate_field!(out::AbstractMatrix{Complex{T}},
+    field::ElectricField, plan::FresnelPropagationPlan,
+    workspace::FresnelPropagationWorkspace) where {T<:AbstractFloat}
+    _require_plan_match(field, plan)
+    size(out) == size(field.values) ||
+        _propagation_size_error(plan.params.padded_resolution)
+    require_same_backend(out, field)
+    _require_propagation_plan_workspace(plan, workspace)
+    return propagate_fresnel_field!(out, field.values,
+        workspace.scratch, plan.transfer, workspace.fft)
+end

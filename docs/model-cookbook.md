@@ -27,6 +27,14 @@ The output is a source-scaled, cell-integrated photon-arrival-rate
 is not an implicitly normalized PSF. Keep `pupil`, the prepared output, and
 workspace owned by the path that writes them.
 
+Native Fraunhofer propagation evaluates the complex Fourier sum on the declared
+angular grid with unitary normalization. Use the physical pupil field from
+`prepare_pupil_field` with its default settings. The propagator applies the
+input and output Fourier phases for the two grid origins. For a focal-plane
+mask, sample the transmission at `origin + (index - 1) * sampling` on each
+axis. Zero angle is on the middle sample of an odd grid and halfway between
+the two middle samples on each axis of an even grid.
+
 Update the path-owned pupil with `apply_opd!`, `render_atmosphere!`, or
 `apply_surface!` before the next `form_direct_image!`.
 

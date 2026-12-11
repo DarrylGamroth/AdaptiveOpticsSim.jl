@@ -2,7 +2,7 @@
 
 The [pyramid sensor and Fresnel propagator](../../../../src/backends/fft_transpose.jl)
 now share a tiled transpose between two contiguous one-axis FFTs. The
-[Fresnel drift](../../../../src/optics/propagation.jl) computes
+[Fresnel drift](../../../../src/optics/fresnel.jl) computes
 IFFT(FFT(U) ⊙ H). In the transposed spectrum it reads H in (fᵧ, fₓ)
 order without conjugation, then returns the field to (x, y). The inverse
 applies one factor of 1/(nₓnᵧ) after the last axis. The CPU reference keeps

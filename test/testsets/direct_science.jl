@@ -10,23 +10,23 @@ test_fraunhofer_normalization(Backends.CPUBackend())
         pupil = PupilFunction(Telescope(resolution=9, diameter=T(4), T=T))
         src = Source(band=:custom, wavelength=T(800e-9), photon_irradiance=T(2), T=T)
         field = ElectricField(pupil, src; zero_padding=padding)
-        centered = prepare_pupil_field(pupil, src, field)
-        plain = prepare_pupil_field(pupil, src, field; center_even_grid=false)
+        centered = prepare_pupil_field(pupil, src, field; center_even_grid=true)
+        plain = prepare_pupil_field(pupil, src, field)
         n = size(field.values, 1)
-        @test isempty(plain.cpu_centering_phases)
-        @test length(centered.cpu_centering_phases) == (iseven(n) ? 2n - 1 : 0)
+        @test isnothing(plain.centering_phases)
+        @test iseven(n) ? length(centered.centering_phases) == 2n - 1 : isnothing(centered.centering_phases)
         for opd in (zero(T), T(3e-8))
             fill!(pupil.opd, opd)
             fill_electric_field!(field, pupil, plain)
             expected = copy(field.values)
             if iseven(n)
-                shift = -T(pi) * (T(n) + one(T)) / T(n)
                 for j in 1:n, i in 1:n
-                    expected[i, j] *= cis(shift * (i + j - 2))
+                    k = mod(-(n + 1) * (i + j - 2), 2n)
+                    expected[i, j] *= cispi(k / n)
                 end
             end
             fill_electric_field!(field, pupil, centered)
-            @test isequal(field.values, expected)
+            @test field.values ≈ expected rtol=16eps(T)
         end
     end
 end

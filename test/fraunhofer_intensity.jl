@@ -1,4 +1,77 @@
+# Evaluate the discrete Fourier sum using the physical coordinates of both planes.
+function fraunhofer_coordinate_sum(values, input_metadata, output_metadata, λ)
+    coordinates(plane, axis) = Float64(plane.origin[axis]) .+
+        Float64(plane.sampling[axis]) .* (0:plane.dimensions[axis]-1)
+    x, y = coordinates(input_metadata, 1), coordinates(input_metadata, 2)
+    θx, θy = coordinates(output_metadata, 1), coordinates(output_metadata, 2)
+    n = size(values, 1)
+    return [sum(ComplexF64(values[i, j]) *
+        cispi(-2 * (x[i] * u + y[j] * v) / Float64(λ))
+        for i in eachindex(x), j in eachindex(y)) / n for u in θx, v in θy]
+end
+
 function test_fraunhofer_normalization(selector)
+    @testset "Fraunhofer physical coordinates ($T, n=$n)" for T in (Float32, Float64), n in (7, 8)
+        λ = T(800e-9)
+        telescope = Telescope(resolution=n, diameter=T(6), T=T, backend=selector)
+        pupil = PupilFunction(telescope; T, backend=selector)
+        source = Source(band=:custom, wavelength=λ, photon_irradiance=T(2), T=T)
+        field = ElectricField(pupil, source)
+        model = FraunhoferPropagation(field)
+        focal = propagation_output(field, model)
+        image = IntensityMap(field, model)
+        tolerance = 128eps(T)
+        for pattern in (:flat, :asymmetric_tilt)
+            input = [pattern === :flat ? one(Complex{T}) :
+                Complex{T}((T(0.4) + T(0.03) * i + T(0.02) * j) *
+                    cis(T(2pi) * (T(0.37) * i - T(0.21) * j) / T(n)))
+                for i in 1:n, j in 1:n]
+            copyto!(field.values, input)
+            expected = fraunhofer_coordinate_sum(input, field.metadata, focal.metadata, λ)
+            propagate_field!(focal, field, model)
+            actual = Array(focal.values)
+            @test actual ≈ expected rtol=tolerance atol=tolerance * n
+            @test sum(abs2, actual) ≈ sum(abs2, input) rtol=tolerance
+            fraunhofer_intensity_from_field!(image, field, model)
+            @test Array(image.values) ≈ abs2.(expected) rtol=tolerance atol=tolerance * n^2
+            @test sum(Array(image.values)) ≈ sum(abs2, input) rtol=tolerance
+
+            # The preformed field must obey the same contract as propagation.
+            prepared = prepare_direct_imaging(source, field, image)
+            @test Array(form_direct_image!(prepared).values) ≈ abs2.(expected) rtol=tolerance atol=tolerance * n^2
+
+            if pattern === :flat
+                # A stop defined in angular coordinates covers one sample for an
+                # odd grid and the four samples surrounding zero for an even grid.
+                metadata = focal.metadata
+                stop = [abs(metadata.origin[1] + (i - 1) * metadata.sampling[1]) <= T(0.51) * metadata.sampling[1] &&
+                    abs(metadata.origin[2] + (j - 1) * metadata.sampling[2]) <= T(0.51) * metadata.sampling[2]
+                    for i in 1:n, j in 1:n]
+                @test count(stop) == (isodd(n) ? 1 : 4)
+                transmission = similar(image.values)
+                copyto!(transmission, T.(.!stop))
+                Optics.apply_amplitude!(focal, transmission)
+                masked = Array(focal.values)
+                @test masked ≈ expected .* .!stop rtol=tolerance atol=tolerance * n
+                @test all(iszero, masked[stop])
+                if isodd(n)
+                    @test sum(abs2, masked) <= tolerance^2 * sum(abs2, input)
+                else
+                    @test maximum(abs2, masked) < maximum(abs2, actual)
+                    @test sum(abs2, masked) > T(0.01) * sum(abs2, input)
+                end
+            end
+        end
+
+        # Pupil-backed formation supplies physical amplitudes and OPD phases.
+        fill!(pupil.amplitude, one(T))
+        fill!(pupil.opd, T(λ / 7))
+        prepared = prepare_direct_imaging(pupil, source; zero_padding=1)
+        values = Array(form_direct_image!(prepared).values)
+        expected = fraunhofer_coordinate_sum(Array(prepared.field.values),
+            prepared.field.metadata, prepared.output.metadata, λ)
+        @test values ≈ abs2.(expected) rtol=tolerance atol=tolerance * maximum(abs2, expected)
+    end
     @testset "Fraunhofer intensity normalization ($T)" for T in (Float32, Float64)
         n = 15
         telescope = Telescope(resolution=n, diameter=T(6), T=T, backend=selector)
@@ -18,8 +91,8 @@ function test_fraunhofer_normalization(selector)
             @test fraunhofer_intensity_from_field!(image, field, model) === image
             values = Array(image.values)
             @test all(isfinite, values)
-            @test values == Array(expected)
-            @test values[1, 1] ≈ abs2(complex(amplitude, -amplitude) * n) rtol=8eps(T)
+            @test values ≈ Array(expected) rtol=32eps(T)
+            @test values[(n + 1) ÷ 2, (n + 1) ÷ 2] ≈ abs2(complex(amplitude, -amplitude) * n) rtol=32eps(T)
         end
     end
 

@@ -40,9 +40,9 @@ function run_optics(T)
     pupil.opd .= T(1e-7) .* randn(Xoshiro(37), T, size(pupil.opd))
     direct = prepare_direct_imaging(pupil, src; zero_padding=2)
     measure("direct $T", () -> form_direct_image!(direct))
-    shift = direct.plan.input_plan.formation.centering_phase_shift
-    @assert direct.plan.input_plan.formation.apply_centering_phase
     field = direct.field.values
+    n = size(field, 1)
+    shift = -T(pi) * (T(n) + one(T)) / T(n)
     phases = [cis(shift * k) for k in 0:(sum(size(field)) - 2)]
     baseline, variant = copy(field), copy(field)
     O.apply_centering_phase!(B.ScalarCPUStyle(), baseline, shift)

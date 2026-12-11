@@ -77,7 +77,7 @@ const TEST_SUITE_SPECS = (
     TestSuiteSpec(
         "direct-imaging-batch",
         "testsets/direct_imaging_batch.jl",
-        fixtures=("wfs_stage_contract_fixtures.jl",),
+        fixtures=("wfs_stage_contract_fixtures.jl", "fraunhofer_intensity.jl"),
     ),
     TestSuiteSpec("atmosphere", "testsets/atmosphere.jl";
         fixtures=("ka_cpu_style_fixture.jl", "atmosphere_axes.jl")),

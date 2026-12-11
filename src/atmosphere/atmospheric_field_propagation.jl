@@ -15,8 +15,8 @@ end
 
 """
 Propagate an incident plane wave through descending phase screens to the
-receiving pupil. The telescope transmission, pupil OPD and any FFT centering
-phase are applied at the receiver. Padding extends the sampled atmosphere
+receiving pupil. The telescope transmission and pupil OPD are applied at
+the receiver. Padding extends the sampled atmosphere
 around the pupil at unchanged pitch. The optional `band_limit_factor` limits
 each frequency axis to that fraction of Nyquist on nonzero drifts.
 """

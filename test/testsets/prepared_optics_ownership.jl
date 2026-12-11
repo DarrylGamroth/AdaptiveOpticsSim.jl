@@ -35,6 +35,18 @@ end
     fraunhofer_plan = Optics.propagation_plan(fraunhofer)
     replacement_fraunhofer_workspace =
         Optics.FraunhoferPropagationWorkspace(fraunhofer_plan, field.values)
+    # Plans own immutable coefficients and workspaces own disjoint writable FFT scratch.
+    scratch = replacement_fraunhofer_workspace.scratch
+    phases = fraunhofer_plan.centering_phases
+    with_phases(v) = Optics.FraunhoferPropagationPlan(fraunhofer_plan.params,
+        fraunhofer_plan.input_metadata, fraunhofer_plan.output_metadata, v)
+    @test_throws DimensionMismatchError FraunhoferPropagation(with_phases(zeros(eltype(scratch), 1)),
+        replacement_fraunhofer_workspace)
+    @test_throws InvalidConfiguration FraunhoferPropagation(with_phases(real.(phases)),
+        replacement_fraunhofer_workspace)
+    @test_throws InvalidConfiguration FraunhoferPropagation(with_phases(view(vec(scratch), eachindex(phases))),
+        replacement_fraunhofer_workspace)
+
     first_fraunhofer = similar(field.values)
     second_fraunhofer = similar(field.values)
     propagate_field!(first_fraunhofer, field, fraunhofer_plan,
@@ -93,8 +105,8 @@ end
     direct_formation = direct_plan.input_plan.formation
     @test direct_formation.input_metadata === formation.input_metadata
     @test direct_formation.output_metadata === formation.output_metadata
-    @test direct_formation.cpu_centering_phases !== formation.cpu_centering_phases
-    @test direct_formation.cpu_centering_phases == formation.cpu_centering_phases
+    @test direct_plan.propagation.centering_phases !== fraunhofer_plan.centering_phases
+    @test direct_plan.propagation.centering_phases == fraunhofer_plan.centering_phases
     expected_field = copy(field.values)
     fill!(field.values, NaN)
     fill_electric_field!(field, pupil, direct_formation)

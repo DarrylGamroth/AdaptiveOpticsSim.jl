@@ -77,6 +77,12 @@ camera publications per optical source step. That transport concern stays in
 RTC; optical kernels should produce fields and products without a PipeWire
 dependency.
 
+The native [propagation interface](../src/optics/propagation.jl) binds input
+and output fields to a prepared plan and workspace. The
+[Fraunhofer](../src/optics/fraunhofer.jl) and [Fresnel](../src/optics/fresnel.jl)
+methods implement that interface in the same `Optics` module. Each model
+dispatches on execution style for its CPU and accelerator operations.
+
 Native AOS Fresnel propagation and Pyramid modulation already have their own
 prepared paths. Their metadata, flux normalization, phase arithmetic and batch
 contracts differ. Reuse the ownership and validation patterns there; replacing

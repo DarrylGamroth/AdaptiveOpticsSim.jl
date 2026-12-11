@@ -1,6 +1,9 @@
-@kernel function fill_pupil_field_kernel!(out, amplitude, opd, phase_shift,
-    amplitude_scale, opd_to_cycles, ox::Int, oy::Int, n::Int, n_pad::Int,
-    apply_centering::Bool)
+@inline _pupil_sample_phase(value, ::Nothing, i, j) = value
+@inline _pupil_sample_phase(value, phases::AbstractVector, i, j) =
+    value * @inbounds(phases[i + j - 1])
+
+@kernel function fill_pupil_field_kernel!(out, amplitude, opd, phases,
+    amplitude_scale, opd_to_cycles, ox::Int, oy::Int, n::Int, n_pad::Int)
     i, j = @index(Global, NTuple)
     if i <= n_pad && j <= n_pad
         xi = i - ox
@@ -9,9 +12,7 @@
         if 1 <= xi <= n && 1 <= yj <= n
             @inbounds value = amplitude_scale * amplitude[xi, yj] *
                 cispi(opd_to_cycles * opd[xi, yj])
-        end
-        if apply_centering
-            value *= cis(phase_shift * (i + j - 2))
+            value = _pupil_sample_phase(value, phases, i, j)
         end
         @inbounds out[i, j] = value
     end
@@ -63,29 +64,15 @@ struct PupilFieldFormationPlan{
     T<:AbstractFloat,
     I<:OpticalPlaneMetadata,
     O<:OpticalPlaneMetadata,
-    C<:Union{Nothing,FixedSizeVector{Complex{T}}},
+    C<:Union{Nothing,AbstractVector{Complex{T}}},
 }
     input_metadata::I
     output_metadata::O
     embedding_offsets::NTuple{2,Int}
     amplitude_scale::T
     opd_to_cycles::T
-    centering_phase_shift::T
-    apply_centering_phase::Bool
-    cpu_centering_phases::C
+    centering_phases::C
 end
-
-function _cpu_centering_phases(::ScalarCPUStyle, shift::T, resolution::Int,
-    enabled::Bool) where {T<:AbstractFloat}
-    # All samples on one anti-diagonal have the same centering phase.
-    phases = FixedSizeVectorDefault{Complex{T}}(undef, enabled ? 2resolution - 1 : 0)
-    for k in eachindex(phases)
-        phases[k] = cis(shift * (k - 1))
-    end
-    return phases
-end
-
-_cpu_centering_phases(::AcceleratorStyle, shift, resolution, enabled) = nothing
 
 @inline function field_embedding_offsets(resolution::Int, padded_resolution::Int)
     return div(padded_resolution - resolution, 2), div(padded_resolution - resolution, 2)
@@ -164,10 +151,22 @@ function electric_field_wavelength(::AbstractSpectralCoordinate)
         "ElectricField must declare a monochromatic wavelength"))
 end
 
+"""
+    prepare_pupil_field(pupil, source, field; center_even_grid=false, amplitude_scale=nothing)
+
+Form a physical pupil field with phase determined by its OPD. Fraunhofer
+propagation accounts for the focal grid origin. Set `center_even_grid=true`
+only to explicitly modulate an even pupil for a raw FFT consumer.
+"""
 function prepare_pupil_field(wavefront::PupilFunction, src::AbstractSource,
-    field::ElectricField;
-    center_even_grid::Bool=true,
-    amplitude_scale::Union{Real,Nothing}=nothing)
+    field::ElectricField; center_even_grid::Bool=false, amplitude_scale::Union{Real,Nothing}=nothing)
+    n = size(field.values, 1)
+    phases = center_even_grid && iseven(n) ? _fraunhofer_centering_phases(field.values, n) : nothing
+    return _prepare_pupil_field(wavefront, src, field, phases; amplitude_scale)
+end
+
+function _prepare_pupil_field(wavefront::PupilFunction, src::AbstractSource,
+    field::ElectricField, phases; amplitude_scale=nothing)
     validate_plane_storage(wavefront.metadata, wavefront.amplitude;
         label="pupil-wavefront amplitude")
     validate_plane_storage(wavefront.metadata, wavefront.opd;
@@ -225,9 +224,6 @@ function prepare_pupil_field(wavefront::PupilFunction, src::AbstractSource,
         "ElectricField dimensions must be an integer multiple of the pupil grid"))
     T = eltype(wavefront.opd)
     ox, oy = field_embedding_offsets(n, n_pad)
-    apply_centering = center_even_grid && iseven(n_pad)
-    phase_shift = apply_centering ?
-        -T(pi) * (T(n_pad) + one(T)) / T(n_pad) : zero(T)
     pixel_area = wavefront.metadata.sampling[1] *
         wavefront.metadata.sampling[2]
     resolved_amplitude_scale = _resolve_pupil_amplitude_scale(
@@ -242,9 +238,7 @@ function prepare_pupil_field(wavefront::PupilFunction, src::AbstractSource,
         (ox, oy),
         resolved_amplitude_scale,
         T(2) / T(wavelength(src)),
-        phase_shift,
-        apply_centering,
-        _cpu_centering_phases(execution_style(field.values), phase_shift, n_pad, apply_centering),
+        phases,
     )
 end
 
@@ -374,12 +368,11 @@ function _fill_electric_field!(::ScalarCPUStyle, field::ElectricField,
     wavefront::PupilFunction, plan::PupilFieldFormationPlan)
     out = field.values
     fill!(out, zero(eltype(out)))
-    axes = field_active_axes(plan)
-    @views @. out[axes...] = plan.amplitude_scale * wavefront.amplitude *
-        cispi(plan.opd_to_cycles * wavefront.opd)
-    if plan.apply_centering_phase
-        apply_centering_phase!(ScalarCPUStyle(), out,
-            something(plan.cpu_centering_phases, plan.centering_phase_shift))
+    ox, oy = plan.embedding_offsets
+    @inbounds for j in axes(wavefront.opd, 2), i in axes(wavefront.opd, 1)
+        value = plan.amplitude_scale * wavefront.amplitude[i, j] *
+            cispi(plan.opd_to_cycles * wavefront.opd[i, j])
+        out[i + ox, j + oy] = _pupil_sample_phase(value, plan.centering_phases, i + ox, j + oy)
     end
     return field
 end
@@ -392,9 +385,8 @@ function _fill_electric_field!(style::AcceleratorStyle,
     n_pad = plan.output_metadata.dimensions[1]
     ox, oy = plan.embedding_offsets
     launch_kernel!(style, fill_pupil_field_kernel!, field.values,
-        wavefront.amplitude, wavefront.opd, plan.centering_phase_shift,
-        plan.amplitude_scale, plan.opd_to_cycles, ox, oy, n, n_pad,
-        plan.apply_centering_phase; ndrange=size(field.values))
+        wavefront.amplitude, wavefront.opd, plan.centering_phases,
+        plan.amplitude_scale, plan.opd_to_cycles, ox, oy, n, n_pad; ndrange=size(field.values))
     return field
 end
 
@@ -411,9 +403,8 @@ function _fill_electric_field_async!(style::AcceleratorStyle,
     n_pad = plan.output_metadata.dimensions[1]
     ox, oy = plan.embedding_offsets
     launch_kernel_async!(style, fill_pupil_field_kernel!, field.values,
-        wavefront.amplitude, wavefront.opd, plan.centering_phase_shift,
-        plan.amplitude_scale, plan.opd_to_cycles, ox, oy, n, n_pad,
-        plan.apply_centering_phase; ndrange=size(field.values))
+        wavefront.amplitude, wavefront.opd, plan.centering_phases,
+        plan.amplitude_scale, plan.opd_to_cycles, ox, oy, n, n_pad; ndrange=size(field.values))
     return field
 end
 

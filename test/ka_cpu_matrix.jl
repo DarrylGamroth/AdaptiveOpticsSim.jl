@@ -920,10 +920,15 @@ end
         input = reshape(ComplexF64.(collect(1:16), collect(17:32)), 4, 4)
         scalar_copy = similar(input)
         ka_copy = similar(input)
-        AdaptiveOpticsSim.Optics._complex_scale_copy!(SCALAR_CPU_STYLE, scalar_copy, input, 0.25)
-        AdaptiveOpticsSim.Optics._complex_scale_copy!(KA_CPU_STYLE, ka_copy, input, 0.25)
-        mark_ka_cpu_kernel!(:complex_scale_copy_kernel!)
-        @test ka_copy == scalar_copy
+        phases = Optics._fraunhofer_centering_phases(input, 4)
+        ka_phases = Optics._store_fraunhofer_phases(KA_CPU_STYLE, input, phases)
+        for offset in (0, 3)
+            Optics._enqueue_fraunhofer_phase_copy!(SCALAR_CPU_STYLE, scalar_copy, input, phases, offset, 0.25)
+            Optics._enqueue_fraunhofer_phase_copy!(KA_CPU_STYLE, ka_copy, input, ka_phases, offset, 0.25)
+            Backends.synchronize_backend!(KA_CPU_STYLE)
+            @test ka_copy ≈ scalar_copy
+        end
+        mark_ka_cpu_kernel!(:fraunhofer_phase_copy_kernel!)
         weights = fill(2.0 + 0.5im, 4, 4)
         AdaptiveOpticsSim.Optics._complex_hadamard!(SCALAR_CPU_STYLE, scalar_copy, weights)
         AdaptiveOpticsSim.Optics._complex_hadamard!(KA_CPU_STYLE, ka_copy, weights)

@@ -1,0 +1,268 @@
+struct FraunhoferPropagationParams{T<:AbstractFloat}
+    padded_resolution::Int
+    wavelength::T
+    input_sampling_m::T
+    output_sampling_rad::T
+end
+
+"""Run-immutable Fraunhofer sampling and optical-plane contract."""
+struct FraunhoferPropagationPlan{
+    P<:FraunhoferPropagationParams,
+    I<:OpticalPlaneMetadata,
+    O<:OpticalPlaneMetadata,
+    V<:AbstractVector,
+} <: AbstractPropagationPlan
+    params::P
+    input_metadata::I
+    output_metadata::O
+    centering_phases::V
+end
+
+"""Replaceable single-writer scratch and FFT resource for Fraunhofer propagation."""
+struct FraunhoferPropagationWorkspace{C<:AbstractMatrix,P}
+    scratch::C
+    fft_plan::P
+end
+
+"""Prepared Fraunhofer propagation plan/workspace pair."""
+struct FraunhoferPropagation{
+    P<:FraunhoferPropagationPlan,
+    W<:FraunhoferPropagationWorkspace,
+} <: AbstractPropagationModel
+    plan::P
+    workspace::W
+
+    function FraunhoferPropagation(plan::P, workspace::W) where {
+        P<:FraunhoferPropagationPlan,
+        W<:FraunhoferPropagationWorkspace,
+    }
+        _require_propagation_plan_workspace(plan, workspace)
+        return new{P,W}(plan, workspace)
+    end
+end
+
+# For zero-based indices and c=(N-1)/2, the unitary centered DFT is
+# F[p,q] = P(p+q-2c) FFT(U[i,j] P(i+j))[p,q] / N,  P(s)=exp(2πi c s/N).
+# Reduce the angle before evaluating P so Float32 precision holds on large grids.
+function _fraunhofer_centering_phases(prototype::AbstractArray{Complex{T}}, n::Int) where {T}
+    phases = FixedSizeVectorDefault{Complex{T}}(undef, 2n - 1)
+    for s in 0:(2n - 2)
+        phase = cispi(-s / n)
+        phases[s + 1] = isodd(s) ? -phase : phase
+    end
+    return _store_fraunhofer_phases(execution_style(prototype), prototype, phases)
+end
+
+_store_fraunhofer_phases(::ScalarCPUStyle, prototype, phases) = phases
+_store_fraunhofer_phases(::AcceleratorStyle, prototype, phases) =
+    copyto!(similar(prototype, eltype(phases), length(phases)), collect(phases))
+
+@inline function _fraunhofer_phase_sample(value, phases, s, scale)
+    phase = @inbounds phases[abs(s) + 1]
+    return (value * scale) * (s < 0 ? conj(phase) : phase)
+end
+
+@kernel function fraunhofer_phase_copy_kernel!(out, input, phases, offset, scale)
+    i, j = @index(Global, NTuple)
+    @inbounds out[i, j] = _fraunhofer_phase_sample(input[i, j], phases, i + j - 2 - offset, scale)
+end
+
+@inline function _fraunhofer_output_sampling(field::ElectricField)
+    T = real(eltype(field.values))
+    n = field.metadata.dimensions[1]
+    input_sampling = field.metadata.sampling[1]
+    return T(electric_field_wavelength(field) / (n * input_sampling))
+end
+
+function _fraunhofer_output_metadata(
+    field::ElectricField,
+    storage::AbstractMatrix,
+    output_sampling,
+    coherence::AbstractCombinationPolicy,
+)
+    return OpticalPlaneMetadata(
+        FocalPlane(),
+        storage;
+        coordinate_domain=AngularCoordinates(),
+        sampling=(output_sampling, output_sampling),
+        orientation=field.metadata.orientation,
+        spectral=field.metadata.spectral,
+        normalization=field.metadata.normalization,
+        spatial_measure=field.metadata.spatial_measure,
+        coherence=coherence,
+    )
+end
+
+function _require_propagation_plan_workspace(
+    plan::FraunhoferPropagationPlan,
+    workspace::FraunhoferPropagationWorkspace,
+)
+    n = plan.params.padded_resolution
+    plan.input_metadata.dimensions == (n, n) == plan.output_metadata.dimensions ||
+        _propagation_size_error(n)
+    Base.require_one_based_indexing(workspace.scratch, plan.centering_phases)
+    _require_propagation_array_contract(
+        workspace.scratch,
+        plan.output_metadata,
+        "Fraunhofer workspace scratch",
+    )
+    _require_propagation_array_contract(plan.centering_phases, plan.input_metadata,
+        "Fraunhofer centering phases"; dimensions=(2n - 1,))
+    Base.mightalias(workspace.scratch, plan.centering_phases) && throw(
+        InvalidConfiguration("Fraunhofer scratch and centering phases must have separate storage"))
+    return workspace
+end
+
+function FraunhoferPropagation(field::ElectricField)
+    require_centered_plane_geometry(field.metadata;
+        label="Fraunhofer input ElectricField")
+    require_metric_coordinates(field.metadata;
+        label="Fraunhofer input ElectricField")
+    T = real(eltype(field.values))
+    n = field.metadata.dimensions[1]
+    n == field.metadata.dimensions[2] || throw(DimensionMismatchError(
+        "Fraunhofer propagation requires a square ElectricField"))
+    input_sampling = field.metadata.sampling[1]
+    field.metadata.sampling[2] == input_sampling ||
+        throw(InvalidConfiguration(
+            "Fraunhofer propagation currently requires equal axis sampling"))
+    scratch = similar(field.values)
+    fft_plan = plan_fft_backend!(scratch)
+    wavelength_m = electric_field_wavelength(field)
+    output_sampling = _fraunhofer_output_sampling(field)
+    params = FraunhoferPropagationParams{T}(
+        n,
+        wavelength_m,
+        input_sampling,
+        output_sampling,
+    )
+    output_metadata = _fraunhofer_output_metadata(
+        field,
+        scratch,
+        output_sampling,
+        field.metadata.coherence,
+    )
+    phases = _fraunhofer_centering_phases(field.values, n)
+    plan = FraunhoferPropagationPlan(params, field.metadata, output_metadata, phases)
+    workspace = FraunhoferPropagationWorkspace(scratch, fft_plan)
+    return FraunhoferPropagation(plan, workspace)
+end
+
+function FraunhoferPropagationWorkspace(
+    plan::FraunhoferPropagationPlan,
+    prototype::AbstractMatrix,
+)
+    _require_propagation_array_contract(
+        prototype, plan.input_metadata, "Fraunhofer workspace prototype")
+    scratch = similar(prototype)
+    workspace = FraunhoferPropagationWorkspace(
+        scratch, plan_fft_backend!(scratch))
+    return _require_propagation_plan_workspace(plan, workspace)
+end
+
+function _enqueue_fraunhofer_phase_copy!(::ScalarCPUStyle, out, input, phases, offset, scale)
+    @inbounds for j in axes(out, 2), i in axes(out, 1)
+        out[i, j] = _fraunhofer_phase_sample(input[i, j], phases, i + j - 2 - offset, scale)
+    end
+    return out
+end
+
+function _enqueue_fraunhofer_phase_copy!(style::AcceleratorStyle, out, input, phases, offset, scale)
+    launch_kernel_async!(style, fraunhofer_phase_copy_kernel!, out, input, phases, offset, scale;
+        ndrange=size(out))
+    return out
+end
+
+function _enqueue_fraunhofer_fft!(workspace::FraunhoferPropagationWorkspace, input, phases)
+    scratch = workspace.scratch
+    _enqueue_fraunhofer_phase_copy!(execution_style(scratch), scratch, input,
+        phases, 0, one(real(eltype(input))))
+    enqueue_fft_plan!(scratch, workspace.fft_plan)
+    return scratch
+end
+
+function propagate_field!(out::AbstractMatrix{Complex{T}},
+    field::ElectricField, plan::FraunhoferPropagationPlan,
+    workspace::FraunhoferPropagationWorkspace) where {T<:AbstractFloat}
+    _require_plan_match(field, plan)
+    Base.require_one_based_indexing(out, field.values)
+    size(out) == size(field.values) ||
+        _propagation_size_error(plan.params.padded_resolution)
+    require_same_backend(out, field)
+    _require_propagation_plan_workspace(plan, workspace)
+    phases = plan.centering_phases
+    spectrum = _enqueue_fraunhofer_fft!(workspace, field.values, phases)
+    n = plan.params.padded_resolution
+    style = execution_style(out)
+    _enqueue_fraunhofer_phase_copy!(style, out, spectrum, phases, n - 1, inv(T(n)))
+    synchronize_backend!(style)
+    return out
+end
+
+function IntensityMap(field::ElectricField,
+    model::FraunhoferPropagation)
+    _require_model_match(field, model)
+    _require_coherent_field(field.metadata.coherence)
+    T = real(eltype(field.values))
+    output_metadata = propagation_output_metadata(model)
+    values = similar(field.values, T, output_metadata.dimensions...)
+    fill!(values, zero(T))
+    metadata = OpticalPlaneMetadata(output_metadata.kind, values;
+        coordinate_domain=output_metadata.coordinate_domain,
+        sampling=output_metadata.sampling,
+        origin=output_metadata.origin,
+        centering=output_metadata.centering,
+        orientation=output_metadata.orientation,
+        spectral=output_metadata.spectral,
+        normalization=output_metadata.normalization,
+        spatial_measure=output_metadata.spatial_measure,
+        coherence=IncoherentIntensityAddition(),
+        device=output_metadata.device)
+    return IntensityMap(metadata, values)
+end
+
+# The raw FFT magnitude can overflow when squared even if the intensity is finite.
+@inline _scaled_abs2(z, amplitude_scale) = abs2(z * amplitude_scale)
+
+function fraunhofer_intensity_from_field!(out::AbstractMatrix{T},
+    field::ElectricField, plan::FraunhoferPropagationPlan,
+    workspace::FraunhoferPropagationWorkspace) where {T<:AbstractFloat}
+    _require_plan_match(field, plan)
+    Base.require_one_based_indexing(out, field.values)
+    size(out) == size(field.values) ||
+        throw(DimensionMismatchError("Fraunhofer intensity output must match ElectricField size"))
+    require_same_backend(out, field)
+    _require_propagation_plan_workspace(plan, workspace)
+    # The output origin contributes a unit phasor and drops out of intensity.
+    spectrum = _enqueue_fraunhofer_fft!(workspace, field.values, plan.centering_phases)
+    scale = inv(T(size(spectrum, 1)))
+    _intensity!(execution_style(out), out, spectrum, z -> _scaled_abs2(z, scale))
+    return out
+end
+
+@inline fraunhofer_intensity_from_field!(out::AbstractMatrix{T},
+    field::ElectricField, model::FraunhoferPropagation) where {
+    T<:AbstractFloat,
+} = fraunhofer_intensity_from_field!(out, field, model.plan,
+    model.workspace)
+
+function fraunhofer_intensity_from_field!(out::IntensityMap,
+    field::ElectricField, model::FraunhoferPropagation)
+    output_metadata = propagation_output_metadata(model)
+    require_same_plane_grid(out.metadata, output_metadata;
+        label="Fraunhofer intensity destination",
+        require_numeric_type=false)
+    require_compatible_radiometry(out.metadata, output_metadata;
+        label="Fraunhofer intensity destination")
+    _require_incoherent_policy(out.metadata.coherence,
+        "Fraunhofer intensity destination")
+    fraunhofer_intensity_from_field!(out.values, field, model)
+    return out
+end
+
+function fraunhofer_intensity_stack!(intensity_stack::AbstractArray{T,3}, field_stack::AbstractArray{Complex{T},3}, fft_stack_plan) where {T<:AbstractFloat}
+    execute_fft_plan!(field_stack, fft_stack_plan)
+    amplitude_scale = inv(sqrt(T(size(field_stack, 1)) * T(size(field_stack, 2))))
+    @. intensity_stack = _scaled_abs2(field_stack, amplitude_scale)
+    return intensity_stack
+end
