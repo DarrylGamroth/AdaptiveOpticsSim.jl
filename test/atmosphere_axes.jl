@@ -24,13 +24,30 @@ function atmosphere_axis_checks(selector, backend, style;
         pupil = T[isodd(i + j) for i in 1:5, j in 1:5]
         batch = ((screen, scale, one(T)), (screen, scale, T(2)))
         Backends.launch_kernel!(kernel_style, A.moving_layer_replay_kernel!,
-            out, batch, starts_x, starts_y, 0, nothing, true; ndrange=size(out))
+            out, batch, starts_x, starts_y, 0, nothing; ndrange=size(out))
         @test Array(out) ≈ 3expected
         Backends.launch_kernel!(kernel_style, A.moving_layer_replay_kernel!,
-            out, ((backend(2 .* screen_host), scale, one(T)),), starts_x, starts_y, 2, backend(pupil), false;
+            out, ((backend(2 .* screen_host), scale, one(T)),), starts_x, starts_y, 2, backend(pupil);
             ndrange=size(out))
         # The last screen is doubled and shifted by (+1, -1), giving 2(f - 5).
         @test Array(out) ≈ (5expected .- T(10)) .* pupil
+
+        # Fresnel visits layers by altitude. Initialize from a nonzero screen
+        # offset, then multiply by the lower layer and add its unwrapped OPD.
+        wave = backend(fill(Complex{T}(NaN), 5, 5))
+        reference = backend(fill(T(NaN), 3, 3))
+        cycles = T(1 / 128)
+        upper = 3expected .- T(10)
+        Backends.launch_kernel!(kernel_style, A.apply_layer_screen_kernel!,
+            wave, batch, starts_x, starts_y, 1, reference, 1, cycles, true;
+            ndrange=size(wave))
+        @test Array(wave) ≈ cispi.(cycles .* upper)
+        @test Array(reference) ≈ upper[2:4, 2:4]
+        Backends.launch_kernel!(kernel_style, A.apply_layer_screen_kernel!,
+            wave, (first(batch),), starts_x, starts_y, 0, reference, 1, cycles, false;
+            ndrange=size(wave))
+        @test Array(wave) ≈ cispi.(cycles .* (upper .+ expected))
+        @test Array(reference) ≈ (upper .+ expected)[2:4, 2:4]
     end
 
     # A subpixel shift can round to the upper endpoint on a full-width screen.
@@ -42,7 +59,7 @@ function atmosphere_axis_checks(selector, backend, style;
     for x in (start, A._normalize_replay_start(-16_777_248f0, 48f0))
         starts = backend([x])
         Backends.launch_kernel!(kernel_style, A.moving_layer_replay_kernel!,
-            wrapped, ((backend(full), 1f0, 1f0),), starts, starts, 0, nothing, true;
+            wrapped, ((backend(full), 1f0, 1f0),), starts, starts, 0, nothing;
             ndrange=size(full))
         @test Array(wrapped) == circshift(full, (1 - Int(x), 1 - Int(x)))
     end
@@ -89,11 +106,19 @@ function atmosphere_axis_checks(selector, backend, style;
         advance_by!(atm, T(1.25); rng)
         A.render_layer!(out, layer, zero(T), zero(T), one(T))
         c = T(m + 1) / 2
-        opd_scale = A._direction_batch_layer_opd_scale(layer)
+        opd_scale = A._layer_opd_scale(layer, T)
         expected = T[opd_scale *
             (2(c + i - 3 - dx) + 7(c + j - 3 - dy))
             for i in 1:5, j in 1:5]
         @test Array(out) ≈ expected rtol=T(1e-5)
+        # Streamed fields must sample the current screen after wind, including
+        # any buffer swap by an infinite layer. No graph reference is needed.
+        ctx = A.LayerRenderContext(zero(T), zero(T), one(T))
+        samples = A._layer_samples((atm, (ctx,)), 1, size(out, 1))
+        wave = backend(fill(Complex{T}(NaN), size(out)))
+        Backends.launch_kernel!(kernel_style, A.apply_layer_screen_kernel!,
+            wave, samples..., nothing, 0, T(2^20), true; ndrange=size(wave))
+        @test Array(wave) ≈ cispi.(T(2^20) .* expected) rtol=T(1e-5)
         if constructor === InfiniteMultiLayerAtmosphere
             evolved = Array(A._direction_batch_layer_screen(layer))
             model = if dx > 0
@@ -150,7 +175,7 @@ function atmosphere_axis_checks(selector, backend, style;
             scale = isfinite(height) ? T((height - 1000) / height) : one(T)
             sx = T((m + 1) / 2 + ax * pi / (180 * 3600) * 1000)
             sy = T((m + 1) / 2 + ay * pi / (180 * 3600) * 1000)
-            opd_scale = A._direction_batch_layer_opd_scale(layer)
+            opd_scale = A._layer_opd_scale(layer, T)
             expected = T[pupil[i, j] * opd_scale *
                 (2(sx + scale * (i - 3)) + 7(sy + scale * (j - 3)))
                 for i in 1:5, j in 1:5]

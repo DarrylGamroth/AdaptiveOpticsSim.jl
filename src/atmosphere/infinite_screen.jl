@@ -437,6 +437,14 @@ function evolve_layer!(layer::InfiniteAtmosphereLayer, duration::Real,
     return layer
 end
 
+@inline _layer_opd_scale(layer::InfiniteAtmosphereLayer, ::Type{T}) where {T} =
+    T(layer.params.cn2_amplitude_scale) * T(layer.screen.generator.params.opd_per_radian)
+
+@inline function _layer_screen_bands(layer::InfiniteAtmosphereLayer)
+    screen = layer.screen.state.phase_rad
+    return ((screen, one(eltype(screen))),)
+end
+
 function render_layer!(out::AbstractMatrix{T}, layer::InfiniteAtmosphereLayer, tel::Telescope,
     src::Union{AbstractSource,Nothing}=nothing) where {T<:AbstractFloat}
     return render_layer!(out, layer, layer_render_context(src, layer, tel, T))
@@ -444,8 +452,7 @@ end
 
 function render_layer!(out::AbstractMatrix{T}, layer::InfiniteAtmosphereLayer,
     shift_x::T, shift_y::T, footprint_scale::T) where {T<:AbstractFloat}
-    opd_scale = T(layer.params.cn2_amplitude_scale) *
-        T(layer.screen.generator.params.opd_per_radian)
+    opd_scale = _layer_opd_scale(layer, T)
     extract_shifted_screen!(out, layer.screen.state.phase_rad,
         layer.state.offset_x - shift_x,
         layer.state.offset_y - shift_y,
@@ -461,8 +468,7 @@ end
 
 function render_layer_accumulate!(out::AbstractMatrix{T}, layer::InfiniteAtmosphereLayer,
     shift_x::T, shift_y::T, footprint_scale::T) where {T<:AbstractFloat}
-    opd_scale = T(layer.params.cn2_amplitude_scale) *
-        T(layer.screen.generator.params.opd_per_radian)
+    opd_scale = _layer_opd_scale(layer, T)
     accumulate_shifted_screen!(out, layer.screen.state.phase_rad,
         layer.state.offset_x - shift_x,
         layer.state.offset_y - shift_y,

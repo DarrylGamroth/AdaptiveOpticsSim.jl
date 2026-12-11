@@ -39,7 +39,8 @@ end
         opd = fill(NaN, 4, 4)
         for first in (true, false)
             Backends.launch_kernel!(KA_CPU_STYLE, Atmospheres.apply_layer_screen_kernel!,
-                wave, fill(0.375, 6, 6), opd, 1, 2.0, first; ndrange=size(wave))
+                wave, ((fill(0.375, 6, 6), 1.0, 1.0),), (1.0,), (1.0,), 0,
+                opd, 1, 2.0, first; ndrange=size(wave))
         end
         @test wave ≈ fill(-im, 6, 6)
         @test opd == fill(0.75, 4, 4)

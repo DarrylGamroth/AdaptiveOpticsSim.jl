@@ -39,7 +39,7 @@ struct AtmosphericFieldSlice{
     W<:PupilFunction,
     F<:ElectricField,
     FP<:PupilFieldFormationPlan,
-    P<:AbstractMatrix{T},
+    P<:Union{Nothing,AbstractMatrix{T}},
     V,
     C<:AbstractVector{LayerRenderContext{T}},
 }
@@ -141,8 +141,9 @@ function _build_field_slice(atm, input::PupilFunction, src::AbstractSource, zero
     wave = _prepare_atmospheric_wave(model, atm, input, src, distances, zero_padding, T)
     field = ElectricField(input, src; zero_padding=zero_padding, T=T)
     formation_plan = prepare_pupil_field(input, src, field)
-    phase_buffer = isnothing(wave) ? similar(input.opd) : wave.phase_opd
-    contexts = _build_layer_contexts(atm, input, src, model, λ, T, size(phase_buffer, 1))
+    phase_buffer = isnothing(wave) ? similar(input.opd) : nothing
+    n = isnothing(wave) ? size(input.opd, 1) : size(wave.values, 1)
+    contexts = _build_layer_contexts(atm, input, src, model, λ, T, n)
     return AtmosphericFieldSlice{T,typeof(src),typeof(input),typeof(field),
         typeof(formation_plan),typeof(phase_buffer),typeof(wave),typeof(contexts)}(
         src, input, field, formation_plan, phase_buffer, wave, contexts)

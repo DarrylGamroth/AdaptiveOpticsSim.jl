@@ -54,12 +54,6 @@ end
     layer.state.offset_x
 @inline _direction_batch_layer_offset_y(layer::AbstractAtmosphereLayer) =
     layer.state.offset_y
-@inline _direction_batch_layer_opd_scale(layer::MovingAtmosphereLayer) =
-    layer.params.cn2_amplitude_scale *
-    layer.generator.params.opd_per_radian
-@inline _direction_batch_layer_opd_scale(layer::InfiniteAtmosphereLayer) =
-    layer.params.cn2_amplitude_scale *
-    layer.screen.generator.params.opd_per_radian
 
 """
 Immutable scientific and storage contract for a prepared atmosphere-direction
@@ -787,22 +781,10 @@ function _queue_atmosphere_direction_layer!(
     layer::AbstractAtmosphereLayer,
     layer_index::Int,
 )
-    return _queue_atmosphere_direction_screen!(phase, prepared, layer, layer_index,
-        _direction_batch_layer_screen(layer), one(eltype(prepared.workspace.output)),
-        layer_index == 1)
-end
-
-function _queue_atmosphere_direction_layer!(
-    phase::KernelLaunchPhase{<:AcceleratorStyle},
-    prepared::PreparedAtmosphereDirectionBatch,
-    layer::MovingAtmosphereLayer,
-    layer_index::Int,
-)
     overwrite = layer_index == 1
-    for generator in _moving_layer_screens(layer)
+    for (screen, sampling_ratio) in _layer_screen_bands(layer)
         _queue_atmosphere_direction_screen!(phase, prepared, layer, layer_index,
-            generator.state.phase_rad, _moving_screen_sampling_ratio(layer, generator),
-            overwrite)
+            screen, sampling_ratio, overwrite)
         overwrite = false
     end
     return nothing
@@ -833,7 +815,7 @@ function _queue_atmosphere_direction_screen!(
         workspace.pupil,
         T(_direction_batch_layer_offset_x(layer)),
         T(_direction_batch_layer_offset_y(layer)),
-        T(_direction_batch_layer_opd_scale(layer)),
+        _layer_opd_scale(layer, T),
         layer_index,
         T(sampling_ratio),
         n,

@@ -43,19 +43,24 @@ end
     end
 end
 
-# Accumulate native and low-frequency screens in their original layer order.
-# Only the last batch applies the pupil to the sum of all OPDs.
+# Add native and low-frequency samples in screen order, in metres of OPD.
+@inline function _sample_screen_opd(opd, screens, start_x, start_y, offset, i, j)
+    @inbounds for k in eachindex(screens)
+        screen, footprint_scale, output_scale = screens[k]
+        index = offset + k
+        opd += output_scale * _moving_screen_sample(screen, start_x[index],
+            start_y[index], footprint_scale, i, j, size(screen, 1))
+    end
+    return opd
+end
+
+# Geometric replay applies the pupil only after the last batch.
 @kernel function moving_layer_replay_kernel!(out, screens, start_x, start_y,
-    offset::Int, pupil, initialize::Bool)
+    offset::Int, pupil)
     i, j = @index(Global, NTuple)
     @inbounds begin
-        opd = initialize ? zero(eltype(out)) : out[i, j]
-        for k in eachindex(screens)
-            screen, footprint_scale, output_scale = screens[k]
-            index = offset + k
-            opd += output_scale * _moving_screen_sample(screen, start_x[index],
-                start_y[index], footprint_scale, i, j, size(screen, 1))
-        end
+        prior = iszero(offset) ? zero(eltype(out)) : out[i, j]
+        opd = _sample_screen_opd(prior, screens, start_x, start_y, offset, i, j)
         out[i, j] = pupil === nothing ? opd : opd * pupil[i, j]
     end
 end
@@ -242,6 +247,16 @@ end
     generator::KolmogorovAtmosphere) =
     layer.generator.params.sampling_m / generator.params.sampling_m
 
+@inline _layer_opd_scale(layer::MovingAtmosphereLayer, ::Type{T}) where {T} =
+    T(layer.params.cn2_amplitude_scale) * T(layer.generator.params.opd_per_radian)
+
+# The wind displacement and source shift are in native screen pixels.
+@inline function _layer_screen_bands(layer::MovingAtmosphereLayer)
+    return map(_moving_layer_screens(layer)) do generator
+        (generator.state.phase_rad, _moving_screen_sampling_ratio(layer, generator))
+    end
+end
+
 function moving_layer_telescope(
     tel::Telescope;
     resolution::Int,
@@ -300,12 +315,23 @@ end
 @inline wrap_index(i::Int, n::Int) = mod1(i, n)
 @inline normalize_start_coordinate(start::T, m::Int) where {T<:AbstractFloat} = mod(start - one(T), T(m)) + one(T)
 
+@inline function _screen_period(screen)
+    m = size(screen, 1)
+    m > 0 && size(screen, 2) == m || throw(DimensionMismatchError(
+        "phase screen must be nonempty and square"))
+    return m
+end
+
+@inline function _screen_origin(n, m, scale::T, offset_x, offset_y) where {T}
+    center = T(m + 1) / 2 - scale * T(n - 1) / 2
+    return center - offset_x, center - offset_y
+end
+
 function extract_shifted_screen!(out::AbstractMatrix{T}, screen::AbstractMatrix{T},
     offset_x::T, offset_y::T, output_scale::T, footprint_scale::T=one(T)) where {T<:AbstractFloat}
     n = size(out, 1)
     size(out, 2) == n || throw(DimensionMismatchError("output must be square"))
-    m = size(screen, 1)
-    size(screen, 2) == m || throw(DimensionMismatchError("screen must be square"))
+    m = _screen_period(screen)
     m >= n || throw(DimensionMismatchError("screen resolution must be at least as large as the pupil resolution"))
     footprint_scale > zero(T) || throw(InvalidConfiguration("footprint_scale must be positive"))
 
@@ -314,8 +340,7 @@ function extract_shifted_screen!(out::AbstractMatrix{T}, screen::AbstractMatrix{
     # `_extract_shifted_screen!`; the planned infinite backend will reuse the
     # same extraction interface after updating its persistent buffer via
     # boundary injection instead of wraparound.
-    start_x = T(m + 1) / 2 - footprint_scale * T(n - 1) / 2 - offset_x
-    start_y = T(m + 1) / 2 - footprint_scale * T(n - 1) / 2 - offset_y
+    start_x, start_y = _screen_origin(n, m, footprint_scale, offset_x, offset_y)
     _extract_shifted_screen!(execution_style(out), out, screen, start_x, start_y, footprint_scale, output_scale, n, m)
     return out
 end
@@ -324,12 +349,9 @@ function extract_shifted_screen_async!(out::AbstractMatrix{T}, screen::AbstractM
     offset_x::T, offset_y::T, output_scale::T, footprint_scale::T=one(T)) where {T<:AbstractFloat}
     n = size(out, 1)
     size(out, 2) == n || throw(DimensionMismatchError("output must be square"))
-    m = size(screen, 1)
-    size(screen, 2) == m || throw(DimensionMismatchError("screen must be square"))
-    m > 0 || throw(DimensionMismatchError("periodic phase screen must not be empty"))
+    m = _screen_period(screen)
     footprint_scale > zero(T) || throw(InvalidConfiguration("footprint_scale must be positive"))
-    start_x = T(m + 1) / 2 - footprint_scale * T(n - 1) / 2 - offset_x
-    start_y = T(m + 1) / 2 - footprint_scale * T(n - 1) / 2 - offset_y
+    start_x, start_y = _screen_origin(n, m, footprint_scale, offset_x, offset_y)
     _extract_shifted_screen_async!(execution_style(out), out, screen, start_x, start_y, footprint_scale, output_scale, n, m)
     return out
 end
@@ -376,12 +398,10 @@ function accumulate_shifted_screen!(out::AbstractMatrix{T}, screen::AbstractMatr
     offset_x::T, offset_y::T, output_scale::T, footprint_scale::T=one(T)) where {T<:AbstractFloat}
     n = size(out, 1)
     size(out, 2) == n || throw(DimensionMismatchError("output must be square"))
-    m = size(screen, 1)
-    size(screen, 2) == m || throw(DimensionMismatchError("screen must be square"))
+    m = _screen_period(screen)
     m >= n || throw(DimensionMismatchError("screen resolution must be at least as large as the pupil resolution"))
     footprint_scale > zero(T) || throw(InvalidConfiguration("footprint_scale must be positive"))
-    start_x = T(m + 1) / 2 - footprint_scale * T(n - 1) / 2 - offset_x
-    start_y = T(m + 1) / 2 - footprint_scale * T(n - 1) / 2 - offset_y
+    start_x, start_y = _screen_origin(n, m, footprint_scale, offset_x, offset_y)
     _accumulate_shifted_screen!(execution_style(out), out, screen, start_x, start_y, footprint_scale, output_scale, n, m)
     return out
 end
@@ -460,14 +480,12 @@ function _accumulate_shifted_screen_async!(out::AbstractMatrix{T},
     footprint_scale::T=one(T)) where {T<:AbstractFloat}
     n = size(out, 1)
     size(out, 2) == n || throw(DimensionMismatchError("output must be square"))
-    m = size(screen, 1)
-    size(screen, 2) == m || throw(DimensionMismatchError("screen must be square"))
+    m = _screen_period(screen)
     m >= n || throw(DimensionMismatchError(
         "screen resolution must be at least as large as the pupil resolution"))
     footprint_scale > zero(T) || throw(InvalidConfiguration(
         "footprint_scale must be positive"))
-    start_x = T(m + 1) / 2 - footprint_scale * T(n - 1) / 2 - offset_x
-    start_y = T(m + 1) / 2 - footprint_scale * T(n - 1) / 2 - offset_y
+    start_x, start_y = _screen_origin(n, m, footprint_scale, offset_x, offset_y)
     return _accumulate_shifted_screen_async!(execution_style(out), out,
         screen, start_x, start_y, footprint_scale, output_scale, n, m)
 end
@@ -483,9 +501,9 @@ function _accumulate_low_frequency!(accumulate!, out::AbstractMatrix{T},
     m = size(phase_rad, 1)
     sampling_ratio = native_sampling / screen.params.sampling_m
     scale = footprint_scale * sampling_ratio
-    center = T(m + 1) / 2 - scale * T(n - 1) / 2
-    return accumulate!(execution_style(out), out, phase_rad,
-        center - offset_x * sampling_ratio, center - offset_y * sampling_ratio,
+    start_x, start_y = _screen_origin(n, m, scale,
+        offset_x * sampling_ratio, offset_y * sampling_ratio)
+    return accumulate!(execution_style(out), out, phase_rad, start_x, start_y,
         scale, output_scale, n, m)
 end
 
@@ -496,8 +514,7 @@ end
 
 function render_layer!(out::AbstractMatrix{T}, layer::MovingAtmosphereLayer,
     shift_x::T, shift_y::T, footprint_scale::T) where {T<:AbstractFloat}
-    opd_scale = T(layer.params.cn2_amplitude_scale) *
-        T(layer.generator.params.opd_per_radian)
+    opd_scale = _layer_opd_scale(layer, T)
     offset_x = layer.state.offset_x - shift_x
     offset_y = layer.state.offset_y - shift_y
     extract_shifted_screen_async!(out, layer.generator.state.phase_rad,
@@ -514,8 +531,7 @@ end
 
 function render_layer_accumulate!(out::AbstractMatrix{T}, layer::MovingAtmosphereLayer,
     shift_x::T, shift_y::T, footprint_scale::T) where {T<:AbstractFloat}
-    opd_scale = T(layer.params.cn2_amplitude_scale) *
-        T(layer.generator.params.opd_per_radian)
+    opd_scale = _layer_opd_scale(layer, T)
     offset_x = layer.state.offset_x - shift_x
     offset_y = layer.state.offset_y - shift_y
     accumulate_shifted_screen!(out, layer.generator.state.phase_rad,
@@ -528,8 +544,7 @@ end
 function _render_layer_accumulate_async!(out::AbstractMatrix{T},
     layer::MovingAtmosphereLayer, shift_x::T, shift_y::T,
     footprint_scale::T) where {T<:AbstractFloat}
-    opd_scale = T(layer.params.cn2_amplitude_scale) *
-        T(layer.generator.params.opd_per_radian)
+    opd_scale = _layer_opd_scale(layer, T)
     offset_x = layer.state.offset_x - shift_x
     offset_y = layer.state.offset_y - shift_y
     _accumulate_shifted_screen_async!(out, layer.generator.state.phase_rad,
@@ -696,15 +711,10 @@ function _prepare_moving_screen_replay(
     screen_index = 0
     @inbounds for i in eachindex(layers)
         layer = layers[i]
-        output_scale = T(layer.params.cn2_amplitude_scale) * T(layer.generator.params.opd_per_radian)
-        for generator in _moving_layer_screens(layer)
+        output_scale = _layer_opd_scale(layer, T)
+        for (screen, sampling_ratio) in _layer_screen_bands(layer)
             screen_index += 1
-            screen = generator.state.phase_rad
-            m = size(screen, 1)
-            size(screen, 2) == m || throw(DimensionMismatchError(
-                "moving atmosphere layer screen must be square",
-            ))
-            sampling_ratio = _moving_screen_sampling_ratio(layer, generator)
+            m = _screen_period(screen)
             footprint_scale = renderer.footprint_scale[i] * sampling_ratio
             screens[screen_index] = (screen, footprint_scale, output_scale)
             separate_layers || footprint_scale * T(n - 1) <= T(m - 1) || throw(DimensionMismatchError(
@@ -787,16 +797,11 @@ function _enqueue_moving_screen_replay!(
     offset = 0
     for batch in replay.screen_batches
         pupil = offset + length(batch) == length(replay.plan.screen_period) ? renderer.pupil : nothing
-        _enqueue_screen_sample!(style, opd, replay, batch, offset, pupil, iszero(offset))
+        launch_kernel_async!(style, moving_layer_replay_kernel!, opd, batch,
+            replay.workspace.start_x, replay.workspace.start_y, offset, pupil;
+            ndrange=size(opd))
         offset += length(batch)
     end
-    return opd
-end
-
-function _enqueue_screen_sample!(style, opd, replay, batch, offset, pupil, initialize)
-    launch_kernel_async!(style, moving_layer_replay_kernel!, opd, batch,
-        replay.workspace.start_x, replay.workspace.start_y, offset, pupil, initialize;
-        ndrange=size(opd))
     return opd
 end
 

@@ -1,0 +1,13 @@
+run,plant,padded_side,opd_scratch_bytes,steps_timed,median_ms,p95_ms,allocation_steps,host_bytes,host_allocations,device_bytes,device_allocations
+before1,classic-fourier,960,3686400,64,23.996859,24.011768,128,0,0,0,0
+before1,classic-wide,2400,23040000,64,95.993429,96.120897,128,112,7,0,0
+before1,gpi-multi,480,921600,64,55.479477,56.006757,128,112,7,0,0
+after1,classic-fourier,960,0,64,23.998009,24.014964,128,0,0,0,0
+after1,classic-wide,2400,0,64,83.549785,84.972843,128,112,7,0,0
+after1,gpi-multi,480,0,64,50.851564,51.671007,128,0,0,0,0
+after2,classic-fourier,960,0,64,21.543154,21.686158,128,0,0,0,0
+after2,classic-wide,2400,0,64,81.972575,82.803197,128,112,7,0,0
+after2,gpi-multi,480,0,64,51.865032,56.003692,128,0,0,0,0
+before2,classic-fourier,960,3686400,64,23.998618,24.030512,128,0,0,0,0
+before2,classic-wide,2400,23040000,64,91.315112,93.497127,128,112,7,0,0
+before2,gpi-multi,480,921600,64,51.835992,52.54932,128,0,0,0,0

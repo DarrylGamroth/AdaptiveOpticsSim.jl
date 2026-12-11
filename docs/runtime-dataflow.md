@@ -544,8 +544,11 @@ Each layer multiplies the field by exp(i 2π OPD / λ). Each nonzero descent
 Δz applies the Fourier transfer exp(−i π λ Δz (fₓ² + fᵧ²)) with spatial
 frequencies in cycles per metre. Telescope transmission and any local pupil
 phase enter only at reception. A ground-only atmosphere uses the geometric
-OPD and static aperture exactly. Captured graphs keep the screens, transfer
-functions, FFT workspace and pupil products on the selected GPU.
+OPD and static aperture exactly. On the GPU, one kernel per layer interpolates
+the native screen and any low-frequency companion, sums their OPDs and
+multiplies the field by the resulting phasor. Only the pupil crop needs the
+geometric OPD sum for phase recovery. Captured graphs keep the screens,
+transfer functions, FFT workspace and pupil products on the selected GPU.
 
 The received phase determines OPD modulo λ. The graph chooses the branch
 nearest the geometric OPD sum at each sample. This preserves phase at the

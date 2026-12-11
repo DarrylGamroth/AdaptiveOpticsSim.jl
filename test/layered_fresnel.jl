@@ -47,6 +47,8 @@ function layered_fresnel_checks(storage)
             plan = AtmosphericFieldPropagation(atm, pupil, src;
                 model=LayeredFresnelAtmosphericPropagation(; T), zero_padding=padding)
             slice = only(plan.state.slices)
+            @test isnothing(slice.phase_buffer)
+            @test isnothing(slice.wave.phase_opd) == (storage !== Array)
             # A flat wave must arrive undisturbed. Diffraction by the telescope
             # cannot occur before reception, even on the padded grid.
             for layer in atm.layers
@@ -135,6 +137,7 @@ function layered_graph_checks(storage)
         reference = nothing
         for graph in graphs
             sky = AlgorithmGraphs.prepared_graph_node(graph, Val(:sky))
+            @test isnothing(sky.layered.wave.phase_opd) == (storage !== Array)
             sh = AlgorithmGraphs.prepared_graph_node(graph, Val(:sh)).prepared
             @test sh.input.amplitude === graph_output(graph, Val(:amplitude))
             frames = map(1:3) do _

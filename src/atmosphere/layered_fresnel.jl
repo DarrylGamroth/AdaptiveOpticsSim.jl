@@ -11,6 +11,10 @@ struct _LayeredWave{C,R,V,F,I,T}
     crop_offset::Int
 end
 
+# Scalar rendering materializes one layer. Accelerators sample into registers.
+_layer_opd_buffer(::ScalarCPUStyle, values) = similar(values, real(eltype(values)))
+_layer_opd_buffer(::AcceleratorStyle, values) = nothing
+
 function _prepare_layered_wave(field, pupil, distances, model)
     values = field.values
     T = real(eltype(values))
@@ -32,31 +36,15 @@ function _prepare_layered_wave(field, pupil, distances, model)
             transfers[k] = transfer
         end
     end
-    return _LayeredWave(values, similar(values, T), transfers,
+    return _LayeredWave(values, _layer_opd_buffer(execution_style(values), values), transfers,
         plan_fft_backend!(values), plan_ifft_backend!(values),
         T(2) / field.metadata.spectral.wavelength_m, div(n - size(pupil.opd, 1), 2))
 end
 
-# A captured graph gets its time-varying coordinates from device memory.
-# Streamed and CPU executions use the offsets of the current validated epoch.
-@inline function _sample_layer!(opd, screens::Tuple, idx)
-    atmosphere, contexts = screens
-    render_layer!(opd, atmosphere.layers[idx], contexts[idx])
-    return nothing
-end
-
-@inline function _sample_layer!(opd, replay::_PreparedMovingScreenReplay, idx)
-    batch = replay.screen_batches[idx]
-    _enqueue_screen_sample!(execution_style(opd), opd, replay, batch,
-        (idx - 1) * length(batch), nothing, true)
-    return nothing
-end
-
 # Uⱼ⁺ = Uⱼ⁻ exp(i 2π OPDⱼ / λ). Graph consumers also need a geometric
 # reference for choosing the phase branch after the final propagation.
-@inline function _apply_screen_sample!(wave, screen, reference, offset, scale, first, i, j)
+@inline function _apply_screen_sample!(wave, opd, reference, offset, scale, first, i, j)
     @inbounds begin
-        opd = screen[i, j]
         phase = cispi(scale * opd)
         wave[i, j] = first ? phase : wave[i, j] * phase
         if reference !== nothing
@@ -69,28 +57,58 @@ end
     return nothing
 end
 
-@kernel function apply_layer_screen_kernel!(wave, screen, reference, offset, scale, first)
-    i, j = @index(Global, NTuple)
-    _apply_screen_sample!(wave, screen, reference, offset, scale, first, i, j)
-end
-
-function _apply_layer_screen!(::ScalarCPUStyle, wave, reference, first)
+function _apply_layer_screen!(::ScalarCPUStyle, wave, screens, idx, reference, first)
+    atmosphere, contexts = screens
+    render_layer!(wave.phase_opd, atmosphere.layers[idx], contexts[idx])
     for j in axes(wave.values, 2), i in axes(wave.values, 1)
-        _apply_screen_sample!(wave.values, wave.phase_opd, reference,
+        _apply_screen_sample!(wave.values, wave.phase_opd[i, j], reference,
             wave.crop_offset, wave.opd_to_cycles, first, i, j)
     end
 end
 
-function _apply_layer_screen!(style::AcceleratorStyle, wave, reference, first)
-    launch_kernel_async!(style, apply_layer_screen_kernel!, wave.values, wave.phase_opd,
-        reference, wave.crop_offset, wave.opd_to_cycles, first; ndrange=size(wave.values))
+# In captured graphs wind updates the sampling origins on the device.
+@inline function _layer_samples(replay::_PreparedMovingScreenReplay, idx, n)
+    batch = replay.screen_batches[idx]
+    return batch, replay.workspace.start_x, replay.workspace.start_y, (idx - 1) * length(batch)
+end
+
+# Streamed execution reads the current epoch's offsets. Bind the same kernel
+# with one or two scalar origins, accounting for each band's sample pitch.
+@inline function _layer_samples(screens::Tuple, idx, n)
+    atmosphere, contexts = screens
+    layer, ctx = atmosphere.layers[idx], contexts[idx]
+    offset_x = layer.state.offset_x - ctx.shift_x
+    offset_y = layer.state.offset_y - ctx.shift_y
+    opd_scale = _layer_opd_scale(layer, typeof(ctx.footprint_scale))
+    samples = map(_layer_screen_bands(layer)) do (screen, ratio)
+        m = _screen_period(screen)
+        scale = ctx.footprint_scale * ratio
+        x, y = _screen_origin(n, m, scale, offset_x * ratio, offset_y * ratio)
+        return (band=(screen, scale, opd_scale), x=normalize_start_coordinate(x, m),
+            y=normalize_start_coordinate(y, m))
+    end
+    return map(s -> s.band, samples), map(s -> s.x, samples), map(s -> s.y, samples), 0
+end
+
+@kernel function apply_layer_screen_kernel!(wave, screens, start_x, start_y,
+    screen_offset::Int, reference, crop_offset, scale, first)
+    i, j = @index(Global, NTuple)
+    # Sum both bands before forming a single phasor for this physical layer.
+    opd = _sample_screen_opd(zero(scale), screens, start_x, start_y, screen_offset, i, j)
+    _apply_screen_sample!(wave, opd, reference, crop_offset, scale, first, i, j)
+end
+
+function _apply_layer_screen!(style::AcceleratorStyle, wave, screens, idx, reference, first)
+    batch, start_x, start_y, offset = _layer_samples(screens, idx, size(wave.values, 1))
+    launch_kernel_async!(style, apply_layer_screen_kernel!, wave.values,
+        batch, start_x, start_y, offset, reference, wave.crop_offset, wave.opd_to_cycles,
+        first; ndrange=size(wave.values))
 end
 
 function _enqueue_layered_wave!(wave, order, screens, reference=nothing)
     style = execution_style(wave.values)
     for k in eachindex(order)
-        _sample_layer!(wave.phase_opd, screens, order[k])
-        _apply_layer_screen!(style, wave, reference, k == 1)
+        _apply_layer_screen!(style, wave, screens, order[k], reference, k == 1)
         transfer = wave.transfers[k]
         # Uⱼ₊₁⁻ = IFFT(FFT(Uⱼ⁺) exp(−i π λ Δz (fₓ² + fᵧ²))).
         isnothing(transfer) || _enqueue_fresnel!(wave.values, transfer,
