@@ -12,16 +12,14 @@ function _prepare_layered_pupil(config, atmosphere, pupil, amplitude)
     isnothing(amplitude) && return nothing
     T = eltype(amplitude)
     order, distances = Atmospheres._layer_order_and_distances(atmosphere, T)
-    λ = T(Optics.wavelength(config.source))
     # The exact ground-only limit has no propagation or scintillation.
     if all(iszero, distances)
-        return _LayeredPupil(nothing, order, nothing, amplitude, λ)
+        return _LayeredPupil(nothing, order, nothing, amplitude,
+            T(Optics.wavelength(config.source)))
     end
     model = Atmospheres.LayeredFresnelAtmosphericPropagation(; T)
-    wave = Atmospheres._prepare_atmospheric_wave(model, atmosphere, pupil, config.source,
-        distances, config.padding, T)
-    contexts = Atmospheres._build_layer_contexts(atmosphere, pupil, config.source,
-        model, λ, T, size(wave.values, 1))
+    wave, contexts, λ = Atmospheres._prepare_atmospheric_wave_and_contexts(
+        atmosphere, pupil, config.source, config.padding, T, model, distances)
     return _LayeredPupil(wave, order, contexts, amplitude, λ)
 end
 

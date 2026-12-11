@@ -135,15 +135,23 @@ function _validate_drift_grid(layer::InfiniteAtmosphereLayer, n, padding)
     return nothing
 end
 
-function _build_field_slice(atm, input::PupilFunction, src::AbstractSource, zero_padding::Int,
-    ::Type{T}, model, distances) where {T<:AbstractFloat}
+# Bind screen sampling to the wave's padded grid for standalone and graph callers.
+function _prepare_atmospheric_wave_and_contexts(atm, input::PupilFunction,
+    src::AbstractSource, zero_padding::Int, ::Type{T}, model, distances) where {T<:AbstractFloat}
     λ = _converted_positive_finite(wavelength(src), T, "atmospheric source wavelength")
     wave = _prepare_atmospheric_wave(model, atm, input, src, distances, zero_padding, T)
+    n = isnothing(wave) ? size(input.opd, 1) : size(wave.values, 1)
+    contexts = _build_layer_contexts(atm, input, src, model, λ, T, n)
+    return wave, contexts, λ
+end
+
+function _build_field_slice(atm, input::PupilFunction, src::AbstractSource, zero_padding::Int,
+    ::Type{T}, model, distances) where {T<:AbstractFloat}
+    wave, contexts, _ = _prepare_atmospheric_wave_and_contexts(
+        atm, input, src, zero_padding, T, model, distances)
     field = ElectricField(input, src; zero_padding=zero_padding, T=T)
     formation_plan = prepare_pupil_field(input, src, field)
     phase_buffer = isnothing(wave) ? similar(input.opd) : nothing
-    n = isnothing(wave) ? size(input.opd, 1) : size(wave.values, 1)
-    contexts = _build_layer_contexts(atm, input, src, model, λ, T, n)
     return AtmosphericFieldSlice{T,typeof(src),typeof(input),typeof(field),
         typeof(formation_plan),typeof(phase_buffer),typeof(wave),typeof(contexts)}(
         src, input, field, formation_plan, phase_buffer, wave, contexts)
