@@ -181,6 +181,13 @@ Curvature, and LiFT paths. The general staged contract is:
 3. `prepare_wfs_estimation` / `estimate_wfs_measurement!` when the WFS owner
    provides an estimation stage
 
+For Curvature sensing, `defocus_rms_nm` is an RMS optical path difference.
+The two branch phases are ±2π (OPD_rms / λ) Z₄, where Z₄ is the unit-RMS
+defocus polynomial and OPD_rms and λ use the same units. For example,
+500 nm RMS at 750 nm gives a defocus coefficient of ±⅔ wave.
+A pupil takes its wavelength from the source. An incoming `ElectricField`
+carries its wavelength in its monochromatic channel.
+
 `WFSObservation` and `WFSMeasurement` are typed products with explicit
 metadata and units.
 `RelativeIlluminationValidSubapertures(peak_fraction=0.5)` selects

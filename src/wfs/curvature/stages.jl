@@ -2,10 +2,11 @@
 # Prepared Curvature WFS stages
 #
 
-struct CurvatureOpticsPlan{P,S,C} <: AbstractWFSOpticsPlan
+struct CurvatureOpticsPlan{P,S,C,M} <: AbstractWFSOpticsPlan
     propagation::P
     source::S
     pupil_coefficients::C
+    defocus_masks::M
 end
 
 struct PreparedCurvatureOptics{P,F,W,I,O,R,B,D}
@@ -27,7 +28,7 @@ end
     curvature_propagation_workspace(front_end).field_stack
 
 @inline function _curvature_propagation_workspace_binding(workspace)
-    return (workspace.phasor, workspace.field_stack, workspace.defocus_stack,
+    return (workspace.phasor, workspace.field_stack,
         workspace.intensity_stack, workspace.cropped_plus,
         workspace.cropped_minus, workspace.frame_plus,
         workspace.frame_minus, workspace.fft_stack_plan)
@@ -37,9 +38,9 @@ end
     (input.amplitude, input.opd, input.support)
 @inline _curvature_input_storages(input::ElectricField) = (input.values,)
 
-function _require_curvature_optics_aliases(input, output, workspace)
+function _require_curvature_optics_aliases(input, output, workspace, masks)
     storages = (_curvature_input_storages(input)...,
-        output[1].values, output[2].values,
+        output[1].values, output[2].values, masks,
         _curvature_propagation_workspace_binding(workspace)...)
     _wfs_any_alias(storages) && throw(WFSPreparationError(
         :wfs_optics, :aliasing,
@@ -244,10 +245,11 @@ function prepare_wfs_optics(front_end::CurvatureOpticalFrontEnd,
         output[2].metadata.numeric_type === T || throw(
         WFSPreparationError(:wfs_optics, :numeric_type,
             "Curvature output precision differs from prepared propagation"))
-    _require_curvature_optics_aliases(input, output, workspace)
     propagation_plan = curvature_propagation_plan(front_end.propagation)
     coefficients = _curvature_pupil_coefficients(input, front_end.source, T)
-    plan = CurvatureOpticsPlan(propagation_plan, front_end.source, coefficients)
+    masks = _curvature_defocus_masks(front_end.propagation, wavelength_m)
+    _require_curvature_optics_aliases(input, output, workspace, masks)
+    plan = CurvatureOpticsPlan(propagation_plan, front_end.source, coefficients, masks)
     return PreparedCurvatureOptics(plan, front_end, workspace, input, output,
         _curvature_propagation_workspace_binding(workspace),
         input.metadata.backend, input.metadata.device)
@@ -312,10 +314,9 @@ end
     _require_curvature_optical_binding(plan, input, output)
 
 function _form_curvature_branch_fields!(::ScalarCPUStyle,
-    front_end::CurvatureOpticalFrontEnd, input::PupilFunction, coefficients)
-    plan = curvature_propagation_plan(front_end.propagation)
-    workspace = curvature_propagation_workspace(front_end)
-    n = plan.pupil_resolution
+    workspace, input::PupilFunction, plan::CurvatureOpticsPlan)
+    coefficients = plan.pupil_coefficients
+    n = plan.propagation.pupil_resolution
     pad = size(workspace.field_stack, 1)
     ox = div(pad - n, 2)
     oy = div(pad - n, 2)
@@ -327,52 +328,50 @@ function _form_curvature_branch_fields!(::ScalarCPUStyle,
         yy = oy + y
         common = value * workspace.phasor[xx, yy]
         workspace.field_stack[xx, yy, 1] = common *
-            workspace.defocus_stack[xx, yy, 1]
+            plan.defocus_masks[xx, yy, 1]
         workspace.field_stack[xx, yy, 2] = common *
-            workspace.defocus_stack[xx, yy, 2]
+            plan.defocus_masks[xx, yy, 2]
     end
     return workspace.field_stack
 end
 
 function _form_curvature_branch_fields!(style::AcceleratorStyle,
-    front_end::CurvatureOpticalFrontEnd, input::PupilFunction, coefficients)
-    plan = curvature_propagation_plan(front_end.propagation)
-    workspace = curvature_propagation_workspace(front_end)
-    n = plan.pupil_resolution
+    workspace, input::PupilFunction, plan::CurvatureOpticsPlan)
+    coefficients = plan.pupil_coefficients
+    n = plan.propagation.pupil_resolution
     pad = size(workspace.field_stack, 1)
     ox = div(pad - n, 2)
     oy = div(pad - n, 2)
     launch_kernel!(style, curvature_branch_field_stack_kernel!,
         workspace.field_stack, input.amplitude, input.opd,
-        workspace.defocus_stack, workspace.phasor, coefficients.amplitude_scale,
+        plan.defocus_masks, workspace.phasor, coefficients.amplitude_scale,
         coefficients.opd_to_cycles, ox, oy, n, pad;
         ndrange=size(workspace.field_stack))
     return workspace.field_stack
 end
 
 function _form_curvature_branch_fields!(style::ExecutionStyle,
-    front_end::CurvatureOpticalFrontEnd, input::ElectricField, ::Nothing)
-    workspace = curvature_propagation_workspace(front_end)
-    return _form_curvature_field_input!(style, workspace, input)
+    workspace, input::ElectricField, plan::CurvatureOpticsPlan)
+    return _form_curvature_field_input!(style, workspace, input, plan.defocus_masks)
 end
 
 function _form_curvature_field_input!(::ScalarCPUStyle, workspace,
-    input::ElectricField)
+    input::ElectricField, masks)
     pad = size(workspace.field_stack, 1)
     @inbounds for branch in axes(workspace.field_stack, 3), y in 1:pad,
             x in 1:pad
         workspace.field_stack[x, y, branch] = input.values[x, y] *
-            workspace.defocus_stack[x, y, branch] *
+            masks[x, y, branch] *
             workspace.phasor[x, y]
     end
     return workspace.field_stack
 end
 
 function _form_curvature_field_input!(style::AcceleratorStyle,
-    workspace, input::ElectricField)
+    workspace, input::ElectricField, masks)
     phase = begin_kernel_phase(style)
     queue_kernel!(phase, curvature_branch_field_from_input_kernel!,
-        workspace.field_stack, input.values, workspace.defocus_stack,
+        workspace.field_stack, input.values, masks,
         workspace.phasor, size(workspace.field_stack, 1),
         size(workspace.field_stack, 3);
         ndrange=size(workspace.field_stack))
@@ -436,8 +435,8 @@ function form_wfs_optical_products!(
     plan::PreparedCurvatureOptics)
     validate_wfs_optics_binding(output, input, plan)
     style = execution_style(output[1].values)
-    _form_curvature_branch_fields!(style, plan.front_end, input, plan.plan.pupil_coefficients)
     workspace = plan.workspace
+    _form_curvature_branch_fields!(style, workspace, input, plan.plan)
     fraunhofer_intensity_stack!(workspace.intensity_stack,
         workspace.field_stack, workspace.fft_stack_plan)
     _sample_curvature_rate_planes!(style, output, plan.front_end)

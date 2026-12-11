@@ -692,7 +692,6 @@ function _require_exact_curvature_propagation_target(
         (
             workspace.phasor,
             workspace.field_stack,
-            workspace.defocus_stack,
             workspace.intensity_stack,
             workspace.cropped_plus,
             workspace.cropped_minus,
@@ -702,7 +701,6 @@ function _require_exact_curvature_propagation_target(
         (
             "Curvature phasor",
             "Curvature field stack",
-            "Curvature defocus stack",
             "Curvature intensity stack",
             "Curvature positive-defocus crop",
             "Curvature negative-defocus crop",
@@ -725,6 +723,8 @@ function _require_exact_wfs_target(
         plan.input, target, :wfs_optics)
     _require_exact_wfs_product_target(
         plan.output, target, :wfs_optics)
+    _require_exact_wfs_storage_target(plan.plan.defocus_masks, target, :wfs_optics,
+        "Curvature defocus masks")
     _require_exact_curvature_propagation_target(
         plan.workspace, target)
     return plan

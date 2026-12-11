@@ -47,6 +47,7 @@ import ..Backends:
     ScalarCPUStyle,
     _resolve_array_backend,
     _resolve_backend_selector,
+    allocate_device_array,
     backend,
     backend_maximum_value,
     backend_sum_value,

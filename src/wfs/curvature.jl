@@ -139,6 +139,14 @@ struct CurvaturePropagationPlan{
     branch_response::R
 end
 
+# Direct sensor calls reuse the last pair. Each prepared optics plan retains
+# its own reference, so preparing another colour never overwrites its masks.
+struct _CurvatureDefocusMasks{A}
+    rms_waves::Float64
+    pupil_resolution::Int
+    values::A
+end
+
 """
 Replaceable single-writer diffraction and sampling workspace for one Curvature
 propagation plan.
@@ -153,7 +161,7 @@ mutable struct CurvaturePropagationWorkspace{
 }
     phasor::C
     field_stack::CS
-    defocus_stack::CS
+    cached_defocus::Union{Nothing,_CurvatureDefocusMasks{CS}}
     intensity_stack::RS
     cropped_plus::R
     cropped_minus::R
@@ -222,7 +230,8 @@ end
 
 Construct a curvature WFS using two propagated defocus branches.
 
-`defocus_rms_nm` sets the RMS amplitude of the defocus term in nanometers.
+`defocus_rms_nm` is RMS optical path difference in nanometres. The positive
+and negative branches apply equal and opposite phase at the input wavelength.
 `branch_response` models intra-/extra-focal throughput and background imbalance.
 `readout_crop_resolution` selects the square detector-plane crop before export and
 `readout_pixels_per_sample` controls the exported frame sampling for frame-style
@@ -239,8 +248,7 @@ function CurvatureWFS(tel::Telescope; pupil_samples::Int, defocus_rms_nm::Real=5
         throw(InvalidConfiguration("telescope resolution must be divisible by pupil_samples"))
     diffraction_padding >= 1 ||
         throw(InvalidConfiguration("diffraction_padding must be >= 1"))
-    defocus_rms_nm >= 0 ||
-        throw(InvalidConfiguration("defocus_rms_nm must be >= 0"))
+    rms_nm = Optics._converted_nonnegative_finite(defocus_rms_nm, T, "Curvature defocus RMS (nm)")
     readout_crop_resolution > 0 ||
         throw(InvalidConfiguration("readout_crop_resolution must be > 0"))
     readout_crop_resolution <= tel.params.resolution ||
@@ -254,15 +262,13 @@ function CurvatureWFS(tel::Telescope; pupil_samples::Int, defocus_rms_nm::Real=5
     n = tel.params.resolution
     pad = n * diffraction_padding
     response = convert_curvature_branch_response(branch_response, T)
-    defocus_pair = CurvatureDefocusPair(T(defocus_rms_nm),
-        diffraction_padding)
+    defocus_pair = CurvatureDefocusPair(rms_nm, diffraction_padding)
     propagation_plan = CurvaturePropagationPlan(defocus_pair, n,
         pupil_samples, Int(readout_crop_resolution),
         Int(readout_pixels_per_sample), response)
     n_branches = 2
     phasor = backend{Complex{T}}(undef, pad, pad)
     field_stack = backend{Complex{T}}(undef, pad, pad, n_branches)
-    defocus_stack = similar(field_stack)
     intensity_stack = backend{T}(undef, pad, pad, n_branches)
     cropped_plus = backend{T}(undef, propagation_plan.readout_crop_resolution,
         propagation_plan.readout_crop_resolution)
@@ -291,7 +297,7 @@ function CurvatureWFS(tel::Telescope; pupil_samples::Int, defocus_rms_nm::Real=5
     }(
         phasor,
         field_stack,
-        defocus_stack,
+        nothing,
         intensity_stack,
         cropped_plus,
         cropped_minus,
@@ -309,7 +315,6 @@ function CurvatureWFS(tel::Telescope; pupil_samples::Int, defocus_rms_nm::Real=5
         typeof(front_end),typeof(acquisition),typeof(selector),
     }(front_end, acquisition)
     build_curvature_phasor!(curvature_propagation_workspace(wfs).phasor)
-    build_curvature_defocus_masks!(wfs)
     return wfs
 end
 
@@ -372,32 +377,38 @@ function build_curvature_phasor!(style::AcceleratorStyle, phasor::AbstractMatrix
     return phasor
 end
 
-function host_curvature_defocus_stack(wfs::CurvatureWFS)
-    plan = curvature_propagation_plan(wfs)
-    workspace = curvature_propagation_workspace(wfs)
-    T = eltype(workspace.frame_plus)
+function _curvature_defocus_masks(propagation::PreparedCurvaturePropagation, wavelength_m)
+    plan = curvature_propagation_plan(propagation)
+    workspace = curvature_propagation_workspace(propagation)
     n = plan.pupil_resolution
     pad = size(workspace.field_stack, 1)
-    cx = (pad + 1) / 2
-    radius = T(n) / 2
-    out = Array{Complex{T}}(undef, pad, pad, 2)
-    inv_waves = plan.defocus_pair.rms_nm / T(1e9)
-    @inbounds for j in 1:pad, i in 1:pad
-        x = (T(i) - T(cx)) / radius
-        y = (T(j) - T(cx)) / radius
-        r2 = x * x + y * y
-        z4 = r2 <= one(T) ? sqrt(T(3)) * (T(2) * r2 - one(T)) : zero(T)
-        phase_cycles = inv_waves * z4
-        out[i, j, 1] = cispi(T(2) * phase_cycles)
-        out[i, j, 2] = cispi(-T(2) * phase_cycles)
+    λ = Optics._converted_positive_finite(wavelength_m, Float64, "Curvature wavelength (m)")
+    rms_nm = Float64(plan.defocus_pair.rms_nm)
+    rms_waves = λ <= 1 ? rms_nm / (λ * 1e9) : (rms_nm / λ) * 1e-9
+    target = compute_device(workspace.field_stack)
+    cached = workspace.cached_defocus
+    if !isnothing(cached) && cached.rms_waves == rms_waves && cached.pupil_resolution == n &&
+            size(cached.values) == size(workspace.field_stack) && compute_device(cached.values) == target
+        return cached.values
     end
-    return out
-end
 
-function build_curvature_defocus_masks!(wfs::CurvatureWFS)
-    copyto!(curvature_propagation_workspace(wfs).defocus_stack,
-        host_curvature_defocus_stack(wfs))
-    return wfs
+    # On the unit disk Z₄ = √3 (2ρ² − 1). The two phase factors are
+    # exp(±2πi · RMS_OPD[m] · Z₄ / λ[m]); outside the disk they are unity.
+    phase_scale = 2sqrt(3.0) * rms_waves
+    isfinite(phase_scale) || throw(InvalidConfiguration("Curvature defocus phase must be finite"))
+    center = (pad + 1) / 2
+    radius = n / 2
+    host = Array{eltype(workspace.field_stack)}(undef, pad, pad, 2)
+    @inbounds for j in 1:pad, i in 1:pad
+        r2 = ((i - center) / radius)^2 + ((j - center) / radius)^2
+        positive = r2 <= 1 ? cispi(phase_scale * (2r2 - 1)) : one(ComplexF64)
+        host[i, j, 1] = positive
+        host[i, j, 2] = conj(positive)
+    end
+    masks = allocate_device_array(target, eltype(host), size(host)...)
+    copyto!(masks, host)
+    workspace.cached_defocus = _CurvatureDefocusMasks(rms_waves, n, masks)
+    return masks
 end
 
 function sample_curvature_frames!(wfs::CurvatureWFS)
@@ -517,6 +528,7 @@ function curvature_intensity!(::ScalarCPUStyle, wfs::CurvatureWFS,
     pupil::PupilFunction, src::AbstractSource)
     _require_curvature_pupil_geometry(wfs, pupil)
     workspace = curvature_propagation_workspace(wfs)
+    defocus_stack = _curvature_defocus_masks(curvature_propagation(wfs), wavelength(src))
     n = pupil.metadata.dimensions[1]
     pad = size(workspace.field_stack, 1)
     ox = div(pad - n, 2)
@@ -531,8 +543,8 @@ function curvature_intensity!(::ScalarCPUStyle, wfs::CurvatureWFS,
             xx = ox + x
             yy = oy + y
             common = val * workspace.phasor[xx, yy]
-            workspace.field_stack[xx, yy, 1] = common * workspace.defocus_stack[xx, yy, 1]
-            workspace.field_stack[xx, yy, 2] = common * workspace.defocus_stack[xx, yy, 2]
+            workspace.field_stack[xx, yy, 1] = common * defocus_stack[xx, yy, 1]
+            workspace.field_stack[xx, yy, 2] = common * defocus_stack[xx, yy, 2]
         end
     end
     fraunhofer_intensity_stack!(workspace.intensity_stack,
@@ -544,6 +556,7 @@ function curvature_intensity!(style::AcceleratorStyle, wfs::CurvatureWFS,
     pupil::PupilFunction, src::AbstractSource)
     _require_curvature_pupil_geometry(wfs, pupil)
     workspace = curvature_propagation_workspace(wfs)
+    defocus_stack = _curvature_defocus_masks(curvature_propagation(wfs), wavelength(src))
     n = pupil.metadata.dimensions[1]
     pad = size(workspace.field_stack, 1)
     ox = div(pad - n, 2)
@@ -553,7 +566,7 @@ function curvature_intensity!(style::AcceleratorStyle, wfs::CurvatureWFS,
     phase = begin_kernel_phase(style)
     queue_kernel!(phase, curvature_branch_field_stack_kernel!,
         workspace.field_stack, pupil.amplitude, pupil.opd,
-        workspace.defocus_stack, workspace.phasor, amp_scale, opd_to_cycles, ox, oy,
+        defocus_stack, workspace.phasor, amp_scale, opd_to_cycles, ox, oy,
         n, pad;
         ndrange=size(workspace.field_stack))
     finish_kernel_phase!(phase)
@@ -563,37 +576,11 @@ function curvature_intensity!(style::AcceleratorStyle, wfs::CurvatureWFS,
 end
 
 function curvature_branch_stack_from_field!(wfs::CurvatureWFS, field::ElectricField)
-    return curvature_branch_stack_from_field!(
-        execution_style(curvature_propagation_workspace(wfs).field_stack),
-        wfs, field)
-end
-
-function curvature_branch_stack_from_field!(::ScalarCPUStyle, wfs::CurvatureWFS, field::ElectricField)
     workspace = curvature_propagation_workspace(wfs)
-    size(field.values) == (size(workspace.field_stack, 1),
-        size(workspace.field_stack, 2)) ||
-        throw(DimensionMismatchError("ElectricField padded resolution must match CurvatureWFS diffraction grid"))
-    n_branches = size(workspace.field_stack, 3)
-    pad = size(workspace.field_stack, 1)
-    @inbounds for branch in 1:n_branches, y in 1:pad, x in 1:pad
-        workspace.field_stack[x, y, branch] = field.values[x, y] *
-            workspace.defocus_stack[x, y, branch] * workspace.phasor[x, y]
-    end
-    return workspace.field_stack
-end
-
-function curvature_branch_stack_from_field!(style::AcceleratorStyle, wfs::CurvatureWFS, field::ElectricField)
-    workspace = curvature_propagation_workspace(wfs)
-    size(field.values) == (size(workspace.field_stack, 1),
-        size(workspace.field_stack, 2)) ||
-        throw(DimensionMismatchError("ElectricField padded resolution must match CurvatureWFS diffraction grid"))
-    phase = begin_kernel_phase(style)
-    queue_kernel!(phase, curvature_branch_field_from_input_kernel!, workspace.field_stack,
-        field.values, workspace.defocus_stack, workspace.phasor,
-        size(workspace.field_stack, 1), size(workspace.field_stack, 3);
-        ndrange=size(workspace.field_stack))
-    finish_kernel_phase!(phase)
-    return workspace.field_stack
+    size(field.values) == size(workspace.phasor) || throw(DimensionMismatchError(
+        "ElectricField padded resolution must match CurvatureWFS diffraction grid"))
+    masks = _curvature_defocus_masks(curvature_propagation(wfs), modulated_input_wavelength(field))
+    return _form_curvature_field_input!(execution_style(workspace.field_stack), workspace, field, masks)
 end
 
 function curvature_intensity_from_field!(wfs::CurvatureWFS,
@@ -642,6 +629,7 @@ end
     pupil::PupilFunction, src::AbstractSource)
     require_leaf_source(src, "CurvatureWFS runtime preparation")
     _require_curvature_pupil_geometry(wfs, pupil)
+    _curvature_defocus_masks(curvature_propagation(wfs), wavelength(src))
     return wfs
 end
 

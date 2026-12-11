@@ -5,6 +5,7 @@
 
 zernike_field_checks(CPUBackend())
 zernike_curvature_precision_checks(CPUBackend())
+curvature_analytic_phase_checks(CPUBackend())
 
 @testset "Zernike optical front end" begin
     tel = Telescope(resolution=32, diameter=8.0, central_obstruction=0.0)
@@ -135,9 +136,9 @@ end
     scalar = prepare_wfs_optics(scalar_front_end, pupil, scalar_rates)
     accelerated = prepare_wfs_optics(accelerated_front_end, pupil, accelerated_rates)
     scalar_fields = copy(WavefrontSensors._form_curvature_branch_fields!(
-        ScalarCPUStyle(), scalar_front_end, pupil, scalar.plan.pupil_coefficients))
+        ScalarCPUStyle(), scalar.workspace, pupil, scalar.plan))
     accelerated_fields = copy(WavefrontSensors._form_curvature_branch_fields!(
-        KA_CPU_STYLE, accelerated_front_end, pupil, accelerated.plan.pupil_coefficients))
+        KA_CPU_STYLE, accelerated.workspace, pupil, accelerated.plan))
     @test accelerated_fields ≈ scalar_fields rtol=T(2e-12) atol=T(2e-12)
 
     scalar_workspace = scalar_sensor.front_end.propagation.workspace
@@ -160,10 +161,10 @@ end
     fill_electric_field!(field, pupil, field_plan)
     scalar_field_stack = copy(
         WavefrontSensors._form_curvature_field_input!(
-            ScalarCPUStyle(), scalar_workspace, field))
+            ScalarCPUStyle(), scalar_workspace, field, scalar.plan.defocus_masks))
     accelerated_field_stack = copy(
         WavefrontSensors._form_curvature_field_input!(
-            KA_CPU_STYLE, accelerated_workspace, field))
+            KA_CPU_STYLE, accelerated_workspace, field, accelerated.plan.defocus_masks))
     @test accelerated_field_stack ≈ scalar_field_stack
 
     accelerated_rates = curvature_rate_maps(accelerated_front_end, pupil)

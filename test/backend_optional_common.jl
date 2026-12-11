@@ -1285,6 +1285,7 @@ function run_optional_zernike_curvature_stages(
     selector = backend_selector(B)
     zernike_field_checks(selector)
     zernike_curvature_precision_checks(selector)
+    curvature_analytic_phase_checks(selector)
     T = Float32
     cpu_tel = Telescope(resolution=8, diameter=T(4),
         central_obstruction=zero(T), T=T, backend=CPUBackend())
