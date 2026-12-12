@@ -89,12 +89,15 @@ end
 function propagation_output(field::ElectricField,
     model::AbstractPropagationModel)
     _require_model_match(field, model)
-    return _allocate_propagation_output(field, propagation_output_metadata(model))
+    return _allocate_propagation_output(field, propagation_output_metadata(model); initialize=true)
 end
 
-function _allocate_propagation_output(field, output)
+# Train junctions are private and fully overwritten before their first read.
+function _allocate_propagation_output(field, output; initialize=false)
     values = _with_compute_device(output.device) do
-        similar(field.values, output.numeric_type, output.dimensions)
+        buffer = similar(field.values, output.numeric_type, output.dimensions)
+        initialize && fill!(buffer, zero(eltype(buffer)))
+        return buffer
     end
     return ElectricField(output, values)
 end

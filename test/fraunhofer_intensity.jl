@@ -21,6 +21,7 @@ function test_padded_pupil_coordinates(selector)
         formation = prepare_pupil_field(pupil, source, field)
         model = FraunhoferPropagation(field)
         focal = propagation_output(field, model)
+        @test all(iszero, Array(field_values(focal)))
         m = n * padding
         offset = (m - n) ÷ 2
         @test field.metadata.centering == pupil.metadata.centering

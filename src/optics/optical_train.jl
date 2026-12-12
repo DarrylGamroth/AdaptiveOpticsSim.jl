@@ -59,7 +59,9 @@ _train_parts(train::_PreparedOpticalTrain) = (train.stages, train.workspace)
 function _prepare_train_stage(field, stage, output, terminal)
     model = _prepare_optical_stage(field, stage)
     _require_model_match(field, model)
-    return model, terminal ? output : propagation_output(field, model)
+    destination = terminal ? output :
+        _allocate_propagation_output(field, propagation_output_metadata(model))
+    return model, destination
 end
 
 # Only the graph supplies a fixed final product. Its private junctions and
