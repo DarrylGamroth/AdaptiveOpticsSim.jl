@@ -150,65 +150,23 @@ end
     end
 end
 
-@testset "Reference bundle baselines" begin
-    oopao_bundle = load_reference_bundle(default_reference_root())
-    @test !isempty(reference_cases(oopao_bundle, :oopao))
-    @test isempty(reference_cases(oopao_bundle, :specula))
-
-    specula_root = default_specula_reference_root()
-    if has_specula_reference_bundle(specula_root)
-        specula_bundle = load_reference_bundle(specula_root)
-        @test specula_bundle.metadata["baseline"] == "specula"
-        @test !isempty(reference_cases(specula_bundle, :specula))
-        @test isempty(reference_cases(specula_bundle, :oopao))
+@testset "$(uppercase(string(baseline))) reference regression" for (baseline, root) in (
+        (:oopao, default_reference_root()), (:specula, default_specula_reference_root()))
+    # Both bundles ship with the tests. A missing manifest is an error.
+    bundle = load_reference_bundle(root)
+    cases = maintained_reference_cases(bundle, baseline)
+    @test !isempty(cases)
+    if baseline === :specula
+        @test bundle.metadata["baseline"] == "specula"
+        @test isempty(reference_cases(bundle, :oopao))
     else
-        @info "Skipping SPECULA reference baseline inventory; no manifest found" root=specula_root
-        @test true
+        @test isempty(reference_cases(bundle, :specula))
+        @test all(case -> case.kind !== :closed_loop_trace, cases)
     end
-end
-
-@testset "OOPAO reference regression" begin
-    root = default_reference_root()
-    if has_reference_bundle(root)
-        bundle = load_reference_bundle(root)
-        @test !isempty(bundle.cases)
-        cases = maintained_reference_cases(bundle, :oopao)
-        @test !isempty(cases)
-        @test all(!retired_estimator_reference(case) for case in cases)
-        legacy_loops = filter(case -> case.kind === :closed_loop_trace,
-            reference_cases(bundle, :oopao))
-        @test all(retired_estimator_reference, legacy_loops)
-        @test all(case -> case ∉ cases, legacy_loops)
-        for case in cases
-            @testset "$(case.id)" begin
-                result = validate_reference_case(case)
-                @test size(result.actual) == size(result.expected)
-                @test result.ok
-            end
-        end
-    else
-        @info "Skipping OOPAO reference regression; no manifest found" root=root
-        @test true
-    end
-end
-
-@testset "SPECULA reference regression" begin
-    root = default_specula_reference_root()
-    if has_specula_reference_bundle(root)
-        bundle = load_reference_bundle(root)
-        cases = maintained_reference_cases(bundle, :specula)
-        @test !isempty(cases)
-        @test all(!retired_estimator_reference(case) for case in cases)
-        for case in cases
-            @testset "$(case.id)" begin
-                result = validate_reference_case(case)
-                @test size(result.actual) == size(result.expected)
-                @test result.ok
-            end
-        end
-    else
-        @info "Skipping SPECULA reference regression; no manifest found" root=root
-        @test true
+    @testset "$(case.id)" for case in cases
+        result = validate_reference_case(case)
+        @test size(result.actual) == size(result.expected)
+        @test result.ok
     end
 end
 

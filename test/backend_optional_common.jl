@@ -3408,18 +3408,18 @@ function run_optional_backend_smoke(::Type{B}) where {B<:AdaptiveOpticsSim.Backe
     pkg_path = Base.find_package(pkg)
     if pkg_path === nothing
         @info "Skipping $(backend_label(B)) smoke: $(pkg).jl is not available in this environment"
-        @test true
+        @test_skip pkg_path !== nothing
         return nothing
     end
 
     if !backend_preloaded(B)
         @info "Skipping $(backend_label(B)) smoke: preload $(pkg).jl before AdaptiveOpticsSim with the dedicated hardware test entry point"
-        @test true
+        @test_skip backend_preloaded(B)
         return nothing
     end
     if !backend_functional(B)
         @info "Skipping $(backend_label(B)) smoke: backend runtime/device is not functional on this host"
-        @test true
+        @test_skip backend_functional(B)
         return nothing
     end
 
@@ -3449,7 +3449,6 @@ function run_optional_backend_smoke(::Type{B}) where {B<:AdaptiveOpticsSim.Backe
         run_smoke_matrix = Base.invokelatest(
             getfield, Main, :run_gpu_smoke_matrix)
         Base.invokelatest(run_smoke_matrix, B)
-        @test true
         return nothing
     end
 
