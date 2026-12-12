@@ -21,12 +21,16 @@
         bundle.metadata["superseded_reference_cases"]))
     @test superseded_reference_cases ==
         Set(("atmosphere_short", "atmosphere_long"))
+    results = Dict(case.id => validate_gate0_case(case) for case in bundle.cases)
     for case in bundle.cases
         @testset "$(case.id)" begin
             @test case.baseline === :julia_gate0
-            result = validate_gate0_case(case)
+            result = results[case.id]
             @test size(result.actual) == size(result.expected)
             if case.id in superseded_reference_cases
+                # The historic arrays used phase as OPD. Check the physical
+                # conversion below, and guard against restoring those values.
+                @test all(isfinite, result.actual)
                 @test !result.ok
             else
                 @test result.ok
@@ -36,7 +40,7 @@
 
     radiometric = only(case for case in bundle.cases
         if case.kind === :gate0_radiometric_chain)
-    radiometric_actual = compute_gate0_actual(radiometric)
+    radiometric_actual = results[radiometric.id].actual
     flux = @view radiometric_actual[:, :, 1]
     field_intensity = @view radiometric_actual[:, :, 2]
     psf = @view radiometric_actual[:, :, 3]
@@ -60,7 +64,7 @@
         if case.kind === :gate0_spectral_psf]
     @test length(spectral_cases) == 2
     for case in spectral_cases
-        actual = compute_gate0_actual(case)
+        actual = results[case.id].actual
         @views @test actual[:, :, end] ≈
             sum(actual[:, :, 1:end-1]; dims=3)[:, :, 1]
         wavelengths = Float64.(case.config["spectrum"]["wavelengths"])
@@ -76,7 +80,7 @@
 
     science = only(case for case in bundle.cases
         if case.kind === :gate0_direct_science)
-    science_actual = compute_gate0_actual(science)
+    science_actual = results[science.id].actual
     @views begin
         @test science_actual[:, :, 1] ≈ science_actual[:, :, 3]
         @test science_actual[:, :, 2] ≈ science_actual[:, :, 4]
@@ -93,9 +97,14 @@
         declared_duration = Float64(
             case.config["atmosphere"]["legacy_elapsed_duration"])
         @test declared_duration == telescope_dt * steps
-        actual = compute_gate0_actual(case)
+        actual = results[case.id].actual
+        # With the same seeded phase and r₀, OPD = λφ/(2π) in every direction.
+        doubled = deepcopy(case)
+        doubled.config["atmosphere"]["reference_wavelength_m"] *= 2
+        @test gate0_atmosphere_directions(doubled) ≈ 2 .* actual
         tel = gate0_telescope(case)
         @views begin
+            @test sum(abs2, actual[:, :, 2]) > 0
             @test actual[:, :, 2] == actual[:, :, 1] .* pupil_mask(tel)
             @test actual[:, :, 3] != actual[:, :, 2]
             @test actual[:, :, 4] != actual[:, :, 3]
