@@ -10,7 +10,7 @@ function assert_prepared_device_execution_context_conformance(
     O,
 }
     @test @inferred(
-        Backends._prepared_device_execution_compute_device(context)) ==
+        Backends.compute_device(context)) ==
         target
     caller_context = observe()
     active_context =
@@ -30,10 +30,10 @@ function assert_prepared_device_execution_context_conformance(
     @test caught === injected
     @test observe() == caller_context
     @test @inferred(
-        Backends._synchronize_prepared_device_execution_context!(context)) ===
+        Backends._synchronize_context!(context)) ===
         nothing
     @test @inferred(
-        Backends._synchronize_prepared_device_execution_context_blocking!(
+        Backends._synchronize_context_blocking!(
             context,
         )) === nothing
     return nothing

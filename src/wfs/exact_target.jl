@@ -740,7 +740,7 @@ function _require_exact_wfs_target(
     _require_exact_wfs_product_target(
         optical_product, target, :acquisition)
     _require_exact_wfs_observation_target(plan.observation, target)
-    _require_exact_detector_acquisition_target(plan.acquisition, target)
+    _validate_target(plan.acquisition, target)
     return plan
 end
 
@@ -753,7 +753,7 @@ function _require_exact_wfs_target(
     _require_exact_wfs_product_target(
         plan.optical_product, target, :acquisition)
     _require_exact_wfs_observation_target(plan.observation, target)
-    _require_exact_counting_detector_target(plan.detector, target)
+    _validate_target(plan.detector, target)
     return plan
 end
 

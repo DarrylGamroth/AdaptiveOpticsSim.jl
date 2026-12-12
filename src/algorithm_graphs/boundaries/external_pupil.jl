@@ -220,7 +220,7 @@ function _prepare_external_exposure_execution(::Type{T}, graph, exposure, intens
         # zero-valued cold exposure buffers are touched; no history/RNG advances.
         validate(); accumulate(); accumulate_full(); clear(); finish()
         response === nothing || finish_response()
-        _synchronize_prepared_device_execution_context!(context)
+        _synchronize_context!(context)
         capture = f -> Backends._capture_prepared_device_kernel_graph(f,context)
         return _ExternalExposureExecution(context,validation,host_validation,overlap,host_overlap,duration_ns,
             capture(validate),capture(accumulate),capture(accumulate_full),capture(finish),capture(clear),
@@ -234,7 +234,7 @@ function _validate_external_intensity!(execution::_ExternalExposureExecution, in
             (intensity,execution.validation))
         Backends._copy_prepared_device_buffer!(
             execution.context, parent(execution.host_validation), execution.validation)
-        Backends._synchronize_prepared_device_execution_context_blocking!(execution.context)
+        Backends._synchronize_context_blocking!(execution.context)
     end
     # Validation is complete before admission or exposure mutation.
     all(flag -> iszero(flag & UInt8(1)),execution.host_validation) ||
@@ -281,7 +281,7 @@ _finish_exposure!(execution::_ExternalExposureExecution,exposure,response::Named
 _synchronize_exposure_image!(::Nothing, image) =
     Backends.synchronize_backend!(execution_style(image))
 _synchronize_exposure_image!(execution::_ExternalExposureExecution, image) =
-    _synchronize_prepared_device_execution_context_blocking!(execution.context)
+    _synchronize_context_blocking!(execution.context)
 _clear_exposure!(::Nothing,exposure) = (fill!(exposure.integrated,0); nothing)
 _clear_exposure!(execution::_ExternalExposureExecution,exposure) =
     _launch_prepared_device_graph!(execution.clear,execution.context,(exposure.integrated,))
@@ -804,13 +804,13 @@ end
 
 function _publish_external_pupil_products!(bindings::Tuple, context)
     _copy_external_pupil_products!(bindings)
-    _synchronize_prepared_device_execution_context!(context)
+    _synchronize_context!(context)
     return nothing
 end
 
 function _publish_external_pupil_products!(publication::NamedTuple, context)
     _launch_prepared_device_graph!(publication.capture, context, publication.arrays)
-    _synchronize_prepared_device_execution_context_blocking!(context)
+    _synchronize_context_blocking!(context)
     return nothing
 end
 
@@ -887,7 +887,7 @@ function _validate_observation_variants!(
 end
 
 @inline _synchronize_external_response!(execution, context) =
-    _synchronize_prepared_graph_execution_context!(execution, context)
+    _synchronize_graph!(execution, context)
 
 _emit_observation!(emit::F, ::Nothing, context, name, image, metadata) where {F} =
     emit(name, image, metadata)
@@ -936,7 +936,7 @@ function _integrate_observation!(emit::F, name, graph, observation, exposure, ex
         emitted = _integrate_intensity!(receive,exposure,intensity,timestamp,duration,execution;
             validated, observation)
         # Complete the final clear before returning the borrowed storage.
-        _synchronize_prepared_device_execution_context_blocking!(execution.context)
+        _synchronize_context_blocking!(execution.context)
         emitted
     end
 end
@@ -1006,7 +1006,7 @@ function _reset_external_exposure!(prepared,name,time;image=false)
             _reset_intensity_exposure!(exposure,time,execution)
             image && _finish_exposure!(execution,exposure)
             # An independently prepared chopped variant can use another stream.
-            _synchronize_prepared_device_execution_context!(execution.context)
+            _synchronize_context!(execution.context)
         end
     end
     return nothing

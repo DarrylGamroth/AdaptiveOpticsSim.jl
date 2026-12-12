@@ -248,7 +248,7 @@ end
 function modulation_storage_replay!(captured, context)
     Backends._with_prepared_device_execution_context(context) do
         Backends._launch_prepared_device_graph!(captured, context)
-        Backends._synchronize_prepared_device_execution_context_blocking!(context)
+        Backends._synchronize_context_blocking!(context)
     end
     return nothing
 end
@@ -280,7 +280,7 @@ end
             CUDA.synchronize()
             captured = Backends._with_prepared_device_execution_context(context) do
                 WavefrontSensors.enqueue_wfs_optical_products!(rate, pupil, prepared)
-                Backends._synchronize_prepared_device_execution_context_blocking!(context)
+                Backends._synchronize_context_blocking!(context)
                 Backends._capture_prepared_device_graph(context) do
                     WavefrontSensors.enqueue_wfs_optical_products!(rate, pupil, prepared)
                 end

@@ -267,6 +267,12 @@ writes caller-owned output.
 
 ## Detector Extensions
 
+`Backends.compute_device(context)` returns the exact device of a prepared
+execution context. Detector validation dispatches on the acquisition, sensor,
+response, readout or workspace through `Detectors._validate_target`.
+Check each resident array with `_require_device` and explicitly identify host
+staging buffers. Unknown implementations must fail validation.
+
 A detector family belongs in `Detectors` and composes the shared acquisition
 pipeline where possible. Keep these concerns distinct:
 

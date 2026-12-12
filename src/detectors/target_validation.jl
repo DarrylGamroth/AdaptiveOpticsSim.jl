@@ -105,8 +105,7 @@ const _COUNTING_DETECTOR_PRODUCTS_TARGET_VALIDATION_FIELDS = (
     )
 end
 
-@inline function _require_exact_detector_array_target(
-    storage::AbstractArray,
+@inline function _require_device(storage::AbstractArray,
     target::AbstractComputeDevice,
     label::AbstractString,
 )
@@ -115,19 +114,17 @@ end
     return storage
 end
 
-@inline _require_exact_optional_detector_array_target(
+@inline _require_optional_device(
     ::Nothing, ::AbstractComputeDevice, ::AbstractString) = nothing
 
-@inline function _require_exact_optional_detector_array_target(
-    storage::AbstractArray,
+@inline function _require_optional_device(storage::AbstractArray,
     target::AbstractComputeDevice,
     label::AbstractString,
 )
-    return _require_exact_detector_array_target(storage, target, label)
+    return _require_device(storage, target, label)
 end
 
-function _require_exact_optional_detector_array_target(
-    storage,
+function _require_optional_device(storage,
     ::AbstractComputeDevice,
     label::AbstractString,
 )
@@ -136,185 +133,148 @@ function _require_exact_optional_detector_array_target(
         "$(typeof(storage))"))
 end
 
-@inline function _require_exact_detector_response_target(
-    ::NullFrameResponse, ::AbstractComputeDevice)
-    return nothing
-end
+@inline _validate_target(::NullFrameResponse, ::AbstractComputeDevice) = nothing
 
-@inline function _require_exact_detector_response_target(
+@inline function _validate_target(
     response::GaussianPixelResponse, target::AbstractComputeDevice)
-    _require_exact_detector_array_target(
-        response.kernel, target, "detector Gaussian response kernel")
+    _require_device(response.kernel, target, "detector Gaussian response kernel")
     return response
 end
 
-@inline function _require_exact_detector_response_target(
+@inline function _validate_target(
     response::SampledFrameResponse, target::AbstractComputeDevice)
-    _require_exact_detector_array_target(
-        response.kernel, target, "detector sampled response kernel")
+    _require_device(response.kernel, target, "detector sampled response kernel")
     return response
 end
 
-@inline function _require_exact_detector_response_target(
+@inline function _validate_target(
     response::RectangularPixelAperture, target::AbstractComputeDevice)
-    _require_exact_detector_array_target(
+    _require_device(
         response.kernel_x, target, "detector pixel-aperture x kernel")
-    _require_exact_detector_array_target(
+    _require_device(
         response.kernel_y, target, "detector pixel-aperture y kernel")
     return response
 end
 
-function _require_exact_detector_response_target(
-    response::AbstractFrameResponse, ::AbstractComputeDevice)
+function _validate_target(response::AbstractFrameResponse, ::AbstractComputeDevice)
     throw(InvalidConfiguration(
         "no exact-target validator is defined for detector response " *
         "$(typeof(response))"))
 end
 
-@inline function _require_exact_detector_coupling_target(
-    ::NullChargeCoupling, ::AbstractComputeDevice)
-    return nothing
-end
+@inline _validate_target(::NullChargeCoupling, ::AbstractComputeDevice) = nothing
 
-@inline function _require_exact_detector_coupling_target(
+@inline function _validate_target(
     coupling::InterpixelCapacitance, target::AbstractComputeDevice)
-    _require_exact_detector_response_target(coupling.response, target)
+    _validate_target(coupling.response, target)
     return coupling
 end
 
-function _require_exact_detector_coupling_target(
-    coupling::AbstractChargeCouplingModel, ::AbstractComputeDevice)
+function _validate_target(coupling::AbstractChargeCouplingModel, ::AbstractComputeDevice)
     throw(InvalidConfiguration(
         "no exact-target validator is defined for detector charge coupling " *
         "$(typeof(coupling))"))
 end
 
-@inline function _require_exact_detector_defect_target(
-    ::NullDetectorDefectModel, ::AbstractComputeDevice)
-    return nothing
-end
+@inline _validate_target(::NullDetectorDefectModel, ::AbstractComputeDevice) = nothing
 
-@inline function _require_exact_detector_defect_target(
+@inline function _validate_target(
     model::PixelResponseNonuniformity, target::AbstractComputeDevice)
-    _require_exact_detector_array_target(
-        model.gain_map, target, "detector PRNU gain map")
+    _require_device(model.gain_map, target, "detector PRNU gain map")
     return model
 end
 
-@inline function _require_exact_detector_defect_target(
+@inline function _validate_target(
     model::DarkSignalNonuniformity, target::AbstractComputeDevice)
-    _require_exact_detector_array_target(
-        model.dark_map, target, "detector DSNU dark map")
+    _require_device(model.dark_map, target, "detector DSNU dark map")
     return model
 end
 
-@inline function _require_exact_detector_defect_target(
-    model::BadPixelMask, target::AbstractComputeDevice)
-    _require_exact_detector_array_target(
-        model.mask, target, "detector bad-pixel mask")
+@inline function _validate_target(model::BadPixelMask, target::AbstractComputeDevice)
+    _require_device(model.mask, target, "detector bad-pixel mask")
     return model
 end
 
-@inline _require_exact_detector_defect_stages_target(
-    ::Tuple{}, ::AbstractComputeDevice) = nothing
+@inline _validate_defect_stages(::Tuple{}, ::AbstractComputeDevice) = nothing
 
-@inline function _require_exact_detector_defect_stages_target(
-    stages::Tuple, target::AbstractComputeDevice)
-    _require_exact_detector_defect_target(first(stages), target)
-    _require_exact_detector_defect_stages_target(Base.tail(stages), target)
+@inline function _validate_defect_stages(stages::Tuple, target::AbstractComputeDevice)
+    _validate_target(first(stages), target)
+    _validate_defect_stages(Base.tail(stages), target)
     return stages
 end
 
-@inline function _require_exact_detector_defect_target(
+@inline function _validate_target(
     model::CompositeDetectorDefectModel, target::AbstractComputeDevice)
-    _require_exact_detector_defect_stages_target(model.stages, target)
+    _validate_defect_stages(model.stages, target)
     return model
 end
 
-function _require_exact_detector_defect_target(
-    model::AbstractDetectorDefectModel, ::AbstractComputeDevice)
+function _validate_target(model::AbstractDetectorDefectModel, ::AbstractComputeDevice)
     throw(InvalidConfiguration(
         "no exact-target validator is defined for detector defect model " *
         "$(typeof(model))"))
 end
 
-@inline _require_exact_cmos_read_noise_target(
-    ::NullCMOSReadNoise, ::AbstractComputeDevice) = nothing
+@inline _validate_target(::NullCMOSReadNoise, ::AbstractComputeDevice) = nothing
 
-@inline function _require_exact_cmos_read_noise_target(
-    model::CMOSReadNoiseMap, target::AbstractComputeDevice)
-    _require_exact_detector_array_target(
-        model.sigma, target, "detector CMOS read-noise map")
+@inline function _validate_target(model::CMOSReadNoiseMap, target::AbstractComputeDevice)
+    _require_device(model.sigma, target, "detector CMOS read-noise map")
     return model
 end
 
-function _require_exact_cmos_read_noise_target(
-    model::AbstractCMOSReadNoiseModel, ::AbstractComputeDevice)
+function _validate_target(model::AbstractCMOSReadNoiseModel, ::AbstractComputeDevice)
     throw(InvalidConfiguration(
         "no exact-target validator is defined for CMOS read-noise model " *
         "$(typeof(model))"))
 end
 
-@inline _require_exact_cmos_output_target(
-    ::NullCMOSOutputModel, ::AbstractComputeDevice) = nothing
+@inline _validate_target(::NullCMOSOutputModel, ::AbstractComputeDevice) = nothing
 
-@inline function _require_exact_cmos_output_target(
+@inline function _validate_target(
     model::StaticCMOSOutputPattern, target::AbstractComputeDevice)
-    _require_exact_detector_array_target(
-        model.gains, target, "detector CMOS output gains")
-    _require_exact_detector_array_target(
-        model.offsets, target, "detector CMOS output offsets")
+    _require_device(model.gains, target, "detector CMOS output gains")
+    _require_device(model.offsets, target, "detector CMOS output offsets")
     return model
 end
 
-function _require_exact_cmos_output_target(
-    model::AbstractCMOSOutputModel, ::AbstractComputeDevice)
+function _validate_target(model::AbstractCMOSOutputModel, ::AbstractComputeDevice)
     throw(InvalidConfiguration(
         "no exact-target validator is defined for CMOS output model " *
         "$(typeof(model))"))
 end
 
-@inline _require_exact_detector_sensor_target(
-    ::CCDSensor, ::AbstractComputeDevice) = nothing
-@inline _require_exact_detector_sensor_target(
-    ::EMCCDSensor, ::AbstractComputeDevice) = nothing
-@inline _require_exact_detector_sensor_target(
-    ::InGaAsSensor, ::AbstractComputeDevice) = nothing
-@inline _require_exact_detector_sensor_target(
-    ::HgCdTeSensor, ::AbstractComputeDevice) = nothing
-@inline _require_exact_detector_sensor_target(
-    ::HgCdTeAvalancheArraySensor, ::AbstractComputeDevice) = nothing
+@inline _validate_target(::CCDSensor, ::AbstractComputeDevice) = nothing
+@inline _validate_target(::EMCCDSensor, ::AbstractComputeDevice) = nothing
+@inline _validate_target(::InGaAsSensor, ::AbstractComputeDevice) = nothing
+@inline _validate_target(::HgCdTeSensor, ::AbstractComputeDevice) = nothing
+@inline _validate_target(::HgCdTeAvalancheArraySensor, ::AbstractComputeDevice) = nothing
 
-@inline function _require_exact_detector_sensor_target(
-    sensor::CMOSSensor, target::AbstractComputeDevice)
-    _require_exact_cmos_read_noise_target(sensor.readout_noise_model, target)
-    _require_exact_cmos_output_target(sensor.output_model, target)
+@inline function _validate_target(sensor::CMOSSensor, target::AbstractComputeDevice)
+    _validate_target(sensor.readout_noise_model, target)
+    _validate_target(sensor.output_model, target)
     return sensor
 end
 
-function _require_exact_detector_sensor_target(
-    sensor::AbstractFrameSensor, ::AbstractComputeDevice)
+function _validate_target(sensor::AbstractFrameSensor, ::AbstractComputeDevice)
     throw(InvalidConfiguration(
         "no exact-target validator is defined for frame-detector sensor " *
         "$(typeof(sensor))"))
 end
 
-@inline _require_exact_detector_background_target(
+@inline _validate_target(
     ::NoBackground, ::AbstractComputeDevice, ::AbstractString) = nothing
-@inline _require_exact_detector_background_target(
+@inline _validate_target(
     ::ScalarBackground, ::AbstractComputeDevice, ::AbstractString) = nothing
 
-@inline function _require_exact_detector_background_target(
-    background::BackgroundFrame,
+@inline function _validate_target(background::BackgroundFrame,
     target::AbstractComputeDevice,
     label::AbstractString,
 )
-    _require_exact_detector_array_target(background.map, target, label)
+    _require_device(background.map, target, label)
     return background
 end
 
-function _require_exact_detector_background_target(
-    background::BackgroundModel,
+function _validate_target(background::BackgroundModel,
     ::AbstractComputeDevice,
     label::AbstractString,
 )
@@ -323,8 +283,7 @@ function _require_exact_detector_background_target(
         "$(typeof(background))"))
 end
 
-@inline function _require_detector_target_validation_layout(
-    detector::Detector)
+@inline function _require_detector_layout(detector::Detector)
     fieldnames(typeof(detector.state)) ==
         _DETECTOR_STATE_TARGET_VALIDATION_FIELDS || throw(
         InvalidConfiguration(
@@ -340,8 +299,7 @@ end
     return detector
 end
 
-@inline function _require_detector_readout_target_validation_layout(
-    products::FrameReadoutProducts,
+@inline function _require_readout_layout(products::FrameReadoutProducts,
     expected_fields::Tuple,
 )
     fieldnames(typeof(products)) == expected_fields || throw(
@@ -351,176 +309,154 @@ end
     return products
 end
 
-function _require_exact_detector_readout_products_target(
-    products::NoFrameReadoutProducts, ::AbstractComputeDevice)
-    _require_detector_readout_target_validation_layout(products, ())
+function _validate_target(products::NoFrameReadoutProducts, ::AbstractComputeDevice)
+    _require_readout_layout(products, ())
     return products
 end
 
-function _require_exact_detector_readout_products_target(
-    products::SkipperReadoutProducts, target::AbstractComputeDevice)
-    _require_detector_readout_target_validation_layout(
-        products, _SKIPPER_READOUT_TARGET_VALIDATION_FIELDS)
-    _require_exact_detector_array_target(
-        products.mean_frame, target, "detector Skipper mean frame")
+function _validate_target(products::SkipperReadoutProducts, target::AbstractComputeDevice)
+    _require_readout_layout(products, _SKIPPER_READOUT_TARGET_VALIDATION_FIELDS)
+    _require_device(products.mean_frame, target, "detector Skipper mean frame")
     # `sample_count` is host scalar configuration.
     return products
 end
 
-function _require_exact_detector_readout_products_target(
+function _validate_target(
     products::SampledFrameReadoutProducts, target::AbstractComputeDevice)
-    _require_detector_readout_target_validation_layout(
-        products, _SAMPLED_READOUT_TARGET_VALIDATION_FIELDS)
-    _require_exact_optional_detector_array_target(products.reference_frame,
+    _require_readout_layout(products, _SAMPLED_READOUT_TARGET_VALIDATION_FIELDS)
+    _require_optional_device(products.reference_frame,
         target, "detector sampled reference frame")
-    _require_exact_detector_array_target(
+    _require_device(
         products.signal_frame, target, "detector sampled signal frame")
-    _require_exact_optional_detector_array_target(
+    _require_optional_device(
         products.read_cube, target, "detector sampled read cube")
     return products
 end
 
-function _require_exact_detector_readout_products_target(
+function _validate_target(
     products::MultiReadFrameReadoutProducts, target::AbstractComputeDevice)
-    _require_detector_readout_target_validation_layout(
-        products, _MULTI_READ_TARGET_VALIDATION_FIELDS)
-    _require_exact_optional_detector_array_target(products.reference_frame,
+    _require_readout_layout(products, _MULTI_READ_TARGET_VALIDATION_FIELDS)
+    _require_optional_device(products.reference_frame,
         target, "detector multi-read reference frame")
-    _require_exact_detector_array_target(
+    _require_device(
         products.signal_frame, target, "detector multi-read signal frame")
-    _require_exact_detector_array_target(products.combined_frame,
+    _require_device(products.combined_frame,
         target, "detector multi-read combined frame")
-    _require_exact_optional_detector_array_target(products.reference_cube,
+    _require_optional_device(products.reference_cube,
         target, "detector multi-read reference cube")
-    _require_exact_optional_detector_array_target(products.signal_cube,
+    _require_optional_device(products.signal_cube,
         target, "detector multi-read signal cube")
-    _require_exact_optional_detector_array_target(products.read_cube,
+    _require_optional_device(products.read_cube,
         target, "detector multi-read read cube")
     # `read_offsets_s` is a host read-schedule vector, not a data-plane array.
     return products
 end
 
-function _require_exact_detector_readout_products_target(
+function _validate_target(
     products::UpTheRampReadoutProducts, target::AbstractComputeDevice)
-    _require_detector_readout_target_validation_layout(
-        products, _RAMP_READOUT_TARGET_VALIDATION_FIELDS)
-    _require_exact_detector_array_target(
-        products.slope_frame, target, "detector ramp slope frame")
-    _require_exact_detector_array_target(
+    _require_readout_layout(products, _RAMP_READOUT_TARGET_VALIDATION_FIELDS)
+    _require_device(products.slope_frame, target, "detector ramp slope frame")
+    _require_device(
         products.intercept_frame, target, "detector ramp intercept frame")
-    _require_exact_detector_array_target(products.integrated_frame,
+    _require_device(products.integrated_frame,
         target, "detector ramp integrated frame")
-    _require_exact_detector_array_target(
-        products.read_cube, target, "detector ramp read cube")
+    _require_device(products.read_cube, target, "detector ramp read cube")
     # `read_offsets_s` and `acquisition_kind` are host schedule configuration.
     return products
 end
 
-function _require_exact_detector_readout_products_target(
-    products::FrameReadoutProducts, ::AbstractComputeDevice)
+function _validate_target(products::FrameReadoutProducts, ::AbstractComputeDevice)
     throw(InvalidConfiguration(
         "no exact-target validator is defined for detector readout products " *
         "$(typeof(products))"))
 end
 
-@inline function _require_exact_detector_readout_workspace_target(
-    workspace::NoFrameReadoutWorkspace, ::AbstractComputeDevice)
+@inline function _validate_target(workspace::NoFrameReadoutWorkspace, ::AbstractComputeDevice)
     return workspace
 end
 
-function _require_exact_detector_readout_workspace_target(
+function _validate_target(
     workspace::SkipperReadoutWorkspace, target::AbstractComputeDevice)
-    _require_exact_detector_array_target(workspace.baseline_frame, target,
+    _require_device(workspace.baseline_frame, target,
         "detector Skipper baseline workspace")
-    _require_exact_detector_array_target(workspace.sample_sum, target,
+    _require_device(workspace.sample_sum, target,
         "detector Skipper sample-sum workspace")
     return workspace
 end
 
-function _require_exact_detector_readout_workspace_target(
-    workspace::MultiReadFrameReadoutWorkspace,
+function _validate_target(workspace::MultiReadFrameReadoutWorkspace,
     target::AbstractComputeDevice)
-    _require_exact_detector_array_target(workspace.reference_average, target,
+    _require_device(workspace.reference_average, target,
         "detector multi-read reference-average workspace")
-    _require_exact_detector_array_target(workspace.signal_average, target,
+    _require_device(workspace.signal_average, target,
         "detector multi-read signal-average workspace")
-    _require_exact_optional_detector_array_target(workspace.reference_cube,
+    _require_optional_device(workspace.reference_cube,
         target, "detector multi-read reference-cube workspace")
-    _require_exact_detector_array_target(workspace.signal_cube, target,
+    _require_device(workspace.signal_cube, target,
         "detector multi-read signal-cube workspace")
     return workspace
 end
 
-function _require_exact_detector_readout_workspace_target(
+function _validate_target(
     workspace::UpTheRampReadoutWorkspace, target::AbstractComputeDevice)
-    _require_exact_detector_array_target(workspace.slope, target,
+    _require_device(workspace.slope, target,
         "detector ramp slope workspace")
-    _require_exact_detector_array_target(workspace.intercept, target,
+    _require_device(workspace.intercept, target,
         "detector ramp intercept workspace")
-    _require_exact_detector_array_target(workspace.integrated, target,
+    _require_device(workspace.integrated, target,
         "detector ramp integrated workspace")
-    _require_exact_detector_array_target(workspace.cube, target,
+    _require_device(workspace.cube, target,
         "detector ramp cube workspace")
     return workspace
 end
 
-function _require_exact_detector_readout_workspace_target(
-    workspace::FrameReadoutWorkspace, ::AbstractComputeDevice)
+function _validate_target(workspace::FrameReadoutWorkspace, ::AbstractComputeDevice)
     throw(InvalidConfiguration(
         "no exact-target validator is defined for detector readout workspace " *
         "$(typeof(workspace))"))
 end
 
 """
-    _require_exact_detector_target(detector, target)
+    _validate_target(detector::Detector, target)
 
 Internal cold-path validation that every detector-owned numerical data-plane
 array occupies `target`. The detector's sampled-QE vectors are host
 configuration. `noise_buffer_host`, `batched_buffer_host`, and
 `output_buffer_host` are deliberate host staging buffers and are excluded.
 """
-function _require_exact_detector_target(
-    detector::Detector, target::AbstractComputeDevice)
-    _require_detector_target_validation_layout(detector)
+function _validate_target(detector::Detector, target::AbstractComputeDevice)
+    _require_detector_layout(detector)
     params = detector.params
     state = detector.state
     workspace = detector.workspace
     products = detector.products
 
-    _require_exact_detector_sensor_target(params.sensor, target)
-    _require_exact_detector_response_target(params.response_model, target)
-    _require_exact_detector_coupling_target(
-        params.charge_coupling_model, target)
-    _require_exact_detector_defect_target(params.defect_model, target)
-    _require_exact_detector_background_target(detector.background_flux,
+    _validate_target(params.sensor, target)
+    _validate_target(params.response_model, target)
+    _validate_target(params.charge_coupling_model, target)
+    _validate_target(params.defect_model, target)
+    _validate_target(detector.background_flux,
         target, "detector background-flux frame")
-    _require_exact_detector_background_target(detector.background_map,
+    _validate_target(detector.background_map,
         target, "detector background-subtraction frame")
 
-    _require_exact_detector_array_target(
-        products.frame, target, "detector frame")
-    _require_exact_detector_array_target(workspace.presampling_buffer,
+    _require_device(products.frame, target, "detector frame")
+    _require_device(workspace.presampling_buffer,
         target, "detector presampling buffer")
-    _require_exact_detector_array_target(workspace.presampling_scratch,
+    _require_device(workspace.presampling_scratch,
         target, "detector presampling scratch")
-    _require_exact_detector_array_target(
+    _require_device(
         workspace.response_buffer, target, "detector response buffer")
-    _require_exact_detector_array_target(
-        workspace.bin_buffer, target, "detector bin buffer")
-    _require_exact_detector_array_target(
+    _require_device(workspace.bin_buffer, target, "detector bin buffer")
+    _require_device(
         workspace.temporal_buffer, target, "detector temporal buffer")
-    _require_exact_detector_array_target(
-        workspace.noise_buffer, target, "detector noise buffer")
-    _require_exact_detector_array_target(
-        state.accum_buffer, target, "detector accumulation buffer")
-    _require_exact_detector_array_target(
-        state.latent_buffer, target, "detector latent buffer")
-    _require_exact_optional_detector_array_target(
+    _require_device(workspace.noise_buffer, target, "detector noise buffer")
+    _require_device(state.accum_buffer, target, "detector accumulation buffer")
+    _require_device(state.latent_buffer, target, "detector latent buffer")
+    _require_optional_device(
         products.output_buffer, target, "detector output buffer")
-    _require_exact_detector_readout_products_target(
-        products.readout, target)
-    _require_exact_detector_readout_workspace_target(
-        workspace.readout, target)
+    _validate_target(products.readout, target)
+    _validate_target(workspace.readout, target)
 
     # Deliberate host staging: workspace.noise_buffer_host,
     # workspace.batched_buffer_host, and workspace.output_buffer_host. Thermal
@@ -530,15 +466,14 @@ function _require_exact_detector_target(
 end
 
 """
-    _require_exact_counting_detector_target(detector, target)
+    _validate_target(detector::Union{SPADArrayDetector,MKIDArrayDetector}, target)
 
 Internal cold-path validation for a maintained accumulated-count detector.
 The count, noise, and optional converted-output arrays must occupy `target`.
 `host_buffer` and `output_buffer_host` are deliberate RNG/output staging
 mirrors; thermal state and detector parameters are host scalar configuration.
 """
-function _require_exact_counting_detector_target(
-    detector::Union{SPADArrayDetector,MKIDArrayDetector},
+function _validate_target(detector::Union{SPADArrayDetector,MKIDArrayDetector},
     target::AbstractComputeDevice,
 )
     state = detector.state
@@ -559,17 +494,16 @@ function _require_exact_counting_detector_target(
         InvalidConfiguration(
             "counting-detector product fields changed without updating " *
             "exact-target validation"))
-    _require_exact_detector_array_target(
+    _require_device(
         products.counts, target, "counting detector accumulation array")
-    _require_exact_detector_array_target(
+    _require_device(
         workspace.noise_buffer, target, "counting detector noise buffer")
-    _require_exact_optional_detector_array_target(
+    _require_optional_device(
         products.output_buffer, target, "counting detector output buffer")
     return detector
 end
 
-function _require_exact_counting_detector_target(
-    detector::AbstractCountingDetector,
+function _validate_target(detector::AbstractCountingDetector,
     ::AbstractComputeDevice,
 )
     throw(InvalidConfiguration(
@@ -578,13 +512,12 @@ function _require_exact_counting_detector_target(
 end
 
 """
-    _require_exact_detector_acquisition_target(prepared, target)
+    _validate_target(prepared::PreparedDetectorAcquisition, target)
 
 Internal fail-closed exact-target validation for a prepared frame-detector
 acquisition owner.
 """
-function _require_exact_detector_acquisition_target(
-    prepared::PreparedDetectorAcquisition,
+function _validate_target(prepared::PreparedDetectorAcquisition,
     target::AbstractComputeDevice,
 )
     fieldnames(typeof(prepared)) ==
@@ -600,12 +533,12 @@ function _require_exact_detector_acquisition_target(
             "exact-target validation"))
     _require_prepared_detector_binding(prepared)
     detector = prepared.detector
-    _require_exact_detector_target(detector, target)
+    _validate_target(detector, target)
 
     metadata_device = plan.input_metadata.device
     metadata_device == target || _throw_wrong_detector_target(
         target, "detector acquisition input metadata", metadata_device)
-    _require_exact_detector_array_target(prepared.input.values, target,
+    _require_device(prepared.input.values, target,
         "detector acquisition input storage")
     validate_plane_storage(plan.input_metadata, prepared.input.values;
         label="detector acquisition input")
@@ -615,10 +548,9 @@ function _require_exact_detector_acquisition_target(
     return prepared
 end
 
-@inline function _require_exact_detector_acquisition_target(
-    detector::Detector, prepared::PreparedDetectorAcquisition,
+@inline function _validate_target(detector::Detector, prepared::PreparedDetectorAcquisition,
     target::AbstractComputeDevice)
     detector === prepared.detector || throw(InvalidConfiguration(
         "detector does not match its prepared acquisition owner"))
-    return _require_exact_detector_acquisition_target(prepared, target)
+    return _validate_target(prepared, target)
 end

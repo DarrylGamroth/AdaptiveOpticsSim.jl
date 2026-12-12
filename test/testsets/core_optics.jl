@@ -551,7 +551,7 @@ end
         AdaptiveOpticsSim.Backends._prepare_device_execution_context(
             host_device)
     prepared_host_device =
-        AdaptiveOpticsSim.Backends._prepared_device_execution_compute_device(
+        AdaptiveOpticsSim.Backends.compute_device(
             host_context)
     @test prepared_host_device == host_device
     exact_host_storage = AdaptiveOpticsSim.Backends.allocate_device_array(

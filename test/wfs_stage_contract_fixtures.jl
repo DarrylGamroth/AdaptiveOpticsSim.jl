@@ -850,7 +850,7 @@ end
     bindings::Tuple,
     target::AdaptiveOpticsSim.Backends.AbstractComputeDevice)
     binding = first(bindings)
-    AdaptiveOpticsSim.Detectors._require_exact_detector_acquisition_target(
+    AdaptiveOpticsSim.Detectors._validate_target(
         binding.acquisition, target)
     WavefrontSensors._require_exact_wfs_observation_target(
         binding.observation, target, :acquisition)

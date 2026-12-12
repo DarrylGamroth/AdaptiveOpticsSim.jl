@@ -11,7 +11,7 @@ function _prepared_wait_regression_kernel!(output, rounds)
 end
 
 function _prepared_wait_regression_allocation(context)
-    return @allocated Backends._synchronize_prepared_device_execution_context_blocking!(context)
+    return @allocated Backends._synchronize_context_blocking!(context)
 end
 
 function _prepared_wait_regression_launch!(output, rounds)
@@ -30,7 +30,7 @@ end
     Backends._with_prepared_device_execution_context(context) do
         # Warm compilation and a completed-stream wait before measuring.
         _prepared_wait_regression_launch!(output, rounds)
-        Backends._synchronize_prepared_device_execution_context_blocking!(context)
+        Backends._synchronize_context_blocking!(context)
         @test all(isfinite, Array(output))
         # CUDA synchronization can also drain resources retired by earlier tests.
         CUDA.reclaim()
@@ -39,7 +39,7 @@ end
         # Warm the pending-kernel path, then submit another long-running tiny
         # kernel and measure only the owner's blocking wait.
         _prepared_wait_regression_launch!(output, rounds)
-        Backends._synchronize_prepared_device_execution_context_blocking!(context)
+        Backends._synchronize_context_blocking!(context)
         _prepared_wait_regression_launch!(output, rounds)
         @test !CUDA.isdone(context.stream)
         @test _prepared_wait_regression_allocation(context) == 0

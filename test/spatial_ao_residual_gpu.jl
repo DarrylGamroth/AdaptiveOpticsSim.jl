@@ -44,7 +44,7 @@ include("testsets/spatial_ao_residual.jl")
                 copyto!(screen, wave)
             end
             SpatialAOAtmospheres._apply_spatial_ao_rejection!(filter)
-            Backends._synchronize_prepared_device_execution_context!(graph.context)
+            Backends._synchronize_context!(graph.context)
         end
         for screen in filter.screens
             @test Array(screen) ≈ Float32(amplitude) .* wave atol=2e-5 rtol=2e-5

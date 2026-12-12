@@ -775,7 +775,7 @@ function AdaptiveOpticsSim.Optics.propagate_compiled_optical_paths!(owner::Prepa
         "graph-owned compiled_paths propagation requires its caller's prepared execution context"))
     return Backends._with_prepared_device_execution_context(owner.execution_context) do
         products = _enqueue_compiled_paths!(owner)
-        Backends._synchronize_prepared_device_execution_context!(owner.execution_context)
+        Backends._synchronize_context!(owner.execution_context)
         products
     end
 end

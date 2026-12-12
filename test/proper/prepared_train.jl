@@ -73,7 +73,7 @@ function check_prepared_train(array,target;captured=false)
                     copyto!(fixture.inputs.amplitude, amplitude)
                     fill!(fixture.inputs.dm, T(sample * 1e-7))
                     ext._begin_optical_train!(owner)
-                    backend._synchronize_prepared_device_execution_context!(graph.context)
+                    backend._synchronize_context!(graph.context)
                 end
                 expected_opd, expected_amplitude = zeros(T,n,n), zeros(T,n,n)
                 expected_opd[center,center] .= opd
@@ -108,7 +108,7 @@ function check_prepared_train(array,target;captured=false)
             field=owner.train.workspace.wavefront.field
             operation()=AlgorithmGraphs.step_graph_node!(owner)
             recorded=backend._with_prepared_device_execution_context(candidate_graph.context) do
-                operation();backend._synchronize_prepared_device_execution_context!(candidate_graph.context)
+                operation();backend._synchronize_context!(candidate_graph.context)
                 captured ? backend._capture_prepared_device_graph(operation,candidate_graph.context) : nothing
             end
             first_images=nothing
@@ -116,16 +116,16 @@ function check_prepared_train(array,target;captured=false)
                 copyto!(fixture.inputs.opd,array(T[state*2e-8sin(.2i+.3j) for i in 1:4,j in 1:4]))
                 copyto!(fixture.inputs.amplitude,array(T[.6+.3cos(state*(.1i+.2j))^2 for i in 1:4,j in 1:4]))
                 copyto!(fixture.inputs.dm,array(T[state*3e-8cos(.2i-.1j) for i in 1:5,j in 1:6]))
-                backend._synchronize_prepared_device_execution_context!(candidate_graph.context)
+                backend._synchronize_context!(candidate_graph.context)
                 backend._with_prepared_device_execution_context(reference_graph.context) do
                     fill!(reference.train.workspace.wavefront.field,Complex{T}(NaN))
                     ext._step_train_execution!(reference, nothing)
-                    backend._synchronize_prepared_device_execution_context!(reference_graph.context)
+                    backend._synchronize_context!(reference_graph.context)
                 end
                 backend._with_prepared_device_execution_context(candidate_graph.context) do
                     fill!(field,Complex{T}(NaN))
                     recorded===nothing ? operation() : backend._launch_prepared_device_graph!(recorded,candidate_graph.context)
-                    backend._synchronize_prepared_device_execution_context!(candidate_graph.context)
+                    backend._synchronize_context!(candidate_graph.context)
                 end
                 expected=Array(reference.train.output);actual=Array(owner.train.output)
                 tolerance=T===Float32 ? 1e-5 : 1e-11
@@ -145,7 +145,7 @@ function check_prepared_train(array,target;captured=false)
             @test disabled===nothing
             backend._with_prepared_device_execution_context(reference_graph.context) do
                 ext._step_train_execution!(reference, nothing)
-                backend._synchronize_prepared_device_execution_context!(reference_graph.context)
+                backend._synchronize_context!(reference_graph.context)
             end
             @test Array(reference.train.output)≈first_images rtol=(T===Float32 ? 1e-5 : 1e-11)
             # Field bindings cannot drift silently into an existing capture.
@@ -157,7 +157,7 @@ function check_prepared_train(array,target;captured=false)
             @test owner.train.workspace.wavefront.field===field
             backend._with_prepared_device_execution_context(candidate_graph.context) do
                 recorded===nothing ? operation() : backend._launch_prepared_device_graph!(recorded,candidate_graph.context)
-                backend._synchronize_prepared_device_execution_context!(candidate_graph.context)
+                backend._synchronize_context!(candidate_graph.context)
             end
             @test Array(owner.train.output)==first_images
         end

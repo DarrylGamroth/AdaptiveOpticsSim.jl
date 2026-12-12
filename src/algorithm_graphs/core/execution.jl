@@ -116,7 +116,7 @@ end
 function _drain_failed_graph_submission!(graph::PreparedAlgorithmGraph)
     try
         _with_prepared_device_execution_context(graph.context) do
-            _drain_prepared_graph_execution_contexts!(
+            _drain_graph_contexts!(
                 graph.execution,
                 graph.context,
             )
@@ -214,7 +214,7 @@ function _complete_graph_step!(graph::PreparedAlgorithmGraph, submission_id::UIn
 end
 
 function _finish_pending_graph_step!(graph::PreparedAlgorithmGraph, complete,
-        synchronize::F=_synchronize_prepared_graph_execution_context!) where {F}
+        synchronize::F=_synchronize_graph!) where {F}
     state = graph.state
     try
         _with_prepared_device_execution_context(graph.context) do
@@ -250,7 +250,7 @@ function step_graph!(graph::PreparedAlgorithmGraph)
 end
 
 function _step_graph!(graph::PreparedAlgorithmGraph,
-        synchronize::F=_synchronize_prepared_graph_execution_context!) where {F}
+        synchronize::F=_synchronize_graph!) where {F}
     _submit_graph_step!(graph)
     return _finish_pending_graph_step!(graph, nothing, synchronize)
 end
@@ -270,7 +270,7 @@ function reset_graph!(graph::PreparedAlgorithmGraph)
         try
             # A prior submission or completion failure may have left backend
             # work outstanding even though no usable ticket remains.
-            _synchronize_prepared_graph_execution_context!(
+            _synchronize_graph!(
                 graph.execution,
                 graph.context,
             )
@@ -282,7 +282,7 @@ function reset_graph!(graph::PreparedAlgorithmGraph)
                 graph.context,
             )
         finally
-            _drain_prepared_graph_execution_contexts!(
+            _drain_graph_contexts!(
                 graph.execution,
                 graph.context,
             )

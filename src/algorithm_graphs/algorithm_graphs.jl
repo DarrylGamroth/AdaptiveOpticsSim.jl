@@ -33,7 +33,7 @@ import .GraphCore:
     _preflight_captured_graph_node!, _enqueue_captured_graph_node_status!,
     _complete_captured_graph_node!, _reset_nodes!,
     _PreparedCapturedGraphExecution, _PreparedStreamGraphExecution,
-    _PreparedGroupedStreamGraphExecution, _synchronize_prepared_graph_execution_context!,
+    _PreparedGroupedStreamGraphExecution, _synchronize_graph!,
     _submit_graph_step!, _finish_pending_graph_step!, _step_graph!
 
 using FixedSizeArrays: FixedSizeVector, FixedSizeVectorDefault
@@ -52,8 +52,8 @@ import ..Backends:
     _prepare_mul_coefficients,
     _launch_prepared_device_graph!,
     _reset_graph_rng!,
-    _synchronize_prepared_device_execution_context!,
-    _synchronize_prepared_device_execution_context_blocking!,
+    _synchronize_context!,
+    _synchronize_context_blocking!,
     _with_prepared_device_execution_context,
     allocate_device_array,
     compute_device,

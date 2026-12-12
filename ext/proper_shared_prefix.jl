@@ -309,7 +309,7 @@ function _prepare_shared_train_validation(
                 return nothing
             end
             enqueue()
-            Backends._synchronize_prepared_device_execution_context!(context)
+            Backends._synchronize_context!(context)
             graph = Backends._capture_prepared_device_kernel_graph(enqueue, context)
             # Acquire only the arrays read or written by this capture. The
             # runtime comparison never reads the freshly staged pupil planes.
@@ -340,7 +340,7 @@ function _shared_train_capture_matches(context, capture)
     Backends._with_prepared_device_execution_context(context) do
         Backends._launch_prepared_device_graph!(capture.graph, context, capture.arrays)
         Backends._copy_prepared_device_buffer!(context, parent(capture.host), capture.device)
-        Backends._synchronize_prepared_device_execution_context_blocking!(context)
+        Backends._synchronize_context_blocking!(context)
     end
     return all(iszero, capture.host)
 end

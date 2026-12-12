@@ -10,7 +10,7 @@ function captured_exposure_step!(emit, execution, exposure, intensity, start, sp
     Backends._with_prepared_device_execution_context(execution.context) do
         AlgorithmGraphs._integrate_intensity!(emit,exposure,intensity,
             ModelTimestamp(start),ModelDuration(span),execution)
-        Backends._synchronize_prepared_device_execution_context!(execution.context)
+        Backends._synchronize_context!(execution.context)
     end
 end
 
@@ -72,7 +72,7 @@ end
         @test Array(gpu.integrated) == fill(30.0,size(intensity))
         Backends._with_prepared_device_execution_context(context) do
             AlgorithmGraphs._reset_intensity_exposure!(gpu,ModelTimestamp(33),execution)
-            Backends._synchronize_prepared_device_execution_context!(context)
+            Backends._synchronize_context!(context)
         end
         @test all(iszero,Array(gpu.integrated))
         @test Array(gpu.image) == fill(3.0,size(intensity))

@@ -33,7 +33,7 @@ function run_backend_extension_coverage(
     @test !isnothing(Backends.compute_device_identifier(zeros_array))
 
     context = Backends._prepare_device_execution_context(zeros_array)
-    @test Backends._prepared_device_execution_compute_device(context) ==
+    @test Backends.compute_device(context) ==
         Backends.compute_device(zeros_array)
     result = Backends._with_prepared_device_execution_context(
         context,
@@ -42,7 +42,7 @@ function run_backend_extension_coverage(
         zeros_array
     end
     @test result === zeros_array
-    Backends._synchronize_prepared_device_execution_context!(context)
+    Backends._synchronize_context!(context)
     @test Array(zeros_array) == fill(2.0f0, 2, 2)
 
     basis_host = reshape(Float32.(1:12), 2, 3, 2)

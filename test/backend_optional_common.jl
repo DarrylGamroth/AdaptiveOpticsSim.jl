@@ -114,7 +114,7 @@ function run_optional_exact_compute_device_checks(
     retained_stream = getfield(context, :stream)
     caller_stream = backend_current_stream(B)
     prepared_device =
-        AdaptiveOpticsSim.Backends._prepared_device_execution_compute_device(
+        AdaptiveOpticsSim.Backends.compute_device(
             context)
     @test prepared_device == selected_device
     @test compute_device(BackendArray(zeros(Float32, 1))) == caller_device

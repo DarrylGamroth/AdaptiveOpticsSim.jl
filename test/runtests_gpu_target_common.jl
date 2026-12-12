@@ -107,9 +107,9 @@ function run_graph_rng_capture_replay(
         # begins. Both kernels consume the same device-resident draw sequence.
         Backends.randn_backend_async!(style, rng, output)
         Backends.poisson_noise_async!(style, rng, poisson_output)
-        Backends._synchronize_prepared_device_execution_context!(context)
+        Backends._synchronize_context!(context)
         Backends._reset_graph_rng!(rng, UInt64(0x5eed))
-        Backends._synchronize_prepared_device_execution_context!(context)
+        Backends._synchronize_context!(context)
 
         captured = Backends._capture_prepared_device_graph(context) do
             Backends.randn_backend_async!(style, rng, output)
@@ -118,24 +118,24 @@ function run_graph_rng_capture_replay(
 
         fill!(poisson_output, 8.0f0)
         Backends._launch_prepared_device_graph!(captured, context)
-        Backends._synchronize_prepared_device_execution_context!(context)
+        Backends._synchronize_context!(context)
         first_draw = Array(output)
         first_poisson_draw = Array(poisson_output)
         @test all(x -> x >= 0 && isinteger(x), first_poisson_draw)
 
         fill!(poisson_output, 8.0f0)
         Backends._launch_prepared_device_graph!(captured, context)
-        Backends._synchronize_prepared_device_execution_context!(context)
+        Backends._synchronize_context!(context)
         second_draw = Array(output)
         second_poisson_draw = Array(poisson_output)
         @test second_draw != first_draw
         @test second_poisson_draw != first_poisson_draw
 
         Backends._reset_graph_rng!(rng, UInt64(0x5eed))
-        Backends._synchronize_prepared_device_execution_context!(context)
+        Backends._synchronize_context!(context)
         fill!(poisson_output, 8.0f0)
         Backends._launch_prepared_device_graph!(captured, context)
-        Backends._synchronize_prepared_device_execution_context!(context)
+        Backends._synchronize_context!(context)
         @test Array(output) == first_draw
         @test Array(poisson_output) == first_poisson_draw
     end

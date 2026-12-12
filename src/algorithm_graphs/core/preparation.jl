@@ -726,7 +726,7 @@ function _synchronize_graph_execution_preparation!(
     for context in preparation.contexts
         try
             _with_prepared_device_execution_context(context) do
-                _synchronize_prepared_device_execution_context!(context)
+                _synchronize_context!(context)
             end
         catch error
             isnothing(first_error) && (first_error = error)
@@ -1026,7 +1026,7 @@ function prepare_algorithm_graph(
                 policy,
             )
         finally
-            _synchronize_prepared_device_execution_context!(context)
+            _synchronize_context!(context)
         end
     end
 end

@@ -71,7 +71,7 @@ end
 function batch_replay!(captured, context)
     Backends._with_prepared_device_execution_context(context) do
         Backends._launch_prepared_device_graph!(captured, context)
-        Backends._synchronize_prepared_device_execution_context_blocking!(context)
+        Backends._synchronize_context_blocking!(context)
     end
     return nothing
 end
@@ -82,7 +82,7 @@ function batch_capture_checks(fixture, expected; rtol, atol)
     CUDA.synchronize()
     captured = Backends._with_prepared_device_execution_context(context) do
         WavefrontSensors.enqueue_wfs_optical_products!(fixture.rate, fixture.pupil, fixture.prepared)
-        Backends._synchronize_prepared_device_execution_context_blocking!(context)
+        Backends._synchronize_context_blocking!(context)
         Backends._capture_prepared_device_graph(context) do
             WavefrontSensors.enqueue_wfs_optical_products!(fixture.rate, fixture.pupil, fixture.prepared)
         end

@@ -23,7 +23,7 @@ end
 function _complete_captured_geometric_slopes!(captured, context)
     AdaptiveOpticsSim.Backends._with_prepared_device_execution_context(context) do
         AdaptiveOpticsSim.Backends._launch_prepared_device_graph!(captured, context)
-        AdaptiveOpticsSim.Backends._synchronize_prepared_device_execution_context_blocking!(context)
+        AdaptiveOpticsSim.Backends._synchronize_context_blocking!(context)
     end
     return nothing
 end
@@ -46,7 +46,7 @@ end
         CUDA.synchronize()
         captured = backends._with_prepared_device_execution_context(context) do
             wfs._enqueue_geometric_slopes!(style, args...)
-            backends._synchronize_prepared_device_execution_context_blocking!(context)
+            backends._synchronize_context_blocking!(context)
             backends._capture_prepared_device_graph(context) do
                 wfs._enqueue_geometric_slopes!(style, args...)
             end

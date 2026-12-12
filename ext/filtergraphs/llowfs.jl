@@ -68,7 +68,7 @@ function run_direct_llowfs!(selection, prepared)
     AOG._require_external_pupil_graph_ready(observation)
     # DM updates use the AOS observation stream. Complete them before
     # FilterGraphs copies that input on its capture stream.
-    B._synchronize_prepared_device_execution_context!(observation.context)
+    B._synchronize_context!(observation.context)
     inputs = (pupil_opd=prepared.pupil_opd, pupil_amplitude=prepared.pupil_amplitude,
         dm_opd=AOG.graph_input(observation, :dm_opd))
     result = run_observations!(selection.graph, inputs, selection.destinations, observation.context)

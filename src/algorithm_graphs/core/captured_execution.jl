@@ -177,10 +177,10 @@ function _prepare_graph_execution(
     # state and ensure no warm-up work can still access retained storage.
     _enqueue_captured_nodes!(nodes)
     _commit_delayed_links!(delayed_links, delayed_values)
-    _synchronize_prepared_device_execution_context!(context)
+    _synchronize_context!(context)
     _reset_nodes!(nodes)
     _reset_delayed_links!(delayed_links, delayed_values)
-    _synchronize_prepared_device_execution_context!(context)
+    _synchronize_context!(context)
 
     captured = _capture_prepared_device_graph(context) do
         _enqueue_captured_nodes!(nodes)
@@ -209,50 +209,25 @@ end
 @inline _captured_graph_node_count(execution::_PreparedCapturedGraphExecution) =
     execution.captured_count
 
-@inline function _synchronize_prepared_graph_execution_context!(
-    ::_PreparedStreamGraphExecution,
-    context,
-)
-    _synchronize_prepared_device_execution_context!(context)
+# On success all grouped lanes join the primary stream before publication.
+# After failure the grouped drain below must still visit every lane.
+@inline function _synchronize_graph!(
+        ::Union{_PreparedStreamGraphExecution,_PreparedGroupedStreamGraphExecution}, context)
+    _synchronize_context!(context)
     return nothing
 end
 
-@inline function _synchronize_prepared_graph_execution_context!(
-    ::_PreparedGroupedStreamGraphExecution,
-    context,
-)
-    # Successful grouped submission joins every lane into the primary context
-    # before delayed-state publication. Completing the primary context is
-    # therefore sufficient on the ordinary completion path.
-    _synchronize_prepared_device_execution_context!(context)
+@inline function _synchronize_graph!(::_PreparedCapturedGraphExecution, context)
+    _synchronize_context_blocking!(context)
     return nothing
 end
 
-@inline function _synchronize_prepared_graph_execution_context!(
-    ::_PreparedCapturedGraphExecution,
-    context,
-)
-    _synchronize_prepared_device_execution_context_blocking!(context)
-    return nothing
+@inline function _drain_graph_contexts!(
+        execution::Union{_PreparedStreamGraphExecution,_PreparedCapturedGraphExecution}, context)
+    return _synchronize_graph!(execution, context)
 end
 
-@inline function _drain_prepared_graph_execution_contexts!(
-    ::_PreparedStreamGraphExecution,
-    context,
-)
-    _synchronize_prepared_device_execution_context!(context)
-    return nothing
-end
-
-@inline function _drain_prepared_graph_execution_contexts!(
-    ::_PreparedCapturedGraphExecution,
-    context,
-)
-    _synchronize_prepared_device_execution_context_blocking!(context)
-    return nothing
-end
-
-function _drain_prepared_graph_execution_contexts!(
+function _drain_graph_contexts!(
     execution::_PreparedGroupedStreamGraphExecution,
     context,
 )
@@ -260,7 +235,7 @@ function _drain_prepared_graph_execution_contexts!(
     for lane_context in execution.contexts
         try
             _with_prepared_device_execution_context(lane_context) do
-                _synchronize_prepared_device_execution_context!(lane_context)
+                _synchronize_context!(lane_context)
             end
         catch error
             isnothing(first_error) && (first_error = error)

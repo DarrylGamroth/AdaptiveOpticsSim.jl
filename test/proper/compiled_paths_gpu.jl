@@ -51,7 +51,7 @@ function compare_compiled_input_capture(model,::Type{T};mode="reference_ratio",g
         CP._enqueue_compiled_paths!(cpu_owner.propagation,false,false)
         Backends._with_prepared_device_execution_context(streamed.context) do
             CP._enqueue_compiled_paths!(stream_owner.propagation,false,false,false)
-            Backends._synchronize_prepared_device_execution_context!(streamed.context)
+            Backends._synchronize_context!(streamed.context)
         end
         actual=map(name->Array(graph_output(captured,name)),(:fringed,:unfringed,:reference))
         for (name,values) in zip((:fringed,:unfringed,:reference),actual)

@@ -156,7 +156,7 @@ function _copy_hil_buffers!(graph::PreparedAlgorithmGraph, destinations::Tuple, 
             finally
                 # A later port can fail after earlier copies have been queued.
                 # Drain the retained stream before releasing any of the host buffers.
-                _synchronize_prepared_graph_execution_context!(
+                _synchronize_graph!(
                     graph.execution,
                     graph.context,
                 )

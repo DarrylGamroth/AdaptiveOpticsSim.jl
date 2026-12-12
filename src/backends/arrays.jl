@@ -38,9 +38,9 @@ end
 
 Internal extension interface for one prepared owner's exact compute-device and
 stream context. Implementations define
-`_prepared_device_execution_compute_device`,
+`compute_device`,
 `_with_prepared_device_execution_context`, and
-`_synchronize_prepared_device_execution_context!`. Context entry must restore
+`_synchronize_context!`. Context entry must restore
 the caller's prior device and stream after normal return or failure. One
 context is externally serialized; nested entry may be supported, but concurrent
 ownership is not promised. Unsupported devices fail with a structured
@@ -318,7 +318,7 @@ function _prepare_device_execution_context(
         "a prepared device execution context"))
 end
 
-@inline _prepared_device_execution_compute_device(
+@inline compute_device(
     context::_HostPreparedDeviceExecutionContext,
 ) = context.device
 
@@ -329,7 +329,7 @@ end
     return f()
 end
 
-@inline _synchronize_prepared_device_execution_context!(
+@inline _synchronize_context!(
     ::_HostPreparedDeviceExecutionContext,
 ) = nothing
 
@@ -353,7 +353,7 @@ function _read_prepared_device_buffer!(context::_AbstractPreparedDeviceExecution
             try
                 _copy_prepared_device_buffer!(context, destination, source)
             finally
-                _synchronize_prepared_device_execution_context_blocking!(context)
+                _synchronize_context_blocking!(context)
             end
         end
     end
@@ -364,10 +364,10 @@ end
 # event/task bookkeeping. The default preserves ordinary stream semantics;
 # accelerator extensions may specialize this only for capture-qualified work,
 # which cannot depend on device host callbacks.
-@inline function _synchronize_prepared_device_execution_context_blocking!(
+@inline function _synchronize_context_blocking!(
     context::_AbstractPreparedDeviceExecutionContext,
 )
-    _synchronize_prepared_device_execution_context!(context)
+    _synchronize_context!(context)
     return nothing
 end
 

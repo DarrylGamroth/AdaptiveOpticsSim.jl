@@ -329,7 +329,7 @@ function AdaptiveOpticsSim.Optics.prepare_compiled_optical_paths(metadata, read_
     execution_context = Backends._prepare_device_execution_context(target)
     return Backends._with_prepared_device_execution_context(execution_context) do
         owner = _prepare_compiled_paths(metadata, read_array, execution_context; target, kwargs...)
-        Backends._synchronize_prepared_device_execution_context!(execution_context)
+        Backends._synchronize_context!(execution_context)
         owner
     end
 end

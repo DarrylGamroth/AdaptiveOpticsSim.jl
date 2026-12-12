@@ -85,7 +85,7 @@ function stage_command!(graph, amplitude)
             command[index] = amplitude * poke_m
             copyto!(destination, command)
         end
-        Backends._synchronize_prepared_device_execution_context!(graph.context)
+        Backends._synchronize_context!(graph.context)
     end
     return nothing
 end
@@ -113,7 +113,7 @@ function stage_atmosphere!(graph, model, mode)
                 copyto!(screen, phase)
             end
         end
-        Backends._synchronize_prepared_device_execution_context!(graph.context)
+        Backends._synchronize_context!(graph.context)
     end
     return nothing
 end

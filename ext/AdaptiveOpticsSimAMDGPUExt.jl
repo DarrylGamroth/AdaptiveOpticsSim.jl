@@ -140,7 +140,7 @@ function Backends._prepare_device_execution_context(
     )
 end
 
-@inline Backends._prepared_device_execution_compute_device(
+@inline Backends.compute_device(
     context::AMDGPUPreparedDeviceExecutionContext,
 ) = context.compute_device
 
@@ -161,7 +161,7 @@ end
     end
 end
 
-@inline function Backends._synchronize_prepared_device_execution_context!(
+@inline function Backends._synchronize_context!(
     context::AMDGPUPreparedDeviceExecutionContext,
 )
     AMDGPU.synchronize(context.stream)
@@ -200,7 +200,7 @@ end
 # AMDGPU's blocking wait avoids event/task allocation but is incompatible with
 # active HostCalls. AlgorithmGraphs selects this method only for native captured
 # execution, whose admission contract excludes host callbacks.
-@inline function Backends._synchronize_prepared_device_execution_context_blocking!(
+@inline function Backends._synchronize_context_blocking!(
     context::AMDGPUPreparedDeviceExecutionContext,
 )
     AMDGPU.synchronize(context.stream; blocking=true)

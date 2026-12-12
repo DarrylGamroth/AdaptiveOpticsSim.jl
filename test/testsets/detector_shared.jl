@@ -67,18 +67,18 @@ end
     short_plan = prepare_detector_acquisition(short_exposure, shared_rate)
     long_plan = prepare_detector_acquisition(long_exposure, shared_rate)
     host_target = AdaptiveOpticsSim.Backends.HostComputeDevice()
-    @test AdaptiveOpticsSim.Detectors._require_exact_detector_target(
+    @test AdaptiveOpticsSim.Detectors._validate_target(
         short_exposure, host_target) === short_exposure
-    @test AdaptiveOpticsSim.Detectors._require_exact_detector_acquisition_target(
+    @test AdaptiveOpticsSim.Detectors._validate_target(
         short_plan, host_target) === short_plan
     @test_throws InvalidConfiguration begin
-        AdaptiveOpticsSim.Detectors._require_exact_detector_acquisition_target(
+        AdaptiveOpticsSim.Detectors._validate_target(
             short_exposure, long_plan, host_target)
     end
     wrong_target = AdaptiveOpticsSim.Backends.AcceleratorComputeDevice(
         CUDABackend(), 0)
     wrong_target_error = try
-        AdaptiveOpticsSim.Detectors._require_exact_detector_acquisition_target(
+        AdaptiveOpticsSim.Detectors._validate_target(
             short_plan, wrong_target)
         nothing
     catch error
@@ -92,10 +92,10 @@ end
         SPADArrayDetector((4, 4); noise=NoiseNone()),
         MKIDArrayDetector(noise=NoiseNone()),
     )
-        @test AdaptiveOpticsSim.Detectors._require_exact_counting_detector_target(
+        @test AdaptiveOpticsSim.Detectors._validate_target(
             counting_detector, host_target) === counting_detector
         counting_target_error = try
-            AdaptiveOpticsSim.Detectors._require_exact_counting_detector_target(
+            AdaptiveOpticsSim.Detectors._validate_target(
                 counting_detector, wrong_target)
             nothing
         catch error
@@ -109,12 +109,12 @@ end
     @test wrong_target_error.reason === :wrong_device
     @test wrong_target_error.device == wrong_target
     @test_throws InvalidConfiguration begin
-        AdaptiveOpticsSim.Detectors._require_exact_detector_readout_products_target(
+        AdaptiveOpticsSim.Detectors._validate_target(
             UnsupportedExactTargetReadoutProducts(), host_target)
     end
     sampled_products = AdaptiveOpticsSim.Detectors.SampledFrameReadoutProducts(
         nothing, zeros(2, 2), zeros(2, 2, 2))
-    @test AdaptiveOpticsSim.Detectors._require_exact_detector_readout_products_target(
+    @test AdaptiveOpticsSim.Detectors._validate_target(
         sampled_products, host_target) === sampled_products
     rich_kernel = [0.0 0.1 0.0; 0.1 0.6 0.1; 0.0 0.1 0.0]
     rich_detector = Detector(exposure_duration=1.0, noise=NoiseNone(),
@@ -132,7 +132,7 @@ end
         background_flux=fill(0.1, 4, 4),
         background_map=fill(0.05, 4, 4))
     rich_plan = prepare_detector_acquisition(rich_detector, shared_rate)
-    @test AdaptiveOpticsSim.Detectors._require_exact_detector_acquisition_target(
+    @test AdaptiveOpticsSim.Detectors._validate_target(
         rich_plan, host_target) === rich_plan
     @test !applicable(DetectorAcquisitionPlan, short_exposure.params,
         shared_rate.metadata, 1.0, 1.0)
@@ -371,7 +371,7 @@ end
         prepared_detector = builder()
         prepared_plan = prepare_detector_acquisition(prepared_detector,
             prepared_readout_rate)
-        @test AdaptiveOpticsSim.Detectors._require_exact_detector_acquisition_target(
+        @test AdaptiveOpticsSim.Detectors._validate_target(
             prepared_plan, host_target) === prepared_plan
         @test readout_products(prepared_detector) isa FrameReadoutProducts
         @test !(readout_products(prepared_detector) isa

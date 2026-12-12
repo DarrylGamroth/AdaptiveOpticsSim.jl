@@ -485,7 +485,7 @@ function Backends._prepare_device_execution_context(
     )
 end
 
-@inline Backends._prepared_device_execution_compute_device(
+@inline Backends.compute_device(
     context::CUDAPreparedDeviceExecutionContext,
 ) = context.compute_device
 
@@ -515,7 +515,7 @@ end
 @inline Backends._with_prepared_device_execution_context(f, context::CUDAPreparedDeviceExecutionContext) =
     Backends._with_prepared_device_execution_context(() -> f(), context)
 
-@inline function Backends._synchronize_prepared_device_execution_context!(
+@inline function Backends._synchronize_context!(
     context::CUDAPreparedDeviceExecutionContext,
 )
     CUDA.synchronize(context.stream)
@@ -570,7 +570,7 @@ end
     return nothing
 end
 
-@inline Backends._synchronize_prepared_device_execution_context_blocking!(
+@inline Backends._synchronize_context_blocking!(
     context::CUDAPreparedDeviceExecutionContext,
 ) = _wait_prepared_cuda_stream!(context.stream)
 
@@ -579,7 +579,7 @@ end
     context::CUDAPreparedDeviceExecutionContext,
 ) = _wait_prepared_cuda_stream!(context.stream)
 
-@inline function AlgorithmGraphs._synchronize_prepared_graph_execution_context!(
+@inline function AlgorithmGraphs._synchronize_graph!(
     ::AlgorithmGraphs._PreparedGroupedStreamGraphExecution,
     context::CUDAPreparedDeviceExecutionContext,
 )
@@ -761,7 +761,7 @@ function _capture_output_copy(destination, source, context)
     return Backends._with_prepared_device_execution_context(context) do
         # Establish and compile the exact storage bindings before capture.
         copyto!(destination, source)
-        Backends._synchronize_prepared_device_execution_context!(context)
+        Backends._synchronize_context!(context)
         _capture_prepared_cuda_graph_without_workspace(context) do
             copyto!(destination, source)
             nothing
@@ -829,12 +829,12 @@ function Backends._drain_output_snapshot!(transfer::CUDAOutputSnapshot)
     # even when submission failed before recording readiness or starting the copy.
     try
         Backends._with_prepared_device_execution_context(transfer.source_context) do
-            Backends._synchronize_prepared_device_execution_context_blocking!(
+            Backends._synchronize_context_blocking!(
                 transfer.source_context)
         end
     finally
         Backends._with_prepared_device_execution_context(transfer.transfer_context) do
-            Backends._synchronize_prepared_device_execution_context_blocking!(
+            Backends._synchronize_context_blocking!(
                 transfer.transfer_context)
         end
     end

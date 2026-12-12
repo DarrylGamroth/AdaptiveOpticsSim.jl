@@ -256,7 +256,7 @@ function run_observations!(graph::FG.PreparedCapturedGraph, inputs, destinations
             try
                 foreach(B.copyto_backend_async!, values(destinations), values(outputs))
             finally
-                B._synchronize_prepared_device_execution_context!(context)
+                B._synchronize_context!(context)
             end
         end
     end

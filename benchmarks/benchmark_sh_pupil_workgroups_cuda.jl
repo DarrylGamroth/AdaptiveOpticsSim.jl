@@ -93,7 +93,7 @@ end
 
 function sh_capture_kernel(context, args, ndrange)
     sh_launch_pupil!(context, args, ndrange)
-    Backends._synchronize_prepared_device_execution_context!(context)
+    Backends._synchronize_context!(context)
     return Backends._with_prepared_device_execution_context(context) do
         Backends._capture_prepared_device_graph(context) do
             for _ in 1:_SH_KERNEL_REPLAYS
@@ -249,7 +249,7 @@ function benchmark_sh_workgroups(;
                 "changing command")
             Backends._with_prepared_device_execution_context(fixture.context) do
                 Backends._launch_prepared_device_graph!(fixture.kernel, fixture.context)
-                Backends._synchronize_prepared_device_execution_context!(fixture.context)
+                Backends._synchronize_context!(fixture.context)
             end
         end
         changed_stack = reinterpret(UInt8, vec(Array(first(first(fixtures).args))))

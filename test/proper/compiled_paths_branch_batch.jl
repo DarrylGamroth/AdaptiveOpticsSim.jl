@@ -97,7 +97,7 @@ function check_compiled_branch_batch(array,target;captured=false)
                 # Preparation uses the owner's stream. Bind managed storage
                 # and compile kernels on the test stream before capture.
                 operation()
-                backend._synchronize_prepared_device_execution_context!(context)
+                backend._synchronize_context!(context)
                 recorded=captured ? backend._capture_prepared_device_graph(operation,context) : nothing
                 first_products=nothing
                 for state in (1,2,3,1)
@@ -115,7 +115,7 @@ function check_compiled_branch_batch(array,target;captured=false)
                     foreach(field->fill!(field,Complex{T}(NaN)),reference.workspace.shared_prefixes)
                     CP._enqueue_compiled_paths!(reference,true,true,false)
                     recorded===nothing ? operation() : backend._launch_prepared_device_graph!(recorded,context)
-                    backend._synchronize_prepared_device_execution_context!(context)
+                    backend._synchronize_context!(context)
                     tolerance=T===Float32 ? 1e-5 : 1e-11
                     for name in (:fringed,:unfringed,:reference)
                         a=Array(getproperty(owner.products,name));b=Array(getproperty(reference.products,name))
@@ -223,7 +223,7 @@ function check_compiled_input_groups(array,target;captured=false)
                     forced.execution_context,forced.synthesis,forced.execution)
                 retained=Tuple(w.shared_prefixes)
                 operation()=CP._enqueue_compiled_paths!(owner)
-                operation();backend._synchronize_prepared_device_execution_context!(context)
+                operation();backend._synchronize_context!(context)
                 recorded=captured ? backend._capture_prepared_device_graph(operation,context) : nothing
                 first_products=nothing
                 for state in (1,2,1)
@@ -234,7 +234,7 @@ function check_compiled_input_groups(array,target;captured=false)
                     end
                     CP._enqueue_compiled_paths!(reference,true,true,false)
                     recorded===nothing ? operation() : backend._launch_prepared_device_graph!(recorded,context)
-                    backend._synchronize_prepared_device_execution_context!(context)
+                    backend._synchronize_context!(context)
                     tolerance=T===Float32 ? 1e-5 : 1e-11
                     for name in (:fringed,:unfringed,:reference)
                         actual=Array(getproperty(owner.products,name));expected=Array(getproperty(reference.products,name))

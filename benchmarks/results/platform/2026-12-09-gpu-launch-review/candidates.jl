@@ -35,7 +35,7 @@ end
 
 function replay!(graph, context)
     B._launch_prepared_device_graph!(graph, context)
-    B._synchronize_prepared_device_execution_context!(context)
+    B._synchronize_context!(context)
     return nothing
 end
 
@@ -57,7 +57,7 @@ end
 function measure(label, context, original, candidate, observed, poison!, change!; repeats=4)
     original()
     candidate()
-    B._synchronize_prepared_device_execution_context!(context)
+    B._synchronize_context!(context)
     graphs = map((original, candidate)) do operation
         B._capture_prepared_device_graph(context) do
             operation()

@@ -33,7 +33,7 @@ function check_compiled_image_resampling_batch(array, target; captured=false)
                     end
                 end
                 operation()
-                backend._synchronize_prepared_device_execution_context!(context)
+                backend._synchronize_context!(context)
                 recorded=captured ? backend._capture_prepared_device_graph(operation,context) : nothing
                 for state in 1:3
                     host=ntuple(6) do i
@@ -58,7 +58,7 @@ function check_compiled_image_resampling_batch(array, target; captured=false)
                     CP._compiled_paths_pack_resample_kernel!(
                         CP.KernelAbstractions.get_backend(batch.field),(16,16))(
                         batch.field,inputs[1],plan.crop_start,2,2,finalization;ndrange=(n,n))
-                    backend._synchronize_prepared_device_execution_context!(context)
+                    backend._synchronize_context!(context)
                     packed=Array(batch.field)
                     expected_pack=ifftshift(Array(finalized)[2:n+1,2:n+1])
                     if T===Float64 && finalization_kind===:post && target!=backend.HostComputeDevice()
@@ -78,7 +78,7 @@ function check_compiled_image_resampling_batch(array, target; captured=false)
                     fill!(batch.field,Complex{T}(NaN))
                     fill!(batch.temporary,Complex{T}(NaN))
                     recorded===nothing ? operation() : backend._launch_prepared_device_graph!(recorded,context)
-                    backend._synchronize_prepared_device_execution_context!(context)
+                    backend._synchronize_context!(context)
                     for i in 1:6
                         physical=copy(host[i])
                         if finalization!==nothing
