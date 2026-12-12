@@ -40,75 +40,13 @@ const TEST_ATMOSPHERE_REFERENCE_WAVELENGTH_M = 500e-9
 # The package exports only the user-facing API. The tests intentionally exercise
 # internal extension seams too, so make those names available without expanding
 # the public export list.
-for name in names(AdaptiveOpticsSim; all=true)
-    s = String(name)
-    if Base.isidentifier(s) && !startswith(s, "#") && !isdefined(@__MODULE__, name)
-        @eval const $(name) = getfield(AdaptiveOpticsSim, $(QuoteNode(name)))
-    end
-end
-
-for name in names(Backends; all=true)
-    s = String(name)
-    if Base.isidentifier(s) && !startswith(s, "#") &&
-            !isdefined(@__MODULE__, name)
-        @eval const $(name) = getfield(Backends, $(QuoteNode(name)))
-    end
-end
-
-for name in names(Optics; all=true)
-    s = String(name)
-    if Base.isidentifier(s) && !startswith(s, "#") &&
-            !isdefined(@__MODULE__, name)
-        @eval const $(name) = getfield(Optics, $(QuoteNode(name)))
-    end
-end
-
-for name in names(Detectors; all=true)
-    s = String(name)
-    if Base.isidentifier(s) && !startswith(s, "#") &&
-            !isdefined(@__MODULE__, name)
-        @eval const $(name) = getfield(Detectors, $(QuoteNode(name)))
-    end
-end
-
-for name in names(Atmospheres; all=true)
-    s = String(name)
-    if Base.isidentifier(s) && !startswith(s, "#") &&
-            !isdefined(@__MODULE__, name)
-        @eval const $(name) = getfield(Atmospheres, $(QuoteNode(name)))
-    end
-end
-
-for name in names(WavefrontSensors; all=true)
-    s = String(name)
-    if Base.isidentifier(s) && !startswith(s, "#") &&
-            !isdefined(@__MODULE__, name)
-        @eval const $(name) =
-            getfield(WavefrontSensors, $(QuoteNode(name)))
-    end
-end
-
-for name in names(Calibration; all=true)
-    s = String(name)
-    if Base.isidentifier(s) && !startswith(s, "#") &&
-            !isdefined(@__MODULE__, name)
-        @eval const $(name) = getfield(Calibration, $(QuoteNode(name)))
-    end
-end
-
-for name in names(Tomography; all=true)
-    s = String(name)
-    if Base.isidentifier(s) && !startswith(s, "#") &&
-            !isdefined(@__MODULE__, name)
-        @eval const $(name) = getfield(Tomography, $(QuoteNode(name)))
-    end
-end
-
-for name in names(AlgorithmGraphs; all=true)
-    s = String(name)
-    if Base.isidentifier(s) && !startswith(s, "#") &&
-            !isdefined(@__MODULE__, name)
-        @eval const $(name) = getfield(AlgorithmGraphs, $(QuoteNode(name)))
+for owner in (AdaptiveOpticsSim, Backends, Optics, Detectors, Atmospheres,
+              WavefrontSensors, Calibration, Tomography, AlgorithmGraphs)
+    for name in names(owner; all=true)
+        s = String(name)
+        if Base.isidentifier(s) && !startswith(s, "#") && !isdefined(@__MODULE__, name)
+            @eval const $name = getfield($owner, $(QuoteNode(name)))
+        end
     end
 end
 
@@ -167,15 +105,6 @@ function assert_atmosphere_layer_interface(layer, tel, rng, src)
     fill!(sample, zero(eltype(sample)))
     AdaptiveOpticsSim.Atmospheres.render_layer_accumulate!(sample, layer, shift_x, shift_y, footprint_scale)
     @test size(sample) == size(pupil.opd)
-end
-
-function assert_wfs_interface(wfs, tel)
-    pupil = PupilFunction(tel)
-    @test applicable(update_valid_mask!, wfs, pupil)
-    @test !isdefined(WavefrontSensors, :measure!)
-    @test !isdefined(WavefrontSensors, :slopes)
-    @test supports_valid_subaperture_mask(wfs) == !isnothing(valid_subaperture_mask(wfs))
-    @test supports_reference_signal(wfs) == !isnothing(reference_signal(wfs))
 end
 
 function assert_detector_interface(det, photon_arrival_rate)
