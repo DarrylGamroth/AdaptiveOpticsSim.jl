@@ -154,9 +154,12 @@ function compare_cuda_spectral_capture(::Type{T}; cancellation=false, termwise=f
             end
             cuda_spectral_copy_inputs!(fixture)
             expected = copy(Optics.synthesize_spectrum!(fixture.cpu))
+            # Each executor must overwrite the entire shared destination.
+            fill!(owner.products.output, T(NaN))
             Optics._synthesize_spectrum_reference!(owner)
             CUDA.synchronize(context.stream)
             original_gpu = Array(owner.products.output)
+            fill!(owner.products.output, T(NaN))
             Optics.synthesize_spectrum!(owner)
             CUDA.synchronize(context.stream)
             streamed_gpu = Array(owner.products.output)

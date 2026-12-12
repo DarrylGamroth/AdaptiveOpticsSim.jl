@@ -94,6 +94,10 @@
 #   replaceable workspace scratch.
 # - Compare outputs against cited external reference datasets, including OOPAO
 #   datasets when used, within tolerance.
+# - Identify a plausible defect each numerical regression would catch. Keep
+#   expected values independent of the result under test. If implementations
+#   share output storage, save the reference and poison the destination before
+#   each full overwrite. Check a missing write or perturbed result when practical.
 #
 # Validation and GitHub Actions cost:
 # - Validate locally first. Use the local CPU, AMDGPU, and CUDA host, and

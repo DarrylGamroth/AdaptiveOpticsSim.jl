@@ -254,6 +254,8 @@ end
 
 function spectral_synthesis_kernel_check!(owner, storage)
     expected = copy(Optics._synthesize_spectrum_reference!(owner))
+    # Both implementations write this buffer. A missed write must not see the reference.
+    fill!(owner.products.output, eltype(expected)(NaN))
     style, calibration, packed_envelopes, fields = storage
     @test Optics._synthesize_spectrum!(style, owner, calibration, packed_envelopes,
         fields) === owner.products.output
@@ -296,7 +298,6 @@ end
         envelopes[2] .*= Complex{T}(0.3, -0.8)
         changed = spectral_synthesis_kernel_check!(owner, storage)
         @test changed != original
-        fill!(owner.products.output, T(NaN))
         @test spectral_synthesis_kernel_check!(owner, storage) ≈ changed
     end
 
