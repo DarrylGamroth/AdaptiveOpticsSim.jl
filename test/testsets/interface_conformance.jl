@@ -35,6 +35,10 @@
         reference_wavelength_m=TEST_ATMOSPHERE_REFERENCE_WAVELENGTH_M,
         L0=25.0, fractional_cn2=[1.0],
         wind_speed=[0.0], wind_direction_deg=[0.0], altitude=[0.0], screen_resolution=33, stencil_size=35)
+    for atmosphere in (atm, moving_atm, infinite_atm)
+        # Timed models require a renderer and a published epoch.
+        @test !applicable(Optics.propagate!, atmosphere, pupil, src)
+    end
     @test CCDSensor <: AbstractFrameSensor
     @test CMOSSensor <: AbstractFrameSensor
     @test AbstractAvalancheFrameSensor <: AbstractFrameSensor

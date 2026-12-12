@@ -31,8 +31,9 @@ The root exports:
 - shared structured errors
 - `ScientificProfile`, `FastProfile`, and `default_fidelity_profile`
 - `SplitMix64RNG`, `runtime_rng`, and `deterministic_reference_rng`
-- the routine graph-definition, preparation, execution, model-time, and
-  lockstep HIL vocabulary described below
+
+Import `AdaptiveOpticsSim.AlgorithmGraphs` with `using` for graph definitions,
+execution, model time and lockstep HIL.
 
 The root does not forward each dense domain API.
 `runtime_timing` is an internal benchmark helper, not a supported package

@@ -44,12 +44,6 @@ function _prepare_atmosphere_layer_ids(layer_ids, n_layers::Int)
         n_layers)
 end
 
-# Static or extension-defined atmospheres without directional geometry retain
-# their ordinary propagation semantics when a runtime supplies a source.
-# Timed atmosphere models override this with the prepared-renderer path below.
-@inline propagate!(atm::AbstractAtmosphere, pupil::PupilFunction,
-    ::AbstractSource) = propagate!(atm, pupil)
-
 """Per-atmosphere identity shared by its epoch values and prepared renderers."""
 mutable struct AtmosphereIdentity end
 

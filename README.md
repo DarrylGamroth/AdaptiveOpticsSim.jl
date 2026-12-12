@@ -78,6 +78,8 @@ is not inherently a unit-normalized PSF.
 ### 2. Add atmosphere and a wavefront sensor
 
 ```julia
+using AdaptiveOpticsSim.Atmospheres
+
 atm = MultiLayerAtmosphere(
     tel;
     r0=0.15,

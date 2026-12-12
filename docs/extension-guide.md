@@ -259,6 +259,8 @@ coordinates, spectral coordinates, normalization, spatial measure, and
 combination policy. New atmosphere models belong in `Atmospheres` and should
 separate evolving state from direction renderers.
 
+Custom atmosphere models implement their own source-dependent methods.
+Timed models use `render_atmosphere!(pupil, renderer, atmosphere, epoch)`.
 A direction renderer consumes a published atmosphere epoch; it does not advance
 the atmosphere or consume RNG. A batch freezes a homogeneous direction axis and
 writes caller-owned output.
