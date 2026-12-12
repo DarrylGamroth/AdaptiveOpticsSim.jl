@@ -1,3 +1,6 @@
+include("../calibration_measurement.jl")
+test_calibration_measurement(CPUBackend())
+
 mutable struct CalibrationContractWFS{M<:AbstractMatrix,V<:AbstractVector}
     projection::M
     measurement::V
@@ -642,9 +645,11 @@ end
     @test dm.state.actuator_coefs == saved_actuator_coefs
     @test pupil.opd == saved_opd
 
+    fill!(measurement_storage(measurement), -7.0)
     meta = Calibration.compute_meta_sensitivity_matrix(
         tel, dm, measurement, basis.M2C[:, 1:2], measure_callback;
         n_mis_reg=2)
+    @test all(==(-7.0), measurement_storage(measurement))
     assert_meta_sensitivity_contract(meta, 2)
 
     meta_specification = AOCMisregistration.MetaSensitivityEstimateSpecification(

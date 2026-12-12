@@ -3,6 +3,8 @@
 import CUDA
 include("runtests_gpu_target_common.jl")
 run_gpu_backend_target(AdaptiveOpticsSim.Backends.CUDABackendTag)
+include("calibration_measurement.jl")
+test_calibration_measurement(CUDABackend())
 withenv("ADAPTIVEOPTICS_TEST_SNAPSHOT_CUDA" => "true") do
     include("testsets/output_snapshot.jl")
 end

@@ -136,9 +136,10 @@ end
 function _fill_prepared_interaction_matrix!(out::AbstractMatrix{T},
     dm::DeformableMirror, measurement::WFSMeasurement,
     pupil::PupilFunction, plan::AbstractCalibrationCommandPlan,
-    measure_callback, amplitude::T) where {T<:AbstractFloat}
+    measure_callback, amplitude::T; restore_measurement=false) where {T<:AbstractFloat}
     values = _calibration_measurement_storage(measurement, pupil)
     validate_interaction_matrix_output(out, dm, measurement, pupil, plan)
+    saved_values = restore_measurement ? copy(values) : nothing
     coefs = dm.state.coefs
     opd_base = copy(pupil.opd)
     coefs_base = copy(coefs)
@@ -158,6 +159,7 @@ function _fill_prepared_interaction_matrix!(out::AbstractMatrix{T},
         copyto!(dm.state.actuator_coefs, actuator_coefs_base)
         copyto!(dm.state.opd, surface_base)
         copyto!(pupil.opd, opd_base)
+        isnothing(saved_values) || copyto!(values, saved_values)
     end
     return out
 end
@@ -223,7 +225,7 @@ function interaction_matrix(dm::DeformableMirror,
     n_rows = _interaction_measurement_length(measurement, pupil)
     out = _interaction_matrix_buffer(pupil.opd, n_rows, n_act)
     _fill_prepared_interaction_matrix!(out, dm, measurement, pupil, plan,
-        measure_callback, T(amplitude))
+        measure_callback, T(amplitude); restore_measurement=true)
     return InteractionMatrix(out, T(amplitude))
 end
 
@@ -236,6 +238,6 @@ function interaction_matrix(dm::DeformableMirror,
     out = _interaction_matrix_buffer(pupil.opd, n_rows,
         calibration_command_count(plan))
     _fill_prepared_interaction_matrix!(out, dm, measurement, pupil, plan,
-        measure_callback, T(amplitude))
+        measure_callback, T(amplitude); restore_measurement=true)
     return InteractionMatrix(out, T(amplitude))
 end

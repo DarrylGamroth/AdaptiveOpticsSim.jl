@@ -122,6 +122,7 @@ function _wfs_directional_meta_sensitivity(pupil::PupilFunction,
     signals_p = Vector{T}(undef, n_signals)
     signals_m = Vector{T}(undef, n_signals)
     saved_opd = copy(pupil.opd)
+    saved_values = copy(measurement_storage(measurement))
     try
         @inbounds for mode_index in 1:n_modes
             command = @view basis[:, mode_index]
@@ -148,6 +149,7 @@ function _wfs_directional_meta_sensitivity(pupil::PupilFunction,
         end
     finally
         copyto!(pupil.opd, saved_opd)
+        copyto!(measurement_storage(measurement), saved_values)
     end
     return meta
 end
