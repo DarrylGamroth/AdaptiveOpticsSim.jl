@@ -62,6 +62,9 @@ include(joinpath(@__DIR__, "impact_planner.jl"))
     @test isempty(instruments.selectors) && isempty(manual_commands(instruments))
     scripts = Dict(local_commands(instruments))
     @test length(scripts) == 2
+    project_plan = plan_validation(("test/instruments/Project.toml",))
+    @test Dict(local_commands(project_plan)) == scripts
+    @test all(cmd -> occursin("--project=test/instruments", cmd), values(scripts))
     @test endswith(scripts["instrument_replay.jl"],
         "test/instrument_replay.jl ../adaptive-optics-simulations")
     @test endswith(scripts["spiders_external_pupil.jl"],

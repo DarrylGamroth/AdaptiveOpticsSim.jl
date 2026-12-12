@@ -183,7 +183,7 @@ include("nodes/optical_train.jl")
 include("nodes/pixel_integration_node.jl")
 include("nodes/detector_frame_layout_node.jl")
 
-include("configuration/node_defaults.jl")
+include("node_defaults.jl")
 include("configuration/graph_files.jl")
 include("configuration/proper_camera_graph.jl")
 

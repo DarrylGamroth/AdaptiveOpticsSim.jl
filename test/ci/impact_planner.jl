@@ -258,6 +258,9 @@ function add_path_impacts!(plan::ValidationPlan, raw_path::AbstractString)
     elseif startswith(path, "examples/")
         add_selectors!(plan, ("reference-tutorials",))
         return plan
+    elseif path == "test/instruments/Project.toml"
+        union!(plan.manual_gates, keys(INSTRUMENT_REPLAYS))
+        return plan
     elseif haskey(INSTRUMENT_REPLAYS, path)
         push!(plan.manual_gates, path)
         return plan
@@ -309,7 +312,7 @@ function local_commands(plan::ValidationPlan)
     for (script, args) in INSTRUMENT_REPLAYS
         script in plan.manual_gates || continue
         push!(commands, basename(script) =>
-            "julia --startup-file=no --threads=1 --project=\"\$AOS_INSTRUMENT_ENV\" $script $args")
+            "julia --startup-file=no --threads=1 --project=test/instruments $script $args")
     end
     plan.run_aarch64 && push!(commands, "Raspberry Pi aarch64" =>
         "ssh raspberrypi 'cd \"\${AOS_RASPBERRYPI_ROOT:-\$HOME/workspaces/codex/AdaptiveOpticsSim.jl}\" && julia --project=. --startup-file=no test/ci/run_selected_tests.jl $selectors'")

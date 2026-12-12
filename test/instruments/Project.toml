@@ -1,0 +1,20 @@
+[deps]
+AdaptiveOpticsSim = "002fb5eb-ad68-44a0-adbe-b299bfc2febc"
+CUDA = "052768ef-5323-5732-b1bb-66c8b64840ba"
+LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+PipeWireAORTC = "a3e2c7da-f73f-4284-8482-36ac422b34e6"
+Proper = "0686a737-3bdd-44da-9bf7-6692cf630078"
+TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+YAML = "ddb6d928-2868-570f-bddf-ab3f9cf99eb6"
+
+[sources]
+AdaptiveOpticsSim = {path = "../.."}
+
+[compat]
+AdaptiveOpticsSim = "0.3"
+CUDA = "6.6"
+PipeWireAORTC = "0.7.44"
+Proper = "0.4.5"
+YAML = "0.4.17"
+julia = "1.13"

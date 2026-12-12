@@ -529,17 +529,23 @@ latency as though they were the same metric.
 ## Instrument replays
 
 Use a sibling `adaptive-optics-simulations` checkout with its prepared
-instruments and calibration data. Set `AOS_INSTRUMENT_ENV` to a Julia
-environment containing this AOS checkout, CUDA, PipeWireAORTC, Proper and
-YAML. The scripts run offline with one Julia thread. They use the instrument
-compiler directly and need no live RTC, HIL adapter or camera.
+instruments and calibration data. With the DarrylGamrothRegistry registry
+available, instantiate the instrument project once. The scripts run offline
+on one Julia thread. They use the instrument compiler directly and need no
+live RTC, HIL adapter or camera.
 
 ~~~bash
-julia --startup-file=no --threads=1 --project="$AOS_INSTRUMENT_ENV" \
+julia --project=test/instruments -e 'using Pkg; Pkg.instantiate()'
+julia --startup-file=no --threads=1 --project=test/instruments \
     test/instrument_replay.jl ../adaptive-optics-simulations
-julia --startup-file=no --threads=1 --project="$AOS_INSTRUMENT_ENV" \
+julia --startup-file=no --threads=1 --project=test/instruments \
     test/spiders_external_pupil.jl cuda ../adaptive-optics-simulations coronagraph
 ~~~
+
+PipeWireAORTC verifies the source path and SHA-256 recorded in
+`data/generated/node-defaults.json`. Keep the source at
+`src/algorithm_graphs/node_defaults.jl`. Regenerate the metadata with
+`julia --project=tools tools/export-node-defaults.jl` when the defaults change.
 
 The [Classic and GPI2 replay](../test/instrument_replay.jl) accepts any subset
 of `revolt-classic`, `gpi2` and `gpi2-optical` after the repository argument.
@@ -562,16 +568,11 @@ The reported on-axis and 6 λ/D values are ratios of masked to clear flux
 inside that crop. The test checks suppression and off-axis transmission.
 Absolute contrast and the physical prescription require instrument data.
 
-The 2026-12-12 run used AOS source `00d11a59`, simulations revision
+The initial 2026-12-12 run used AOS source `00d11a59`, simulations revision
 `321af0da`, Julia 1.13.5, CUDA.jl 6.6.0 on an RTX 3080, Proper 0.4.5
-(`7f95d51a`) and PipeWireAORTC 0.7.44.
-Classic and GPI2 need a compiler that recognizes the AOS defaults source
-path. In a temporary copy of PipeWireAORTC 0.7.44, the expected path in
-`src/instruments/components.jl` was changed from
-`src/algorithm_graphs/node_defaults.jl` to
-`src/algorithm_graphs/configuration/node_defaults.jl`. The loader still
-checked the source SHA-256. SPIDERS ran with unmodified PipeWireAORTC
-0.7.44. Proper 0.4.4 expected an older cuFFT plan type.
+and PipeWireAORTC 0.7.44. That run required a temporary RTC path correction
+for Classic and GPI2. The restored AOS metadata path allows the published
+RTC loader to verify the source directly.
 
 The table gives maximum relative errors across the three commands. Field
 and photon-rate errors use the image 2-norm. Flux uses the summed rate.
