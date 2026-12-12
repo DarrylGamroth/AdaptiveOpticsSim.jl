@@ -297,6 +297,7 @@ end
 
 function test_optical_train_graph(selector)
     storage = Backends.array_backend_type(selector)
+    on_cpu = selector isa Backends.CPUBackend
     test_fresnel_sampling(selector)
     test_mixed_fresnel_parameters(selector)
     @testset "Shared optical train graph ($T samples, $P parameters)" for (T, P) in
@@ -314,12 +315,13 @@ function test_optical_train_graph(selector)
         rng = Xoshiro(21)
         frames = ntuple(_ -> randn(rng, Complex{T}, 16, 16), 2)
         p = optics(storage(copy(first(frames))))
-        cpu = optics(copy(first(frames)))
+        # The explicit chain is already the CPU reference on the host.
+        cpu = on_cpu ? p : optics(copy(first(frames)))
         target = Backends.compute_device(p.field.values)
         P === Float32 && test_train_graph_contracts(p, target, selector)
         plans = @test_logs warnings... test_train_plans(p)
         native = train_graph_definition(p.field, plans...)
-        if selector isa Backends.CPUBackend
+        if on_cpu
             test_counted_relay(p, target)
         else
             # Neither explicit streams nor a host-only stage may bypass capture.
@@ -331,7 +333,7 @@ function test_optical_train_graph(selector)
             @test_throws AlgorithmGraphError prepare_algorithm_graph(counted; target)
         end
         prepared = prepare_algorithm_graph(native; target)
-        captured = !(selector isa Backends.CPUBackend)
+        captured = !on_cpu
         @test graph_execution_policy(prepared) == (captured ? CapturedGraphExecution() : StreamGraphExecution())
         @test captured_graph_node_count(prepared) == (captured ? 3 : 0)
         bound = AlgorithmGraphs.prepared_graph_node(prepared, Val(:relay))
@@ -367,6 +369,7 @@ end
 
 function test_train_graph_frames(graph, p, cpu, frames, selector)
     T = real(eltype(p.field.values))
+    on_cpu = selector isa Backends.CPUBackend
     tol = T === Float32 ? 3e-5 : 1e-12
     relay = AlgorithmGraphs.prepared_graph_node(graph, Val(:relay))
     science = AlgorithmGraphs.prepared_graph_node(graph, Val(:science))
@@ -377,7 +380,6 @@ function test_train_graph_frames(graph, p, cpu, frames, selector)
     @test all(product -> all(iszero, Array(product)), products)
     for (step, values) in enumerate(frames)
         AlgorithmGraphs.copyto_graph_input!(graph, :light, values)
-        copyto!(cpu.field.values, values)
         ticket = step_graph_async!(graph)
         @test graph_step_pending(graph) && graph_step_sequence(graph) == step - 1
         @test_throws AlgorithmGraphError reset_graph!(graph)
@@ -386,13 +388,20 @@ function test_train_graph_frames(graph, p, cpu, frames, selector)
         @test Array(p.field.values) == values
         step == 1 && test_fresnel_precision(p, products)
         expected = explicit_train_graph!(p)
-        cpu_expected = explicit_train_graph!(cpu)
+        cpu_expected = if on_cpu
+            expected
+        else
+            copyto!(cpu.field.values, values)
+            explicit_train_graph!(cpu)
+        end
         @test Array(only(relay.model.workspace).values) ≈ Array(cpu.mid.values) rtol=tol
         @test Array(only(sensor.model.workspace).values) ≈ Array(cpu.sensor_plane.values) rtol=tol
         for (actual, reference, cpu_reference) in zip(products, expected, cpu_expected)
             result = Array(actual)
             @test result ≈ reference rtol=64eps(T)
-            @test result ≈ cpu_reference rtol=tol
+            if !on_cpu
+                @test result ≈ cpu_reference rtol=tol
+            end
             flux = eltype(result) <: Complex ? sum(abs2, result) : sum(result)
             @test flux ≈ sum(abs2, values) rtol=tol
         end
