@@ -9,7 +9,7 @@ function zernike_field_checks(backend)
         binning = iseven(n) ? 2 : 1
         sensor = ZernikeWFS(tel; pupil_samples=n, diffraction_padding=2, binning, T)
         front_end = ZernikeOpticalFrontEnd(sensor, src)
-        rate = zernike_rate_map(front_end, pupil)
+        rate = photon_rate_map(front_end, pupil)
         prepared = prepare_wfs_optics(front_end, pupil, rate)
         work = sensor.front_end.propagation.workspace
         transmission = Array(pupil.amplitude)
@@ -92,7 +92,7 @@ function curvature_analytic_phase_checks(backend)
                     copyto!(field.values, Complex{T}.(reference_input))
                     field, CurvatureOpticalFrontEnd(sensor), field.metadata.spectral.wavelength_m
                 end
-                rates = curvature_rate_maps(front_end, input)
+                rates = photon_rate_maps(front_end, input)
                 prepared = prepare_wfs_optics(front_end, input, rates)
                 (; source, input, rates, prepared, reference_input, mask_wavelength)
             end
@@ -146,8 +146,8 @@ function zernike_curvature_precision_checks(backend)
     src = source(λ, 8)
     @testset "Physical wavelength on a Float32 detector ($sensor_type)" for
             (sensor_type, front, rate_map) in (
-                (ZernikeWFS, ZernikeOpticalFrontEnd, zernike_rate_map),
-                (CurvatureWFS, CurvatureOpticalFrontEnd, curvature_rate_maps))
+                (ZernikeWFS, ZernikeOpticalFrontEnd, photon_rate_map),
+                (CurvatureWFS, CurvatureOpticalFrontEnd, photon_rate_maps))
         tel = Telescope(; resolution=8, diameter=2, T=Float32, backend)
         pupil = PupilFunction(tel)
         sensor = sensor_type(tel; pupil_samples=4, T=Float32)
@@ -174,7 +174,7 @@ function zernike_curvature_precision_checks(backend)
             copyto!(pupil.opd, T[λ * (i + j^2) / 64 for i in 1:8, j in 1:8])
             optics = CurvatureOpticalFrontEnd(CurvatureWFS(tel; pupil_samples=4, T),
                 source(2.0^-20, irradiance))
-            rates = curvature_rate_maps(optics, pupil)
+            rates = photon_rate_maps(optics, pupil)
             form_wfs_optical_products!(rates, pupil, prepare_wfs_optics(optics, pupil, rates))
             return map(p -> Float64.(Array(p.values)), rates)
         end

@@ -134,7 +134,7 @@ function make_gate0_card(raw::AbstractDict)
         gate0_opd_ramp!(pupil)
         wfs = ShackHartmannWFS(tel; n_lenslets=Int(raw["n_lenslets"]),
             n_pix_subap=Int(raw["n_pix_subap"]))
-        rate = shack_hartmann_rate_map(wfs, pupil, src)
+        rate = photon_rate_map(wfs, pupil, src)
         optics_plan = prepare_wfs_optics(
             shack_hartmann_optics(wfs, src), pupil, rate)
         detector = Detector(noise=NoiseNone(), exposure_duration=1.0,
@@ -163,7 +163,7 @@ function make_gate0_card(raw::AbstractDict)
             modulation=3.0,
             modulation_points=Int(raw["modulation_points"]))
         front_end = PyramidOpticalFrontEnd(wfs, src)
-        rate = pyramid_rate_map(front_end, pupil)
+        rate = photon_rate_map(front_end, pupil)
         optics_plan = prepare_wfs_optics(front_end, pupil, rate)
         detector = Detector(noise=NoiseNone(), exposure_duration=1.0,
             qe=1.0, response_model=NullFrameResponse())
@@ -215,7 +215,7 @@ function make_gate0_card(raw::AbstractDict)
         wfs = ZernikeWFS(tel;
             pupil_samples=Int(raw["pupil_samples"]))
         front_end = ZernikeOpticalFrontEnd(wfs, src)
-        rate = zernike_rate_map(front_end, pupil)
+        rate = photon_rate_map(front_end, pupil)
         optics_plan = prepare_wfs_optics(front_end, pupil,
             rate)
         detector = Detector(noise=NoiseNone(), exposure_duration=1.0,
@@ -242,7 +242,7 @@ function make_gate0_card(raw::AbstractDict)
         wfs = CurvatureWFS(tel;
             pupil_samples=Int(raw["pupil_samples"]))
         front_end = CurvatureOpticalFrontEnd(wfs, src)
-        rates = curvature_rate_maps(front_end, pupil)
+        rates = photon_rate_maps(front_end, pupil)
         optics_plan = prepare_wfs_optics(front_end, pupil,
             rates)
         plus_detector = Detector(noise=NoiseNone(), exposure_duration=0.5,

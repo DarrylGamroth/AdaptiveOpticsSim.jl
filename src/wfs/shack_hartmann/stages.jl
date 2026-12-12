@@ -1313,23 +1313,23 @@ function validate_wfs_optics_binding(
 end
 
 """
-    shack_hartmann_rate_map(sensor, input, source=nothing)
-    shack_hartmann_rate_map(model, input, values)
+    photon_rate_map(sensor, input, source=nothing)
+    photon_rate_map(model, input, values)
 
 Allocate a detector-plane photon-rate mosaic with metadata compatible with a
 prepared Shack-Hartmann optical front end. Execution remains allocation-free;
 the `values` overload binds an already allocated caller-owned, one-based output
 matrix.
 """
-function shack_hartmann_rate_map(
+function photon_rate_map(
     sensor::ShackHartmannWFS,
     input::Union{PupilFunction,ElectricField}, source::SpectralSource)
-    return shack_hartmann_rate_map(
+    return photon_rate_map(
         ShackHartmannOptics(sensor.optics, source), input,
         source)
 end
 
-function shack_hartmann_rate_map(
+function photon_rate_map(
     model::ShackHartmannOptics,
     input::Union{PupilFunction,ElectricField}, source::SpectralSource)
     samples = spectral_bundle(source).samples
@@ -1338,7 +1338,7 @@ function shack_hartmann_rate_map(
     first_component = ShackHartmannSpectralComponent(source.source,
         T(first_sample.wavelength),
         T(photon_irradiance(source)) * T(first_sample.weight))
-    first_map = shack_hartmann_rate_map(
+    first_map = photon_rate_map(
         _sh_optics_with_source(model, first_component), input)
     maps = Vector{typeof(first_map)}(undef, length(samples))
     maps[1] = first_map
@@ -1347,18 +1347,18 @@ function shack_hartmann_rate_map(
         component = ShackHartmannSpectralComponent(source.source,
             T(sample.wavelength),
             T(photon_irradiance(source)) * T(sample.weight))
-        maps[index] = shack_hartmann_rate_map(
+        maps[index] = photon_rate_map(
             _sh_optics_with_source(model, component), input)
     end
     return OpticalProductBundle(maps)
 end
 
 
-function shack_hartmann_rate_map(sensor::ShackHartmannWFS,
+function photon_rate_map(sensor::ShackHartmannWFS,
     input::Union{PupilFunction,ElectricField}, source=nothing)
     optics = source === nothing ? sensor.optics :
         ShackHartmannOptics(sensor.optics, source)
-    return shack_hartmann_rate_map(optics, input)
+    return photon_rate_map(optics, input)
 end
 
 function _shack_hartmann_rate_map(
@@ -1401,7 +1401,7 @@ function _shack_hartmann_rate_map(
     return IntensityMap(metadata, values)
 end
 
-function shack_hartmann_rate_map(
+function photon_rate_map(
     model::ShackHartmannOptics,
     input::Union{PupilFunction,ElectricField},
     values::AbstractMatrix,
@@ -1409,7 +1409,7 @@ function shack_hartmann_rate_map(
     return _shack_hartmann_rate_map(model, input, values)
 end
 
-function shack_hartmann_rate_map(model::ShackHartmannOptics,
+function photon_rate_map(model::ShackHartmannOptics,
     input::Union{PupilFunction,ElectricField}, source=nothing)
     resolved_model = source === nothing ? model :
         _sh_optics_with_source(model, source)

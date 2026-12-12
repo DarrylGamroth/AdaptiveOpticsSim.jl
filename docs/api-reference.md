@@ -215,6 +215,11 @@ configures sampling or validates sensor geometry. The qualified
 `WavefrontSensors.supports_sensor_preparation` trait describes this hook alone.
 Shack–Hartmann optics support prepared execution without a setup hook.
 
+Allocate a detector-plane output with `photon_rate_map(sensor, input, source)`.
+Supported spectral and path collections return an ordered `OpticalProductBundle`.
+Use `photon_rate_maps` for the two distinct Curvature branches. Optical
+formation fills these products after preparation.
+
 The general staged contract is:
 
 1. `prepare_wfs_optics` / `form_wfs_optical_products!`

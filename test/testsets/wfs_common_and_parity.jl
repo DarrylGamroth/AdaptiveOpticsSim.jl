@@ -76,16 +76,14 @@ struct CommonContractWFS <: WavefrontSensors.AbstractWFS end
         :BiOEdgeWFS,
         :PyramidOpticalFrontEnd,
         :BiOEdgeOpticalFrontEnd,
-        :pyramid_rate_map,
-        :bi_o_edge_rate_map,
+        :photon_rate_map,
         :pyramid_modulation_frame,
         :pyramid_modulation_frame!,
         :ZernikeWFS,
         :ZernikeOpticalFrontEnd,
-        :zernike_rate_map,
         :CurvatureWFS,
         :CurvatureOpticalFrontEnd,
-        :curvature_rate_maps,
+        :photon_rate_maps,
         :CurvaturePackedAcquisition,
         :CurvatureReadoutModel,
         :CurvatureFrameReadout,
@@ -196,7 +194,7 @@ end
         bi_o_edge_propagation_workspace(bio_gray).bi_o_edge_masks
 
     bio_gray_front_end = BiOEdgeOpticalFrontEnd(bio_gray, src)
-    bio_gray_rate = bi_o_edge_rate_map(bio_gray_front_end, pupil)
+    bio_gray_rate = photon_rate_map(bio_gray_front_end, pupil)
     bio_gray_plan = prepare_wfs_optics(
         bio_gray_front_end, pupil, bio_gray_rate)
     form_wfs_optical_products!(bio_gray_rate, pupil, bio_gray_plan)
@@ -233,7 +231,7 @@ end
     bio_sensor = BiOEdgeWFS(tel; pupil_samples=4)
     heterogeneous_front_end = BiOEdgeOpticalFrontEnd(
         bio_sensor, heterogeneous)
-    @test_throws WFSPreparationError bi_o_edge_rate_map(
+    @test_throws WFSPreparationError photon_rate_map(
         heterogeneous_front_end, pupil)
 
     common_lgs = Asterism([

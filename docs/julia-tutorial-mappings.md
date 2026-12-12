@@ -101,7 +101,7 @@ photon_rate_image = intensity_values(direct_imaging_output(imaging))
 wfs = PyramidWFS(tel; pupil_samples=4, modulation=1.0, modulation_points=4)
 pupil = PupilFunction(tel)
 front_end = PyramidOpticalFrontEnd(wfs, src)
-photon_rate = pyramid_rate_map(front_end, pupil)
+photon_rate = photon_rate_map(front_end, pupil)
 prepared = prepare_wfs_optics(front_end, pupil, photon_rate)
 form_wfs_optical_products!(photon_rate, pupil, prepared)
 ```

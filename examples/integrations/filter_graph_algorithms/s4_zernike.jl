@@ -79,7 +79,7 @@ function _prepare_plant()
         telescope; pupil_samples=3, diffraction_padding=2, T=T,
     )
     front_end = ZernikeOpticalFrontEnd(sensor, source)
-    rate = zernike_rate_map(front_end, pupil)
+    rate = photon_rate_map(front_end, pupil)
     optics_plan = prepare_wfs_optics(front_end, pupil, rate)
     detector = Detector(
         noise=NoiseNone(), exposure_duration=0.375f0, qe=one(T),

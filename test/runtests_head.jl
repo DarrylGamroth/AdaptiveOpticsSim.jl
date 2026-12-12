@@ -309,7 +309,7 @@ function moving_wfs_rate_trace(;
     )
     wfs = ShackHartmannWFS(tel; n_lenslets=4)
     pupil = PupilFunction(tel)
-    rate = shack_hartmann_rate_map(wfs, pupil, src)
+    rate = photon_rate_map(wfs, pupil, src)
     optics = shack_hartmann_optics(wfs, src)
     prepared = prepare_wfs_optics(optics, pupil, rate)
     renderer = prepare_atmosphere_renderer(atm, tel, src)

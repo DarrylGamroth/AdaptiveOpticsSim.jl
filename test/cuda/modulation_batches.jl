@@ -30,7 +30,7 @@ function batch_fixture(::Type{T}, selector, strategy, geometry, policy, batch) w
     sensor = PyramidWFS(telescope; pupil_samples=4, diffraction_padding=4,
         modulation_propagation_strategy=strategy, T=T, geometry..., policy...)
     front = PyramidOpticalFrontEnd(sensor, source)
-    rate = pyramid_rate_map(front, pupil)
+    rate = photon_rate_map(front, pupil)
     prepared = prepare_wfs_optics(front, pupil, rate)
     return (; pupil, modes, source, sensor, rate, prepared)
 end

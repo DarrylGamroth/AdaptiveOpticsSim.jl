@@ -158,7 +158,7 @@ function _profile_field_path(mode::Symbol, atmo_kind::Symbol, backend_name::Abst
     wfs = CurvatureWFS(tel; pupil_samples=8, T=T, backend=backend)
     renderer = prepare_atmosphere_renderer(atm, tel, src)
     curvature_front_end = CurvatureOpticalFrontEnd(wfs, src)
-    curvature_rates = curvature_rate_maps(curvature_front_end, pupil)
+    curvature_rates = photon_rate_maps(curvature_front_end, pupil)
     curvature_optics = prepare_wfs_optics(curvature_front_end, pupil,
         curvature_rates)
 

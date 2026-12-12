@@ -60,7 +60,7 @@ end
 """Form a Shack--Hartmann detector-plane photon-rate mosaic explicitly."""
 function form_shack_hartmann_rate!(wfs::ShackHartmannWFS, pupil,
     source=nothing)
-    rate = shack_hartmann_rate_map(wfs, pupil, source)
+    rate = photon_rate_map(wfs, pupil, source)
     optics = prepare_wfs_optics(shack_hartmann_optics(wfs, source),
         pupil, rate)
     form_wfs_optical_products!(rate, pupil, optics)
@@ -83,7 +83,7 @@ end
 """Form a Pyramid four-pupil detector-plane photon-rate product explicitly."""
 function form_pyramid_rate!(wfs::PyramidWFS, pupil, source)
     front_end = PyramidOpticalFrontEnd(wfs, source)
-    rate = pyramid_rate_map(front_end, pupil)
+    rate = photon_rate_map(front_end, pupil)
     optics = prepare_wfs_optics(front_end, pupil, rate)
     form_wfs_optical_products!(rate, pupil, optics)
     return rate
@@ -92,7 +92,7 @@ end
 """Form path-local Pyramid products for an asterism or extended source."""
 function form_pyramid_path_rates!(wfs::PyramidWFS, pupils, source)
     front_end = PyramidOpticalFrontEnd(wfs, source)
-    rates = pyramid_rate_map(front_end, pupils)
+    rates = photon_rate_map(front_end, pupils)
     optics = prepare_wfs_optics(front_end, pupils, rates)
     form_wfs_optical_products!(rates, pupils, optics)
     return rates
@@ -113,7 +113,7 @@ end
 """Form a Bi-O-edge four-pupil detector-plane photon-rate product."""
 function form_bi_o_edge_rate!(wfs::BiOEdgeWFS, pupil, source)
     front_end = BiOEdgeOpticalFrontEnd(wfs, source)
-    rate = bi_o_edge_rate_map(front_end, pupil)
+    rate = photon_rate_map(front_end, pupil)
     optics = prepare_wfs_optics(front_end, pupil, rate)
     form_wfs_optical_products!(rate, pupil, optics)
     return rate
@@ -698,7 +698,7 @@ function run_gpu_smoke_matrix(::Type{B}) where {B<:AdaptiveOpticsSim.Backends.GP
         wfs = ZernikeWFS(tel; pupil_samples=4, T=T, backend=backend)
         det = Detector(noise=NoiseNone(), exposure_duration=1.0, qe=1.0, binning=1, T=T, backend=backend)
         front_end = ZernikeOpticalFrontEnd(wfs, src)
-        rate = zernike_rate_map(front_end, pupil)
+        rate = photon_rate_map(front_end, pupil)
         optics = prepare_wfs_optics(front_end, pupil, rate)
         observation = WFSObservation(similar(rate.values);
             units=:electron_count, layout=:zernike_pupil_image)
@@ -727,7 +727,7 @@ function run_gpu_smoke_matrix(::Type{B}) where {B<:AdaptiveOpticsSim.Backends.GP
         render_atmosphere!(atmospheric_pupil, renderer, atm, epoch)
         wfs = CurvatureWFS(tel; pupil_samples=4, T=T, backend=backend)
         front_end = CurvatureOpticalFrontEnd(wfs, src)
-        rates = curvature_rate_maps(front_end, atmospheric_pupil)
+        rates = photon_rate_maps(front_end, atmospheric_pupil)
         optics = prepare_wfs_optics(front_end, atmospheric_pupil, rates)
         form_wfs_optical_products!(rates, atmospheric_pupil, optics)
         @assert all(rate -> rate.values isa BackendArray, rates)

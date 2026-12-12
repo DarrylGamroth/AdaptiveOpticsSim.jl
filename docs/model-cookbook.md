@@ -103,7 +103,7 @@ renderer = prepare_atmosphere_renderer(atm, tel, src)
 pupil = PupilFunction(tel)
 epoch = advance_by!(atm, 1e-3; rng)
 render_atmosphere!(pupil, renderer, atm, epoch)
-photon_rate = shack_hartmann_rate_map(wfs, pupil, src)
+photon_rate = photon_rate_map(wfs, pupil, src)
 optics = shack_hartmann_optics(wfs, src)
 prepared_optics = prepare_wfs_optics(optics, pupil, photon_rate)
 form_wfs_optical_products!(photon_rate, pupil, prepared_optics)
@@ -201,7 +201,7 @@ counting_wfs = CurvatureWFS(
     readout_model=CurvatureChannelReadout(),
 )
 front_end = CurvatureOpticalFrontEnd(counting_wfs, src)
-rates = curvature_rate_maps(front_end, pupil)
+rates = photon_rate_maps(front_end, pupil)
 optics = prepare_wfs_optics(front_end, pupil, rates)
 form_wfs_optical_products!(rates, pupil, optics)
 ```

@@ -273,7 +273,7 @@ function prepare_graph_node(
         backend=compute_device_backend(target),
     )
     optics = shack_hartmann_optics(sensor, config.source)
-    photon_rate = shack_hartmann_rate_map(
+    photon_rate = photon_rate_map(
         optics,
         pupil,
         outputs.photon_rate,
@@ -746,14 +746,14 @@ function prepare_graph_node(
     if config.input_quantity === :electric_field
         field = Optics.ElectricField(pupil, config.source; zero_padding=1, T=T)
         front_end = PyramidOpticalFrontEnd(sensor, nothing)
-        photon_rate = pyramid_rate_map(front_end, field, outputs.photon_rate)
+        photon_rate = photon_rate_map(front_end, field, outputs.photon_rate)
         prepared = prepare_wfs_optics(front_end, field, photon_rate)
         scale = sqrt(T(photon_irradiance(config.source))) *
             T(config.telescope.diameter) / T(config.telescope.resolution)
         return _PyramidRateOwner(prepared, inputs.electric_field, scale)
     end
     front_end = PyramidOpticalFrontEnd(sensor, config.source)
-    photon_rate = pyramid_rate_map(front_end, pupil, outputs.photon_rate)
+    photon_rate = photon_rate_map(front_end, pupil, outputs.photon_rate)
     prepared = prepare_wfs_optics(front_end, pupil, photon_rate)
     return _PyramidRateOwner(prepared, nothing, one(T))
 end

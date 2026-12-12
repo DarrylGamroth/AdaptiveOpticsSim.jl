@@ -87,7 +87,7 @@ function prepare_zernike_plant_profile(backend::AbstractArrayBackend)
         backend=backend,
     )
     front_end = ZernikeOpticalFrontEnd(sensor, source)
-    rate = zernike_rate_map(front_end, pupil)
+    rate = photon_rate_map(front_end, pupil)
     optics = prepare_wfs_optics(front_end, pupil, rate)
     detector = Detector(
         noise=NoiseNone(),

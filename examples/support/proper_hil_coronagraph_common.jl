@@ -119,7 +119,7 @@ function build_proper_hil_context(;
     dm = DeformableMirror(tel; n_act=16, influence_width=T(0.3), T=T, backend=selector)
     wfs = _build_wfs(tel; T=T, backend=selector)
     wfs_pupil = PupilFunction(tel)
-    wfs_rate = shack_hartmann_rate_map(wfs, wfs_pupil, src)
+    wfs_rate = photon_rate_map(wfs, wfs_pupil, src)
     wfs_optics_plan = prepare_wfs_optics(
         shack_hartmann_optics(wfs, src), wfs_pupil, wfs_rate)
     atmosphere_renderer = prepare_atmosphere_renderer(atm, tel, src)

@@ -501,7 +501,7 @@ function _prepare_plant()
         shannon_sampling=_SHACK_HARTMANN_SHANNON_SAMPLING,
         T=T,
     )
-    rate = shack_hartmann_rate_map(sensor, pupil, source)
+    rate = photon_rate_map(sensor, pupil, source)
     optics = shack_hartmann_optics(sensor, source)
     optics_plan = prepare_wfs_optics(optics, pupil, rate)
     detector = Detector(

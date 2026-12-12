@@ -175,12 +175,12 @@ function prepare_wfs_optics(front_end::ZernikeOpticalFrontEnd,
         input.metadata.backend, input.metadata.device)
 end
 
-function zernike_rate_map(sensor::ZernikeWFS,
+function photon_rate_map(sensor::ZernikeWFS,
     input::Union{PupilFunction,ElectricField}, source=nothing)
-    return zernike_rate_map(ZernikeOpticalFrontEnd(sensor, source), input)
+    return photon_rate_map(ZernikeOpticalFrontEnd(sensor, source), input)
 end
 
-function zernike_rate_map(front_end::ZernikeOpticalFrontEnd,
+function photon_rate_map(front_end::ZernikeOpticalFrontEnd,
     input::Union{PupilFunction,ElectricField})
     wavelength_m = _zernike_front_end_wavelength(front_end, input)
     dimensions = zernike_rate_dimensions(front_end)

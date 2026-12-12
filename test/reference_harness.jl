@@ -934,7 +934,7 @@ function compute_reference_actual(case::ReferenceCase)
         if haskey(case.config, "opd")
             apply_reference_opd!(pupil, case.config["opd"])
         end
-        rate = shack_hartmann_rate_map(wfs, pupil, src)
+        rate = photon_rate_map(wfs, pupil, src)
         prepared = prepare_wfs_optics(shack_hartmann_optics(wfs, src),
             pupil, rate)
         form_wfs_optical_products!(rate, pupil, prepared)
@@ -1181,7 +1181,7 @@ function compute_reference_actual_ka_cpu(case::ReferenceCase)
     if case.kind === :shack_hartmann_frame
         src = build_reference_measurement_source(case.config["source"])
         wfs = build_reference_wfs(case.kind, case.config["wfs"], tel)
-        rate = shack_hartmann_rate_map(wfs, pupil, src)
+        rate = photon_rate_map(wfs, pupil, src)
         prepared = prepare_wfs_optics(shack_hartmann_optics(wfs, src),
             pupil, rate)
         WavefrontSensors._enqueue_sh_rate!(KA_CPU_STYLE, rate, pupil, prepared, src)

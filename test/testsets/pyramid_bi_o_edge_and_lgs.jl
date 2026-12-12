@@ -56,7 +56,7 @@ end
     @test reference_signal(pyramid) === nothing
 
     front_end = PyramidOpticalFrontEnd(pyramid, src)
-    rate = pyramid_rate_map(front_end, pupil)
+    rate = photon_rate_map(front_end, pupil)
     plan = prepare_wfs_optics(front_end, pupil, rate)
     @test @inferred(form_wfs_optical_products!(rate, pupil, plan)) === rate
     @test all(isfinite, rate.values)
@@ -106,7 +106,7 @@ end
     @test WavefrontSensors.ensure_lgs_kernel!(pyramid, pupil, lgs) === pyramid
     lgs_tag = pyramid_propagation_workspace(pyramid).lgs_kernel_tag
     lgs_front_end = PyramidOpticalFrontEnd(pyramid, lgs)
-    lgs_rate = pyramid_rate_map(lgs_front_end, pupil)
+    lgs_rate = photon_rate_map(lgs_front_end, pupil)
     lgs_plan = prepare_wfs_optics(lgs_front_end, pupil, lgs_rate)
     form_wfs_optical_products!(lgs_rate, pupil, lgs_plan)
     @test all(isfinite, lgs_rate.values)
@@ -116,7 +116,7 @@ end
 
     spectral = with_spectrum(src, SpectralBundle(T[0.70e-6, 0.80e-6], T[0.25, 0.75]; T=T))
     spectral_front_end = PyramidOpticalFrontEnd(pyramid, spectral)
-    spectral_rates = pyramid_rate_map(spectral_front_end, pupil)
+    spectral_rates = photon_rate_map(spectral_front_end, pupil)
     spectral_plan = prepare_wfs_optics(spectral_front_end, pupil, spectral_rates)
     form_wfs_optical_products!(spectral_rates, pupil, spectral_plan)
     @test all(product -> all(isfinite, product.values), spectral_rates)
@@ -125,7 +125,7 @@ end
     second_pupil = PupilFunction(tel; T=T)
     copyto!(second_pupil.opd, pupil.opd)
     path_front_end = PyramidOpticalFrontEnd(pyramid, path_source)
-    path_rates = pyramid_rate_map(path_front_end, (pupil, second_pupil))
+    path_rates = photon_rate_map(path_front_end, (pupil, second_pupil))
     path_plan = prepare_wfs_optics(path_front_end, (pupil, second_pupil), path_rates)
     form_wfs_optical_products!(path_rates, (pupil, second_pupil), path_plan)
     @test sum(path_rates[1].values) / sum(path_rates[2].values) ≈ T(10 / 3)
@@ -221,7 +221,7 @@ end
                 binned = PyramidWFS(tel; pupil_samples=4, modulation=0, T=T,
                     binning=2, pupil_shift_x_pixels=dx, pupil_shift_y_pixels=dy)
                 front_end = PyramidOpticalFrontEnd(binned, src)
-                rate = pyramid_rate_map(front_end, pupil)
+                rate = photon_rate_map(front_end, pupil)
                 plan = prepare_wfs_optics(front_end, pupil, rate)
                 form_wfs_optical_products!(rate, pupil, plan)
                 @test rate.values ≈ pyramid_shift_reference_sampling(expected, 8) rtol=tol atol=tol
@@ -244,7 +244,7 @@ end
                 shifted = PyramidWFS(tel; pupil_samples=4, modulation=T(1), T=T,
                     pupil_shift_x_pixels=sx, pupil_shift_y_pixels=sy)
                 front_end = PyramidOpticalFrontEnd(shifted, src)
-                rate = pyramid_rate_map(front_end, pupil)
+                rate = photon_rate_map(front_end, pupil)
                 plan = prepare_wfs_optics(front_end, pupil, rate)
                 form_wfs_optical_products!(rate, pupil, plan)
                 workspace = pyramid_propagation_workspace(shifted)
@@ -377,7 +377,7 @@ end
     @test reference_signal(bio) === nothing
 
     front_end = BiOEdgeOpticalFrontEnd(bio, src)
-    rate = bi_o_edge_rate_map(front_end, pupil)
+    rate = photon_rate_map(front_end, pupil)
     plan = prepare_wfs_optics(front_end, pupil, rate)
     @test @inferred(form_wfs_optical_products!(rate, pupil, plan)) === rate
     @test all(isfinite, rate.values)
@@ -394,7 +394,7 @@ end
     spectral = with_spectrum(src,
         SpectralBundle(T[0.70e-6, 0.80e-6], T[0.25, 0.75]; T=T))
     spectral_front_end = BiOEdgeOpticalFrontEnd(bio, spectral)
-    spectral_rates = bi_o_edge_rate_map(spectral_front_end, pupil)
+    spectral_rates = photon_rate_map(spectral_front_end, pupil)
     spectral_plan = prepare_wfs_optics(
         spectral_front_end, pupil, spectral_rates)
     form_wfs_optical_products!(spectral_rates, pupil, spectral_plan)
@@ -405,7 +405,7 @@ end
     second_pupil = PupilFunction(tel; T=T)
     copyto!(second_pupil.opd, pupil.opd)
     path_front_end = BiOEdgeOpticalFrontEnd(bio, path_source)
-    path_rates = bi_o_edge_rate_map(
+    path_rates = photon_rate_map(
         path_front_end, (pupil, second_pupil))
     path_plan = prepare_wfs_optics(
         path_front_end, (pupil, second_pupil), path_rates)

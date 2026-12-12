@@ -286,7 +286,7 @@ function _prepare_plant()
         T=T,
     )
     front_end = PyramidOpticalFrontEnd(sensor, source)
-    rate = pyramid_rate_map(front_end, pupil)
+    rate = photon_rate_map(front_end, pupil)
     optics_plan = prepare_wfs_optics(front_end, pupil, rate)
     detector = Detector(
         noise=NoiseNone(),

@@ -28,7 +28,7 @@ for name in ("baseline", "single", "multilayer", "wide", "wide_large_period")
     else
         Source(band=:custom, wavelength=wavelength_m, photon_irradiance=1.0)
     end
-    rate = shack_hartmann_rate_map(sensor, pupil, source)
+    rate = photon_rate_map(sensor, pupil, source)
     plan = prepare_wfs_optics(shack_hartmann_optics(sensor, source), pupil, rate)
     form_wfs_optical_products!(rate, pupil, plan)
     @assert compute_device(rate.values) == compute_device(pupil.opd)

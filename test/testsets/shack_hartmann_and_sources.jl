@@ -43,7 +43,7 @@ end
     sensor = ShackHartmannWFS(telescope; n_lenslets=4,
         n_pix_subap=4, T=T)
     optics = shack_hartmann_optics(sensor, source)
-    rate = shack_hartmann_rate_map(optics, pupil)
+    rate = photon_rate_map(optics, pupil)
     prepared = @inferred prepare_wfs_optics(optics, pupil, rate)
     @test prepared isa WavefrontSensors.PreparedShackHartmannOptics
     @test @inferred(form_wfs_optical_products!(rate, pupil, prepared)) === rate
@@ -91,7 +91,7 @@ end
     ])
     asterism_sensor = ShackHartmannWFS(telescope; n_lenslets=4,
         n_pix_subap=4, T=T)
-    asterism_rate = shack_hartmann_rate_map(asterism_sensor, pupil,
+    asterism_rate = photon_rate_map(asterism_sensor, pupil,
         asterism)
     asterism_plan = prepare_wfs_optics(
         shack_hartmann_optics(asterism_sensor, asterism), pupil,
@@ -105,7 +105,7 @@ end
         elongation_factor=T(1.8), T=T)
     lgs_sensor = ShackHartmannWFS(telescope; n_lenslets=4,
         n_pix_subap=4, T=T)
-    lgs_rate = shack_hartmann_rate_map(lgs_sensor, pupil, lgs)
+    lgs_rate = photon_rate_map(lgs_sensor, pupil, lgs)
     lgs_plan = prepare_wfs_optics(shack_hartmann_optics(lgs_sensor, lgs),
         pupil, lgs_rate)
     form_wfs_optical_products!(lgs_rate, pupil, lgs_plan)
@@ -117,7 +117,7 @@ end
         T[0.4, 0.6]; T=T))
     spectral_sensor = ShackHartmannWFS(telescope; n_lenslets=4,
         n_pix_subap=4, T=T)
-    spectral_rates = shack_hartmann_rate_map(spectral_sensor, pupil,
+    spectral_rates = photon_rate_map(spectral_sensor, pupil,
         spectral)
     @test spectral_rates isa OpticalProductBundle
     @test length(spectral_rates) == 2
@@ -131,7 +131,7 @@ end
         PointCloudSourceModel([(0.0, 0.0), (0.2, 0.0)], [0.5, 0.5]))
     extended_sensor = ShackHartmannWFS(telescope; n_lenslets=4,
         n_pix_subap=4, T=T)
-    extended_rate = shack_hartmann_rate_map(extended_sensor, pupil,
+    extended_rate = photon_rate_map(extended_sensor, pupil,
         extended)
     extended_plan = prepare_wfs_optics(
         shack_hartmann_optics(extended_sensor, extended), pupil,
@@ -202,7 +202,7 @@ end
             pixel_scale_arcsec=requested_scale, T=T)
         set_valid_subapertures!(sensor, fill(true, 1, 1))
         optics = shack_hartmann_optics(sensor, source)
-        rate = shack_hartmann_rate_map(optics, pupil)
+        rate = photon_rate_map(optics, pupil)
         prepared = prepare_wfs_optics(optics, pupil, rate)
         workspace = Optics.microlens_propagation_workspace(optics.propagation)
         pad = size(workspace.fft_stack, 1)
@@ -242,7 +242,7 @@ end
             pixel_scale_arcsec=requested_scale, T=T)
         set_valid_subapertures!(wide_sensor, fill(true, 1, 1))
         wide_optics = shack_hartmann_optics(wide_sensor, source)
-        wide_rate = shack_hartmann_rate_map(wide_optics, pupil)
+        wide_rate = photon_rate_map(wide_optics, pupil)
         wide_prepared = prepare_wfs_optics(wide_optics, pupil, wide_rate)
         form_wfs_optical_products!(wide_rate, pupil, wide_prepared)
         @test sum(wide_rate.values) ≈ irradiance * diameter^2 rtol=2e-13
@@ -264,7 +264,7 @@ end
         pixel_scale_arcsec=T(1e300), T=T)
     set_valid_subapertures!(sensor, fill(true, 1, 1))
     optics = shack_hartmann_optics(sensor, source)
-    rate = shack_hartmann_rate_map(optics, pupil)
+    rate = photon_rate_map(optics, pupil)
     prepared = prepare_wfs_optics(optics, pupil, rate)
     form_wfs_optical_products!(rate, pupil, prepared)
     incident_rate = T(10) * telescope.params.diameter^2
@@ -274,13 +274,13 @@ end
     invalid_sensor = ShackHartmannWFS(telescope; n_lenslets=1,
         n_pix_subap=22, diffraction_padding=3,
         pixel_scale_arcsec=floatmax(T), T=T)
-    @test_throws InvalidConfiguration shack_hartmann_rate_map(
+    @test_throws InvalidConfiguration photon_rate_map(
         shack_hartmann_optics(invalid_sensor, source), pupil)
     shifted_sensor = ShackHartmannWFS(telescope; n_lenslets=1,
         n_pix_subap=22, diffraction_padding=3, half_pixel_shift=true,
         pixel_scale_arcsec=floatmax(T) / 4, T=T)
     shifted_optics = shack_hartmann_optics(shifted_sensor, source)
-    shifted_rate = shack_hartmann_rate_map(shifted_optics, pupil)
+    shifted_rate = photon_rate_map(shifted_optics, pupil)
     @test_throws InvalidConfiguration prepare_wfs_optics(
         shifted_optics, pupil, shifted_rate)
 end

@@ -46,7 +46,7 @@ function sh_rate_formation_probe()
     src = Source(band=:I, magnitude=0.0)
     pupil = PupilFunction(tel)
     wfs = ShackHartmannWFS(tel; n_lenslets=4, n_pix_subap=4)
-    rate = shack_hartmann_rate_map(wfs, pupil, src)
+    rate = photon_rate_map(wfs, pupil, src)
     optics_plan = prepare_wfs_optics(shack_hartmann_optics(wfs, src),
         pupil, rate)
     return () -> form_wfs_optical_products!(rate, pupil, optics_plan)

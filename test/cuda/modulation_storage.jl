@@ -42,7 +42,7 @@ end
 
 function modulation_storage_rate(sensor, pupil, source)
     front = PyramidOpticalFrontEnd(sensor, source)
-    rate = pyramid_rate_map(front, pupil)
+    rate = photon_rate_map(front, pupil)
     prepared = prepare_wfs_optics(front, pupil, rate)
     form_wfs_optical_products!(rate, pupil, prepared)
     return Array(rate.values)
@@ -205,7 +205,7 @@ function modulation_storage_field_rate(sensor, pupil, source, ::Type{T}) where {
     formation = prepare_pupil_field(pupil, source, field; center_even_grid=false)
     fill_electric_field!(field, pupil, formation)
     front = PyramidOpticalFrontEnd(sensor)
-    rate = pyramid_rate_map(front, field)
+    rate = photon_rate_map(front, field)
     prepared = prepare_wfs_optics(front, field, rate)
     form_wfs_optical_products!(rate, field, prepared)
     return Array(rate.values)
@@ -272,7 +272,7 @@ end
                 modulation_phase_offset_rad=T(0.31))
             sensor = modulation_storage_sensor(telescope, T; geometry, policy)
             front = PyramidOpticalFrontEnd(sensor, source)
-            rate = pyramid_rate_map(front, pupil)
+            rate = photon_rate_map(front, pupil)
             prepared = prepare_wfs_optics(front, pupil, rate)
             # Complete setup and compile every enqueue before beginning capture.
             form_wfs_optical_products!(rate, pupil, prepared)

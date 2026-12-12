@@ -11,7 +11,7 @@ function main(; resolution::Int=24)
 
     sh = ShackHartmannWFS(tel; n_lenslets=6,
         pixel_scale_arcsec=0.06, n_pix_subap=8)
-    rate = shack_hartmann_rate_map(sh, pupil, src)
+    rate = photon_rate_map(sh, pupil, src)
     optics_plan = prepare_wfs_optics(
         shack_hartmann_optics(sh, src), pupil, rate)
     form_wfs_optical_products!(rate, pupil, optics_plan)

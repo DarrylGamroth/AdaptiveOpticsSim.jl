@@ -38,9 +38,9 @@ function check_sodium_layer_profile_wfs(backend, ::Type{T}) where {T<:AbstractFl
         @testset "Shack–Hartmann identity" begin
             sensor = ShackHartmannWFS(telescope; n_lenslets=4, n_pix_subap=16, T=T)
             expected = form_rate(shack_hartmann_optics(sensor, natural),
-                shack_hartmann_rate_map(sensor, pupil, natural))
+                photon_rate_map(sensor, pupil, natural))
             actual = form_rate(shack_hartmann_optics(sensor, sodium),
-                shack_hartmann_rate_map(sensor, pupil, sodium))
+                photon_rate_map(sensor, pupil, sodium))
             @test sum(expected) > 0
             @test norm(actual - expected) <= T(2e-5) * norm(expected)
         end
@@ -49,14 +49,14 @@ function check_sodium_layer_profile_wfs(backend, ::Type{T}) where {T<:AbstractFl
             sensor = ShackHartmannWFS(telescope; n_lenslets=4, n_pix_subap=16, T=T)
             frames = map(sources) do source
                 form_rate(shack_hartmann_optics(sensor, source),
-                    shack_hartmann_rate_map(sensor, pupil, source))
+                    photon_rate_map(sensor, pupil, source))
             end
             check_reordered_frames(frames)
         end
 
         for (name, make_sensor, make_front_end, rate_map) in (
-            ("Pyramid", PyramidWFS, PyramidOpticalFrontEnd, pyramid_rate_map),
-            ("Bi-O-edge", BiOEdgeWFS, BiOEdgeOpticalFrontEnd, bi_o_edge_rate_map),
+            ("Pyramid", PyramidWFS, PyramidOpticalFrontEnd, photon_rate_map),
+            ("Bi-O-edge", BiOEdgeWFS, BiOEdgeOpticalFrontEnd, photon_rate_map),
         )
             @testset "$name identity" begin
                 for pupil_samples in (8, 1)
@@ -91,9 +91,9 @@ function check_sodium_layer_profile_wfs(backend, ::Type{T}) where {T<:AbstractFl
             detector = ShackHartmannWFS(telescope; n_lenslets=4, n_pix_subap=32,
                 threshold=0, threshold_convolution=0, T=T)
             diffraction = form_rate(shack_hartmann_optics(uncropped, natural),
-                shack_hartmann_rate_map(uncropped, pupil, natural))
+                photon_rate_map(uncropped, pupil, natural))
             actual = form_rate(shack_hartmann_optics(detector, source),
-                shack_hartmann_rate_map(detector, pupil, source))
+                photon_rate_map(detector, pupil, source))
 
             # Direct separable spatial sum, with no periodic boundary or crop
             # normalization. At this width the discrete Gaussian normalization
@@ -129,7 +129,7 @@ function check_sodium_layer_profile_wfs(backend, ::Type{T}) where {T<:AbstractFl
             for count in (4, 1)
                 sensor = ShackHartmannWFS(telescope; n_lenslets=count,
                     n_pix_subap=16, threshold_convolution=zero(T), T=T)
-                rate = shack_hartmann_rate_map(sensor, pupil, source)
+                rate = photon_rate_map(sensor, pupil, source)
                 plan = prepare_wfs_optics(shack_hartmann_optics(sensor, source), pupil, rate)
                 form_wfs_optical_products!(rate, pupil, plan)
                 @test sum(Array(rate.values)) > 0

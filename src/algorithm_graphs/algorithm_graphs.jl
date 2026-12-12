@@ -160,9 +160,8 @@ import ..WavefrontSensors:
     enqueue_wfs_optical_products!,
     form_wfs_optical_products!,
     prepare_wfs_optics,
-    pyramid_rate_map,
     shack_hartmann_optics,
-    shack_hartmann_rate_map
+    photon_rate_map
 
 include("model_time_values.jl")
 include("model_time.jl")

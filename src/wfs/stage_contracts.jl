@@ -422,6 +422,28 @@ acquisition owner.
 function wfs_acquisition_plan end
 
 """
+    photon_rate_map(sensor, input, source)
+    photon_rate_map(optics, input)
+    photon_rate_map(optics, input, values)
+
+Allocate detector-plane photon-rate storage for an optical stage. A single
+channel returns an `IntensityMap`. Supported spectral and path collections
+return an ordered `OpticalProductBundle`. Shack–Hartmann and Pyramid optics
+can bind a caller's matrix with the `values` overload. Use
+[`form_wfs_optical_products!`](@ref) to write the rates.
+"""
+function photon_rate_map end
+
+"""
+    photon_rate_maps(sensor, input, source)
+    photon_rate_maps(optics, input)
+
+Allocate the pair of detector-plane photon-rate maps for a Curvature sensor
+in defocus branch order. Each map has its own storage.
+"""
+function photon_rate_maps end
+
+"""
     prepare_wfs_optics(model, input, output)
     form_wfs_optical_products!(output, input, prepared)
 

@@ -168,7 +168,7 @@ function build_revolt_like_hil_context(; backend_name::AbstractString="cpu", con
     extrapolation_backend = backend_cfg.array_backend{T}(undef, size(extrapolation_host)...)
     copyto!(extrapolation_backend, extrapolation_host)
     revolt_fill_active_command!(active_command)
-    rate_mosaic = shack_hartmann_rate_map(wfs, pupil, src)
+    rate_mosaic = photon_rate_map(wfs, pupil, src)
     optics_plan = prepare_wfs_optics(shack_hartmann_optics(wfs, src),
         pupil, rate_mosaic)
     tiled_frame = backend_cfg.array_backend{T}(undef, size(rate_mosaic.values)...)

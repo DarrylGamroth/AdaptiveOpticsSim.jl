@@ -255,13 +255,13 @@ function prepare_wfs_optics(front_end::CurvatureOpticalFrontEnd,
         input.metadata.backend, input.metadata.device)
 end
 
-function curvature_rate_maps(sensor::CurvatureWFS,
+function photon_rate_maps(sensor::CurvatureWFS,
     input::Union{PupilFunction,ElectricField}, source=nothing)
-    return curvature_rate_maps(CurvatureOpticalFrontEnd(sensor, source),
+    return photon_rate_maps(CurvatureOpticalFrontEnd(sensor, source),
         input)
 end
 
-function curvature_rate_maps(front_end::CurvatureOpticalFrontEnd,
+function photon_rate_maps(front_end::CurvatureOpticalFrontEnd,
     input::Union{PupilFunction,ElectricField})
     wavelength_m = _curvature_front_end_wavelength(front_end, input)
     dimensions = curvature_branch_dimensions(front_end)

@@ -165,15 +165,13 @@ end
         :ShackHartmannOpticalFrontEnd)
     @test Base.isexported(WavefrontSensors,
         :ShackHartmannOpticalFrontEnd)
-    @test !Base.isexported(AdaptiveOpticsSim, :shack_hartmann_rate_map)
-    @test Base.isexported(WavefrontSensors, :shack_hartmann_rate_map)
+    @test !Base.isexported(AdaptiveOpticsSim, :photon_rate_map)
+    @test Base.isexported(WavefrontSensors, :photon_rate_map)
     for name in (
         :PyramidWFS,
         :BiOEdgeWFS,
         :PyramidOpticalFrontEnd,
         :BiOEdgeOpticalFrontEnd,
-        :pyramid_rate_map,
-        :bi_o_edge_rate_map,
         :pyramid_modulation_frame,
         :pyramid_modulation_frame!,
     )

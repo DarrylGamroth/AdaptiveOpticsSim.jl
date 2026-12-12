@@ -717,7 +717,7 @@ function run_optional_sodium_layer_profile_wfs(::Type{B},
         wfs = PyramidWFS(tel; pupil_samples=4,
             modulation=zero(T), T=T, backend=selector)
         front_end = PyramidOpticalFrontEnd(wfs, src)
-        rate = pyramid_rate_map(front_end, pupil)
+        rate = photon_rate_map(front_end, pupil)
         optics = prepare_wfs_optics(front_end, pupil, rate)
         form_wfs_optical_products!(rate, pupil, optics)
 
@@ -728,7 +728,7 @@ function run_optional_sodium_layer_profile_wfs(::Type{B},
         cpu_wfs = PyramidWFS(cpu_tel; pupil_samples=4,
             modulation=zero(T), T=T, backend=CPUBackend())
         cpu_front_end = PyramidOpticalFrontEnd(cpu_wfs, src)
-        cpu_rate = pyramid_rate_map(cpu_front_end, cpu_pupil)
+        cpu_rate = photon_rate_map(cpu_front_end, cpu_pupil)
         cpu_optics = prepare_wfs_optics(
             cpu_front_end, cpu_pupil, cpu_rate)
         form_wfs_optical_products!(cpu_rate, cpu_pupil, cpu_optics)
@@ -753,7 +753,7 @@ function run_optional_sodium_layer_profile_wfs(::Type{B},
             T=T,
         )
         changed_front_end = PyramidOpticalFrontEnd(wfs, changed_src)
-        changed_rate = pyramid_rate_map(changed_front_end, pupil)
+        changed_rate = photon_rate_map(changed_front_end, pupil)
         changed_optics = prepare_wfs_optics(
             changed_front_end, pupil, changed_rate)
         changed_kernel = changed_optics.plan.lgs_model.kernel_fft
@@ -764,7 +764,7 @@ function run_optional_sodium_layer_profile_wfs(::Type{B},
         form_wfs_optical_products!(changed_rate, pupil, changed_optics)
 
         cpu_changed_front_end = PyramidOpticalFrontEnd(cpu_wfs, changed_src)
-        cpu_changed_rate = pyramid_rate_map(cpu_changed_front_end, cpu_pupil)
+        cpu_changed_rate = photon_rate_map(cpu_changed_front_end, cpu_pupil)
         cpu_changed_optics = prepare_wfs_optics(
             cpu_changed_front_end, cpu_pupil, cpu_changed_rate)
         form_wfs_optical_products!(
@@ -790,7 +790,7 @@ function run_optional_sodium_layer_profile_wfs(::Type{B},
             modulation=zero(T), T=T, backend=selector)
 
         front_end = BiOEdgeOpticalFrontEnd(wfs, src)
-        rate = bi_o_edge_rate_map(front_end, pupil)
+        rate = photon_rate_map(front_end, pupil)
         optics = prepare_wfs_optics(front_end, pupil, rate)
         prepared_kernel = optics.plan.lgs_model.kernel_fft
         @test prepared_kernel isa BackendArray
@@ -808,7 +808,7 @@ function run_optional_sodium_layer_profile_wfs(::Type{B},
             laser_launch_xy_m=(T(1), T(-0.5)),
             fwhm_spot_up=T(0.8), photon_irradiance=one(T), T=T)
         changed_front_end = BiOEdgeOpticalFrontEnd(wfs, changed_src)
-        changed_rate = bi_o_edge_rate_map(changed_front_end, pupil)
+        changed_rate = photon_rate_map(changed_front_end, pupil)
         changed_optics = prepare_wfs_optics(
             changed_front_end, pupil, changed_rate)
         @test !isapprox(
@@ -1026,7 +1026,7 @@ function run_optional_wfs_stage_contracts(
 
     physical_wfs = ShackHartmannWFS(tel; n_lenslets=2,
         n_pix_subap=2, T=T, backend=selector)
-    physical_rate = shack_hartmann_rate_map(physical_wfs, pupil, src)
+    physical_rate = photon_rate_map(physical_wfs, pupil, src)
     physical_optics = shack_hartmann_optics(
         physical_wfs, src)
     @test !hasfield(typeof(physical_optics), :sensor)
@@ -1063,7 +1063,7 @@ function run_optional_wfs_stage_contracts(
         T=T))
     spectral_sodium_wfs = ShackHartmannWFS(tel; n_lenslets=2,
         n_pix_subap=2, T=T, backend=selector)
-    spectral_sodium_rates = shack_hartmann_rate_map(
+    spectral_sodium_rates = photon_rate_map(
         spectral_sodium_wfs, pupil, spectral_sodium)
     spectral_sodium_plan = @inferred prepare_wfs_optics(
         shack_hartmann_optics(spectral_sodium_wfs,
@@ -1086,7 +1086,7 @@ function run_optional_wfs_stage_contracts(
 
     physical_field_wfs = ShackHartmannWFS(tel; n_lenslets=2,
         n_pix_subap=2, T=T, backend=selector)
-    physical_field_rate = shack_hartmann_rate_map(physical_field_wfs, field)
+    physical_field_rate = photon_rate_map(physical_field_wfs, field)
     physical_field_front_end = prepare_wfs_optics(
         shack_hartmann_optics(physical_field_wfs), field,
         physical_field_rate)
@@ -1106,7 +1106,7 @@ function run_optional_wfs_stage_contracts(
     ])
     physical_asterism_wfs = ShackHartmannWFS(tel; n_lenslets=2,
         n_pix_subap=2, T=T, backend=selector)
-    physical_asterism_rate = shack_hartmann_rate_map(
+    physical_asterism_rate = photon_rate_map(
         physical_asterism_wfs, pupil, physical_asterism)
     physical_asterism_plan = prepare_wfs_optics(
         shack_hartmann_optics(physical_asterism_wfs,
@@ -1136,7 +1136,7 @@ function run_optional_wfs_stage_contracts(
         central_obstruction=zero(T), T=T)
     cpu_wfs = ShackHartmannWFS(cpu_tel; n_lenslets=2,
         n_pix_subap=2, T=T)
-    mixed_backend_rate = shack_hartmann_rate_map(cpu_wfs, pupil, src)
+    mixed_backend_rate = photon_rate_map(cpu_wfs, pupil, src)
     mixed_optical_error = try
         prepare_wfs_optics(
             shack_hartmann_optics(cpu_wfs, src), pupil,
@@ -1159,8 +1159,8 @@ function run_optional_wfs_stage_contracts(
             modulation=0, T=T, backend=selector)
         cpu_front_end = BiOEdgeOpticalFrontEnd(cpu_sensor, src)
         gpu_front_end = BiOEdgeOpticalFrontEnd(gpu_sensor, src)
-        cpu_rate = bi_o_edge_rate_map(cpu_front_end, four_pupil_cpu)
-        gpu_rate = bi_o_edge_rate_map(gpu_front_end, pupil)
+        cpu_rate = photon_rate_map(cpu_front_end, four_pupil_cpu)
+        gpu_rate = photon_rate_map(gpu_front_end, pupil)
         cpu_plan = prepare_wfs_optics(cpu_front_end,
             four_pupil_cpu, cpu_rate)
         gpu_plan = prepare_wfs_optics(gpu_front_end, pupil,
@@ -1176,7 +1176,7 @@ function run_optional_wfs_stage_contracts(
         field_sensor = BiOEdgeWFS(tel; pupil_samples=2,
             modulation=0, T=T, backend=selector)
         field_front_end = BiOEdgeOpticalFrontEnd(field_sensor)
-        field_rate = bi_o_edge_rate_map(field_front_end, field)
+        field_rate = photon_rate_map(field_front_end, field)
         field_plan = prepare_wfs_optics(field_front_end, field,
             field_rate)
         form_wfs_optical_products!(field_rate, field, field_plan)
@@ -1206,7 +1206,7 @@ function run_optional_wfs_stage_contracts(
             SpectralBundle(T[0.7e-6, 0.9e-6], T[0.25, 0.75]; T=T))
         spectral_front_end = BiOEdgeOpticalFrontEnd(
             gpu_sensor, spectral_source)
-        spectral_rates = bi_o_edge_rate_map(spectral_front_end, pupil)
+        spectral_rates = photon_rate_map(spectral_front_end, pupil)
         spectral_plan = prepare_wfs_optics(spectral_front_end,
             pupil, spectral_rates)
         form_wfs_optical_products!(spectral_rates, pupil, spectral_plan)
@@ -1223,7 +1223,7 @@ function run_optional_wfs_stage_contracts(
         copyto!(second_pupil.opd, pupil.opd)
         path_front_end = BiOEdgeOpticalFrontEnd(gpu_sensor, path_source)
         path_inputs = (pupil, second_pupil)
-        path_rates = bi_o_edge_rate_map(path_front_end, path_inputs)
+        path_rates = photon_rate_map(path_front_end, path_inputs)
         path_plan = prepare_wfs_optics(path_front_end,
             path_inputs, path_rates)
         form_wfs_optical_products!(path_rates, path_inputs, path_plan)
@@ -1247,9 +1247,9 @@ function run_optional_wfs_stage_contracts(
                 modulation=0, T=T, backend=selector)
             cpu_lgs_front_end = BiOEdgeOpticalFrontEnd(cpu_lgs_sensor, lgs)
             gpu_lgs_front_end = BiOEdgeOpticalFrontEnd(gpu_lgs_sensor, lgs)
-            cpu_lgs_rate = bi_o_edge_rate_map(
+            cpu_lgs_rate = photon_rate_map(
                 cpu_lgs_front_end, four_pupil_cpu)
-            gpu_lgs_rate = bi_o_edge_rate_map(gpu_lgs_front_end, pupil)
+            gpu_lgs_rate = photon_rate_map(gpu_lgs_front_end, pupil)
             cpu_lgs_plan = prepare_wfs_optics(
                 cpu_lgs_front_end, four_pupil_cpu, cpu_lgs_rate)
             gpu_lgs_plan = prepare_wfs_optics(
@@ -1302,9 +1302,9 @@ function run_optional_zernike_curvature_stages(
     cpu_zernike = ZernikeWFS(cpu_tel; pupil_samples=4, T=T)
     gpu_zernike = ZernikeWFS(gpu_tel; pupil_samples=4, T=T,
         backend=selector)
-    cpu_zernike_rate = zernike_rate_map(
+    cpu_zernike_rate = photon_rate_map(
         ZernikeOpticalFrontEnd(cpu_zernike, source), cpu_pupil)
-    gpu_zernike_rate = zernike_rate_map(
+    gpu_zernike_rate = photon_rate_map(
         ZernikeOpticalFrontEnd(gpu_zernike, source), gpu_pupil)
     cpu_zernike_plan = prepare_wfs_optics(
         ZernikeOpticalFrontEnd(cpu_zernike, source), cpu_pupil,
@@ -1337,9 +1337,9 @@ function run_optional_zernike_curvature_stages(
     cpu_curvature = CurvatureWFS(cpu_tel; pupil_samples=4, T=T)
     gpu_curvature = CurvatureWFS(gpu_tel; pupil_samples=4, T=T,
         backend=selector)
-    cpu_rates = curvature_rate_maps(
+    cpu_rates = photon_rate_maps(
         CurvatureOpticalFrontEnd(cpu_curvature, source), cpu_pupil)
-    gpu_rates = curvature_rate_maps(
+    gpu_rates = photon_rate_maps(
         CurvatureOpticalFrontEnd(gpu_curvature, source), gpu_pupil)
     cpu_curvature_plan = prepare_wfs_optics(
         CurvatureOpticalFrontEnd(cpu_curvature, source), cpu_pupil,
@@ -1811,7 +1811,7 @@ end
 function _prepare_optional_independent_wfs(wfs::PyramidWFS, pupil,
     source, detector)
     front_end = PyramidOpticalFrontEnd(wfs, source)
-    rate = pyramid_rate_map(front_end, pupil)
+    rate = photon_rate_map(front_end, pupil)
     optics = prepare_wfs_optics(front_end, pupil, rate)
     observation = WFSObservation(
         similar(intensity_values(rate));
@@ -1826,7 +1826,7 @@ end
 function _prepare_optional_independent_wfs(wfs::BiOEdgeWFS, pupil,
     source, detector)
     front_end = BiOEdgeOpticalFrontEnd(wfs, source)
-    rate = bi_o_edge_rate_map(front_end, pupil)
+    rate = photon_rate_map(front_end, pupil)
     optics = prepare_wfs_optics(front_end, pupil, rate)
     observation = WFSObservation(
         similar(intensity_values(rate));
@@ -2407,8 +2407,8 @@ function run_optional_pyramid_fractional_shift_checks(
             device_sensor = PyramidWFS(device_tel; options..., backend=selector)
             cpu_front = PyramidOpticalFrontEnd(cpu_sensor, source)
             device_front = PyramidOpticalFrontEnd(device_sensor, source)
-            cpu_rate = pyramid_rate_map(cpu_front, cpu_pupil)
-            device_rate = pyramid_rate_map(device_front, device_pupil)
+            cpu_rate = photon_rate_map(cpu_front, cpu_pupil)
+            device_rate = photon_rate_map(device_front, device_pupil)
             cpu_plan = prepare_wfs_optics(cpu_front, cpu_pupil, cpu_rate)
             device_plan = prepare_wfs_optics(device_front, device_pupil, device_rate)
             form_wfs_optical_products!(cpu_rate, cpu_pupil, cpu_plan)
@@ -2986,7 +2986,7 @@ function run_optional_backend_plan_checks(::Type{AdaptiveOpticsSim.Backends.AMDG
             bio_propagation.intensity), bio) isa
         WavefrontSensors.GroupedStaged2DStrategy
     sh = ShackHartmannWFS(tel; n_lenslets=4, T=T, backend=backend)
-    sh_rate = shack_hartmann_rate_map(sh, pupil, src)
+    sh_rate = photon_rate_map(sh, pupil, src)
     sh_plan = prepare_wfs_optics(shack_hartmann_optics(sh, src), pupil,
         sh_rate)
     @test form_wfs_optical_products!(sh_rate, pupil, sh_plan) === sh_rate
@@ -3116,8 +3116,8 @@ function run_optional_backend_plan_checks(::Type{AdaptiveOpticsSim.Backends.CUDA
         sensor=CMOSSensor(T=T), response_model=NullFrameResponse(), T=T, backend=backend)
     cpu_pupil = PupilFunction(cpu_tel; T=T, backend=CPUBackend())
     gpu_pupil = PupilFunction(gpu_tel; T=T, backend=backend)
-    cpu_rate = shack_hartmann_rate_map(cpu_sh, cpu_pupil, cpu_src)
-    gpu_rate = shack_hartmann_rate_map(gpu_sh, gpu_pupil, gpu_src)
+    cpu_rate = photon_rate_map(cpu_sh, cpu_pupil, cpu_src)
+    gpu_rate = photon_rate_map(gpu_sh, gpu_pupil, gpu_src)
     cpu_plan = prepare_wfs_optics(shack_hartmann_optics(cpu_sh, cpu_src),
         cpu_pupil, cpu_rate)
     gpu_plan = prepare_wfs_optics(shack_hartmann_optics(gpu_sh, gpu_src),
@@ -3561,7 +3561,7 @@ function run_optional_backend_smoke(::Type{B}) where {B<:AdaptiveOpticsSim.Backe
     bundle = SpectralBundle(fill(wavelength(src), 2), T[0.4, 0.6]; T=T)
     poly = with_spectrum(src, bundle)
     sh = ShackHartmannWFS(tel; n_lenslets=4, T=T, backend=selector)
-    spectral_rate = shack_hartmann_rate_map(sh, pupil, poly)
+    spectral_rate = photon_rate_map(sh, pupil, poly)
     spectral_plan = prepare_wfs_optics(shack_hartmann_optics(sh, poly),
         pupil, spectral_rate)
     form_wfs_optical_products!(spectral_rate, pupil, spectral_plan)
@@ -3600,7 +3600,7 @@ function run_optional_backend_smoke(::Type{B}) where {B<:AdaptiveOpticsSim.Backe
     distinct = with_spectrum(src, SpectralBundle(
         T[0.9 * wavelength(src), 1.1 * wavelength(src)], T[0.4, 0.6];
         T=T))
-    distinct_rate = shack_hartmann_rate_map(sh, pupil, distinct)
+    distinct_rate = photon_rate_map(sh, pupil, distinct)
     distinct_plan = prepare_wfs_optics(shack_hartmann_optics(sh, distinct),
         pupil, distinct_rate)
     form_wfs_optical_products!(distinct_rate, pupil, distinct_plan)
@@ -3665,7 +3665,7 @@ function run_optional_backend_smoke(::Type{B}) where {B<:AdaptiveOpticsSim.Backe
     run_optional_independent_optics_parity(B, BackendArray)
     curv = CurvatureWFS(tel; pupil_samples=4, T=T, backend=selector)
     curv_front_end = CurvatureOpticalFrontEnd(curv, src)
-    curv_rates = curvature_rate_maps(curv_front_end, pupil)
+    curv_rates = photon_rate_maps(curv_front_end, pupil)
     curv_optics = prepare_wfs_optics(curv_front_end, pupil, curv_rates)
     form_wfs_optical_products!(curv_rates, pupil, curv_optics)
     AdaptiveOpticsSim.Backends.synchronize_backend!(

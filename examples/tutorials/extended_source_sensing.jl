@@ -48,7 +48,7 @@ function main(; resolution::Int=24,
     pyr_ext = PyramidWFS(tel; pupil_samples=6, modulation=1.0)
 
     pyramid_point_front_end = PyramidOpticalFrontEnd(pyr_point, src)
-    pyramid_point_rate = pyramid_rate_map(pyramid_point_front_end, pupil)
+    pyramid_point_rate = photon_rate_map(pyramid_point_front_end, pupil)
     pyramid_point_optics = prepare_wfs_optics(
         pyramid_point_front_end, pupil, pyramid_point_rate)
     form_wfs_optical_products!(
@@ -59,7 +59,7 @@ function main(; resolution::Int=24,
         source_pupil(pupil, extended_paths[i], src)
     end
     pyramid_extended_front_end = PyramidOpticalFrontEnd(pyr_ext, ext)
-    pyramid_extended_rates = pyramid_rate_map(
+    pyramid_extended_rates = photon_rate_map(
         pyramid_extended_front_end, extended_pupils)
     pyramid_extended_optics = prepare_wfs_optics(
         pyramid_extended_front_end, extended_pupils,
@@ -74,7 +74,7 @@ function main(; resolution::Int=24,
         pyramid_extended_frame .+= intensity_values(rate)
     end
 
-    point_rate = shack_hartmann_rate_map(sh_point, pupil, src)
+    point_rate = photon_rate_map(sh_point, pupil, src)
     point_optics = prepare_wfs_optics(
         shack_hartmann_optics(sh_point, src), pupil, point_rate)
     form_wfs_optical_products!(point_rate, pupil, point_optics)
@@ -85,7 +85,7 @@ function main(; resolution::Int=24,
     for i in eachindex(extended_pupils)
         component_pupil = extended_pupils[i]
         component_source = extended_paths[i]
-        component_rate = shack_hartmann_rate_map(
+        component_rate = photon_rate_map(
             sh_ext, component_pupil, component_source)
         component_optics = prepare_wfs_optics(
             shack_hartmann_optics(sh_ext, component_source),

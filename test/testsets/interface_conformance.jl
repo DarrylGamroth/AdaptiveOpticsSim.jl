@@ -111,7 +111,7 @@
     @test !supports_valid_subaperture_mask(pyr)
     @test !supports_reference_signal(pyr)
     pyramid_front_end = PyramidOpticalFrontEnd(pyr, src)
-    pyramid_rate = pyramid_rate_map(pyramid_front_end, pupil)
+    pyramid_rate = photon_rate_map(pyramid_front_end, pupil)
     @test applicable(prepare_wfs_optics, pyramid_front_end, pupil,
         pyramid_rate)
     pyramid_optics = prepare_wfs_optics(pyramid_front_end, pupil,
@@ -122,7 +122,7 @@
     @test !supports_valid_subaperture_mask(bio)
     @test !supports_reference_signal(bio)
     bio_front_end = BiOEdgeOpticalFrontEnd(bio, src)
-    bio_rate = bi_o_edge_rate_map(bio_front_end, pupil)
+    bio_rate = photon_rate_map(bio_front_end, pupil)
     bio_optics = prepare_wfs_optics(bio_front_end, pupil, bio_rate)
     @test applicable(form_wfs_optical_products!, bio_rate, pupil,
         bio_optics)
@@ -136,7 +136,7 @@
     @test !supports_valid_subaperture_mask(curv_count)
     @test !supports_reference_signal(curv_count)
     curvature_front_end = CurvatureOpticalFrontEnd(curv, src)
-    curvature_rates = curvature_rate_maps(curvature_front_end, pupil)
+    curvature_rates = photon_rate_maps(curvature_front_end, pupil)
     curvature_optics = prepare_wfs_optics(curvature_front_end, pupil,
         curvature_rates)
     @test applicable(form_wfs_optical_products!, curvature_rates, pupil,
@@ -163,6 +163,14 @@
     assert_optical_element_interface(opd_map, tel)
     assert_optical_element_interface(ncpa, tel)
     # WFS execution capabilities
+    for sensor in (wfs, pyr, bio, zwfs)
+        rate = photon_rate_map(sensor, pupil, src)
+        @test rate isa IntensityMap
+        @test plane_metadata(rate).normalization isa PhotonRateNormalization
+    end
+    branches = photon_rate_maps(curv, pupil, src)
+    @test branches isa Tuple{IntensityMap,IntensityMap}
+    @test !Base.mightalias(intensity_values(branches[1]), intensity_values(branches[2]))
     @test !supports_sensor_preparation(wfs, src)
     @test !supports_sensor_preparation(wfs, poly)
     @test !supports_sensor_preparation(wfs, poly_common)
@@ -192,7 +200,7 @@
     @test supports_grouped_execution(bio, ast)
     prepare_sensor!(zwfs, pupil, src)
     zernike_front_end = ZernikeOpticalFrontEnd(zwfs, src)
-    zernike_rate = zernike_rate_map(zernike_front_end, pupil)
+    zernike_rate = photon_rate_map(zernike_front_end, pupil)
     zernike_optics = prepare_wfs_optics(zernike_front_end, pupil, zernike_rate)
     @test applicable(form_wfs_optical_products!, zernike_rate, pupil, zernike_optics)
     @test prepare_sensor!(curv, pupil, src) === curv

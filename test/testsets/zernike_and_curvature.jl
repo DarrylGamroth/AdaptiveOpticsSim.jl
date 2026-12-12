@@ -13,7 +13,7 @@ curvature_analytic_phase_checks(CPUBackend())
     source = Source(band=:custom, wavelength=0.75e-6, photon_irradiance=10.0)
     wfs = ZernikeWFS(tel; pupil_samples=8, diffraction_padding=2)
     front_end = ZernikeOpticalFrontEnd(wfs, source)
-    rate = zernike_rate_map(front_end, pupil)
+    rate = photon_rate_map(front_end, pupil)
     normalized = Source(band=:custom, wavelength=wavelength(source), normalized_power=1)
     @test_throws InvalidConfiguration prepare_wfs_optics(
         ZernikeOpticalFrontEnd(wfs, normalized), pupil, rate)
@@ -33,7 +33,7 @@ curvature_analytic_phase_checks(CPUBackend())
     attenuated_wfs = ZernikeWFS(attenuated_tel; pupil_samples=8,
         diffraction_padding=2)
     attenuated_front_end = ZernikeOpticalFrontEnd(attenuated_wfs, source)
-    attenuated_rate = zernike_rate_map(attenuated_front_end, attenuated_pupil)
+    attenuated_rate = photon_rate_map(attenuated_front_end, attenuated_pupil)
     attenuated_plan = prepare_wfs_optics(attenuated_front_end, attenuated_pupil,
         attenuated_rate)
     form_wfs_optical_products!(attenuated_rate, attenuated_pupil, attenuated_plan)
@@ -54,12 +54,12 @@ end
     for expanded in (spectral, extended)
         zernike = ZernikeWFS(telescope; pupil_samples=2)
         front_end = ZernikeOpticalFrontEnd(zernike, expanded)
-        rate = zernike_rate_map(front_end, pupil)
+        rate = photon_rate_map(front_end, pupil)
         @test_throws UnsupportedAlgorithm prepare_wfs_optics(
             front_end, pupil, rate)
         curvature = CurvatureWFS(telescope; pupil_samples=2)
         curvature_front_end = CurvatureOpticalFrontEnd(curvature, expanded)
-        curvature_rates = curvature_rate_maps(curvature_front_end, pupil)
+        curvature_rates = photon_rate_maps(curvature_front_end, pupil)
         @test_throws UnsupportedAlgorithm prepare_wfs_optics(
             curvature_front_end, pupil, curvature_rates)
     end
@@ -131,8 +131,8 @@ end
     accelerated_front_end = CurvatureOpticalFrontEnd(
         accelerated_sensor, source)
 
-    scalar_rates = curvature_rate_maps(scalar_front_end, pupil)
-    accelerated_rates = curvature_rate_maps(accelerated_front_end, pupil)
+    scalar_rates = photon_rate_maps(scalar_front_end, pupil)
+    accelerated_rates = photon_rate_maps(accelerated_front_end, pupil)
     scalar = prepare_wfs_optics(scalar_front_end, pupil, scalar_rates)
     accelerated = prepare_wfs_optics(accelerated_front_end, pupil, accelerated_rates)
     scalar_fields = copy(WavefrontSensors._form_curvature_branch_fields!(
@@ -167,7 +167,7 @@ end
             KA_CPU_STYLE, accelerated_workspace, field, accelerated.plan.defocus_masks))
     @test accelerated_field_stack ≈ scalar_field_stack
 
-    accelerated_rates = curvature_rate_maps(accelerated_front_end, pupil)
+    accelerated_rates = photon_rate_maps(accelerated_front_end, pupil)
     optics = prepare_wfs_optics(accelerated_front_end, pupil,
         accelerated_rates)
     @test validate_wfs_target(optics, HostComputeDevice()) === optics
@@ -185,7 +185,7 @@ end
 
     @test !hasfield(typeof(sensor), :estimator)
     front_end = CurvatureOpticalFrontEnd(sensor, source)
-    rates = curvature_rate_maps(front_end, pupil)
+    rates = photon_rate_maps(front_end, pupil)
     optics = prepare_wfs_optics(front_end, pupil, rates)
     @test validate_wfs_target(optics, HostComputeDevice()) === optics
     form_wfs_optical_products!(rates, pupil, optics)
@@ -225,7 +225,7 @@ end
     imbalanced = CurvatureWFS(telescope; pupil_samples=8,
         defocus_rms_nm=T(500), branch_response=response, T=T)
     imbalanced_front_end = CurvatureOpticalFrontEnd(imbalanced, source)
-    imbalanced_rates = curvature_rate_maps(imbalanced_front_end, pupil)
+    imbalanced_rates = photon_rate_maps(imbalanced_front_end, pupil)
     imbalanced_optics = prepare_wfs_optics(imbalanced_front_end, pupil,
         imbalanced_rates)
     form_wfs_optical_products!(imbalanced_rates, pupil, imbalanced_optics)
@@ -237,7 +237,7 @@ end
     oversampled = CurvatureWFS(telescope; pupil_samples=8,
         readout_crop_resolution=16, readout_pixels_per_sample=2, T=T)
     oversampled_front_end = CurvatureOpticalFrontEnd(oversampled, source)
-    oversampled_rates = curvature_rate_maps(oversampled_front_end, pupil)
+    oversampled_rates = photon_rate_maps(oversampled_front_end, pupil)
     oversampled_optics = prepare_wfs_optics(oversampled_front_end, pupil,
         oversampled_rates)
     form_wfs_optical_products!(oversampled_rates, pupil,

@@ -87,7 +87,7 @@ function prepare_curvature_plant_profile(backend::AbstractArrayBackend)
         backend=backend,
     )
     front_end = CurvatureOpticalFrontEnd(sensor, source)
-    rates = curvature_rate_maps(front_end, pupil)
+    rates = photon_rate_maps(front_end, pupil)
     optics = prepare_wfs_optics(front_end, pupil, rates)
     detector = Detector(
         noise=NoiseNone(),

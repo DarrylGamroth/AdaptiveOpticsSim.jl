@@ -319,8 +319,8 @@ function test_mixed_field_consumers(selector)
     field = ElectricField(pupil, source)
     fill_electric_field!(field, pupil, prepare_pupil_field(pupil, source, field))
     @testset "Mixed-precision field in $sensor" for (sensor, front_end, rate_map) in (
-            (PyramidWFS, PyramidOpticalFrontEnd, pyramid_rate_map),
-            (BiOEdgeWFS, BiOEdgeOpticalFrontEnd, bi_o_edge_rate_map))
+            (PyramidWFS, PyramidOpticalFrontEnd, photon_rate_map),
+            (BiOEdgeWFS, BiOEdgeOpticalFrontEnd, photon_rate_map))
         front = front_end(sensor(tel; pupil_samples=4, modulation=0, T=Float32, backend=selector))
         rate = rate_map(front, field)
         @test rate.metadata.spectral == field.metadata.spectral
@@ -461,7 +461,7 @@ function test_fraunhofer_normalization(selector)
             end
 
             front_end = CurvatureOpticalFrontEnd(sensor, source)
-            branches = curvature_rate_maps(front_end, pupil)
+            branches = photon_rate_maps(front_end, pupil)
             plan = prepare_wfs_optics(front_end, pupil, branches)
             form_wfs_optical_products!(branches, pupil, plan)
             for branch in branches

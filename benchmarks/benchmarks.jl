@@ -23,7 +23,7 @@ function bench_wfs()
         pupil.opd[i, j] = i
     end
     src = Source(band=:I, magnitude=0.0)
-    rate = shack_hartmann_rate_map(wfs, pupil, src)
+    rate = photon_rate_map(wfs, pupil, src)
     optics_plan = prepare_wfs_optics(shack_hartmann_optics(wfs, src),
         pupil, rate)
     return @benchmark form_wfs_optical_products!($rate, $pupil, $optics_plan)
@@ -37,7 +37,7 @@ function bench_wfs_lgs()
     for i in 1:tel.params.resolution, j in 1:tel.params.resolution
         pupil.opd[i, j] = i - j
     end
-    rate = shack_hartmann_rate_map(wfs, pupil, lgs)
+    rate = photon_rate_map(wfs, pupil, lgs)
     optics_plan = prepare_wfs_optics(shack_hartmann_optics(wfs, lgs),
         pupil, rate)
     return @benchmark form_wfs_optical_products!($rate, $pupil, $optics_plan)
@@ -53,7 +53,7 @@ function bench_pyramid()
         pupil.opd[i, j] = i + j
     end
     front_end = PyramidOpticalFrontEnd(wfs, src)
-    rate = pyramid_rate_map(front_end, pupil)
+    rate = photon_rate_map(front_end, pupil)
     optics_plan = prepare_wfs_optics(front_end, pupil, rate)
     return @benchmark form_wfs_optical_products!(
         $rate, $pupil, $optics_plan)

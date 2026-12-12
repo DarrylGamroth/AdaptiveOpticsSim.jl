@@ -88,7 +88,7 @@ function run_profile(; backend_name::AbstractString="cpu", samples::Int=20, warm
     AdaptiveOpticsSim.Backends.randn_backend!(rng, pupil.opd)
     pupil.opd .*= T(5e-8)
 
-    rate = shack_hartmann_rate_map(wfs, pupil, ast)
+    rate = photon_rate_map(wfs, pupil, ast)
     optics = prepare_wfs_optics(shack_hartmann_optics(wfs, ast), pupil,
         rate)
     frame = similar(rate.values)

@@ -112,7 +112,7 @@ wfs = ShackHartmannWFS(
     pixel_scale_arcsec=0.1,
     n_pix_subap=6,
 )
-photon_rate = shack_hartmann_rate_map(wfs, pupil, source)
+photon_rate = photon_rate_map(wfs, pupil, source)
 optics = shack_hartmann_optics(wfs, source)
 prepared_optics = prepare_wfs_optics(optics, pupil, photon_rate)
 form_wfs_optical_products!(photon_rate, pupil, prepared_optics)

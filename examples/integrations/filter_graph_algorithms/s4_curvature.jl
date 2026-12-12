@@ -140,7 +140,7 @@ function _prepare_plant()
         telescope; pupil_samples=2, diffraction_padding=2, T=T,
     )
     front_end = CurvatureOpticalFrontEnd(sensor, source)
-    rates = curvature_rate_maps(front_end, pupil)
+    rates = photon_rate_maps(front_end, pupil)
     optics_plan = prepare_wfs_optics(front_end, pupil, rates)
 
     frame_detector = Detector(

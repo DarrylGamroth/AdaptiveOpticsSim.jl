@@ -348,12 +348,12 @@ function validate_wfs_optics_binding(
     return nothing
 end
 
-function pyramid_rate_map(sensor::PyramidWFS,
+function photon_rate_map(sensor::PyramidWFS,
     inputs::Union{Tuple,AbstractVector}, source)
-    return pyramid_rate_map(PyramidOpticalFrontEnd(sensor, source), inputs)
+    return photon_rate_map(PyramidOpticalFrontEnd(sensor, source), inputs)
 end
 
-function pyramid_rate_map(front_end::PyramidOpticalFrontEnd,
+function photon_rate_map(front_end::PyramidOpticalFrontEnd,
     inputs::Union{Tuple,AbstractVector})
     return pyramid_path_rate_bundle(front_end, inputs, front_end.source)
 end
@@ -367,12 +367,12 @@ function pyramid_path_rate_bundle(front_end::PyramidOpticalFrontEnd,
         "pyramid path-local pupil count does not match the source count"))
     isempty(sources) && throw(WFSPreparationError(:wfs_optics,
         :plane_count, "pyramid path-local source collection is empty"))
-    first_map = pyramid_rate_map(
+    first_map = photon_rate_map(
         pyramid_front_end_with_source(front_end, sources[1]), inputs[1])
     maps = Vector{typeof(first_map)}(undef, length(sources))
     maps[1] = first_map
     @inbounds for index in 2:length(sources)
-        maps[index] = pyramid_rate_map(
+        maps[index] = photon_rate_map(
             pyramid_front_end_with_source(front_end, sources[index]),
             inputs[index])
     end
@@ -384,12 +384,12 @@ function pyramid_path_rate_bundle(front_end, inputs, source)
         "path-local pyramid inputs require an Asterism or ExtendedSource"))
 end
 
-function pyramid_rate_map(sensor::PyramidWFS,
+function photon_rate_map(sensor::PyramidWFS,
     input::Union{PupilFunction,ElectricField}, source=nothing)
-    return pyramid_rate_map(PyramidOpticalFrontEnd(sensor, source), input)
+    return photon_rate_map(PyramidOpticalFrontEnd(sensor, source), input)
 end
 
-function pyramid_rate_map(front_end::PyramidOpticalFrontEnd,
+function photon_rate_map(front_end::PyramidOpticalFrontEnd,
     input::Union{PupilFunction,ElectricField})
     return _pyramid_rate_map(front_end, input, front_end.source)
 end
@@ -444,14 +444,14 @@ function _pyramid_rate_map(
 end
 
 """
-    pyramid_rate_map(front_end, input, values)
+    photon_rate_map(front_end, input, values)
 
 Bind an already allocated caller-owned, one-based output matrix as the
 detector-plane photon-rate frame for a prepared Pyramid optical front end.
 The matrix must match the front end's numeric type, shape, and compute device.
 Repeated optical execution remains allocation-free.
 """
-function pyramid_rate_map(
+function photon_rate_map(
     front_end::PyramidOpticalFrontEnd,
     input::Union{PupilFunction,ElectricField},
     values::AbstractMatrix,
@@ -478,7 +478,7 @@ function _pyramid_spectral_rate_bundle(front_end::PyramidOpticalFrontEnd,
             T(photon_irradiance(source)) * T(sample.weight))
         component_front_end = pyramid_front_end_with_source(front_end,
             component)
-        return pyramid_rate_map(component_front_end, input)
+        return photon_rate_map(component_front_end, input)
     end
     first_map = component_map(first(samples))
     maps = Vector{typeof(first_map)}(undef, length(samples))

@@ -40,7 +40,7 @@ for (n,p,m,points,sep,edge,b) in ((24,4,1.,8,4,0,2),(32,8,3.,20,8,0,1),(120,30,3
         n_pix_separation=sep, n_pix_edge=edge, binning=b,
         modulation_propagation_strategy=W.PyramidPupilTiltStrategy(), T=oracle_T)
     front = PyramidOpticalFrontEnd(wfs, src)
-    rate = pyramid_rate_map(front, pupil)
+    rate = photon_rate_map(front, pupil)
     prepared = prepare_wfs_optics(front, pupil, rate)
     batch = W.pyramid_propagation_workspace(wfs).modulation_batch
     metadata = Dict("precision"=>string(oracle_T),"backend"=>oracle_backend,

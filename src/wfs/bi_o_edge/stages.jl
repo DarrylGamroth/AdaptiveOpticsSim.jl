@@ -313,12 +313,12 @@ function validate_wfs_optics_binding(
     return nothing
 end
 
-function bi_o_edge_rate_map(sensor::BiOEdgeWFS,
+function photon_rate_map(sensor::BiOEdgeWFS,
     inputs::Union{Tuple,AbstractVector}, source)
-    return bi_o_edge_rate_map(BiOEdgeOpticalFrontEnd(sensor, source), inputs)
+    return photon_rate_map(BiOEdgeOpticalFrontEnd(sensor, source), inputs)
 end
 
-function bi_o_edge_rate_map(front_end::BiOEdgeOpticalFrontEnd,
+function photon_rate_map(front_end::BiOEdgeOpticalFrontEnd,
     inputs::Union{Tuple,AbstractVector})
     return bi_o_edge_path_rate_bundle(front_end, inputs, front_end.source)
 end
@@ -332,12 +332,12 @@ function bi_o_edge_path_rate_bundle(front_end::BiOEdgeOpticalFrontEnd,
         "Bi-O-edge path-local pupil count does not match the source count"))
     isempty(sources) && throw(WFSPreparationError(:wfs_optics,
         :plane_count, "Bi-O-edge path-local source collection is empty"))
-    first_map = bi_o_edge_rate_map(
+    first_map = photon_rate_map(
         bi_o_edge_front_end_with_source(front_end, sources[1]), inputs[1])
     maps = Vector{typeof(first_map)}(undef, length(sources))
     maps[1] = first_map
     @inbounds for index in 2:length(sources)
-        maps[index] = bi_o_edge_rate_map(
+        maps[index] = photon_rate_map(
             bi_o_edge_front_end_with_source(front_end, sources[index]),
             inputs[index])
     end
@@ -349,12 +349,12 @@ function bi_o_edge_path_rate_bundle(front_end, inputs, source)
         "path-local Bi-O-edge inputs require an Asterism or ExtendedSource"))
 end
 
-function bi_o_edge_rate_map(sensor::BiOEdgeWFS,
+function photon_rate_map(sensor::BiOEdgeWFS,
     input::Union{PupilFunction,ElectricField}, source=nothing)
-    return bi_o_edge_rate_map(BiOEdgeOpticalFrontEnd(sensor, source), input)
+    return photon_rate_map(BiOEdgeOpticalFrontEnd(sensor, source), input)
 end
 
-function bi_o_edge_rate_map(front_end::BiOEdgeOpticalFrontEnd,
+function photon_rate_map(front_end::BiOEdgeOpticalFrontEnd,
     input::Union{PupilFunction,ElectricField})
     return _bi_o_edge_rate_map(front_end, input, front_end.source)
 end
@@ -399,7 +399,7 @@ function _bi_o_edge_spectral_rate_bundle(front_end::BiOEdgeOpticalFrontEnd,
             T(photon_irradiance(source)) * T(sample.weight))
         component_front_end = bi_o_edge_front_end_with_source(front_end,
             component)
-        return bi_o_edge_rate_map(component_front_end, input)
+        return photon_rate_map(component_front_end, input)
     end
     first_map = component_map(first(samples))
     maps = Vector{typeof(first_map)}(undef, length(samples))

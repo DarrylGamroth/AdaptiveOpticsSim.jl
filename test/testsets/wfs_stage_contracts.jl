@@ -77,12 +77,12 @@ end
     front_end = ZernikeOpticalFrontEnd(sensor, source)
     @test front_end.phase_spot isa ZernikePhaseSpot{T}
     @test front_end.source === source
-    rate = zernike_rate_map(front_end, pupil)
+    rate = photon_rate_map(front_end, pupil)
     @test rate.metadata.coordinate_domain isa NormalizedPupilCoordinates
     @test rate.metadata.normalization isa PhotonRateNormalization
     @test rate.metadata.spatial_measure isa CellIntegratedMeasure
     @test rate.metadata.coherence isa IncoherentIntensityAddition
-    sensor_rate = zernike_rate_map(sensor, pupil, source)
+    sensor_rate = photon_rate_map(sensor, pupil, source)
     @test size(sensor_rate.values) == size(rate.values)
     @test sensor_rate.metadata.spectral == rate.metadata.spectral
 
@@ -144,7 +144,7 @@ end
     fill_electric_field!(field, pupil, field_plan)
     field_sensor = ZernikeWFS(telescope; pupil_samples=4, binning=1, T=T)
     field_front_end = ZernikeOpticalFrontEnd(field_sensor)
-    field_rate = zernike_rate_map(field_front_end, field)
+    field_rate = photon_rate_map(field_front_end, field)
     prepared_field = prepare_wfs_optics(field_front_end, field, field_rate)
     @test @inferred(WavefrontSensors.wfs_optical_products(prepared_field)) === field_rate
     form_wfs_optical_products!(field_rate, field, prepared_field)
@@ -152,7 +152,7 @@ end
     @test_throws WFSPreparationError prepare_wfs_optics(
         ZernikeOpticalFrontEnd(field_sensor, source), field, field_rate)
 
-    replacement = zernike_rate_map(front_end, pupil)
+    replacement = photon_rate_map(front_end, pupil)
     replacement_before = copy(replacement.values)
     @test_throws WFSPreparationError form_wfs_optical_products!(replacement,
         pupil, optics_plan)
@@ -201,8 +201,8 @@ end
         second_front_end.propagation.workspace
     @test typeof(first_front_end.propagation.workspace) ===
         typeof(second_front_end.propagation.workspace)
-    first_rate = zernike_rate_map(first_front_end, trajectory_pupil)
-    second_rate = zernike_rate_map(second_front_end, trajectory_pupil)
+    first_rate = photon_rate_map(first_front_end, trajectory_pupil)
+    second_rate = photon_rate_map(second_front_end, trajectory_pupil)
     first_plan = prepare_wfs_optics(first_front_end, trajectory_pupil,
         first_rate)
     second_plan = prepare_wfs_optics(second_front_end, trajectory_pupil,
@@ -235,14 +235,14 @@ end
     front_end = CurvatureOpticalFrontEnd(sensor, source)
     @test front_end.defocus_pair isa CurvatureDefocusPair{T}
     @test front_end.source === source
-    rates = curvature_rate_maps(front_end, pupil)
+    rates = photon_rate_maps(front_end, pupil)
     @test rates isa Tuple{IntensityMap,IntensityMap}
     @test rates[1].metadata.coordinate_domain isa
         NormalizedPupilCoordinates
     @test rates[1].metadata.normalization isa PhotonRateNormalization
     @test rates[1].metadata.spatial_measure isa CellIntegratedMeasure
     @test rates[1].metadata.coherence isa IncoherentIntensityAddition
-    sensor_rates = curvature_rate_maps(sensor, pupil, source)
+    sensor_rates = photon_rate_maps(sensor, pupil, source)
     @test size.(getfield.(sensor_rates, :values)) ==
         size.(getfield.(rates, :values))
     @test sensor_rates[1].metadata.spectral == rates[1].metadata.spectral
@@ -297,7 +297,7 @@ end
     fill_electric_field!(field, pupil, field_plan)
     field_sensor = CurvatureWFS(tel; pupil_samples=4, T=T)
     field_front_end = CurvatureOpticalFrontEnd(field_sensor)
-    field_rates = curvature_rate_maps(field_front_end, field)
+    field_rates = photon_rate_maps(field_front_end, field)
     prepared_field = prepare_wfs_optics(field_front_end, field,
         field_rates)
     @test @inferred(WavefrontSensors.wfs_optical_products(prepared_field)) === field_rates
@@ -789,9 +789,9 @@ end
     BiOEdgeOpticalFrontEnd(sensor, source)
 
 @inline contract_four_pupil_rate_map(::Val{:pyramid}, front_end, input) =
-    pyramid_rate_map(front_end, input)
+    photon_rate_map(front_end, input)
 @inline contract_four_pupil_rate_map(::Val{:bi_o_edge}, front_end, input) =
-    bi_o_edge_rate_map(front_end, input)
+    photon_rate_map(front_end, input)
 
 @inline contract_four_pupil_factor(::Val{:pyramid}, front_end, resolution) =
     WavefrontSensors.pyramid_output_sampling_factor(front_end, resolution)
@@ -1250,7 +1250,7 @@ end
     @test staged.optics isa WavefrontSensors.ShackHartmannOptics
     @test staged.optics.front_end === staged.front_end
     @test microlens_array(staged.front_end) === staged.front_end.microlens_array
-    rate = shack_hartmann_rate_map(staged, pupil, src)
+    rate = photon_rate_map(staged, pupil, src)
     optics = shack_hartmann_optics(staged, src)
     @test optics isa WavefrontSensors.ShackHartmannOptics
     @test optics.front_end !== staged.front_end
@@ -1305,7 +1305,7 @@ end
     lower_precision_tel = Telescope(resolution=16, diameter=Float32(8),
         central_obstruction=Float32(0), T=Float32)
     lower_precision_pupil = PupilFunction(lower_precision_tel; T=Float32)
-    lower_precision_rate = shack_hartmann_rate_map(optics,
+    lower_precision_rate = photon_rate_map(optics,
         lower_precision_pupil)
     precision_error = try
         prepare_wfs_optics(optics, lower_precision_pupil,
@@ -1410,7 +1410,7 @@ end
             independent_layout, src), independent_propagation)
     @test !hasfield(typeof(independent_optics), :sensor)
     @test !hasfield(typeof(independent_optics.front_end), :propagation)
-    independent_rate = shack_hartmann_rate_map(independent_optics, pupil)
+    independent_rate = photon_rate_map(independent_optics, pupil)
     independent_optics_plan = prepare_wfs_optics(
         independent_optics, pupil, independent_rate)
     form_wfs_optical_products!(independent_rate, pupil, independent_optics_plan)
@@ -1455,7 +1455,7 @@ end
         center_even_grid=false)
     fill_electric_field!(field, pupil, field_formation)
     field_sensor = ShackHartmannWFS(tel; n_lenslets=4, n_pix_subap=4, T=T)
-    field_rate = shack_hartmann_rate_map(field_sensor, field)
+    field_rate = photon_rate_map(field_sensor, field)
     field_plan = prepare_wfs_optics(
         shack_hartmann_optics(field_sensor), field, field_rate)
     form_wfs_optical_products!(field_rate, field, field_plan)
@@ -1531,7 +1531,7 @@ end
         n_pix_subap=2, T=Float32)
     mixed_source = Source(band=:custom, wavelength=0.75e-6,
         photon_irradiance=4.0, T=Float64)
-    mixed_rate = shack_hartmann_rate_map(mixed_sensor, mixed_pupil,
+    mixed_rate = photon_rate_map(mixed_sensor, mixed_pupil,
         mixed_source)
     mixed_optics = shack_hartmann_optics(mixed_sensor,
         mixed_source)
@@ -1572,7 +1572,7 @@ end
         T[0.9 * wavelength(src), 1.1 * wavelength(src)], T[0.4, 0.6];
         T=T))
     spectral_sensor = ShackHartmannWFS(tel; n_lenslets=4, n_pix_subap=4, T=T)
-    spectral_rates = shack_hartmann_rate_map(spectral_sensor, pupil,
+    spectral_rates = photon_rate_map(spectral_sensor, pupil,
         spectral)
     @test spectral_rates isa OpticalProductBundle
     @test length(spectral_rates) == 2
@@ -1597,7 +1597,7 @@ end
         spectral_rates[1])
     resampled_spectral_sensor = ShackHartmannWFS(tel; n_lenslets=4,
         n_pix_subap=4, pixel_scale_arcsec=T(0.04), T=T)
-    resampled_spectral_rates = shack_hartmann_rate_map(
+    resampled_spectral_rates = photon_rate_map(
         resampled_spectral_sensor, pupil, spectral)
     resampled_spectral_plan = @inferred prepare_wfs_optics(
         shack_hartmann_optics(
@@ -1620,7 +1620,7 @@ end
         mono_sensor = ShackHartmannWFS(tel; n_lenslets=4,
             n_pix_subap=4, pixel_scale_arcsec=T(0.04), T=T)
         mono_optics = shack_hartmann_optics(mono_sensor, mono_source)
-        mono_rate = shack_hartmann_rate_map(mono_optics, pupil)
+        mono_rate = photon_rate_map(mono_optics, pupil)
         mono_plan = prepare_wfs_optics(mono_optics, pupil, mono_rate)
         form_wfs_optical_products!(mono_rate, pupil, mono_plan)
         @test resampled_spectral_rates[index].values ≈ mono_rate.values rtol=2e-13
@@ -1634,7 +1634,7 @@ end
     lgs = LGSSource(wavelength=wavelength(src),
         photon_irradiance=T(6), elongation_factor=T(1.8), T=T)
     staged_lgs = ShackHartmannWFS(tel; n_lenslets=4, n_pix_subap=4, T=T)
-    lgs_rate = shack_hartmann_rate_map(staged_lgs, pupil, lgs)
+    lgs_rate = photon_rate_map(staged_lgs, pupil, lgs)
     lgs_plan = @inferred prepare_wfs_optics(
         shack_hartmann_optics(staged_lgs, lgs), pupil,
         lgs_rate)
@@ -1658,7 +1658,7 @@ end
             T[80_000, 90_000, 100_000], T[0.2, 0.6, 0.2]),
         laser_launch_xy_m=(T(1), T(-0.5)), fwhm_spot_up=T(0.8), T=T)
     staged_sodium = ShackHartmannWFS(tel; n_lenslets=4, n_pix_subap=4, T=T)
-    sodium_rate = shack_hartmann_rate_map(staged_sodium, pupil, sodium_lgs)
+    sodium_rate = photon_rate_map(staged_sodium, pupil, sodium_lgs)
     sodium_plan = @inferred prepare_wfs_optics(
         shack_hartmann_optics(staged_sodium, sodium_lgs), pupil,
         sodium_rate)
@@ -1678,7 +1678,7 @@ end
         T[0.9 * wavelength(sodium_lgs), 1.1 * wavelength(sodium_lgs)],
         T[0.4, 0.6]; T=T))
     spectral_sodium_sensor = ShackHartmannWFS(tel; n_lenslets=4, n_pix_subap=4, T=T)
-    spectral_sodium_rates = shack_hartmann_rate_map(
+    spectral_sodium_rates = photon_rate_map(
         spectral_sodium_sensor, pupil, spectral_sodium)
     spectral_sodium_plan = @inferred prepare_wfs_optics(
         shack_hartmann_optics(spectral_sodium_sensor,
@@ -1701,7 +1701,7 @@ end
             sodium_lgs, T(sample.wavelength),
             T(photon_irradiance(sodium_lgs)) * T(sample.weight))
         reference_sensor = ShackHartmannWFS(tel; n_lenslets=4, n_pix_subap=4, T=T)
-        reference_rate = shack_hartmann_rate_map(reference_sensor, pupil,
+        reference_rate = photon_rate_map(reference_sensor, pupil,
             component)
         reference_plan = prepare_wfs_optics(
             shack_hartmann_optics(reference_sensor, component),
@@ -1716,7 +1716,7 @@ end
         T=T)
     transactional_optics = shack_hartmann_optics(
         transactional_sensor, src)
-    transactional_rate = shack_hartmann_rate_map(
+    transactional_rate = photon_rate_map(
         transactional_optics, pupil)
     transactional_optics_plan = prepare_wfs_optics(
         transactional_optics, pupil, transactional_rate)
@@ -1745,7 +1745,7 @@ end
             photon_irradiance=T(7), T=T),
     ])
     staged_asterism = ShackHartmannWFS(tel; n_lenslets=4, n_pix_subap=4, T=T)
-    asterism_rate = shack_hartmann_rate_map(staged_asterism, pupil,
+    asterism_rate = photon_rate_map(staged_asterism, pupil,
         asterism)
     asterism_plan = prepare_wfs_optics(
         shack_hartmann_optics(staged_asterism, asterism), pupil,
@@ -1770,12 +1770,12 @@ end
     shared_before = copy(shared_values)
     shared_pupil = typeof(pupil)(pupil.metadata, pupil.support,
         shared_values, shared_values, aperture_revision(pupil))
-    shared_rate = shack_hartmann_rate_map(optics, shared_pupil)
+    shared_rate = photon_rate_map(optics, shared_pupil)
     shared_plan = prepare_wfs_optics(optics, shared_pupil, shared_rate)
     @test form_wfs_optical_products!(shared_rate, shared_pupil,
         shared_plan) === shared_rate
     independent_pupil = PupilFunction(shared_pupil)
-    independent_rate = shack_hartmann_rate_map(optics, independent_pupil)
+    independent_rate = photon_rate_map(optics, independent_pupil)
     independent_plan = prepare_wfs_optics(optics, independent_pupil,
         independent_rate)
     form_wfs_optical_products!(independent_rate, independent_pupil,
@@ -1922,7 +1922,7 @@ end
     reduced_bi_o_edge = BiOEdgeWFS(tel; pupil_samples=4,
         modulation=0, T=T)
     reduced_front_end = BiOEdgeOpticalFrontEnd(reduced_bi_o_edge, source)
-    reduced_rate = bi_o_edge_rate_map(reduced_front_end, pupil)
+    reduced_rate = photon_rate_map(reduced_front_end, pupil)
     reduced_optics = prepare_wfs_optics(reduced_front_end,
         pupil, reduced_rate)
     form_wfs_optical_products!(reduced_rate, pupil, reduced_optics)
@@ -2436,7 +2436,7 @@ end
 
     sensor = ShackHartmannWFS(tel; n_lenslets=4, n_pix_subap=4, T=T)
     optics = shack_hartmann_optics(sensor, source)
-    rate = shack_hartmann_rate_map(optics, pupil)
+    rate = photon_rate_map(optics, pupil)
     prepared_optics = prepare_wfs_optics(optics, pupil, rate)
     @test @inferred(WavefrontSensors.wfs_optical_products(prepared_optics)) === rate
     @test WavefrontSensors._require_exact_wfs_target(
@@ -2515,7 +2515,7 @@ end
 
     zernike = ZernikeWFS(tel; pupil_samples=4, binning=1, T=T)
     zernike_front_end = ZernikeOpticalFrontEnd(zernike, source)
-    zernike_rate = zernike_rate_map(zernike_front_end, pupil)
+    zernike_rate = photon_rate_map(zernike_front_end, pupil)
     zernike_optics = prepare_wfs_optics(
         zernike_front_end, pupil, zernike_rate)
     @test @inferred(WavefrontSensors.wfs_optical_products(zernike_optics)) === zernike_rate
@@ -2530,7 +2530,7 @@ end
     curvature = CurvatureWFS(tel; pupil_samples=4,
         readout_pixels_per_sample=1, T=T)
     curvature_front_end = CurvatureOpticalFrontEnd(curvature, source)
-    curvature_rates = curvature_rate_maps(curvature_front_end, pupil)
+    curvature_rates = photon_rate_maps(curvature_front_end, pupil)
     curvature_optics = prepare_wfs_optics(
         curvature_front_end, pupil, curvature_rates)
     @test @inferred(WavefrontSensors.wfs_optical_products(curvature_optics)) ===
