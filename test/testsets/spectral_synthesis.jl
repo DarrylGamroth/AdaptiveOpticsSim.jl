@@ -228,15 +228,6 @@ end
     viewed = prepare(e=[view(parent, 1:2, :), view(parent, 3:4, :)])
     @test all(==(T(2)), Optics.synthesize_spectrum!(viewed))
     @test_throws InvalidConfiguration prepare(e=[view(parent, 1:2, :), view(parent, 2:3, :)])
-
-    for name in (:SpectralSynthesisPlan, :SpectralSynthesisWorkspace,
-            :SpectralSynthesisProducts, :PreparedSpectralSynthesis,
-            :prepare_spectral_synthesis, :synthesize_spectrum!)
-        @test Base.ispublic(Optics, name)
-        @test !Base.isexported(Optics, name)
-        @test !Base.ispublic(AdaptiveOpticsSim, name)
-        @test !Base.isexported(AdaptiveOpticsSim, name)
-    end
 end
 
 # Exercise the portable accelerator kernels on KA's CPU backend as well as the

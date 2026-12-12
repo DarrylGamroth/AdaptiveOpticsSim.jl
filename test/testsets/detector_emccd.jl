@@ -200,10 +200,6 @@ struct TestUnsupportedEMCCDAcquisitionMode <:
 end
 
 @testset "EMCCD parameter, model, and saturation contracts" begin
-    @test Base.ispublic(AdaptiveOpticsSim.Detectors,
-        :ClippedGaussianMultiplicationApproximation)
-    @test Base.ispublic(AdaptiveOpticsSim.Detectors,
-        :ConditionalGammaMultiplication)
     @test_throws InvalidConfiguration EMCCDSensor(excess_noise_factor=Inf)
     @test_throws InvalidConfiguration EMCCDSensor(
         clock_induced_charge_per_frame=NaN)

@@ -388,7 +388,12 @@ const REVIEWED_SUPPORTED_API = (
 
 @testset "Reviewed supported API allowlists" begin
     @test filter! === Base.filter!
-    @test Base.ispublic(Calibration, :compute_meta_sensitivity_matrix)
+    @test Calibration.CPUBuildBackend() isa Calibration.AbstractBuildBackend
+    @test AdaptiveOpticsSim.Backends === Backends
+    @test AdaptiveOpticsSim.Optics === Optics
+    @test AdaptiveOpticsSim.Detectors === Detectors
+    @test AdaptiveOpticsSim.Atmospheres === Atmospheres
+    @test AdaptiveOpticsSim.AlgorithmGraphs === AlgorithmGraphs
     for (owner, contract) in pairs(REVIEWED_SUPPORTED_API)
         mod = owner === :AdaptiveOpticsSim ? AdaptiveOpticsSim :
             getfield(AdaptiveOpticsSim, owner)
@@ -396,7 +401,20 @@ const REVIEWED_SUPPORTED_API = (
             collect(contract.exported_integration))
         qualified = vcat(collect(contract.public_advanced),
             collect(contract.public_extension))
-        for name in (exported..., qualified...)
+        declared = vcat(exported, qualified)
+        if mod in (Backends, Optics, Detectors, Atmospheres, WavefrontSensors, Tomography)
+            misplaced = filter(declared) do name
+                value = getfield(mod, name)
+                # Atmospheres extends the optical propagation interface.
+                expected = mod === Atmospheres && name === :propagate! ? Optics : mod
+                (value isa Function || value isa Type) && parentmodule(value) !== expected
+            end
+            @test isempty(misplaced)
+        end
+        if mod in (WavefrontSensors, Tomography)
+            @test isempty(filter(name -> isdefined(AdaptiveOpticsSim, name), declared))
+        end
+        for name in declared
             value = getfield(mod, name)
             if value isa Type && isabstracttype(value)
                 @test startswith(string(name), "Abstract")
@@ -414,4 +432,55 @@ const REVIEWED_SUPPORTED_API = (
             Base.ispublic(mod, name) && !Base.isexported(mod, name),
             names(mod; all=true)))
     end
+end
+
+@testset "Retired root bindings" begin
+    retired = (
+        :Plant,
+        :ProfileBundle,
+        :Workspace,
+        :ensure_psf_buffers!,
+        :Telemetry,
+        :TelemetryRow,
+        :ClosedLoopTrace,
+        :ClosedLoopTraceRow,
+        :write_telemetry_csv,
+        :Ensembles,
+        :AbstractExecutionPolicy,
+        :SequentialExecution,
+        :ThreadedExecution,
+        :BackendStreamExecution,
+        :DeterministicExecution,
+        :AcceleratedKernelsExecution,
+        :DaggerExecution,
+        :SimulationEnsemble,
+        :run_ensemble!,
+        :ensemble_members,
+        :execution_policy,
+        :ensemble_ownership_roots,
+        :init_ensemble_scheduler,
+        :execute_ensemble!,
+        :init_execution_state,
+        :Control,
+        :RuntimeCommandLayout,
+        :RuntimeCommandSegment,
+        :CompositeControllableOptic,
+        :update_command!,
+        :AbstractControlSimulation,
+        :AOSimulation,
+        :ClosedLoopRuntime,
+        :ControlLoopScenario,
+        :CPUHILExecutionPlan,
+        :DeviceResidentExecutionPlan,
+        :RuntimeOutputRequirements,
+        :SharedOpticalRuntime,
+        :wfs_source,
+        :science_source,
+        :synchronize_runtime!,
+        :plane_device,
+        :AbstractPlaneDevice,
+        :HostPlaneDevice,
+        :AcceleratorPlaneDevice,
+    )
+    @test isempty(filter(name -> isdefined(AdaptiveOpticsSim, name), retired))
 end

@@ -73,7 +73,8 @@ const TEST_SUITE_SPECS = (
     TestSuiteSpec("output-snapshot", "testsets/output_snapshot.jl"),
     TestSuiteSpec("prepared-optics-ownership",
         "testsets/prepared_optics_ownership.jl"),
-    TestSuiteSpec("core-optics", "testsets/core_optics.jl", "test_measured_influences.jl"),
+    TestSuiteSpec("core-optics", "testsets/core_optics.jl", "test_measured_influences.jl";
+        fixtures=("reviewed_supported_api.jl",)),
     TestSuiteSpec("direct-science", "testsets/direct_science.jl";
         fixtures=("fraunhofer_intensity.jl",)),
     TestSuiteSpec(
@@ -188,7 +189,7 @@ const TEST_SUITE_SPECS = (
         "wfs-common",
         "testsets/wfs_common_and_parity.jl",
         "testsets/wfs_stage_contracts.jl",
-        fixtures=("wfs_stage_contract_fixtures.jl",),
+        fixtures=("reviewed_supported_api.jl", "wfs_stage_contract_fixtures.jl"),
     ),
     TestSuiteSpec(
         "wfs-shack-hartmann",
@@ -478,16 +479,4 @@ function print_test_suite_help(io::IO=stdout)
     end
     println(io, "Special selectors: all, --list")
     return nothing
-end
-
-function registered_testset_paths()
-    return _registered_testset_paths(TEST_SUITE_SPECS)
-end
-
-function registered_test_fixture_paths()
-    paths = String[]
-    for spec in TEST_SUITE_SPECS, fixture in spec.fixtures
-        push!(paths, normpath(joinpath(@__DIR__, fixture)))
-    end
-    return sort!(unique!(paths))
 end

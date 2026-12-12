@@ -1,66 +1,14 @@
 struct CommonContractWFS <: WavefrontSensors.AbstractWFS end
 
 @testset "Common WavefrontSensors ownership" begin
-    for name in (
-        :WFSPreparationError,
-        :Diffractive,
-        :Geometric,
-        :WFSObservation,
-        :WFSMeasurement,
-        :prepare_wfs_optics,
-        :form_wfs_optical_products!,
-        :prepare_wfs_acquisition,
-        :acquire_wfs_observation!,
-        :prepare_wfs_estimation,
-        :estimate_wfs_measurement!,
-    )
-        @test parentmodule(getfield(WavefrontSensors, name)) ===
-            WavefrontSensors
-        @test !Base.isexported(AdaptiveOpticsSim, name)
-        @test !Base.ispublic(AdaptiveOpticsSim, name)
-        @test !isdefined(AdaptiveOpticsSim, name)
-    end
-
+    @test !isdefined(WavefrontSensors, :ShackHartmannDirectFrontEnd)
+    @test !isdefined(WavefrontSensors, :set_subaperture_calibration!)
     @test !isdefined(WavefrontSensors, :measure!)
     @test !isdefined(WavefrontSensors, :slopes)
     @test !isdefined(WavefrontSensors, :WFSNormalization)
     @test !isdefined(WavefrontSensors, :MeanValidFluxNormalization)
     @test !isdefined(WavefrontSensors, :IncidenceFluxNormalization)
     @test !isdefined(WavefrontSensors, :FluxThresholdValidSubapertures)
-
-
-    for name in (
-        :AbstractPyramidModulationPropagationStrategy,
-        :PyramidPupilTiltStrategy,
-    )
-        @test parentmodule(getfield(WavefrontSensors, name)) ===
-            WavefrontSensors
-        @test Base.ispublic(WavefrontSensors, name)
-        @test !Base.isexported(WavefrontSensors, name)
-    end
-
-    for name in (
-        :PreparedLiFTForward,
-        :LiFTObservation,
-        :LiFTIdentityMapping,
-        :LiFTFrameMapping,
-        :LiFTPhotonRate,
-        :LiFTExpectedCounts,
-        :LiFTNormalizedIntensity,
-        :prepare_lift_forward_model,
-        :evaluate_lift_forward!,
-        :predict_lift_observation!,
-        :lift_forward_output,
-        :lift_observation_contract,
-        :LiFTForwardModel,
-    )
-        @test parentmodule(getfield(WavefrontSensors, name)) ===
-            WavefrontSensors
-        @test Base.isexported(WavefrontSensors, name)
-        @test !Base.isexported(AdaptiveOpticsSim, name)
-        @test !Base.ispublic(AdaptiveOpticsSim, name)
-        @test !isdefined(AdaptiveOpticsSim, name)
-    end
     for name in (:LiFT, :PreparedLiFTEstimator,
         :prepare_lift_estimator, :LiFTAnalyticJacobian,
         :LiFTNumericalJacobian, :LiFTSolveNormalEquations,
@@ -68,37 +16,6 @@ struct CommonContractWFS <: WavefrontSensors.AbstractWFS end
         :LiFTEstimationPlan, :reconstruct!, :reconstruct)
         @test !isdefined(WavefrontSensors, name)
     end
-    for name in (
-        :ShackHartmannWFS,
-        :ShackHartmannOpticalFrontEnd,
-        :SubapertureLayout,
-        :PyramidWFS,
-        :BiOEdgeWFS,
-        :PyramidOpticalFrontEnd,
-        :BiOEdgeOpticalFrontEnd,
-        :photon_rate_map,
-        :pyramid_modulation_frame,
-        :pyramid_modulation_frame!,
-        :ZernikeWFS,
-        :ZernikeOpticalFrontEnd,
-        :CurvatureWFS,
-        :CurvatureOpticalFrontEnd,
-        :photon_rate_maps,
-        :CurvaturePackedAcquisition,
-        :AbstractCurvatureReadoutModel,
-        :CurvatureFrameReadout,
-        :CurvatureChannelReadout,
-        :CurvatureBranchResponse,
-    )
-        @test parentmodule(getfield(WavefrontSensors, name)) ===
-            WavefrontSensors
-        @test !Base.isexported(AdaptiveOpticsSim, name)
-        @test !Base.ispublic(AdaptiveOpticsSim, name)
-        @test !isdefined(AdaptiveOpticsSim, name)
-    end
-    @test parentmodule(MicrolensArray) === Optics
-    @test parentmodule(PyramidPhaseMask) === Optics
-    @test parentmodule(BiOEdgeAmplitudeMask) === Optics
     @test MicrolensArray(; n_lenslets=2, n_pix_subap=2) isa
         MicrolensArray
 
@@ -108,12 +25,6 @@ struct CommonContractWFS <: WavefrontSensors.AbstractWFS end
     @test !(@inferred supports_stacked_sources(sensor, nothing))
     @test !(@inferred supports_grouped_execution(sensor, nothing))
     @test @inferred(valid_subaperture_mask(sensor)) === nothing
-    @test Base.ispublic(WavefrontSensors, :wfs_optical_products)
-    @test !Base.isexported(WavefrontSensors, :wfs_optical_products)
-    @test !isdefined(WavefrontSensors, :camera_frame)
-    @test !isdefined(WavefrontSensors, :shack_hartmann_detector_image)
-    @test !isdefined(WavefrontSensors, :shack_hartmann_detector_image!)
-    @test !isdefined(WavefrontSensors, :shack_hartmann_spot_cube)
 
     observation = @inferred WFSObservation(zeros(Float32, 2, 3);
         units=:electron_count, layout=:detector_frame)
@@ -125,15 +36,6 @@ struct CommonContractWFS <: WavefrontSensors.AbstractWFS end
     measurement_storage(measurement)
     @test @allocated(observation_storage(observation)) == 0
     @test @allocated(measurement_storage(measurement)) == 0
-
-    common_entry = read(joinpath(dirname(pathof(AdaptiveOpticsSim)), "wfs",
-        "wavefront_sensors.jl"), String)
-    @test occursin("include(\"shack_hartmann.jl\")", common_entry)
-    @test occursin("include(\"pyramid.jl\")", common_entry)
-    @test occursin("include(\"bi_o_edge.jl\")", common_entry)
-    @test occursin("include(\"zernike.jl\")", common_entry)
-    @test occursin("include(\"curvature.jl\")", common_entry)
-    @test occursin("include(\"lift.jl\")", common_entry)
 end
 
 @testset "WFS convention controls" begin

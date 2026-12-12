@@ -25,8 +25,6 @@ end
     gamma_model = ConditionalGammaAvalancheMultiplication()
     approximate_model =
         ClippedGaussianAvalancheMultiplicationApproximation()
-    @test !Base.isexported(
-        AdaptiveOpticsSim, :ConditionalGammaAvalancheMultiplication)
     @test isdefined(
         AdaptiveOpticsSim.Detectors,
         :ConditionalGammaAvalancheMultiplication)

@@ -89,9 +89,6 @@ end
         @test_throws AlgorithmGraphError hgcdte_avalanche_test_graph(input; bad...)
     end
     @test_throws MethodError hgcdte_avalanche_test_graph(input; sampling_mode=SingleRead())
-    @test Base.isexported(graphs, :hgcdte_avalanche_acquisition_node)
-    @test Base.ispublic(graphs, :HgCdTeAvalancheAcquisitionNode)
-    @test !Base.ispublic(AdaptiveOpticsSim, :HgCdTeAvalancheAcquisitionNode)
 end
 
 @testset "Declarative HgCdTe linear-avalanche acquisition" begin

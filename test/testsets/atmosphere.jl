@@ -49,13 +49,6 @@ end
 @testset "Cold timed-atmosphere definitions" begin
     T = Float64
     target = HostComputeDevice()
-    @test Base.ispublic(Atmospheres, :AbstractTimedAtmosphereDefinition)
-    @test Base.ispublic(Atmospheres, :KolmogorovAtmosphereDefinition)
-    @test Base.ispublic(Atmospheres, :MultiLayerAtmosphereDefinition)
-    @test Base.ispublic(Atmospheres, :InfiniteMultiLayerAtmosphereDefinition)
-    @test Base.ispublic(Atmospheres, :prepare_timed_atmosphere)
-    @test !Base.isexported(Atmospheres, :MultiLayerAtmosphereDefinition)
-    @test !Base.ispublic(AdaptiveOpticsSim, :MultiLayerAtmosphereDefinition)
     telescope = Telescope(
         resolution=4,
         diameter=T(4),

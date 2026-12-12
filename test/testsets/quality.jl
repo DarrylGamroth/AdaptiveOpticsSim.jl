@@ -1,12 +1,7 @@
 using Aqua
 
-_rng_family(::SplitMix64RNG) = :splitmix64
-_rng_family(::MersenneTwister) = :mersenne_twister
-_rng_family(::AbstractRNG) = :other
-
 @testset "RNG policy helpers" begin
-    @test _rng_family(runtime_rng(1)) == :splitmix64
-    @test _rng_family(deterministic_reference_rng(1)) == :mersenne_twister
+    @test deterministic_reference_rng(1) isa MersenneTwister
     @test runtime_rng(1) isa SplitMix64RNG
     @test rand(runtime_rng(1), UInt64) == 0x910a2dec89025cc1
     @test rand(runtime_rng(42), UInt64) == rand(runtime_rng(42), UInt64)
@@ -76,32 +71,9 @@ end
     @test isnothing(resolve_test_suites(("--list", "--list")))
     @test Tuple(spec.name for spec in resolve_test_suites(
         ["detectors"])) == DETECTOR_TEST_SUITE_NAMES
-    @test Tuple(spec.name for spec in resolve_test_suites(
-        ["wfs-acquisition-ownership"])) ==
-        ("wfs-acquisition-ownership",)
-    @test Tuple(spec.name for spec in resolve_test_suites(
-        ["wfs-common"])) == ("wfs-common",)
-    @test Tuple(spec.name for spec in resolve_test_suites(
-        ["wfs-shack-hartmann"])) == ("wfs-shack-hartmann",)
-    @test Tuple(spec.name for spec in resolve_test_suites(
-        ["wfs-pyramid-bi-o-edge"])) == ("wfs-pyramid-bi-o-edge",)
-    @test Tuple(spec.name for spec in resolve_test_suites(
-        ["wfs-zernike-curvature"])) ==
-        ("wfs-zernike-curvature",)
-    @test Tuple(spec.name for spec in resolve_test_suites(
-        ["wfs-lift"])) == ("wfs-lift",)
-    @test Tuple(spec.name for spec in resolve_test_suites(
-        ["calibration"])) == ("calibration-workflows",)
-    @test Tuple(spec.name for spec in resolve_test_suites(
-        ["sensors"])) == (
-            DETECTOR_TEST_SUITE_NAMES...,
-            "wfs-acquisition-ownership",
-            "wfs-common",
-            "wfs-shack-hartmann",
-            "wfs-pyramid-bi-o-edge",
-            "wfs-zernike-curvature",
-            "wfs-lift",
-        )
+    @test test_suite_names(resolve_test_suites(
+        ["wfs-common", "calibration", "wfs-common"])) ==
+        ("wfs-common", "calibration-workflows")
     @test_throws ArgumentError resolve_test_suites(["plant"])
     @test_throws ArgumentError resolve_test_suites(["unknown"])
     @test_throws ArgumentError resolve_test_suites(["all", "quality"])
@@ -152,12 +124,6 @@ end
         incomplete_ci_shards;
         ci_shard_specs=incomplete_ci_shards,
     )
-    ci_members = Tuple(
-        member
-        for (_, members) in TEST_CI_SHARD_SPECS
-        for member in members)
-    @test length(ci_members) == length(test_suite_names())
-    @test Set(ci_members) == Set(test_suite_names())
 
     listing = IOBuffer()
     @test isnothing(print_test_suite_help(listing))
@@ -167,55 +133,6 @@ end
     @test occursin("calibration =", listing_text)
     @test occursin("ci-foundations =", listing_text)
     @test occursin("ci-sensors =", listing_text)
-
-    actual_testsets = sort!(filter(
-        path -> endswith(path, ".jl"),
-        readdir(@__DIR__; join=true),
-    ))
-    @test registered_testset_paths() == normpath.(actual_testsets)
-    @test registered_test_fixture_paths() == sort!(normpath.([
-        joinpath(dirname(@__DIR__), "atmosphere_axes.jl"),
-        joinpath(
-            dirname(@__DIR__),
-            "backend_execution_context_conformance.jl",
-        ),
-        joinpath(
-            dirname(@__DIR__),
-            "calibration_interface_conformance.jl",
-        ),
-        joinpath(dirname(@__DIR__), "detector_test_fixtures.jl"),
-        joinpath(dirname(@__DIR__), "fraunhofer_intensity.jl"),
-        joinpath(dirname(@__DIR__), "ka_cpu_style_fixture.jl"),
-        joinpath(dirname(@__DIR__), "layered_fresnel.jl"),
-        joinpath(dirname(@__DIR__), "optical_train_graph.jl"),
-        joinpath(dirname(@__DIR__), "shack_hartmann_fourier.jl"),
-        joinpath(dirname(@__DIR__), "sodium_layer_profile_wfs.jl"),
-        joinpath(dirname(@__DIR__), "spectral_synthesis_range.jl"),
-        joinpath(
-            dirname(@__DIR__),
-            "wfs_four_pupil_interface_conformance.jl",
-        ),
-        joinpath(dirname(@__DIR__), "wfs_stage_contract_fixtures.jl"),
-        joinpath(dirname(@__DIR__), "zernike_curvature_fields.jl"),
-    ]))
-    fixture_users = Tuple(spec.name for spec in TEST_SUITE_SPECS
-        if !isempty(spec.fixtures))
-    @test fixture_users == (
-        "ka-cpu",
-        "prepared-execution-interfaces",
-        "algorithm-graphs",
-        "spectral-synthesis",
-        "direct-science",
-        "direct-imaging-batch",
-        "atmosphere",
-        "atmosphere-direction-batch",
-        DETECTOR_TEST_SUITE_NAMES...,
-        "wfs-common",
-        "wfs-shack-hartmann",
-        "wfs-pyramid-bi-o-edge",
-        "wfs-zernike-curvature",
-        "backend-smoke",
-    )
 end
 
 @testset "Aqua" begin

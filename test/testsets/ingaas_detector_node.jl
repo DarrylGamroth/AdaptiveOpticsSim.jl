@@ -175,7 +175,4 @@ end
     @test_throws MethodError ingaas_test_graph_definition(input;
         defect_model=NullDetectorDefectModel())
     @test_throws MethodError ingaas_test_graph_definition(input; binning=2)
-    @test Base.isexported(graphs, :ingaas_acquisition_node)
-    @test Base.ispublic(graphs, :InGaAsAcquisitionNode)
-    @test !Base.ispublic(AdaptiveOpticsSim, :InGaAsAcquisitionNode)
 end
