@@ -529,8 +529,10 @@ latency as though they were the same metric.
 ## Instrument replays
 
 Use a sibling `adaptive-optics-simulations` checkout with its prepared
-instruments and calibration data. With the DarrylGamrothRegistry registry
-available, instantiate the instrument project once. The scripts run offline
+instruments and calibration data. Install the project registry and use
+a PipeWireAORTC release that accepts AOS 0.4. PipeWireAORTC 0.7.45
+restricts AOS to 0.3.x, so a fresh resolution requires a newer RTC release.
+Instantiate the instrument project once. The scripts run offline
 on one Julia thread. They use the instrument compiler directly and need no
 live RTC, HIL adapter or camera.
 
@@ -547,18 +549,24 @@ PipeWireAORTC verifies the source path and SHA-256 recorded in
 `src/algorithm_graphs/node_defaults.jl`. Regenerate the metadata with
 `julia --project=tools tools/export-node-defaults.jl` when the defaults change.
 
-The [Classic and GPI2 replay](../test/instrument_replay.jl) accepts any subset
-of `revolt-classic`, `gpi2` and `gpi2-optical` after the repository argument.
-Classic uses five layers, a 480-sample pupil and Fourier pixel integration.
-GPI2 uses a three-layer profile and a 240-sample pupil. Both propagate
-Fresnel amplitude to the sensor. The separate GPI2 optical reference uses
-the authored ground layer and the Proper science relay.
+The [instrument replay](../test/instrument_replay.jl) accepts any subset
+of `revolt-classic`, `revolt-copper`, `gpi2`, `gpi2-optical` and `cal2`
+after the repository argument. Both REVOLT cases use five layers and a
+480-sample pupil. Classic uses Fourier pixel integration. Copper uses a
+modulated Pyramid and publishes fractional ADC codes. GPI2 uses a
+three-layer profile and a 240-sample pupil. These cases propagate Fresnel
+amplitude to the sensor. The separate GPI2 optical reference uses the
+authored ground layer and the Proper science relay.
 
-Each run loads the same initial phase screens into CPU and CUDA storage,
+Each atmospheric replay loads the same initial phase screens into CPU and CUDA storage,
 disables detector noise, then applies zero, positive and negative commands.
 Check the mirror surfaces, complex pupil, photon rates, integrated flux,
 camera conversion and reset. The science relay also checks the final image
-and its flux. The captured step allocation check excludes staging and readout.
+and its flux. CAL2 uses the C-RED 2 optical grids for the low-order sensor
+and both self-coherent camera branches. Each graph receives a flat pupil
+and a tilted pupil. Check the integrated images, total flux and first
+image after reset. For these graphs the warmed allocation checks cover
+`step_graph!` and exclude staging and readout.
 
 The [SPIDERS replay](../test/spiders_external_pupil.jl) compares both
 chopping phases against separately stepped CPU graphs. It also checks
@@ -567,25 +575,37 @@ the raw contrast and throughput of each branch against an
 Each clear control removes just the focal mask, retaining the apodizer,
 selected Lyot stop, pixel integration and camera crop.
 
-The 2026-12-12 replay used AOS source `63f72f85`, simulations revision
-`321af0da`, Julia 1.13.5 and CUDA.jl 6.6.0 on an RTX 3080. The registered
-Proper 0.4.5 and PipeWireAORTC 0.7.45 releases ran without local patches.
+The 2026-12-12 replay used the AOS 0.4.0 candidate, simulations revision
+`321af0da`, Julia 1.13.5 and CUDA.jl 6.6.0 on an RTX 3080. The test
+environment retained its previously resolved Proper 0.4.5 and PipeWireAORTC
+0.7.45 packages and loaded AOS from the checkout. Neither dependency was
+patched. This checks execution separately from dependency resolution.
 
 The table gives maximum relative errors across the three commands. Field
 and photon-rate errors use the image 2-norm. Flux uses the summed rate.
-Every node was captured, all three warmed CUDA steps allocated zero host
-bytes, and the largest CPU–CUDA detector discrepancy was one code.
+Every node was captured. Each warmed CUDA step allocated zero bytes on the
+Julia heap and device. The largest quantized detector discrepancy was one
+code. Copper's fractional frame agreed to within 5 × 10⁻⁴ relative.
 
 | Graph | Nodes | Pupil field | Photon rate | Flux |
 | --- | ---: | ---: | ---: | ---: |
 | Classic | 5 | 1.16 × 10⁻⁵ | 2.62 × 10⁻⁶ | 1.08 × 10⁻⁶ |
-| GPI2 | 11 | 7.90 × 10⁻⁷ | 3.99 × 10⁻⁷ | 1.58 × 10⁻⁷ |
-| GPI2 optical reference | 12 | 3.28 × 10⁻⁷ | 1.78 × 10⁻⁷ | 8.69 × 10⁻⁸ |
+| Copper | 5 | 8.28 × 10⁻⁷ | 9.26 × 10⁻⁷ | 8.23 × 10⁻⁷ |
+| GPI2 | 11 | 7.90 × 10⁻⁷ | 4.26 × 10⁻⁷ | 2.20 × 10⁻⁷ |
+| GPI2 optical reference | 12 | 3.28 × 10⁻⁷ | 1.58 × 10⁻⁷ | 2.62 × 10⁻⁸ |
 
 The GPI2 science relay gave relative image and flux errors of at most
-2.91 × 10⁻⁶ and 1.59 × 10⁻⁶. Across 19 SPIDERS image and camera comparisons,
-the largest relative image and flux errors were 3.42 × 10⁻⁶ and 2.69 × 10⁻⁶.
-Both chopping phases repeated exactly after reset at 0 and 6 λ/D.
+2.91 × 10⁻⁶ and 1.59 × 10⁻⁶. Across the three CAL2 branches the maxima
+were 1.01 × 10⁻⁵ and 9.53 × 10⁻⁶. Each branch captured both nodes,
+allocated zero host and device bytes in the warmed step and reproduced
+the flat-pupil image exactly after reset.
+
+Across 19 SPIDERS image and camera comparisons, the largest relative
+image and flux errors were 3.42 × 10⁻⁶ and 2.69 × 10⁻⁶. Both chopping
+phases repeated exactly after reset at 0 and 6 λ/D. After 64 warmups,
+2,000 matched submissions allocated zero host and device bytes, including
+pupil staging and the two camera callbacks. This measurement excludes
+copying images back to the host for comparison.
 
 The [SPIDERS curves](../benchmarks/results/platform/2026-12-12-optical-validation/spiders.svg)
 and [sample values](../benchmarks/results/platform/2026-12-12-optical-validation/spiders.csv)
@@ -601,6 +621,44 @@ and ten source offsets for throughput.
 The fringed branch transmitted 4.41% of its clear flux on axis and the
 unfringed branch transmitted 1.95%. Both transmitted 99.45% at 6 λ/D.
 The largest contrast differences occurred at 1 λ/D and 3 λ/D respectively.
+
+### Check CUDA kernel capture
+
+Use Nsight Systems with node-level tracing on the warmed replays. Check
+each kernel's graph ID, node ID and originating CUDA API call. A captured
+AOS node count alone cannot detect extra launches around the graph.
+These commands use the same instrument environment as the checks above.
+
+~~~bash
+trace=$(mktemp -d)
+nsys profile --trace=cuda,nvtx --sample=none --cpuctxsw=none \
+    --capture-range=cudaProfilerApi --capture-range-end=stop \
+    --cuda-graph-trace=node --cuda-trace-all-apis=true --export=sqlite \
+    --output="$trace/spiders" julia --startup-file=no --threads=1 \
+    --project=test/instruments test/spiders_external_pupil.jl cuda \
+    ../adaptive-optics-simulations trace
+AOS_TRACE_REPLAY=1 nsys profile --trace=cuda,nvtx --sample=none --cpuctxsw=none \
+    --capture-range=cudaProfilerApi --capture-range-end=repeat \
+    --cuda-graph-trace=node --cuda-trace-all-apis=true --export=sqlite \
+    --output="$trace/applications" julia --startup-file=no --threads=1 \
+    --project=test/instruments test/instrument_replay.jl ../adaptive-optics-simulations
+python3 benchmarks/check_cuda_capture.py "$trace"/*.sqlite
+~~~
+
+The [checker](../benchmarks/check_cuda_capture.py) associates work with
+the host submission range by correlation ID. It requires four warmed
+steps per instrument graph and CAL2 branch. For SPIDERS it requires four
+shared submissions and two independent submissions, one per chopping
+phase. The SPIDERS ranges include external input handling, optical
+propagation, validation, exposure accumulation and camera emission.
+Preparation, reset and test-only CPU comparisons are outside the ranges.
+
+The [0.4.0 capture counts](../benchmarks/results/platform/2026-12-12-optical-validation/cuda-capture.csv)
+from Nsight Systems 2026.3.2 on the RTX 3080 cover 34 submissions. All
+4,878 kernels had graph and node IDs and correlated to `cuGraphLaunch`.
+Each REVOLT, GPI2 and CAL2 step issued one graph launch. SPIDERS issued
+14 per shared submission and 15 per independent submission. Its validation,
+propagation and camera operations use separately prepared graphs.
 
 ## Performance Evidence
 

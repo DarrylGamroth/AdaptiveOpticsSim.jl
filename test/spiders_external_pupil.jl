@@ -101,14 +101,23 @@ function trace_replay!(plant, pupil, amplitude, period, coordinated)
     submit(5)
     submit(6)
     check_matched_frames!(counts, 2)
+    llowfs = plant.graphs.llowfs
+    flat = zeros(Float32, size(graph_input(llowfs, :dm_opd)))
     capture() do
         for sequence in 7:10
             mark(() -> submit(sequence), "spiders_matched")
             check_matched_step(plant, coordinated, sequence)
         end
+        # Only LLOWFS sees the flat DM. Both chopping phases must now run
+        # their independent graphs, including validation and publication.
+        AG.copyto_graph_input!(llowfs, :dm_opd, flat)
+        for sequence in 11:12
+            mark(() -> submit(sequence), "spiders_independent")
+            @assert AG.optical_execution_graph(plant, :llowfs) === llowfs
+        end
     end
-    check_matched_frames!(counts, 4)
-    return (; trace_steps=4)
+    check_matched_frames!(counts, 6)
+    return (; trace_steps=6)
 end
 
 function time_matched_frames!(submit, counts, plant, coordinated, first_sequence, frames)
@@ -131,6 +140,27 @@ function timing_replay!(plant, pupil, amplitude, period, coordinated, frames)
     elapsed_ns = time_matched_frames!(
         submit, counts, plant, coordinated, 5 + WARMUP_FRAMES, frames)
     return (; warmup_frames=WARMUP_FRAMES, elapsed_ns)
+end
+
+# Include input staging and both camera callbacks. Keep host image readout
+# and the separately stepped CPU reference outside the allocation interval.
+function check_matched_allocations!(plant, pupil, amplitude, period, coordinated)
+    submit, counts = matched_submission(plant, pupil, amplitude, period)
+    for sequence in 5:4+WARMUP_FRAMES
+        submit(sequence)
+    end
+    check_matched_frames!(counts, WARMUP_FRAMES)
+    frames = 2_000
+    first = 5 + WARMUP_FRAMES
+    before = AllocStats.alloc_bytes
+    host_bytes = @allocated for sequence in first:first+frames-1
+        submit(sequence)
+    end
+    device_bytes = AllocStats.alloc_bytes - before
+    check_matched_frames!(counts, frames)
+    check_matched_step(plant, coordinated, first + frames - 1)
+    @assert host_bytes == device_bytes == 0 (host_bytes, device_bytes)
+    return (; frames, host_bytes, device_bytes)
 end
 
 function unmasked_scc(source, name, target)
@@ -374,9 +404,15 @@ function replay(instrument, target, additional_replay, observe_fields!)
         previous_dm = dm
     end
     @assert length(results) == 19 && shared_steps == 3
-    extra = CORONAGRAPH ? coronagraph_control(source, chopping.scc.unfringed_graph,
-        plant, reference, amplitude, period, target) :
+    extra = if CORONAGRAPH
+        allocations = BACKEND == "cuda" ?
+            check_matched_allocations!(plant, pupil, amplitude, period, coordinated) : (;)
+        curves = coronagraph_control(source, chopping.scc.unfringed_graph,
+            plant, reference, amplitude, period, target)
+        merge(allocations, curves)
+    else
         additional_replay(plant, pupil, amplitude, period, coordinated)
+    end
     return (; prefix_operations=length(prefix), captured_nodes=captured, shared_steps,
         independent_steps, trace_steps=0, extra...,
         comparisons=map(row -> Dict(string(key) => value for (key, value) in pairs(row)), results))

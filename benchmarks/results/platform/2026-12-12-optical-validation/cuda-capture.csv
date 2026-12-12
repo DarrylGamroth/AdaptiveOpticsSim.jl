@@ -1,0 +1,10 @@
+replay,frames,graph_launches_with_kernels,captured_kernels
+revolt-classic,4,4,180
+revolt-copper,4,4,196
+gpi2,4,4,180
+gpi2-optical,4,4,576
+cal2_llowfs,4,4,804
+cal2_scc,4,4,1000
+cal2_scc_unfringed,4,4,1000
+spiders_matched,4,56,644
+spiders_independent,2,30,298

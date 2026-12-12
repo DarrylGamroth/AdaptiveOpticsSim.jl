@@ -11,13 +11,20 @@ const AG = AdaptiveOpticsSim.AlgorithmGraphs
 function instrument_case(root, name)
     classic = name == "revolt-classic"
     science = name == "gpi2-optical"
-    directory = joinpath(root, classic ? name : "gpi2")
-    plant = YAML.load_file(joinpath(directory, "simulation", "configuration.yaml"))["plant"]
+    copper = name == "revolt-copper"
+    revolt = classic || copper
+    directory = joinpath(root, revolt ? name : "gpi2")
+    # Copper publishes the production definition directly.
+    plant = if copper
+        Dict("definition" => "simulation/definition.yaml")
+    else
+        YAML.load_file(joinpath(directory, "simulation", "configuration.yaml"))["plant"]
+    end
     declaration = IC.load_simulation(joinpath(directory, plant["definition"]))
-    # Use the five native Classic layers and the three-layer GPI2 replay profile.
+    # Use the five native REVOLT layers and the three-layer GPI2 replay profile.
     settings = if science
         plant["settings"]
-    elseif classic
+    elseif revolt
         (; pupil_resolution=480, atmosphere=(; rng_seed=1))
     else
         (; atmosphere=(; rng_seed=1, altitude_m=[0.0, 4500.0, 10000.0],
@@ -28,7 +35,7 @@ function instrument_case(root, name)
     model = science ? plant["graph"] : "production"
     document = IC.graph_document(declaration, configured; simulation_graph=model)
     config(label) = only(node for node in document["nodes"] if node["name"] == label)["config"]
-    sensor_name = classic ? "shwfs" : "pyramid"
+    sensor_name = classic ? "shwfs" : copper ? "pwfs" : "pyramid"
     sensor = config(sensor_name)
     classic && (sensor["detector_sampling"] = "fourier")
     λ = sensor["source_wavelength_m"]
@@ -52,7 +59,10 @@ function instrument_case(root, name)
         detector["excess_noise_factor"] = 1.0
         detector["clock_induced_charge_e_per_pixel_frame"] = 0.0
     end
-    return (; classic, science, λ, detector, model=(; declaration, configured, document))
+    rate = revolt ? Symbol(sensor_name, "_photon_rate") : :photon_rate
+    frame = revolt ? Symbol(sensor_name, "_frame") : :frame
+    return (; revolt, science, rate, frame, λ, detector, fractional_codes=copper,
+        model=(; declaration, configured, document))
 end
 
 function stage_screens!(graph, screens)
@@ -65,8 +75,8 @@ function stage_screens!(graph, screens)
     Backends.synchronize_backend!(Backends.execution_style(sky.pupil.opd))
 end
 
-function command!(graph, classic, probe)
-    pokes = classic ? ((:pdm_command, 75, 1f-8),) :
+function command!(graph, revolt, probe)
+    pokes = revolt ? ((:pdm_command, 75, 1f-8),) :
         ((:woofer, 40, 2f-8), (:tweeter, 900, 3f-8), (:tiptilt, 1, 2f-8))
     for (name, index, scale) in pokes
         command = zeros(Float32, size(graph_input(graph, name)))
@@ -77,8 +87,8 @@ end
 
 # Wind changes the image even if replay ignores the new command. Check the
 # command paths directly, including the stateful tip-tilt response.
-function check_surfaces(cpu, gpu, classic, step)
-    names = classic ? (:pdm_surface_opd,) : (:woofer_opd, :tweeter_opd, :tiptilt_opd)
+function check_surfaces(cpu, gpu, revolt, step)
+    names = revolt ? (:pdm_surface_opd,) : (:woofer_opd, :tweeter_opd, :tiptilt_opd)
     for key in names
         reference = graph_output(cpu, key)
         @test Array(graph_output(gpu, key)) ≈ reference rtol=2e-5
@@ -90,9 +100,19 @@ function check_surfaces(cpu, gpu, classic, step)
     end
 end
 
-function check_warmed_replay(graph)
+const NVTX = CUDA.CUDATools.Profile.NVTX
+
+function check_warmed_replay(graph, label)
     step_graph!(graph)
     @test @allocated(step_graph!(graph)) == 0
+    @test CUDA.@allocated(step_graph!(graph)) == 0
+    if get(ENV, "AOS_TRACE_REPLAY", "") == "1"
+        CUDA.@profile external=true begin
+            for _ in 1:4
+                NVTX.@range label step_graph!(graph)
+            end
+        end
+    end
 end
 
 function read_frame(graph, case)
@@ -100,15 +120,19 @@ function read_frame(graph, case)
     amplitude = case.science ? Array(graph_input(graph, :pupil_amplitude)) : output(:amplitude)
     field = amplitude .* cispi.(2 .* output(:pupil_opd) ./ Float64(case.λ))
     science = case.science ? output(:science_relay_intensity) : nothing
-    rate = output(case.classic ? :shwfs_photon_rate : :photon_rate)
-    frame = output(case.classic ? :shwfs_frame : :frame)
+    rate, frame = output(case.rate), output(case.frame)
     @test all(isfinite, rate) && minimum(rate) >= 0 && sum(rate) > 0
     d = case.detector
     charge = Float64.(rate) .* (d["exposure_duration_s"] * d["quantum_efficiency"])
-    if case.classic
+    if case.revolt
         codes = 2^d["bits"] - 1
         expected = clamp.(charge .* (d["gain"] * codes / d["full_well_e"]), 0, codes)
-        @test maximum(abs.(expected .- frame)) <= 0.501
+        if case.fractional_codes
+            # Copper publishes fractional ADC codes in Float32.
+            @test frame ≈ expected rtol=2e-6
+        else
+            @test maximum(abs.(expected .- frame)) <= 0.501
+        end
     else
         electrons = output(:detector_frame)
         @test electrons ≈ charge .* d["gain"] rtol=2e-6
@@ -136,10 +160,10 @@ function replay_instrument(root, name)
     first_cpu = first_gpu = nothing
     for (step, probe) in enumerate((0f0, 1f0, -1f0))
         for graph in (cpu, gpu)
-            command!(graph, case.classic, probe)
+            command!(graph, case.revolt, probe)
             step_graph!(graph)
         end
-        check_surfaces(cpu, gpu, case.classic, step)
+        check_surfaces(cpu, gpu, case.revolt, step)
         reference = read_frame(cpu, case)
         result = read_frame(gpu, case)
         if step == 1
@@ -150,12 +174,17 @@ function replay_instrument(root, name)
         field_error = norm(result.field - reference.field) / norm(reference.field)
         rate_error = norm(result.rate - reference.rate) / norm(reference.rate)
         flux_error = abs(sum(Float64, result.rate) / sum(Float64, reference.rate) - 1)
-        adc_error = maximum(abs, Int.(result.frame) .- Int.(reference.frame))
-        @info "Instrument parity" name captured step field_error rate_error flux_error adc_error
+        @info "Instrument parity" name captured step field_error rate_error flux_error
         @test field_error < 5e-4
         @test rate_error < 5e-4
         @test flux_error < 5e-5
-        @test adc_error <= 1
+        if case.fractional_codes
+            @test result.frame ≈ reference.frame rtol=5e-4
+        else
+            adc_error = maximum(abs, Int.(result.frame) .- Int.(reference.frame))
+            @info "Quantized camera" name step adc_error
+            @test adc_error <= 1
+        end
         if case.science
             @test minimum(result.science) >= 0 && sum(result.science) > 0
             science_error = norm(result.science - reference.science) / norm(reference.science)
@@ -165,14 +194,55 @@ function replay_instrument(root, name)
             @test science_flux < 5e-5
         end
     end
-    check_warmed_replay(gpu)
+    check_warmed_replay(gpu, name)
     for (graph, initial) in ((cpu, first_cpu), (gpu, first_gpu))
         reset_graph!(graph)
         stage_screens!(graph, screens)
-        command!(graph, case.classic, 0f0)
+        command!(graph, case.revolt, 0f0)
         step_graph!(graph)
         @test read_frame(graph, case) == initial
     end
+end
+
+# Each CAL2 branch has a large, distinct propagation grid. Prepare and
+# compare one at a time so the test fits on a single CUDA device.
+function replay_cal2(root, branch)
+    directory = joinpath(root, "cal2")
+    plant = YAML.load_file(joinpath(directory, "simulation", "configuration.yaml"))["plant"]
+    path = joinpath(directory, plant["definition"])
+    target = Backends.compute_device(CUDA.zeros(Float32, 1))
+    cpu = IC.prepare_system(path; simulation_graph=branch).graph
+    gpu = IC.prepare_system(path; simulation_graph=branch, target,
+        execution=CapturedGraphExecution()).graph
+    @test captured_graph_node_count(gpu) == length(gpu.nodes) == 2
+    n = size(graph_input(cpu, :pupil_amplitude), 1)
+    x = ((1:n) .- (n + 1) / 2) ./ n
+    amplitude = Float32.(hypot.(x, transpose(x)) .< 0.5)
+    function image(graph, probe)
+        opd = Float32[probe * (i - 0.4j) for i in x, j in x]
+        AG.copyto_graph_input!(graph, :pupil_amplitude, amplitude)
+        AG.copyto_graph_input!(graph, :pupil_opd, opd)
+        step_graph!(graph)
+        return Array(graph_output(graph, :intensity))
+    end
+    initial = nothing
+    for probe in (0, 400e-9)
+        reference, result = image(cpu, probe), image(gpu, probe)
+        @test all(isfinite, result) && minimum(result) >= 0 && sum(result) > 0
+        image_error = norm(result - reference) / norm(reference)
+        flux_error = abs(sum(Float64, result) / sum(Float64, reference) - 1)
+        @info "CAL2 parity" branch probe image_error flux_error
+        @test image_error < 5e-4
+        @test flux_error < 5e-5
+        if iszero(probe)
+            initial = result
+        else
+            @test result != initial
+        end
+    end
+    check_warmed_replay(gpu, "cal2_$branch")
+    reset_graph!(gpu)
+    @test image(gpu, 0) == initial
 end
 
 BLAS.set_num_threads(1)
@@ -180,9 +250,15 @@ Backends.set_fft_provider_threads!(1)
 CUDA.allowscalar(false)
 isempty(ARGS) && error("usage: instrument_replay.jl SIMULATIONS_REPOSITORY [INSTRUMENT ...]")
 root = abspath(ARGS[1])
-const INSTRUMENTS = ("revolt-classic", "gpi2", "gpi2-optical")
+const INSTRUMENTS = ("revolt-classic", "revolt-copper", "gpi2", "gpi2-optical", "cal2")
 instruments = length(ARGS) == 1 ? INSTRUMENTS : ARGS[2:end]
 all(in(INSTRUMENTS), instruments) || error("choose an instrument from $INSTRUMENTS")
 @testset "Instrument replay ($name)" for name in instruments
-    replay_instrument(root, name)
+    if name == "cal2"
+        @testset "$branch" for branch in ("llowfs", "scc", "scc_unfringed")
+            replay_cal2(root, branch)
+        end
+    else
+        replay_instrument(root, name)
+    end
 end
