@@ -36,6 +36,44 @@ or gain is fitted. These checks cover the stated discrete sampling and
 normalization. The analytic beam and direct Fourier sum tests separately
 check the physical model.
 
+## Moving layers and wavefront sensors
+
+The `layered` case starts with a unit plane wave on a 16 × 16 grid at
+20 mm pitch. The source is 3.2 arcsec off axis at −32°. The input lists
+the ground first, then 3500 m and 1250 m. Light crosses the layers from
+highest to lowest. At t = 1 ms and 2 ms the generator uses SciPy bilinear
+interpolation on analytic phase screens. For layer j with wind velocity vⱼ,
+altitude hⱼ, turbulence fraction cⱼ and source angle θ in radians, it uses
+
+~~~text
+sample offset in pixels = (hⱼ θ − t vⱼ) / Δx
+phase at λ = interpolated phase at 500 nm × √cⱼ × (500 nm / λ)
+~~~
+
+HCIPy and SPECULA propagate the same sampled screens independently over
+2250 m and 1250 m. The generator checks agreement after each drift and
+stores one copy of the final field from HCIPy. It also checks total power
+and the phase branch against the geometric path. A 20 rad ground piston
+puts every sample one turn above its principal phase at both wavelengths.
+This lets the [Julia replay](../physical_replay.jl) detect a lost wavelength
+of OPD even when the complex field and both images are unchanged.
+
+The sensor references are direct Julia sums. The input cell amplitude
+is Δx √(6250 w) times the pupil field, with photon fractions 0.3 at 675 nm
+and 0.7 at 925 nm. The Shack–Hartmann spectral bundle uses native Fourier
+cell overlap. The graph separately tests the analytic integral of pairwise
+interference over each detector pixel. Both keep the angular pixel pitch
+fixed across wavelengths and retain crop losses. The unmodulated pyramid
+uses centered forward and inverse Fourier sums and 2 × 2 pixel binning.
+
+The CPU and accelerator suites check each channel in Float32 and Float64.
+Each monochromatic graph advances both sensor branches from one atmosphere,
+checks scintillation (intensity variance divided by squared mean), complex
+fields, OPD, images and absolute photon rates, then repeats the first frame
+after reset. The relative tolerances are 2 × 10⁻⁵ and 2 × 10⁻¹² respectively.
+Accelerator runs require graph capture. The spectral bundle is a separate
+check of the public multi-channel sensor interfaces.
+
 ## Reproduction
 
 Use clean sibling checkouts at the revisions above and a Python environment

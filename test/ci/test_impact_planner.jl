@@ -51,12 +51,21 @@ include(joinpath(@__DIR__, "impact_planner.jl"))
     @test issubset(Set(DETECTOR_TEST_SUITE_NAMES), shared_fixture.selectors)
 
     for path in ("scripts/propagation_references.py", "test/reference_propagation/fields.toml",
-            "test/optical_train_graph.jl")
+            "test/optical_train_graph.jl", "test/physical_replay.jl", "test/shack_hartmann_fourier.jl")
         optics = plan_validation((path,))
         @test optics.selectors == Set(("algorithm-graphs",))
         @test optics.run_cuda && optics.run_amdgpu
         @test isempty(optics.manual_gates)
     end
+
+    instruments = plan_validation(("test/instrument_replay.jl", "test/spiders_external_pupil.jl"))
+    @test isempty(instruments.selectors) && isempty(manual_commands(instruments))
+    scripts = Dict(local_commands(instruments))
+    @test length(scripts) == 2
+    @test endswith(scripts["instrument_replay.jl"],
+        "test/instrument_replay.jl ../adaptive-optics-simulations")
+    @test endswith(scripts["spiders_external_pupil.jl"],
+        "cuda ../adaptive-optics-simulations coronagraph")
 
     cuda_extension = plan_validation(("ext/AdaptiveOpticsSimCUDAExt.jl",))
     @test cuda_extension.run_cuda

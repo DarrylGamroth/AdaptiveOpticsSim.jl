@@ -29,7 +29,10 @@ execution in `algorithm-graphs` with four Julia threads.
 The CPU `algorithm-graphs` suite and the shared GPU runner compare Fresnel
 fields, Fraunhofer fields and focal intensity with
 [HCIPy and SPECULA outputs](../test/reference_propagation/README.md).
-They also check integrated focal intensity against incident flux.
+The [physical replay](../test/physical_replay.jl) checks a moving three-layer
+atmosphere, scintillation, unwrapped OPD and absolute sensor rates. Direct
+Fourier sums and pixel integrals provide independent sensor references.
+The same fixture runs on CPU and in captured accelerator graphs.
 The older `test/reference_data_specula` bundle preserves AOS outputs from
 scenarios based on SPECULA contracts. Use it to detect changes in AOS.
 
@@ -42,7 +45,7 @@ JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1   julia --project=. --startup-file=no
 Use the impact planner to see the repository policy for changed paths:
 
 ~~~bash
-julia --project=. test/ci/impact_planner.jl path/to/changed_file.jl
+julia --project=. test/ci/impact_planner.jl --path path/to/changed_file.jl
 ~~~
 
 ## CPU Matrix
@@ -522,6 +525,70 @@ host event/task allocation after replay; this is valid because capture
 admission excludes HostCalls.
 Do not compare submission against synchronized target-ready or host-ready
 latency as though they were the same metric.
+
+## Instrument replays
+
+Use a sibling `adaptive-optics-simulations` checkout with its prepared
+instruments and calibration data. Set `AOS_INSTRUMENT_ENV` to a Julia
+environment containing this AOS checkout, CUDA, PipeWireAORTC, Proper and
+YAML. The scripts run offline with one Julia thread. They use the instrument
+compiler directly and need no live RTC, HIL adapter or camera.
+
+~~~bash
+julia --startup-file=no --threads=1 --project="$AOS_INSTRUMENT_ENV" \
+    test/instrument_replay.jl ../adaptive-optics-simulations
+julia --startup-file=no --threads=1 --project="$AOS_INSTRUMENT_ENV" \
+    test/spiders_external_pupil.jl cuda ../adaptive-optics-simulations coronagraph
+~~~
+
+The [Classic and GPI2 replay](../test/instrument_replay.jl) accepts any subset
+of `revolt-classic`, `gpi2` and `gpi2-optical` after the repository argument.
+Classic uses five layers, a 480-sample pupil and Fourier pixel integration.
+GPI2 uses a three-layer profile and a 240-sample pupil. Both propagate
+Fresnel amplitude to the sensor. The separate GPI2 optical reference uses
+the authored ground layer and the Proper science relay.
+
+Each run loads the same initial phase screens into CPU and CUDA storage,
+disables detector noise, then applies zero, positive and negative commands.
+Check the mirror surfaces, complex pupil, photon rates, integrated flux,
+camera conversion and reset. The science relay also checks the final image
+and its flux. The captured step allocation check excludes staging and readout.
+
+The [SPIDERS control](../test/spiders_external_pupil.jl) compares both
+chopping phases against separately stepped CPU graphs before and after
+reset. It removes the focal mask from an in-memory copy of the unfringed
+train, retaining the apodizer, Lyot stop, pixel integration and camera crop.
+The reported on-axis and 6 λ/D values are ratios of masked to clear flux
+inside that crop. The test checks suppression and off-axis transmission.
+Absolute contrast and the physical prescription require instrument data.
+
+The 2026-12-12 run used AOS source `00d11a59`, simulations revision
+`321af0da`, Julia 1.13.5, CUDA.jl 6.6.0 on an RTX 3080, Proper 0.4.5
+(`7f95d51a`) and PipeWireAORTC 0.7.44.
+Classic and GPI2 need a compiler that recognizes the AOS defaults source
+path. In a temporary copy of PipeWireAORTC 0.7.44, the expected path in
+`src/instruments/components.jl` was changed from
+`src/algorithm_graphs/node_defaults.jl` to
+`src/algorithm_graphs/configuration/node_defaults.jl`. The loader still
+checked the source SHA-256. SPIDERS ran with unmodified PipeWireAORTC
+0.7.44. Proper 0.4.4 expected an older cuFFT plan type.
+
+The table gives maximum relative errors across the three commands. Field
+and photon-rate errors use the image 2-norm. Flux uses the summed rate.
+Every node was captured, all three warmed CUDA steps allocated zero host
+bytes, and the largest CPU–CUDA detector discrepancy was one code.
+
+| Graph | Nodes | Pupil field | Photon rate | Flux |
+| --- | ---: | ---: | ---: | ---: |
+| Classic | 5 | 1.16 × 10⁻⁵ | 2.62 × 10⁻⁶ | 1.08 × 10⁻⁶ |
+| GPI2 | 11 | 7.90 × 10⁻⁷ | 4.10 × 10⁻⁷ | 1.87 × 10⁻⁷ |
+| GPI2 optical reference | 12 | 3.28 × 10⁻⁷ | 1.69 × 10⁻⁷ | 6.21 × 10⁻⁸ |
+
+The GPI2 science relay gave relative image and flux errors of at most
+2.91 × 10⁻⁶ and 1.59 × 10⁻⁶. Across 19 SPIDERS image and camera comparisons,
+the largest relative image and flux errors were 3.42 × 10⁻⁶ and 2.69 × 10⁻⁶.
+SPIDERS retained 1.95% of clear-path flux on axis and 99.45% at 6 λ/D.
+Both chopping phases repeated exactly after reset.
 
 ## Performance Evidence
 

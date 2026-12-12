@@ -1,7 +1,7 @@
 # Run explicitly with the SPIDERS instrument checkout and its compiler environment.
 # Each camera and optical output is checked against independently stepped CPU paths.
 using AdaptiveOpticsSim, AdaptiveOpticsSim.AlgorithmGraphs
-using AdaptiveOpticsSimPipeWireHIL, PipeWireAORTC, Proper, YAML
+using PipeWireAORTC, Proper, YAML
 using LinearAlgebra, TOML
 import AdaptiveOpticsSim.Backends
 
@@ -11,11 +11,12 @@ const DOMAIN = ntuple(_ -> UInt8(1), 16)
 const CPU = Backends.HostComputeDevice()
 
 length(ARGS) in (2, 3, 4) || error(
-    "usage: spiders_external_pupil.jl cpu|cuda|amdgpu SIMULATIONS_REPOSITORY [trace | timing FRAMES]")
+    "usage: spiders_external_pupil.jl cpu|cuda|amdgpu SIMULATIONS_REPOSITORY [coronagraph | trace | timing FRAMES]")
 const BACKEND, SIMULATIONS = ARGS[1:2]
 const TRACE = length(ARGS) == 3 && ARGS[3] == "trace" && BACKEND != "cpu"
 const TIMING = length(ARGS) == 4 && ARGS[3] == "timing"
-@assert length(ARGS) == 2 || TRACE || TIMING
+const CORONAGRAPH = length(ARGS) == 3 && ARGS[3] == "coronagraph"
+@assert length(ARGS) == 2 || TRACE || TIMING || CORONAGRAPH
 const WARMUP_FRAMES = 64
 
 if BACKEND in ("cuda", "amdgpu")
@@ -130,6 +131,81 @@ function timing_replay!(plant, pupil, amplitude, period, coordinated, frames)
     elapsed_ns = time_matched_frames!(
         submit, counts, plant, coordinated, 5 + WARMUP_FRAMES, frames)
     return (; warmup_frames=WARMUP_FRAMES, elapsed_ns)
+end
+
+function unmasked_scc(source, name)
+    # Remove only the sampled focal mask. Keep both focal-plane propagations,
+    # the apodizer, the unfringed Lyot stop and the detector crop unchanged.
+    (; declaration, configured) = source
+    document = IC.graph_document(declaration, configured; simulation_graph=name)
+    node = only(n for n in document["nodes"] if n["name"] == "scc")
+    steps = node["config"]["steps"]
+    index = only(findall(s -> get(s, "name", "") == "focal_plane_mask", steps))
+    mask = popat!(steps, index)
+    @assert mask["op"] == "sampled_mask"
+    for key in ("amplitude", "opd")
+        delete!(node["bindings"], mask[key])
+    end
+    system = IC.prepare_system((; declaration, configured, document);
+        target=CPU, execution=StreamGraphExecution())
+    return system.graph
+end
+
+function coronagraph_control(source, name, plant, reference, amplitude, period)
+    clear = unmasked_scc(source, name)
+    _, fringed, unfringed = reference
+    dm = zeros(Float32, size(graph_input(unfringed, :dm_opd)))
+    for graph in (values(branch_graphs(plant))..., clear, fringed, unfringed)
+        AG.copyto_graph_input!(graph, :dm_opd, dm)
+    end
+    function intensity(graph, pupil)
+        AG.copyto_graph_input!(graph, :pupil_amplitude, amplitude)
+        AG.copyto_graph_input!(graph, :pupil_opd, pupil)
+        step_graph!(graph)
+        return graph_output(graph, :intensity)
+    end
+    function chopped_pair(pupil)
+        reset_external_pupil!(plant)
+        frames = Matrix{Float32}[]
+        for (sequence, phase) in enumerate((:fringed, :unfringed))
+            function emit(channel, image, metadata)
+                channel === :scc || return nothing
+                @assert metadata.chopped_image_kind === phase
+                @assert metadata.sequence == sequence
+                pixels = AG._with_prepared_device_execution_context(
+                    plant.observations.scc.response.graph.context) do
+                    Array(image)
+                end
+                push!(frames, pixels)
+                return nothing
+            end
+            @assert step_external_pupil!(emit, plant, pupil, amplitude,
+                ModelTimestamp((sequence - 1) * period), ModelDuration(period);
+                domain=DOMAIN, generation=UInt64(1), sequence=UInt64(sequence))
+        end
+        @assert length(frames) == 2 && frames[1] != frames[2]
+        return frames
+    end
+
+    # A source displaced by q λ/D has q waves of OPD across the pupil.
+    n = size(amplitude, 1)
+    λ = source.configured["wavelength_um"] * 1e-6
+    on_axis, off_axis = map((0, 6)) do q
+        pupil = Float32[q * λ * (i - (n+1)/2) / n for i in 1:n, j in 1:n]
+        frames = chopped_pair(pupil)
+        @assert chopped_pair(pupil) == frames
+        for (graph, frame) in zip((fringed, unfringed), frames)
+            expected = detector_expectation(source.declaration.document, "scc",
+                "scc_detector", intensity(graph, pupil))
+            compare(frame, expected; image_rtol=1e-4, flux_rtol=2e-5)
+        end
+        masked = graph_output(unfringed, :intensity)
+        return sum(Float64, masked) / sum(Float64, intensity(clear, pupil))
+    end
+    # Broad regression bounds for this specific sampled prescription. The
+    # 221 × 221 crop retained 1.95% and 99.45% respectively in the CPU control.
+    @assert 0 < on_axis < 0.1 && 0.9 < off_axis < 1.1 (on_axis, off_axis)
+    return (; on_axis, off_axis)
 end
 
 function replay(instrument, target, additional_replay, observe_fields!)
@@ -252,7 +328,9 @@ function replay(instrument, target, additional_replay, observe_fields!)
         previous_dm = dm
     end
     @assert length(results) == 19 && shared_steps == 3
-    extra = additional_replay(plant, pupil, amplitude, period, coordinated)
+    extra = CORONAGRAPH ? coronagraph_control(source, chopping.scc.unfringed_graph,
+        plant, reference, amplitude, period) :
+        additional_replay(plant, pupil, amplitude, period, coordinated)
     return (; prefix_operations=length(prefix), captured_nodes=captured, shared_steps,
         independent_steps, trace_steps=0, extra...,
         comparisons=map(row -> Dict(string(key) => value for (key, value) in pairs(row)), results))

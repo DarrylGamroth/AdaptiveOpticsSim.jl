@@ -81,6 +81,13 @@ end
 
 const REGISTERED_TEST_PATH_SELECTORS = registered_test_path_selectors()
 
+# These local scripts require instrument declarations and calibrations outside
+# the package. None of the package selectors load them.
+const INSTRUMENT_REPLAYS = Dict(
+    "test/instrument_replay.jl" => "../adaptive-optics-simulations",
+    "test/spiders_external_pupil.jl" => "cuda ../adaptive-optics-simulations coronagraph",
+)
+
 function normalized_repository_path(path::AbstractString)
     normalized = replace(normpath(String(path)), '\\' => '/')
     startswith(normalized, "./") && (normalized = normalized[3:end])
@@ -251,9 +258,12 @@ function add_path_impacts!(plan::ValidationPlan, raw_path::AbstractString)
     elseif startswith(path, "examples/")
         add_selectors!(plan, ("reference-tutorials",))
         return plan
+    elseif haskey(INSTRUMENT_REPLAYS, path)
+        push!(plan.manual_gates, path)
+        return plan
     elseif path in ("scripts/propagation_references.py", "test/reference_propagation/fields.toml",
-            "test/optical_train_graph.jl")
-        # The shared optical train checks run on the CPU and both GPU targets.
+            "test/optical_train_graph.jl", "test/physical_replay.jl", "test/shack_hartmann_fourier.jl")
+        # The shared propagation and sensor checks run on CPU and both GPU targets.
         add_selectors!(plan, REGISTERED_TEST_PATH_SELECTORS["test/optical_train_graph.jl"])
         return request_accelerators!(plan, FullAccelerator)
     elseif startswith(path, "scripts/") || startswith(path, "benchmarks/")
@@ -296,6 +306,11 @@ function local_commands(plan::ValidationPlan)
         "runtests_cuda_detectors.jl" : "runtests_cuda.jl"
     plan.run_cuda && push!(commands, "local CUDA" =>
         "julia --project=test/cuda --startup-file=no test/$cuda_target")
+    for (script, args) in INSTRUMENT_REPLAYS
+        script in plan.manual_gates || continue
+        push!(commands, basename(script) =>
+            "julia --startup-file=no --threads=1 --project=\"\$AOS_INSTRUMENT_ENV\" $script $args")
+    end
     plan.run_aarch64 && push!(commands, "Raspberry Pi aarch64" =>
         "ssh raspberrypi 'cd \"\${AOS_RASPBERRYPI_ROOT:-\$HOME/workspaces/codex/AdaptiveOpticsSim.jl}\" && julia --project=. --startup-file=no test/ci/run_selected_tests.jl $selectors'")
     return commands
