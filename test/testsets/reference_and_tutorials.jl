@@ -138,15 +138,28 @@ end
     @test wfs.lenslet_grid_offsets_fraction == [0.125 -0.25; 0.25 -0.125]
 end
 
-@testset "Reference harness fixture" begin
-    root = mktempdir()
-    create_reference_fixture(root)
-    bundle = load_reference_bundle(root)
-    @test length(bundle.cases) == 4
-    for case in bundle.cases
-        result = validate_reference_case(case)
-        @test size(result.actual) == size(result.expected)
-        @test result.ok
+@testset "Reference storage and comparison" begin
+    mktempdir() do root
+        expected = [1.0 2.0 3.0; 4.0 5.0 NaN]
+        write_reference_array(joinpath(root, "values.txt"), expected)
+        config = Dict("kind" => "test_array", "baseline" => "local",
+            "shape" => [2, 3], "data" => "values.txt", "atol" => 1e-8)
+        open(joinpath(root, "manifest.toml"), "w") do io
+            TOML.print(io, Dict("version" => 1, "cases" => Dict("known" => config)))
+        end
+        case = only(load_reference_bundle(root).cases)
+        @test isequal(load_reference_array(case), expected)
+        actual = copy(expected)
+        actual[1] += 1e-9
+        @test validate_reference_case(case, actual).ok
+        actual[1] = 2
+        result = validate_reference_case(case, actual)
+        @test !result.ok
+        @test result.maxabs == 1
+        actual[1] = 1
+        actual[end] = 0
+        @test !validate_reference_case(case, actual).ok
+        @test !validate_reference_case(case, vec(expected)).ok
     end
 end
 

@@ -1172,25 +1172,6 @@ function compute_reference_actual(case::ReferenceCase)
     throw(InvalidConfiguration("unsupported reference case kind '$(case.kind)'"))
 end
 
-function compute_reference_actual_ka_cpu(case::ReferenceCase)
-    tel = build_reference_telescope(case.config["telescope"])
-    pupil = PupilFunction(tel)
-    if haskey(case.config, "opd")
-        apply_reference_opd!(pupil, case.config["opd"])
-    end
-    if case.kind === :shack_hartmann_frame
-        src = build_reference_measurement_source(case.config["source"])
-        wfs = build_reference_wfs(case.kind, case.config["wfs"], tel)
-        rate = photon_rate_map(wfs, pupil, src)
-        prepared = prepare_wfs_optics(shack_hartmann_optics(wfs, src),
-            pupil, rate)
-        WavefrontSensors._enqueue_sh_rate!(KA_CPU_STYLE, rate, pupil, prepared, src)
-        Backends.synchronize_backend!(KA_CPU_STYLE)
-        return copy(rate.values)
-    end
-    throw(InvalidConfiguration("KA CPU reference path not implemented for reference kind '$(case.kind)'"))
-end
-
 const OOPAO_LEGACY_OPTICAL_INTEGRATION_KINDS = (
     :psf,
     :gsc_modulation_frame,
@@ -1292,9 +1273,8 @@ function adapt_reference_actual(case::ReferenceCase, actual)
     return adapt_compare_convention(parse_reference_compare_convention(compare), actual)
 end
 
-function validate_reference_case(case::ReferenceCase)
+function validate_reference_case(case::ReferenceCase, actual=compute_reference_expected(case))
     expected = load_reference_array(case)
-    actual = compute_reference_expected(case)
     if size(actual) != size(expected)
         return (ok=false, actual=actual, expected=expected, maxabs=Inf)
     end
@@ -1315,134 +1295,4 @@ compute_reference_expected(case::ReferenceCase) =
 function write_reference_array(path::AbstractString, data)
     writedlm(path, vec(data))
     return path
-end
-
-function create_reference_fixture(root::AbstractString)
-    mkpath(root)
-    manifest = Dict{String,Any}(
-        "version" => 1,
-        "cases" => Dict{String,Any}(),
-    )
-
-    psf_case = Dict{String,Any}(
-        "kind" => "psf",
-        "data" => "psf_baseline.txt",
-        "shape" => [64, 64],
-        "atol" => 1e-12,
-        "rtol" => 1e-12,
-        "telescope" => Dict(
-            "resolution" => 32,
-            "diameter" => 8.0,
-            "sampling_time" => 1e-3,
-            "central_obstruction" => 0.2,
-        ),
-        "source" => Dict(
-            "kind" => "ngs",
-            "band" => "I",
-            "magnitude" => 0.0,
-        ),
-        "compute" => Dict(
-            "zero_padding" => 2,
-        ),
-    )
-    psf_ref = compute_reference_expected(parse_reference_case("psf_baseline", psf_case, root))
-    write_reference_array(joinpath(root, psf_case["data"]), psf_ref)
-    manifest["cases"]["psf_baseline"] = psf_case
-
-    sh_case = Dict{String,Any}(
-        "kind" => "shack_hartmann_frame",
-        "data" => "shack_hartmann_frame.txt",
-        "shape" => [32, 32],
-        "atol" => 1e-12,
-        "rtol" => 1e-12,
-        "telescope" => Dict(
-            "resolution" => 32,
-            "diameter" => 8.0,
-            "sampling_time" => 1e-3,
-            "central_obstruction" => 0.0,
-        ),
-        "source" => Dict(
-            "kind" => "ngs",
-            "band" => "I",
-            "magnitude" => 0.0,
-        ),
-        "opd" => Dict(
-            "kind" => "ramp",
-            "scale_x" => 1.0,
-            "scale_y" => 0.0,
-            "bias" => 0.0,
-        ),
-        "wfs" => Dict(
-            "n_lenslets" => 4,
-            "threshold" => 0.1,
-        ),
-    )
-    sh_ref = compute_reference_expected(parse_reference_case("shack_hartmann_frame", sh_case, root))
-    write_reference_array(joinpath(root, sh_case["data"]), sh_ref)
-    manifest["cases"]["shack_hartmann_frame"] = sh_case
-
-    transfer_case = Dict{String,Any}(
-        "kind" => "transfer_function_rejection",
-        "data" => "transfer_function_rejection.txt",
-        "shape" => [255, 2],
-        "atol" => 1e-12,
-        "rtol" => 1e-12,
-        "compute" => Dict(
-            "fs" => 300.0,
-            "n_freq" => 256,
-            "loop_gains" => [0.2, 0.6],
-        ),
-    )
-    transfer_ref = compute_reference_expected(parse_reference_case("transfer_function_rejection", transfer_case, root))
-    write_reference_array(joinpath(root, transfer_case["data"]), transfer_ref)
-    manifest["cases"]["transfer_function_rejection"] = transfer_case
-
-    lift_case = Dict{String,Any}(
-        "kind" => "lift_interaction_matrix",
-        "data" => "lift_interaction_matrix.txt",
-        "shape" => [16, 16, 2],
-        "atol" => 1e-12,
-        "rtol" => 1e-12,
-        "telescope" => Dict(
-            "resolution" => 8,
-            "diameter" => 8.0,
-            "sampling_time" => 1e-3,
-            "central_obstruction" => 0.0,
-        ),
-        "source" => Dict(
-            "kind" => "ngs",
-            "band" => "I",
-            "magnitude" => 0.0,
-        ),
-        "basis" => Dict(
-            "kind" => "cartesian_polynomials",
-            "n_modes" => 2,
-        ),
-        "detector" => Dict(
-            "noise" => "readout",
-            "readout_sigma" => 1.0,
-            "integration_time" => 1.0,
-            "qe" => 1.0,
-            "psf_sampling" => 2,
-            "binning" => 1,
-        ),
-        "compute" => Dict(
-            "img_resolution" => 16,
-            "mode_ids" => [1, 2],
-            "coefficients" => [0.0, 0.0],
-            "iterations" => 3,
-            "numerical" => false,
-            "flux_norm" => 1.0,
-        ),
-    )
-    lift_ref = compute_reference_expected(parse_reference_case("lift_interaction_matrix", lift_case, root))
-    write_reference_array(joinpath(root, lift_case["data"]), lift_ref)
-    manifest["cases"]["lift_interaction_matrix"] = lift_case
-
-
-
-    open(reference_manifest_path(root), "w") do io
-        TOML.print(io, manifest)
-    end
-    return root
 end

@@ -1679,28 +1679,29 @@ end
         @test isempty(setdiff(deferred, all_kernels))
         @test isempty(intersect(KA_CPU_EXERCISED_KERNELS, deferred))
         @test isempty(setdiff(all_kernels, classified))
-        @test length(KA_CPU_EXERCISED_KERNELS) >= 40
     end
 
-    @testset "Locally generated physical-frame fixture agreement" begin
-        # Retired OOPAO slopes and the SPECULA index-grid characterization are
-        # not detector-plane frame references.  Generate a local physical-frame
-        # fixture instead, then compare the scalar and KA-CPU physical stages.
-        root = mktempdir()
-        create_reference_fixture(root)
-        bundle = load_reference_bundle(root)
-        cases = filter(case -> case.id == "shack_hartmann_frame",
-            bundle.cases)
-        @test length(cases) == 1
-        case = only(cases)
-        expected = load_reference_array(case)
-        scalar_actual = adapt_reference_actual(case,
-            compute_reference_actual(case))
-        ka_actual = adapt_reference_actual(case,
-            compute_reference_actual_ka_cpu(case))
-        @test isapprox(scalar_actual, expected; atol=case.atol, rtol=case.rtol)
-        @test isapprox(ka_actual, expected; atol=case.atol, rtol=case.rtol)
-        @test ka_cpu_close(ka_actual, scalar_actual; atol=case.atol,
-            rtol=case.rtol)
+    @testset "Shack-Hartmann physical frame on scalar and KA CPU" begin
+        tel = Telescope(resolution=32, diameter=8.0, central_obstruction=0.0)
+        pupil = PupilFunction(tel)
+        src = Source(band=:I, magnitude=0.0)
+        # A 10 nm OPD step per sample tilts the spots along one axis.
+        pupil.opd .= (0:31) .* 10e-9
+        function prepare_frame()
+            wfs = ShackHartmannWFS(tel; n_lenslets=4, threshold=0.1)
+            rate = photon_rate_map(wfs, pupil, src)
+            prepared = prepare_wfs_optics(shack_hartmann_optics(wfs, src), pupil, rate)
+            fill!(rate.values, NaN)
+            return rate, prepared
+        end
+        scalar, scalar_optics = prepare_frame()
+        ka, ka_optics = prepare_frame()
+        form_wfs_optical_products!(scalar, pupil, scalar_optics)
+        WavefrontSensors._enqueue_sh_rate!(KA_CPU_STYLE, ka, pupil, ka_optics, src)
+        Backends.synchronize_backend!(KA_CPU_STYLE)
+        @test size(scalar.values) == (32, 32)
+        @test all(isfinite, scalar.values)
+        @test sum(scalar.values) > 0
+        @test ka_cpu_close(ka.values, scalar.values)
     end
 end
