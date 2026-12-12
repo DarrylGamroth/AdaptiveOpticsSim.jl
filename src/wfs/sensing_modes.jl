@@ -1,6 +1,6 @@
-abstract type SensingMode end
-struct Diffractive <: SensingMode end
-struct Geometric <: SensingMode end
+abstract type AbstractSensingMode end
+struct Diffractive <: AbstractSensingMode end
+struct Geometric <: AbstractSensingMode end
 
 sensing_mode(::AbstractWFS) = Diffractive()
 

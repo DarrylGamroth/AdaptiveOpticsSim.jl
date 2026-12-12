@@ -131,7 +131,7 @@ function acquire_bi_o_edge_observation!(wfs::BiOEdgeWFS, pupil, source,
     return observation
 end
 
-function run_gpu_smoke_matrix(::Type{B}) where {B<:AdaptiveOpticsSim.Backends.GPUBackendTag}
+function run_gpu_smoke_matrix(::Type{B}) where {B<:AdaptiveOpticsSim.Backends.AbstractGPUBackendTag}
     disable_scalar_backend!(B)
     failures = String[]
     rng = MersenneTwister(1)

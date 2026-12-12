@@ -9,7 +9,7 @@ physical read duration.
 """
 struct HgCdTeReadout{
     T<:AbstractFloat,
-    M<:FrameSamplingMode,
+    M<:AbstractFrameSamplingMode,
 }
     glow_rate::T
     read_duration::T
@@ -19,7 +19,7 @@ end
 function HgCdTeReadout(;
     glow_rate::Real=0.0,
     read_duration::Real=0.0,
-    sampling_mode::FrameSamplingMode=SingleRead(),
+    sampling_mode::AbstractFrameSamplingMode=SingleRead(),
     T::Type{<:AbstractFloat}=Float64,
 )
     glow = T(glow_rate)
@@ -60,7 +60,7 @@ end
 function HgCdTeSensor(;
     glow_rate::Real=0.0,
     read_duration::Real=0.0,
-    sampling_mode::FrameSamplingMode=SingleRead(),
+    sampling_mode::AbstractFrameSamplingMode=SingleRead(),
     persistence_model::AbstractPersistenceModel=NullPersistence(),
     T::Type{<:AbstractFloat}=Float64,
 )
@@ -87,7 +87,7 @@ validate_hgcdte_sampling_mode(mode::FowlerSampling) =
     validate_frame_sampling_mode(mode)
 validate_hgcdte_sampling_mode(mode::UpTheRampSampling) =
     validate_frame_sampling_mode(mode)
-validate_hgcdte_sampling_mode(::FrameSamplingMode) =
+validate_hgcdte_sampling_mode(::AbstractFrameSamplingMode) =
     throw(InvalidConfiguration(
         "HgCdTe sampling_mode must be SingleRead, " *
         "AveragedNonDestructiveReads, CorrelatedDoubleSampling, " *
@@ -134,7 +134,7 @@ function sampling_acquisition_duration(sensor::AbstractHgCdTeSensor,
     return T(exposure_duration) + T(read_count) * sampling_read_duration(sensor, T)
 end
 
-@inline hgcdte_acquisition_read_count(mode::FrameSamplingMode) =
+@inline hgcdte_acquisition_read_count(mode::AbstractFrameSamplingMode) =
     frame_sampling_reads(mode)
 @inline hgcdte_acquisition_read_count(::UpTheRampSampling) = 1
 
@@ -153,7 +153,7 @@ function effective_dark_current_duration(sensor::AbstractHgCdTeSensor, exposure_
 end
 
 function effective_hgcdte_generated_charge_duration(
-    mode::FrameSamplingMode, read_duration, exposure_duration)
+    mode::AbstractFrameSamplingMode, read_duration, exposure_duration)
     reads = frame_sampling_reads(mode)
     reads === nothing && return exposure_duration
     return exposure_duration + reads * read_duration
@@ -242,7 +242,7 @@ _batched_post_readout_gain!(::AbstractHgCdTeSensor, det::Detector,
 
 @inline _require_batched_sensor_compat(sensor::AbstractHgCdTeSensor) =
     require_batched_hgcdte_sampling(multi_read_sampling_mode(sensor))
-@inline require_batched_hgcdte_sampling(::FrameSamplingMode) = nothing
+@inline require_batched_hgcdte_sampling(::AbstractFrameSamplingMode) = nothing
 require_batched_hgcdte_sampling(::UpTheRampSampling) =
     throw(InvalidConfiguration(
         "batched detector capture does not retain up-the-ramp read products; " *
@@ -257,7 +257,7 @@ function _hgcdte_readout_products_type(::UpTheRampSampling, frame::A,
     }
 end
 
-function _hgcdte_readout_products_type(::FrameSamplingMode, frame::A,
+function _hgcdte_readout_products_type(::AbstractFrameSamplingMode, frame::A,
     ::Type{T}) where {T<:AbstractFloat,A<:AbstractMatrix{T}}
     cube_type = typeof(similar(frame, size(frame, 1), size(frame, 2), 1))
     return Union{
@@ -283,7 +283,7 @@ function _hgcdte_readout_workspace_type(::UpTheRampSampling, frame::A,
     }
 end
 
-function _hgcdte_readout_workspace_type(::FrameSamplingMode, frame::A,
+function _hgcdte_readout_workspace_type(::AbstractFrameSamplingMode, frame::A,
     ::Type{T}) where {T<:AbstractFloat,A<:AbstractMatrix{T}}
     cube_type = typeof(similar(frame, size(frame, 1), size(frame, 2), 1))
     return Union{
@@ -304,7 +304,7 @@ end
         multi_read_sampling_mode(sensor), sensor, det)
 end
 
-@inline function prepare_hgcdte_readout_state!(::FrameSamplingMode,
+@inline function prepare_hgcdte_readout_state!(::AbstractFrameSamplingMode,
     sensor::AbstractHgCdTeSensor, det::Detector)
     _ensure_multi_read_products!(sensor, det)
     return det
@@ -322,7 +322,7 @@ function finalize_readout_products!(sensor::AbstractHgCdTeSensor,
         multi_read_sampling_mode(sensor), sensor, det, rng, exposure_duration)
 end
 
-finalize_hgcdte_readout_products!(::FrameSamplingMode,
+finalize_hgcdte_readout_products!(::AbstractFrameSamplingMode,
     sensor::AbstractHgCdTeSensor, det::Detector, rng::AbstractRNG,
     ::Real) = finalize_multi_read_readout_products!(sensor, det, rng)
 

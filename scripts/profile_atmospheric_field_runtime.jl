@@ -95,7 +95,7 @@ function _sync_array!(::Nothing, _)
     return nothing
 end
 
-function _sync_array!(::Type{B}, A) where {B<:AdaptiveOpticsSim.Backends.GPUBackendTag}
+function _sync_array!(::Type{B}, A) where {B<:AdaptiveOpticsSim.Backends.AbstractGPUBackendTag}
     AdaptiveOpticsSim.Backends.synchronize_backend!(AdaptiveOpticsSim.Backends.execution_style(A))
     return nothing
 end

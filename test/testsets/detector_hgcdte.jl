@@ -22,9 +22,9 @@
     @test fieldtype(typeof(conventional_detector.products),
         :readout) === NoFrameReadoutProducts
     @test fieldtype(typeof(det_hgcdte_single.products),
-        :readout) !== FrameReadoutProducts
+        :readout) !== AbstractFrameReadoutProducts
 
-    struct DummyReadoutProducts{A,V} <: FrameReadoutProducts
+    struct DummyReadoutProducts{A,V} <: AbstractFrameReadoutProducts
         signal_frame::A
         read_offsets_s::V
     end

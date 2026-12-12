@@ -100,7 +100,7 @@ function _multilayer_atmosphere_opd_config(
                 photon_irradiance=one(T))
         (telescope, atmosphere, source)
     catch error
-        error isa AdaptiveOpticsSimError || rethrow()
+        error isa AbstractAdaptiveOpticsSimError || rethrow()
         throw(AlgorithmGraphError(sprint(showerror, error)))
     end
     return MultiLayerAtmosphereOPDNodeConfig(

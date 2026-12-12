@@ -1,10 +1,10 @@
-struct NoDeadTime <: CountingDeadTimeModel end
+struct NoDeadTime <: AbstractCountingDeadTimeModel end
 
-struct NonParalyzableDeadTime{T<:AbstractFloat} <: CountingDeadTimeModel
+struct NonParalyzableDeadTime{T<:AbstractFloat} <: AbstractCountingDeadTimeModel
     dead_time::T
 end
 
-struct ParalyzableDeadTime{T<:AbstractFloat} <: CountingDeadTimeModel
+struct ParalyzableDeadTime{T<:AbstractFloat} <: AbstractCountingDeadTimeModel
     dead_time::T
 end
 
@@ -150,7 +150,7 @@ supports_dead_time(::NoDeadTime) = false
 supports_dead_time(::NonParalyzableDeadTime) = true
 supports_dead_time(::ParalyzableDeadTime) = true
 function _supports_first_order_afterpulse_mean_response(
-    ::CountingMeanResponseModel)
+    ::AbstractCountingMeanResponseModel)
     return false
 end
 
@@ -165,7 +165,7 @@ function _supports_first_order_afterpulse_mean_response(
 end
 
 function _supports_nearest_neighbor_count_redistribution(
-    ::CountingMeanResponseModel)
+    ::AbstractCountingMeanResponseModel)
     return false
 end
 
@@ -181,7 +181,7 @@ end
 
 is_null_counting_gate(::AbstractCountingGateModel) = false
 is_null_counting_gate(::NullCountingGate) = true
-is_paralyzable_dead_time(::CountingDeadTimeModel) = false
+is_paralyzable_dead_time(::AbstractCountingDeadTimeModel) = false
 is_paralyzable_dead_time(::ParalyzableDeadTime) = true
 
 counting_dead_time_symbol(::NoDeadTime) = :none
@@ -253,7 +253,7 @@ function validate_mean_response_model(model::CompositeCountingMeanResponse)
     return validated
 end
 
-function _afterpulse_stage_count(::CountingMeanResponseModel)
+function _afterpulse_stage_count(::AbstractCountingMeanResponseModel)
     return 0
 end
 
@@ -265,7 +265,7 @@ function _afterpulse_stage_count(model::CompositeCountingMeanResponse)
     return sum(_afterpulse_stage_count, model.stages; init=0)
 end
 
-function _redistribution_stage_count(::CountingMeanResponseModel)
+function _redistribution_stage_count(::AbstractCountingMeanResponseModel)
     return 0
 end
 
@@ -464,10 +464,10 @@ end
 
 apply_post_counting_gain!(det::AbstractCountingDetector) = counting_array(det)
 
-@inline counting_output_execution_strategy(style::ExecutionStyle,
+@inline counting_output_execution_strategy(style::AbstractExecutionStyle,
     det::AbstractCountingDetector, output::AbstractMatrix) =
     counting_output_execution_strategy(typeof(style), typeof(det), typeof(output))
-@inline counting_output_execution_strategy(::Type{<:ExecutionStyle},
+@inline counting_output_execution_strategy(::Type{<:AbstractExecutionStyle},
     ::Type{<:AbstractCountingDetector}, ::Type{<:AbstractMatrix}) = DetectorDirectStrategy()
 
 function _write_counting_output!(::DetectorDirectStrategy, det::AbstractCountingDetector,

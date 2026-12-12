@@ -69,7 +69,7 @@ end
     detector.params.exposure_duration
 
 function CurvaturePackedAcquisition(detector::AbstractDetector;
-    readout_model::CurvatureReadoutModel=CurvatureFrameReadout(),
+    readout_model::AbstractCurvatureReadoutModel=CurvatureFrameReadout(),
     source=nothing)
     return CurvaturePackedAcquisition{typeof(detector),
         typeof(readout_model),typeof(source)}(detector, readout_model, source)
@@ -350,7 +350,7 @@ function _form_curvature_branch_fields!(style::AcceleratorStyle,
     return workspace.field_stack
 end
 
-function _form_curvature_branch_fields!(style::ExecutionStyle,
+function _form_curvature_branch_fields!(style::AbstractExecutionStyle,
     workspace, input::ElectricField, plan::CurvatureOpticsPlan)
     return _form_curvature_field_input!(style, workspace, input, plan.defocus_masks)
 end

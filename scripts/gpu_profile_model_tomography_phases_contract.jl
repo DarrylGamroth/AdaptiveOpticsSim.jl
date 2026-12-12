@@ -16,7 +16,7 @@ function run_gpu_model_tomography_phase_profile(
     ::Type{B};
     run_label::AbstractString="first-use",
     return_products::Bool=false,
-) where {B<:AdaptiveOpticsSim.Backends.GPUBackendTag}
+) where {B<:AdaptiveOpticsSim.Backends.AbstractGPUBackendTag}
     AdaptiveOpticsSim.Backends.disable_scalar_backend!(B)
     BackendArray = AdaptiveOpticsSim.Backends.gpu_backend_array_type(B)
     BackendArray === nothing && error("GPU backend $(B) is not available")

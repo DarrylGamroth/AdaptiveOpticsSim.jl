@@ -28,10 +28,10 @@ struct DetectorHostMirrorStrategy <: AbstractDetectorExecutionStrategy end
     end
 end
 
-@inline detector_execution_strategy(style::ExecutionStyle, det::Detector) =
+@inline detector_execution_strategy(style::AbstractExecutionStyle, det::Detector) =
     detector_execution_strategy(typeof(style), typeof(det))
 
-@inline detector_execution_strategy(::Type{<:ExecutionStyle}, ::Type{<:Detector}) = DetectorDirectStrategy()
+@inline detector_execution_strategy(::Type{<:AbstractExecutionStyle}, ::Type{<:Detector}) = DetectorDirectStrategy()
 
 @inline photon_noise_enabled(::Detector{NoiseNone}) = false
 @inline photon_noise_enabled(::Detector{NoisePhoton}) = true

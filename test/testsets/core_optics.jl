@@ -230,7 +230,7 @@ end
         :MKIDArraySensor,
         :SingleElementLinearAPD,
         :LinearAPDChannelBank,
-        :CountingDeadTimeModel,
+        :AbstractCountingDeadTimeModel,
         :DutyCycleGate,
         :NearestNeighborCountRedistribution,
         :channel_output,
@@ -404,12 +404,12 @@ end
     @test !Base.isexported(AdaptiveOpticsSim, :supports_sensor_preparation)
     @test !Base.isexported(AdaptiveOpticsSim, :backend_rand)
     @test !Base.isexported(AdaptiveOpticsSim, :backend_zeros)
-    @test !Base.isexported(AdaptiveOpticsSim, :BuildBackend)
+    @test !Base.isexported(AdaptiveOpticsSim, :AbstractBuildBackend)
     @test !Base.isexported(AdaptiveOpticsSim, :CPUBuildBackend)
     @test !Base.isexported(AdaptiveOpticsSim, :GPUArrayBuildBackend)
     @test !Base.isexported(AdaptiveOpticsSim, :default_build_backend)
     @test !Base.isexported(AdaptiveOpticsSim, :set_fft_provider_threads!)
-    @test !Base.isexported(AdaptiveOpticsSim, :GPUBackendTag)
+    @test !Base.isexported(AdaptiveOpticsSim, :AbstractGPUBackendTag)
     @test !Base.isexported(AdaptiveOpticsSim, :AbstractRuntimeExecutionPlan)
     for name in (:ModalOPDExpansionPlan, :combine_basis!)
         @test !Base.isexported(Calibration, name)
@@ -490,7 +490,7 @@ end
         @test !isdefined(AdaptiveOpticsSim, removed_name)
         @test !Base.isexported(AdaptiveOpticsSim, removed_name)
     end
-    @test Calibration.CPUBuildBackend() isa Calibration.BuildBackend
+    @test Calibration.CPUBuildBackend() isa Calibration.AbstractBuildBackend
 end
 
 @testset "Optical radiometry and combination contracts" begin
@@ -1544,7 +1544,7 @@ end
     apply_surface!(path_a, dm, DMReplace())
     @test path_a.opd == surface_opd(dm)
 
-    modal = TipTiltMirror(tel; scale=1e-8)
+    modal = tip_tilt_mirror(tel; scale=1e-8)
     set_command!(modal, [0.25, -0.5])
     update_surface!(modal)
     reset_opd!(path_b)
@@ -1863,8 +1863,8 @@ end
         diameter=8.0,
         central_obstruction=0.0,
     )
-    tiptilt = TipTiltMirror(tel; scale=1.0)
-    focus = FocusStage(tel; scale=0.5)
+    tiptilt = tip_tilt_mirror(tel; scale=1.0)
+    focus = focus_stage(tel; scale=0.5)
     dm = DeformableMirror(tel; n_act=4, influence_width=0.3)
     @test command_storage(tiptilt) !== command_storage(focus)
     @test command_storage(tiptilt) !== command_storage(dm)

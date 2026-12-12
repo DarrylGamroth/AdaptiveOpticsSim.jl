@@ -29,10 +29,10 @@ end
 
 @inline grouped_stack_view(stack::AbstractArray{T,3}, count::Int) where {T} = @view stack[:, :, 1:count]
 
-@inline grouped_accumulation_strategy(style::S, wfs::W) where {S<:ExecutionStyle,W<:AbstractWFS} =
+@inline grouped_accumulation_strategy(style::S, wfs::W) where {S<:AbstractExecutionStyle,W<:AbstractWFS} =
     grouped_accumulation_strategy(S, W)
 
-@inline grouped_accumulation_strategy(::Type{<:ExecutionStyle}, ::Type{<:AbstractWFS}) = GroupedStackReduceStrategy()
+@inline grouped_accumulation_strategy(::Type{<:AbstractExecutionStyle}, ::Type{<:AbstractWFS}) = GroupedStackReduceStrategy()
 
 function reduce_grouped_stack!(::ScalarCPUStyle, out::AbstractMatrix, stack::AbstractArray{T,3}, count::Int) where {T}
     fill!(out, zero(eltype(out)))
@@ -72,7 +72,7 @@ end
 end
 
 @inline function accumulate_grouped_sources!(style::S, wfs::W, out::AbstractMatrix,
-    stack::AbstractArray{T,3}, sources, render!, args...) where {S<:ExecutionStyle,W<:AbstractWFS,T}
+    stack::AbstractArray{T,3}, sources, render!, args...) where {S<:AbstractExecutionStyle,W<:AbstractWFS,T}
     strategy = grouped_accumulation_strategy(style, wfs)
     return accumulate_grouped_sources!(
         strategy, style, wfs, out, stack, sources, render!, args...)

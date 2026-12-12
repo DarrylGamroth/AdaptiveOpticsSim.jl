@@ -29,7 +29,7 @@ import ..Backends:
     AcceleratorStyle,
     CPUBackend,
     DirectReductionStrategy,
-    ExecutionStyle,
+    AbstractExecutionStyle,
     HostMirrorReductionStrategy,
     ScalarCPUStyle,
     _AbstractPreparedDeviceExecutionContext,

@@ -1,5 +1,5 @@
 """Prepared-contract violation at one semantic wavefront-sensor stage."""
-struct WFSPreparationError <: AdaptiveOpticsSimError
+struct WFSPreparationError <: AbstractAdaptiveOpticsSimError
     stage::Symbol
     reason::Symbol
     msg::String

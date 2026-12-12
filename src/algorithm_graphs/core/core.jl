@@ -2,7 +2,7 @@
 module GraphCore
 
 using FixedSizeArrays: FixedSizeVector, FixedSizeVectorDefault
-import ...AdaptiveOpticsSim: AdaptiveOpticsSimError
+import ...AdaptiveOpticsSim: AbstractAdaptiveOpticsSimError
 import ...Backends:
     AbstractComputeDevice,
     HostComputeDevice,

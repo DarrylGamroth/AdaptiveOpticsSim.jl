@@ -123,7 +123,7 @@ function _shack_hartmann_rate_config(
         photon_irradiance(guide_source)
         (definition, guide_source)
     catch error
-        error isa AdaptiveOpticsSimError || rethrow()
+        error isa AbstractAdaptiveOpticsSimError || rethrow()
         throw(AlgorithmGraphError(sprint(showerror, error)))
     end
 
@@ -514,7 +514,7 @@ function _pyramid_rate_config(
             _pyramid_face_shifts_pixels(T, pupil_shift_x_pixels),
             _pyramid_face_shifts_pixels(T, pupil_shift_y_pixels))
     catch error
-        error isa AdaptiveOpticsSimError || rethrow()
+        error isa AbstractAdaptiveOpticsSimError || rethrow()
         throw(AlgorithmGraphError(sprint(showerror, error)))
     end
 

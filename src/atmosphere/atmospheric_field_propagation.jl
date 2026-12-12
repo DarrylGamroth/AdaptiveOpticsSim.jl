@@ -66,7 +66,7 @@ struct AtmosphericFieldPropagation{P<:AtmosphericFieldPropagationParams,S<:Atmos
     state::S
 end
 
-@inline atmospheric_field_execution_strategy(style::ExecutionStyle, model::AbstractAtmosphericFieldModel) =
+@inline atmospheric_field_execution_strategy(style::AbstractExecutionStyle, model::AbstractAtmosphericFieldModel) =
     atmospheric_field_execution_strategy(typeof(style), typeof(model))
 
 @inline atmospheric_field_execution_strategy(::Type{<:ScalarCPUStyle}, ::Type{<:GeometricAtmosphericPropagation}) =
@@ -368,7 +368,7 @@ end
     ::Union{GeometricFieldAsyncStrategy,LayeredFresnelFieldAsyncStrategy},
 ) = _accumulate_field_intensity_async!
 
-function _spectral_atmospheric_intensity!(style::ExecutionStyle, out::AbstractMatrix{T},
+function _spectral_atmospheric_intensity!(style::AbstractExecutionStyle, out::AbstractMatrix{T},
     prop::AtmosphericFieldPropagation{<:AtmosphericFieldPropagationParams{T}},
     atm::AbstractTimedAtmosphere) where {T<:AbstractFloat}
     fill!(out, zero(T))

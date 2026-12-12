@@ -14,10 +14,10 @@ using SpecialFunctions
 using Statistics
 
 import ..AdaptiveOpticsSim:
-    AdaptiveOpticsSimError,
+    AbstractAdaptiveOpticsSimError,
     DimensionMismatchError,
     FastProfile,
-    FidelityProfile,
+    AbstractFidelityProfile,
     InvalidConfiguration,
     NumericalConditionError,
     ScientificProfile,
@@ -33,7 +33,7 @@ import ..Backends:
     AbstractComputeDevice,
     AcceleratorStyle,
     CPUBackend,
-    ExecutionStyle,
+    AbstractExecutionStyle,
     KernelLaunchPhase,
     ScalarCPUStyle,
     _throw_compute_device_error,
@@ -104,12 +104,12 @@ import ..Optics:
     wavelength
 
 """Invalid or non-monotonic explicit atmosphere model time."""
-struct AtmosphereTimeError <: AdaptiveOpticsSimError
+struct AtmosphereTimeError <: AbstractAdaptiveOpticsSimError
     msg::String
 end
 
 """Missing, stale, or incompatible atmosphere epoch identity."""
-struct AtmosphereEpochError <: AdaptiveOpticsSimError
+struct AtmosphereEpochError <: AbstractAdaptiveOpticsSimError
     msg::String
 end
 

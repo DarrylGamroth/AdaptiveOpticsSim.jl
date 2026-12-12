@@ -9,8 +9,8 @@ neither creates a wavelength response, pixel aperture, or detector MTF.
 """
 struct SPADArraySensor{
     T<:AbstractFloat,
-    D<:CountingDeadTimeModel,
-    C<:CountingMeanResponseModel,
+    D<:AbstractCountingDeadTimeModel,
+    C<:AbstractCountingMeanResponseModel,
 } <: AbstractSPADArraySensor
     active_area_detection_efficiency::T
     dark_count_rate::T
@@ -20,8 +20,8 @@ struct SPADArraySensor{
 end
 
 function SPADArraySensor(; active_area_detection_efficiency::Real=0.5, dark_count_rate::Real=0.0, fill_factor::Real=1.0,
-    dead_time_model::CountingDeadTimeModel=NoDeadTime(),
-    mean_response_model::CountingMeanResponseModel=NullCountingMeanResponse(),
+    dead_time_model::AbstractCountingDeadTimeModel=NoDeadTime(),
+    mean_response_model::AbstractCountingMeanResponseModel=NullCountingMeanResponse(),
     T::Type{<:AbstractFloat}=Float64)
     typed_efficiency = T(active_area_detection_efficiency)
     typed_dark_count_rate = T(dark_count_rate)
@@ -58,7 +58,7 @@ struct SPADArrayDetectorParams{
 end
 
 struct SPADArrayDetector{
-    N<:NoiseModel,
+    N<:AbstractNoiseModel,
     P<:SPADArrayDetectorParams,
     S<:CountingDetectorState,
     W<:CountingDetectorWorkspace,
@@ -109,7 +109,7 @@ detector_sensor_symbol(::SPADArraySensor) = :spad_array
 
 dark_count_law(::SPADArrayDetector) = NullTemperatureLaw()
 
-function _build_spad_array_detector(dimensions::Tuple{Int,Int}, noise::NoiseModel;
+function _build_spad_array_detector(dimensions::Tuple{Int,Int}, noise::AbstractNoiseModel;
     exposure_duration::Real,
     gate_model::AbstractCountingGateModel,
     thermal_model::AbstractDetectorThermalModel,
@@ -167,7 +167,7 @@ matrices contain already cell-integrated photon-arrival rates. The model emits
 an expected-count or sampled-count image, not photon events or timestamps.
 """
 function SPADArrayDetector(dimensions::Tuple{Int,Int};
-    exposure_duration::Real=1.0, noise::NoiseModel=NoisePhoton(),
+    exposure_duration::Real=1.0, noise::AbstractNoiseModel=NoisePhoton(),
     sensor::SPADArraySensor=SPADArraySensor(),
     output_type::Union{Nothing,DataType}=nothing,
     gate_model::AbstractCountingGateModel=NullCountingGate(),

@@ -309,13 +309,15 @@ function ModalControllableOptic(tel::Telescope;
         labels=labels, T=T, backend=backend)
 end
 
-function TipTiltMirror(tel::Telescope; scale::Real=1.0,
+"""Construct a `ModalControllableOptic` with Cartesian tip and tilt modes."""
+function tip_tilt_mirror(tel::Telescope; scale::Real=1.0,
     T::Type{<:AbstractFloat}=Float64, backend::AbstractArrayBackend=backend(tel), label::Symbol=:tiptilt)
     return ModalControllableOptic(tel, CartesianTiltBasis(; scale=scale);
         labels=label, T=T, backend=backend)
 end
 
-function FocusStage(tel::Telescope; scale::Real=1.0,
+"""Construct a `ModalControllableOptic` with a quadratic focus mode."""
+function focus_stage(tel::Telescope; scale::Real=1.0,
     T::Type{<:AbstractFloat}=Float64, backend::AbstractArrayBackend=backend(tel), label::Symbol=:focus)
     return ModalControllableOptic(tel, QuadraticFocusBasis(; scale=scale);
         labels=label, T=T, backend=backend)
@@ -337,7 +339,7 @@ end
     end
 end
 
-@inline function _apply_modal_opd!(::ExecutionStyle, optic::ModalControllableOptic)
+@inline function _apply_modal_opd!(::AbstractExecutionStyle, optic::ModalControllableOptic)
     mul!(optic.state.opd_vec, optic.state.modes, optic.state.coefs)
     return optic.state.opd
 end

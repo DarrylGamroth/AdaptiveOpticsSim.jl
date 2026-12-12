@@ -7,8 +7,8 @@ const REVIEWED_SUPPORTED_API = (
     AdaptiveOpticsSim = (
         exported_routine =
         (
-            :AdaptiveOpticsSimError, :AlgorithmGraphs, :Atmospheres, :Backends, :Calibration,
-            :Detectors, :DimensionMismatchError, :FastProfile, :FidelityProfile,
+            :AbstractAdaptiveOpticsSimError, :AlgorithmGraphs, :Atmospheres, :Backends, :Calibration,
+            :Detectors, :DimensionMismatchError, :FastProfile, :AbstractFidelityProfile,
             :InvalidConfiguration, :NumericalConditionError, :Optics, :ScientificProfile,
             :SplitMix64RNG, :Tomography, :UnsupportedAlgorithm, :WavefrontSensors,
             :default_fidelity_profile, :deterministic_reference_rng, :runtime_rng,
@@ -53,7 +53,7 @@ const REVIEWED_SUPPORTED_API = (
             :CircularAperture, :CircularFilter, :CircularModulation, :ClippedActuators,
             :CoherentFieldCombination, :CompositeDMActuatorModel, :CurvatureDefocusPair,
             :DMAdditive, :DMReplace, :DeformableMirror, :DenseInfluenceMatrix, :DetectorPlane,
-            :DimensionlessNormalization, :ElectricField, :FocalPlane, :FocusStage,
+            :DimensionlessNormalization, :ElectricField, :FocalPlane, :focus_stage,
             :FoucaultFilter, :FraunhoferPropagation, :FresnelPropagation, :FunctionModalBasis,
             :GaussianDiskSourceModel, :GaussianInfluenceWidth, :GaussianMechanicalCoupling,
             :IncoherentIntensityAddition, :IntegratedSpectralChannel, :IntensityMap,
@@ -70,7 +70,7 @@ const REVIEWED_SUPPORTED_API = (
             :SampledImageSourceModel, :SampledModulation, :SodiumLayerProfile, :Source,
             :SpatialDensityMeasure, :SpatialFilter, :SpectralBundle, :SpectralSample,
             :SpectralSource, :SpiderMask, :SquareFilter, :SubapertureGridMask, :Telescope,
-            :TipTiltMirror, :UnspecifiedCoherence, :UnspecifiedNormalization,
+            :tip_tilt_mirror, :UnspecifiedCoherence, :UnspecifiedNormalization,
             :UnspecifiedSpatialMeasure, :UnspecifiedSpectralCoordinate, :ZernikeBasis,
             :ZernikeOpticBasis, :ZernikePhaseSpot, :accumulate_intensity!, :apply_mask!,
             :advance_response!,
@@ -165,11 +165,11 @@ const REVIEWED_SUPPORTED_API = (
             :ArrheniusRateLaw, :AveragedNonDestructiveReads, :BadPixelMask, :CCDSensor,
             :CMOSReadNoiseMap, :CMOSSensor, :CompositeCountingMeanResponse,
             :CompositeDetectorDefectModel, :CompositeFrameReadoutCorrection,
-            :ConventionalOutput, :CorrelatedDoubleSampling, :CountingDeadTimeModel,
+            :ConventionalOutput, :CorrelatedDoubleSampling, :AbstractCountingDeadTimeModel,
             :DarkSignalNonuniformity, :Detector, :DutyCycleGate, :EMCCDSensor, :EMOutput,
             :ExponentialPersistence, :ExponentialTemperatureLaw,
             :FirstOrderAfterpulseMeanResponse, :FirstOrderThermalModel, :FixedTemperature,
-            :FowlerSampling, :FrameReadoutCorrectionModel, :FrameReadoutProducts,
+            :FowlerSampling, :AbstractFrameReadoutCorrectionModel, :AbstractFrameReadoutProducts,
             :FrameTransferAcquisition, :FunctionExposureFrameSource, :FunctionFrameSource,
             :GaussianPixelResponse, :GlobalResetExposure, :GlobalShutter,
             :HgCdTeAvalancheArraySensor, :HgCdTeSensor, :InGaAsSensor,
@@ -177,7 +177,7 @@ const REVIEWED_SUPPORTED_API = (
             :LinearAPDChannelBank, :LinearAPDDetector, :LinearEMMode, :LinearTemperatureLaw,
             :MKIDArrayCharacteristics, :MKIDArrayDetector, :MKIDArraySensor,
             :MultiReadFrameReadoutProducts, :NearestNeighborCountRedistribution, :NoDeadTime,
-            :NoFrameReadoutProducts, :NoiseModel, :NoiseNone, :NoisePhoton,
+            :NoFrameReadoutProducts, :AbstractNoiseModel, :NoiseNone, :NoisePhoton,
             :NoisePhotonReadout, :NoiseReadout, :NonParalyzableDeadTime,
             :NullDetectorThermalModel, :NullFrameReadoutCorrection, :NullFrameResponse,
             :ParalyzableDeadTime, :PhotonCountingEMMode, :PixelResponseNonuniformity,
@@ -219,7 +219,7 @@ const REVIEWED_SUPPORTED_API = (
             :AbstractWFSMeasurementPath, :AcquiredObservationPath, :BiOEdgeOpticalFrontEnd,
             :BiOEdgeWFS, :CurvatureBranchResponse, :CurvatureChannelReadout,
             :CurvatureFrameReadout, :CurvatureOpticalFrontEnd, :CurvaturePackedAcquisition,
-            :CurvatureReadoutModel, :CurvatureWFS, :Diffractive, :DirectMeasurementPath,
+            :AbstractCurvatureReadoutModel, :CurvatureWFS, :Diffractive, :DirectMeasurementPath,
             :Geometric, :LiFTExpectedCounts, :LiFTForwardModel, :LiFTFrameMapping,
             :LiFTIdentityMapping, :LiFTNormalizedIntensity, :LiFTObservation, :LiFTPhotonRate,
             :PreparedLiFTForward, :PyramidOpticalFrontEnd, :PyramidWFS,
@@ -345,7 +345,7 @@ const REVIEWED_SUPPORTED_API = (
         (),
         public_advanced =
         (
-            :PreparedBorrowedFrameHILBoundary, :hil_frame_exposure_nanoseconds,
+            :AbstractPreparedBorrowedFrameHILBoundary, :hil_frame_exposure_nanoseconds,
             :copyto_graph_input!,
             :graph_input_contract, :graph_output_contract,
             :CCDDetectorAcquisitionNode, :CCDDetectorAcquisitionNodeConfig,
@@ -396,6 +396,14 @@ const REVIEWED_SUPPORTED_API = (
             collect(contract.exported_integration))
         qualified = vcat(collect(contract.public_advanced),
             collect(contract.public_extension))
+        for name in (exported..., qualified...)
+            value = getfield(mod, name)
+            if value isa Type && isabstracttype(value)
+                @test startswith(string(name), "Abstract")
+            elseif value isa Function
+                @test occursin(r"^[a-z][a-z0-9_]*!?$", string(name))
+            end
+        end
         @test length(exported) == length(unique(exported))
         @test length(qualified) == length(unique(qualified))
         @test isempty(intersect(exported, qualified))

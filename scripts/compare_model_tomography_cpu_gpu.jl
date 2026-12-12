@@ -9,7 +9,7 @@ the profiled build, for this diagnostic comparison.
 include(joinpath(@__DIR__, "profile_model_tomography_cpu_phases.jl"))
 include(joinpath(@__DIR__, "gpu_profile_model_tomography_phases_contract.jl"))
 
-function compare_model_tomography_cpu_gpu(::Type{B}) where {B<:AOS.Backends.GPUBackendTag}
+function compare_model_tomography_cpu_gpu(::Type{B}) where {B<:AOS.Backends.AbstractGPUBackendTag}
     cpu = build_model(profile_case(Float32))
     gpu = run_gpu_model_tomography_phase_profile(B;
         run_label="comparison", return_products=true)

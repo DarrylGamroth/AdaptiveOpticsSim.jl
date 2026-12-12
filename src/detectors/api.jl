@@ -1,6 +1,6 @@
 export Detector
 export LinearAPDDetector, SPADArrayDetector, MKIDArrayDetector
-export NoiseModel, NoiseNone, NoisePhoton, NoiseReadout, NoisePhotonReadout
+export AbstractNoiseModel, NoiseNone, NoisePhoton, NoiseReadout, NoisePhotonReadout
 export AbstractSensor, CCDSensor, CMOSSensor, EMCCDSensor, InGaAsSensor
 export HgCdTeSensor
 export LinearEMMode, PhotonCountingEMMode, EMOutput, ConventionalOutput
@@ -19,18 +19,18 @@ export SingleRead, AveragedNonDestructiveReads, CorrelatedDoubleSampling
 export FowlerSampling, UpTheRampSampling, SkipperSampling
 export FunctionFrameSource, InPlaceFrameSource
 export FunctionExposureFrameSource, InPlaceExposureFrameSource
-export FrameReadoutCorrectionModel, NullFrameReadoutCorrection
+export AbstractFrameReadoutCorrectionModel, NullFrameReadoutCorrection
 export ReferencePixelCommonModeCorrection, ReferenceRowCommonModeCorrection
 export ReferenceColumnCommonModeCorrection, ReferenceOutputCommonModeCorrection
 export CompositeFrameReadoutCorrection
-export FrameReadoutProducts, NoFrameReadoutProducts
+export AbstractFrameReadoutProducts, NoFrameReadoutProducts
 export MultiReadFrameReadoutProducts, UpTheRampReadoutProducts
 export SkipperReadoutProducts
 export SaturatingFrameNonlinearity, ExponentialPersistence
 export AbstractDetectorThermalModel, NullDetectorThermalModel
 export FixedTemperature, FirstOrderThermalModel
 export ArrheniusRateLaw, LinearTemperatureLaw, ExponentialTemperatureLaw
-export CountingDeadTimeModel, NoDeadTime, NonParalyzableDeadTime
+export AbstractCountingDeadTimeModel, NoDeadTime, NonParalyzableDeadTime
 export ParalyzableDeadTime, DutyCycleGate, FirstOrderAfterpulseMeanResponse
 export NearestNeighborCountRedistribution, CompositeCountingMeanResponse
 export capture!, output_frame, channel_output, detector_export_metadata

@@ -60,7 +60,7 @@ end
 
 @inline _is_cpu_array(x) = _is_cpu_execution_style(execution_style(x))
 @inline _is_cpu_execution_style(::ScalarCPUStyle) = true
-@inline _is_cpu_execution_style(::ExecutionStyle) = false
+@inline _is_cpu_execution_style(::AbstractExecutionStyle) = false
 
 _normalize_ad_field_order(field_order::Symbol) = (field_order,)
 _normalize_ad_field_order(field_order::Tuple{Vararg{Symbol}}) = field_order

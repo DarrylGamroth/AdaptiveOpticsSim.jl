@@ -18,7 +18,7 @@
 #
 abstract type AbstractTomographyMethod end
 abstract type AbstractSlopeOrder end
-abstract type TomographyNoiseModel end
+abstract type AbstractTomographyNoiseModel end
 
 const DEFAULT_TOMOGRAPHY_CROSS_SAMPLING = 49
 
@@ -32,19 +32,19 @@ struct InterleavedSlopes <: AbstractSlopeOrder end
 
 struct InvertedSlopes <: AbstractSlopeOrder end
 
-struct RelativeSignalNoise{T<:AbstractFloat} <: TomographyNoiseModel
+struct RelativeSignalNoise{T<:AbstractFloat} <: AbstractTomographyNoiseModel
     fraction::T
 end
 
-struct ScalarMeasurementNoise{T<:AbstractFloat} <: TomographyNoiseModel
+struct ScalarMeasurementNoise{T<:AbstractFloat} <: AbstractTomographyNoiseModel
     variance::T
 end
 
-struct DiagonalMeasurementNoise{T<:AbstractFloat,V<:AbstractVector{T}} <: TomographyNoiseModel
+struct DiagonalMeasurementNoise{T<:AbstractFloat,V<:AbstractVector{T}} <: AbstractTomographyNoiseModel
     variances::V
 end
 
-struct PhotonReadoutSlopeNoise{T<:AbstractFloat} <: TomographyNoiseModel
+struct PhotonReadoutSlopeNoise{T<:AbstractFloat} <: AbstractTomographyNoiseModel
     photons_per_subaperture::T
     readout_sigma::T
     qe::T
@@ -560,7 +560,7 @@ the physical coordinates; AdaptiveOpticsCalibration assembles the numerical
 covariance on CPU or the selected accelerator for Float32 and Float64.
 """
 function auto_correlation(
-    backend::BuildBackend,
+    backend::AbstractBuildBackend,
     atmosphere::TomographyAtmosphereParams{T},
     asterism::LGSAsterismParams{T},
     wfs::LGSWFSParams{T},
@@ -654,7 +654,7 @@ AdaptiveOpticsCalibration assembles the numerical covariance on CPU or the
 selected accelerator for Float32 and Float64.
 """
 function cross_correlation(
-    backend::BuildBackend,
+    backend::AbstractBuildBackend,
     atmosphere::TomographyAtmosphereParams{T},
     asterism::LGSAsterismParams{T},
     wfs::LGSWFSParams{T},
@@ -785,7 +785,7 @@ _covariance_input_type(::Type{T}, matrix::AbstractMatrix) where {T<:AbstractFloa
 
 function _tomographic_covariance_reconstructor(
     ::ScalarCPUStyle,
-    ::BuildBackend,
+    ::AbstractBuildBackend,
     projection::AbstractMatrix,
     phase_covariance::AbstractMatrix{T},
     fit_phase_covariance::AbstractMatrix,
@@ -809,7 +809,7 @@ end
 
 function _tomographic_covariance_reconstructor(
     ::AcceleratorStyle,
-    ::BuildBackend,
+    ::AbstractBuildBackend,
     projection::AbstractMatrix,
     phase_covariance::AbstractMatrix{T},
     fit_phase_covariance::AbstractMatrix,
@@ -829,10 +829,10 @@ function _tomographic_covariance_reconstructor(
         AdaptiveOpticsCalibration.process(plan, inputs))
 end
 
-tomography_noise_covariance(model::TomographyNoiseModel, reference_diag::AbstractVector) =
+tomography_noise_covariance(model::AbstractTomographyNoiseModel, reference_diag::AbstractVector) =
     tomography_noise_covariance(NativeBuildBackend(), model, reference_diag)
 
-tomography_reference_diagonal(::BuildBackend, matrix::AbstractMatrix) = diag(matrix)
+tomography_reference_diagonal(::AbstractBuildBackend, matrix::AbstractMatrix) = diag(matrix)
 
 function tomography_reference_diagonal(
     ::GPUArrayBuildBackend{B},
@@ -868,7 +868,7 @@ function tomography_noise_covariance(::NativeBuildBackend, model::RelativeSignal
     return _build_diagonal_noise(NativeBuildBackend(), variances)
 end
 
-function tomography_noise_covariance(backend::BuildBackend, model::RelativeSignalNoise{S},
+function tomography_noise_covariance(backend::AbstractBuildBackend, model::RelativeSignalNoise{S},
     reference_diag::AbstractVector{T}) where {S<:AbstractFloat,T<:AbstractFloat}
     variances = similar(reference_diag, T)
     fraction = T(model.fraction)
@@ -882,7 +882,7 @@ function tomography_noise_covariance(::NativeBuildBackend, model::ScalarMeasurem
     return Diagonal(fill(max(T(model.variance), eps(T)), n))
 end
 
-function tomography_noise_covariance(backend::BuildBackend, model::ScalarMeasurementNoise{S},
+function tomography_noise_covariance(backend::AbstractBuildBackend, model::ScalarMeasurementNoise{S},
     reference_diag::AbstractVector{T}) where {S<:AbstractFloat,T<:AbstractFloat}
     variances = similar(reference_diag, T)
     fill!(variances, max(T(model.variance), eps(T)))
@@ -900,7 +900,7 @@ function tomography_noise_covariance(::NativeBuildBackend, model::DiagonalMeasur
     return Diagonal(variances)
 end
 
-function tomography_noise_covariance(backend::BuildBackend, model::DiagonalMeasurementNoise{S},
+function tomography_noise_covariance(backend::AbstractBuildBackend, model::DiagonalMeasurementNoise{S},
     reference_diag::AbstractVector{T}) where {S<:AbstractFloat,T<:AbstractFloat}
     length(model.variances) == length(reference_diag) ||
         throw(DimensionMismatchError("tomography noise variances must match slope dimension"))
@@ -921,7 +921,7 @@ function tomography_noise_covariance(::NativeBuildBackend, model::PhotonReadoutS
     return Diagonal(fill(σ2, n))
 end
 
-function tomography_noise_covariance(backend::BuildBackend, model::PhotonReadoutSlopeNoise{S},
+function tomography_noise_covariance(backend::AbstractBuildBackend, model::PhotonReadoutSlopeNoise{S},
     reference_diag::AbstractVector{T}) where {S<:AbstractFloat,T<:AbstractFloat}
     photoelectrons = max(T(model.photons_per_subaperture) * T(model.qe), eps(T))
     shot = T(model.excess_noise)^2 / photoelectrons
@@ -952,8 +952,8 @@ function build_reconstructor(
     dm::TomographyDMParams;
     fitting::Union{Nothing,TomographyFitting}=nothing,
     α::Real=10,
-    noise_model::TomographyNoiseModel=RelativeSignalNoise(1e-3 * α),
-    build_backend::BuildBackend=default_build_backend(interaction_matrix),
+    noise_model::AbstractTomographyNoiseModel=RelativeSignalNoise(1e-3 * α),
+    build_backend::AbstractBuildBackend=default_build_backend(interaction_matrix),
 ) where {T<:AbstractFloat}
     size(interaction_matrix, 1) > 0 ||
         throw(InvalidConfiguration("interaction_matrix must have at least one row"))
@@ -1080,7 +1080,7 @@ function assemble_reconstructor_and_fitting(
     sigma1::Real=1.0,
     sigma2::Real=1.7,
     stretch_factor::Real=1.03,
-    build_backend::BuildBackend=default_build_backend(reconstructor.reconstructor),
+    build_backend::AbstractBuildBackend=default_build_backend(reconstructor.reconstructor),
 ) where {T<:AbstractFloat}
     n_valid = n_valid_subapertures(reconstructor.wfs)
     n_channels >= 1 || throw(InvalidConfiguration("n_channels must be positive"))
@@ -1132,8 +1132,8 @@ function build_reconstructor(
     dm::TomographyDMParams;
     fitting::Union{Nothing,TomographyFitting}=nothing,
     α::Real=10,
-    noise_model::TomographyNoiseModel=RelativeSignalNoise(1e-3 * α),
-    build_backend::BuildBackend=default_build_backend(imat.matrix),
+    noise_model::AbstractTomographyNoiseModel=RelativeSignalNoise(1e-3 * α),
+    build_backend::AbstractBuildBackend=default_build_backend(imat.matrix),
 )
     return build_reconstructor(
         InteractionMatrixTomography(),
@@ -1169,8 +1169,8 @@ function build_reconstructor(
     tomography::TomographyParams{T},
     dm::TomographyDMParams;
     fitting::Union{Nothing,TomographyFitting}=nothing,
-    noise_model::TomographyNoiseModel=RelativeSignalNoise(0.1),
-    build_backend::BuildBackend=NativeBuildBackend(),
+    noise_model::AbstractTomographyNoiseModel=RelativeSignalNoise(0.1),
+    build_backend::AbstractBuildBackend=NativeBuildBackend(),
 ) where {T<:AbstractFloat}
     gamma_single, grid_mask = sparse_gradient_matrix(valid_lenslet_support(wfs); over_sampling=2)
     gamma_t = SparseMatrixCSC{T, Int}(gamma_single)

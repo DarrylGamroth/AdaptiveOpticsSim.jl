@@ -7,7 +7,7 @@ Skipper nondestructive sample and must remain zero for conventional
 `SingleRead` operation. Whole-acquisition readout and readiness timing belongs
 to the application or graph scheduler.
 """
-struct CCDSensor{T<:AbstractFloat,M<:FrameSamplingMode} <: AbstractFrameSensor
+struct CCDSensor{T<:AbstractFloat,M<:AbstractFrameSamplingMode} <: AbstractFrameSensor
     clock_induced_charge_per_frame::T
     sample_duration::T
     sampling_mode::M
@@ -16,7 +16,7 @@ end
 function CCDSensor(;
     clock_induced_charge_per_frame::Real=0.0,
     sample_duration::Real=0.0,
-    sampling_mode::FrameSamplingMode=SingleRead(),
+    sampling_mode::AbstractFrameSamplingMode=SingleRead(),
     T::Type{<:AbstractFloat}=Float64,
 )
     mode = validate_ccd_sampling_mode(sampling_mode)
@@ -33,7 +33,7 @@ end
 
 validate_ccd_sampling_mode(mode::SingleRead) = validate_frame_sampling_mode(mode)
 validate_ccd_sampling_mode(mode::SkipperSampling) = validate_frame_sampling_mode(mode)
-validate_ccd_sampling_mode(mode::FrameSamplingMode) = throw(InvalidConfiguration(
+validate_ccd_sampling_mode(mode::AbstractFrameSamplingMode) = throw(InvalidConfiguration(
     "CCDSensor sampling_mode must be SingleRead or SkipperSampling"))
 
 function validate_ccd_sample_duration(::SingleRead, sample_duration)
@@ -51,7 +51,7 @@ supports_nondestructive_reads(sensor::CCDSensor) =
     supports_skipper_sampling(sensor.sampling_mode)
 supports_multi_read_readout_products(sensor::CCDSensor) =
     supports_skipper_sampling(sensor.sampling_mode)
-supports_skipper_sampling(::FrameSamplingMode) = false
+supports_skipper_sampling(::AbstractFrameSamplingMode) = false
 supports_skipper_sampling(::SkipperSampling) = true
 
 multi_read_sampling_mode(sensor::CCDSensor) = sensor.sampling_mode
@@ -135,7 +135,7 @@ function _skipper_products_ready(products::SkipperReadoutProducts,
         products.sample_count == n_samples
 end
 
-_skipper_products_ready(::FrameReadoutProducts, det::Detector,
+_skipper_products_ready(::AbstractFrameReadoutProducts, det::Detector,
     n_samples::Int) = false
 
 function _skipper_workspace_ready(workspace::SkipperReadoutWorkspace,
@@ -145,7 +145,7 @@ function _skipper_workspace_ready(workspace::SkipperReadoutWorkspace,
         size(workspace.sample_sum) == frame_shape
 end
 
-_skipper_workspace_ready(::FrameReadoutWorkspace, ::Detector) = false
+_skipper_workspace_ready(::AbstractFrameReadoutWorkspace, ::Detector) = false
 
 function ensure_skipper_products!(det::Detector, n_samples::Int)
     current = readout_products(det)

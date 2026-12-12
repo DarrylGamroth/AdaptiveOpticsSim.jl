@@ -67,7 +67,7 @@ export influence_model, influence_width, mechanical_coupling, n_actuators
 
 export FunctionModalBasis, MatrixModalBasis, ZernikeOpticBasis
 export CartesianTiltBasis
-export ModalControllableOptic, TipTiltMirror, FocusStage
+export ModalControllableOptic, tip_tilt_mirror, focus_stage
 export set_command!
 export prepare_second_order_response, advance_response!, reset_response!
 public SecondOrderResponsePlan, PreparedSecondOrderResponse

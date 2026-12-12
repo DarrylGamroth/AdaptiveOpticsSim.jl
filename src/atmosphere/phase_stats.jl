@@ -50,9 +50,9 @@ end
     end
 end
 
-abstract type SubharmonicMode end
-struct FastSubharmonics <: SubharmonicMode end
-struct FidelitySubharmonics <: SubharmonicMode end
+abstract type AbstractSubharmonicMode end
+struct FastSubharmonics <: AbstractSubharmonicMode end
+struct FidelitySubharmonics <: AbstractSubharmonicMode end
 
 struct PhaseStatsWorkspace{T<:AbstractFloat,
     C<:AbstractMatrix{Complex{T}},
@@ -253,8 +253,8 @@ end
 function ft_sh_phase_screen(atm::KolmogorovAtmosphere, n::Int, delta::Real;
     l0::Real=1e-10, rng::AbstractRNG=runtime_rng(), return_psd::Bool=false,
     ws::Union{Nothing,PhaseStatsWorkspace}=nothing, subharmonics::Bool=true,
-    profile::FidelityProfile=default_fidelity_profile(),
-    mode::SubharmonicMode=default_subharmonic_mode(profile),
+    profile::AbstractFidelityProfile=default_fidelity_profile(),
+    mode::AbstractSubharmonicMode=default_subharmonic_mode(profile),
     n_levels::Union{Int,Nothing}=nothing, subharmonic_radius::Union{Int,Nothing}=nothing)
     phs, psd = ft_phase_screen(atm, n, delta; l0=l0, rng=rng, return_psd=true, ws=ws)
     if subharmonics

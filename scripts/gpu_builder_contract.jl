@@ -6,7 +6,7 @@ using LinearAlgebra
 using Test: @inferred
 
 function run_gpu_covariance_geometry_contract(::Type{B}) where
-    {B<:AdaptiveOpticsSim.Backends.GPUBackendTag}
+    {B<:AdaptiveOpticsSim.Backends.AbstractGPUBackendTag}
     T = Float32
     build_backend = Calibration.GPUArrayBuildBackend(B)
     BackendArray = AdaptiveOpticsSim.Backends.gpu_backend_array_type(B)
@@ -84,7 +84,7 @@ function run_gpu_covariance_geometry_contract(::Type{B}) where
     return nothing
 end
 
-function run_gpu_builder_smoke(::Type{B}) where {B<:AdaptiveOpticsSim.Backends.GPUBackendTag}
+function run_gpu_builder_smoke(::Type{B}) where {B<:AdaptiveOpticsSim.Backends.AbstractGPUBackendTag}
     AdaptiveOpticsSim.Backends.disable_scalar_backend!(B)
     BackendArray = AdaptiveOpticsSim.Backends.gpu_backend_array_type(B)
     BackendArray === nothing && error("GPU backend $(B) is not available")

@@ -75,7 +75,7 @@ captured_graph_step_allocation_budget(::Type{Backends.AMDGPUBackendTag}) = 0
 
 function run_graph_rng_capture_replay(
     ::Type{B},
-) where {B<:Backends.GPUBackendTag}
+) where {B<:Backends.AbstractGPUBackendTag}
     BackendArray = Backends.gpu_backend_array_type(B)
     output = BackendArray(zeros(Float32, 256))
     poisson_output = BackendArray(fill(8.0f0, 256))
@@ -142,7 +142,7 @@ function run_graph_rng_capture_replay(
     return nothing
 end
 
-function require_backend_target!(::Type{B}) where {B<:Backends.GPUBackendTag}
+function require_backend_target!(::Type{B}) where {B<:Backends.AbstractGPUBackendTag}
     pkg = backend_package_name(B)
     pkg_path = Base.find_package(pkg)
     pkg_path === nothing && error("$(backend_label(B)) target requires $(pkg).jl in the active environment")
@@ -152,7 +152,7 @@ function require_backend_target!(::Type{B}) where {B<:Backends.GPUBackendTag}
     return nothing
 end
 
-function run_gpu_backend_target(::Type{B}) where {B<:Backends.GPUBackendTag}
+function run_gpu_backend_target(::Type{B}) where {B<:Backends.AbstractGPUBackendTag}
     require_backend_target!(B)
     @testset "$(backend_label(B)) hardware target" begin
         run_captured_coordinate_gaussian_graph_execution_smoke(B)
@@ -253,7 +253,7 @@ end
 
 function run_grouped_graph_execution_smoke(
     ::Type{B},
-) where {B<:Backends.GPUBackendTag}
+) where {B<:Backends.AbstractGPUBackendTag}
     BackendArray = Backends.gpu_backend_array_type(B)
     grouped_coefficients_a = BackendArray(Float32[1, 2])
     grouped_coefficients_b = BackendArray(Float32[3, 4])
@@ -389,7 +389,7 @@ end
 
 function run_captured_coordinate_gaussian_graph_execution_smoke(
     ::Type{B},
-) where {B<:Backends.GPUBackendTag}
+) where {B<:Backends.AbstractGPUBackendTag}
     BackendArray = Backends.gpu_backend_array_type(B)
     first_command = Float32[2, -1, 0.5, 1.5, -0.25] .* 1.0f-8
     second_command = Float32[-1, 2, -0.5, 0.25, 1] .* 1.0f-8
@@ -585,7 +585,7 @@ end
 
 function run_captured_detector_replay_smoke(
     ::Type{B},
-) where {B<:Backends.GPUBackendTag}
+) where {B<:Backends.AbstractGPUBackendTag}
     BackendArray = Backends.gpu_backend_array_type(B)
     target = compute_device(BackendArray(zeros(Float32, 1)))
 
@@ -712,7 +712,7 @@ end
 # Bounded parity qualification for the centered fractional detector sampler.
 function run_shack_hartmann_sampling_parity(
     ::Type{B},
-) where {B<:Backends.GPUBackendTag}
+) where {B<:Backends.AbstractGPUBackendTag}
     BackendArray = Backends.gpu_backend_array_type(B)
     for resolution in (15, 16), scale in (0.937, 0.697, 1e25),
             half_pixel_shift in (false, true)
@@ -791,7 +791,7 @@ end
 
 function run_captured_wfs_replay_smoke(
     ::Type{B},
-) where {B<:Backends.GPUBackendTag}
+) where {B<:Backends.AbstractGPUBackendTag}
     BackendArray = Backends.gpu_backend_array_type(B)
 
     sh_opd = BackendArray(zeros(Float32, 16, 16))
@@ -930,7 +930,7 @@ end
 
 function run_captured_atmosphere_replay_smoke(
     ::Type{B},
-) where {B<:Backends.GPUBackendTag}
+) where {B<:Backends.AbstractGPUBackendTag}
     BackendArray = Backends.gpu_backend_array_type(B)
     target = compute_device(BackendArray(zeros(Float32, 1)))
     native_frame, native_draws = _check_captured_atmosphere_replay(target, false)
@@ -1047,7 +1047,7 @@ end
 
 function run_captured_graph_execution_smoke(
     ::Type{B},
-) where {B<:Backends.GPUBackendTag}
+) where {B<:Backends.AbstractGPUBackendTag}
     BackendArray = Backends.gpu_backend_array_type(B)
     command = BackendArray(Float32[2, -1, 0.5, 1.5, -0.25] .* 1.0f-8)
     actuator_grid_indices = BackendArray(Int32[1, 3, 5, 7, 9])
@@ -1138,7 +1138,7 @@ _dependency_graph_step_allocation_bytes(graph) = @allocated step_graph!(graph)
 
 function run_dependency_ordered_graph_execution_smoke(
     ::Type{B},
-) where {B<:Backends.GPUBackendTag}
+) where {B<:Backends.AbstractGPUBackendTag}
     BackendArray = Backends.gpu_backend_array_type(B)
     schema = "test.graph.dependency-opd-m.f32/1"
     input_host = reshape(Float32[2, 4, -1, 3], 2, 2) .* 1.0f-8
@@ -1198,7 +1198,7 @@ end
 
 function run_algorithm_graph_backend_smoke(
     ::Type{B},
-) where {B<:Backends.GPUBackendTag}
+) where {B<:Backends.AbstractGPUBackendTag}
     BackendArray = Backends.gpu_backend_array_type(B)
     coefficients = BackendArray(Float32[0.1, 0.2])
     basis_host = zeros(Float32, 2, 2, 2)
@@ -1645,7 +1645,7 @@ function run_algorithm_graph_backend_smoke(
 end
 
 """
-    run_gpu_detector_target(::Type{<:Backends.GPUBackendTag})
+    run_gpu_detector_target(::Type{<:Backends.AbstractGPUBackendTag})
 
 Run the maintained detector qualification surface on a required hardware
 backend. This target deliberately excludes unrelated optics, WFS, control, and
@@ -1653,7 +1653,7 @@ orchestration checks so a failure in another subsystem cannot hide detector
 qualification evidence. The complete hardware target remains the release
 integration gate.
 """
-function run_gpu_detector_target(::Type{B}) where {B<:Backends.GPUBackendTag}
+function run_gpu_detector_target(::Type{B}) where {B<:Backends.AbstractGPUBackendTag}
     require_backend_target!(B)
     BackendArray = Backends.gpu_backend_array_type(B)
     @test BackendArray !== nothing
@@ -1673,7 +1673,7 @@ end
 
 function run_revolt_like_hil_backend_smoke(
     ::Type{B},
-) where {B<:Backends.GPUBackendTag}
+) where {B<:Backends.AbstractGPUBackendTag}
     config_dir = normpath(joinpath(@__DIR__, "..", "benchmarks", "assets", "revolt_like"))
     backend_name = lowercase(backend_label(B))
     cpu_ctx = build_revolt_like_hil_context(;

@@ -69,7 +69,7 @@ end
 function independent_optic_apply_probe()
     tel = Telescope(resolution=24, diameter=8.0, central_obstruction=0.0)
     pupil = PupilFunction(tel)
-    optic = TipTiltMirror(tel; scale=1.0)
+    optic = tip_tilt_mirror(tel; scale=1.0)
     command = [1e-8, -2e-8]
     set_command!(optic, command)
     return function ()

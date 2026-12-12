@@ -35,7 +35,7 @@ export PyramidWFS
 export BiOEdgeWFS
 export ZernikeWFS
 export CurvatureWFS
-export CurvatureReadoutModel
+export AbstractCurvatureReadoutModel
 export CurvatureFrameReadout
 export CurvatureChannelReadout
 export CurvatureBranchResponse

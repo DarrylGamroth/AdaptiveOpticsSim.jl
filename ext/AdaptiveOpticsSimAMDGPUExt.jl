@@ -402,7 +402,7 @@ AdaptiveOpticsSim.Detectors._detector_value_strategy(
 ) = strategy
 AdaptiveOpticsSim.Detectors.can_apply_device_readout_correction(
     ::Backends.AcceleratorStyle{<:AMDGPU.ROCBackend},
-    ::AdaptiveOpticsSim.Detectors.FrameReadoutCorrectionModel,
+    ::AdaptiveOpticsSim.Detectors.AbstractFrameReadoutCorrectionModel,
 ) = false
 AdaptiveOpticsSim.Detectors.counting_output_execution_strategy(
     ::Type{<:Backends.AcceleratorStyle{<:AMDGPU.ROCBackend}},

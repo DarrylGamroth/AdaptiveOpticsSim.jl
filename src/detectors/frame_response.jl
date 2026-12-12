@@ -64,7 +64,7 @@ function _apply_separable_response!(style::AcceleratorStyle, frame::AbstractMatr
     return frame
 end
 
-function apply_response!(style::ExecutionStyle, model::GaussianPixelResponse, frame::AbstractMatrix, scratch::AbstractMatrix)
+function apply_response!(style::AbstractExecutionStyle, model::GaussianPixelResponse, frame::AbstractMatrix, scratch::AbstractMatrix)
     return _apply_separable_response!(style, frame, scratch, model.kernel, model.kernel)
 end
 
@@ -104,7 +104,7 @@ function apply_response!(style::AcceleratorStyle, model::SampledFrameResponse, f
     return frame
 end
 
-function apply_response!(style::ExecutionStyle, model::RectangularPixelAperture, frame::AbstractMatrix, scratch::AbstractMatrix)
+function apply_response!(style::AbstractExecutionStyle, model::RectangularPixelAperture, frame::AbstractMatrix, scratch::AbstractMatrix)
     return _apply_separable_response!(style, frame, scratch, model.kernel_y, model.kernel_x)
 end
 

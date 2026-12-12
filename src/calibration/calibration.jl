@@ -26,7 +26,7 @@ import ..Backends:
     AbstractArrayBackend,
     AcceleratorStyle,
     CPUBackend,
-    ExecutionStyle,
+    AbstractExecutionStyle,
     ScalarCPUStyle,
     _resolve_array_backend,
     backend,

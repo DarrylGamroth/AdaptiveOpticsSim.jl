@@ -17,7 +17,7 @@ using Statistics
 import ..AdaptiveOpticsCalibration: PhaseRetrieval
 
 import ..AdaptiveOpticsSim:
-    AdaptiveOpticsSimError,
+    AbstractAdaptiveOpticsSimError,
     AbstractDetector,
     DimensionMismatchError,
     InvalidConfiguration,
@@ -40,7 +40,7 @@ import ..Backends:
     CPUBackend,
     CUDABackend,
     DirectReductionStrategy,
-    ExecutionStyle,
+    AbstractExecutionStyle,
     HostComputeDevice,
     HostMirrorReductionStrategy,
     KernelLaunchPhase,
@@ -183,7 +183,7 @@ import ..Detectors:
     AbstractFrameResponse,
     AbstractQuantumEfficiencyModel,
     AveragedNonDestructiveReads,
-    BackgroundModel,
+    AbstractBackgroundModel,
     BadPixelMask,
     CCDSensor,
     CMOSSensor,
@@ -197,8 +197,8 @@ import ..Detectors:
     DetectorAcquisitionPlan,
     EMCCDSensor,
     FowlerSampling,
-    FrameReadoutCorrectionModel,
-    FrameSamplingMode,
+    AbstractFrameReadoutCorrectionModel,
+    AbstractFrameSamplingMode,
     AbstractFrameSensor,
     GaussianPixelResponse,
     HgCdTeSensor,

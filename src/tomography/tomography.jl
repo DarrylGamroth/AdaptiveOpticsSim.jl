@@ -35,7 +35,7 @@ import ..WavefrontSensors:
     n_valid_subapertures
 
 import ..Calibration:
-    BuildBackend,
+    AbstractBuildBackend,
     CPUBuildBackend,
     GPUArrayBuildBackend,
     InteractionMatrix,

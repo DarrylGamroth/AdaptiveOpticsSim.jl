@@ -67,8 +67,8 @@ function _tile_shack_hartmann_spot_cube!(rate_map::AbstractMatrix,
     return rate_map
 end
 
-function _tile_shack_hartmann_spot_cube!(::ExecutionStyle,
-    ::ExecutionStyle, rate_map::AbstractMatrix,
+function _tile_shack_hartmann_spot_cube!(::AbstractExecutionStyle,
+    ::AbstractExecutionStyle, rate_map::AbstractMatrix,
     spot_cube::AbstractArray, n_sub::Int, n_axis_1::Int, n_axis_2::Int,
     gap::Int, gap_value)
     throw(InvalidConfiguration(

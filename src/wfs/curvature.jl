@@ -90,8 +90,8 @@ Curvature wavefront sensor using propagated intra-/extra-focal detector planes.
 The sensor generates two defocused propagated photon-rate maps and exports them
 as a configurable detector-facing readout. Signal estimation belongs to the RTC.
 """
-abstract type CurvatureReadoutModel end
-struct CurvatureFrameReadout <: CurvatureReadoutModel end
+abstract type AbstractCurvatureReadoutModel end
+struct CurvatureFrameReadout <: AbstractCurvatureReadoutModel end
 
 """
     CurvatureChannelReadout()
@@ -99,7 +99,7 @@ struct CurvatureFrameReadout <: CurvatureReadoutModel end
 Map the positive- and negative-defocus Curvature WFS branches to two values per
 pupil sample for a compatible channel or counting detector.
 """
-struct CurvatureChannelReadout <: CurvatureReadoutModel end
+struct CurvatureChannelReadout <: AbstractCurvatureReadoutModel end
 
 """
     CurvatureBranchResponse(; plus_throughput=1, minus_throughput=1, plus_background=0, minus_background=0, T=Float64)
@@ -190,7 +190,7 @@ struct CurvatureOpticalFrontEnd{D,P,S}
 end
 
 """Run-immutable detector-facing Curvature readout mapping."""
-struct CurvatureAcquisitionPlan{R<:CurvatureReadoutModel}
+struct CurvatureAcquisitionPlan{R<:AbstractCurvatureReadoutModel}
     readout_model::R
 end
 
@@ -238,7 +238,7 @@ and negative branches apply equal and opposite phase at the input wavelength.
 readout.
 """
 function CurvatureWFS(tel::Telescope; pupil_samples::Int, defocus_rms_nm::Real=500.0,
-    diffraction_padding::Int=2, readout_model::CurvatureReadoutModel=CurvatureFrameReadout(),
+    diffraction_padding::Int=2, readout_model::AbstractCurvatureReadoutModel=CurvatureFrameReadout(),
     readout_crop_resolution::Integer=tel.params.resolution, readout_pixels_per_sample::Integer=1,
     branch_response::CurvatureBranchResponse=CurvatureBranchResponse(),
     T::Type{<:AbstractFloat}=Float64, backend::AbstractArrayBackend=backend(tel))
@@ -333,7 +333,7 @@ curvature_camera_dims(pupil_samples::Int, ::CurvatureChannelReadout) = (2, pupil
 curvature_camera_dims(pupil_samples::Int, readout_pixels_per_sample::Int, ::CurvatureFrameReadout) =
     (2 * pupil_samples * readout_pixels_per_sample, pupil_samples * readout_pixels_per_sample)
 curvature_camera_dims(pupil_samples::Int, readout_pixels_per_sample::Int, ::CurvatureChannelReadout) = (2, pupil_samples * pupil_samples)
-curvature_camera_frame(backend, ::Type{T}, pupil_samples::Int, readout_model::CurvatureReadoutModel;
+curvature_camera_frame(backend, ::Type{T}, pupil_samples::Int, readout_model::AbstractCurvatureReadoutModel;
     readout_pixels_per_sample::Int=1) where {T<:AbstractFloat} =
     backend{T}(undef, curvature_camera_dims(pupil_samples, readout_pixels_per_sample, readout_model)...)
 

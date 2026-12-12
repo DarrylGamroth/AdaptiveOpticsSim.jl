@@ -85,7 +85,7 @@ struct CommonContractWFS <: WavefrontSensors.AbstractWFS end
         :CurvatureOpticalFrontEnd,
         :photon_rate_maps,
         :CurvaturePackedAcquisition,
-        :CurvatureReadoutModel,
+        :AbstractCurvatureReadoutModel,
         :CurvatureFrameReadout,
         :CurvatureChannelReadout,
         :CurvatureBranchResponse,

@@ -15,7 +15,7 @@ using LinearAlgebra
 using Random
 
 import ..AdaptiveOpticsSim:
-    AdaptiveOpticsSimError,
+    AbstractAdaptiveOpticsSimError,
     InvalidConfiguration,
     _PoissonKey,
     _SPLITMIX64_INCREMENT,

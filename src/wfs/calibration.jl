@@ -113,7 +113,7 @@ end
 @inline detector_readout_correction_calibration_signature(
     ::NullFrameReadoutCorrection, sig::UInt) = sig
 
-@inline detector_sampling_calibration_signature(mode::FrameSamplingMode,
+@inline detector_sampling_calibration_signature(mode::AbstractFrameSamplingMode,
     sig::UInt) = hash(typeof(mode), sig)
 
 function detector_sampling_calibration_signature(
@@ -283,7 +283,7 @@ end
 
 @inline require_wfs_calibration_background_map(::NoBackground) = nothing
 
-function require_wfs_calibration_background_map(::BackgroundModel)
+function require_wfs_calibration_background_map(::AbstractBackgroundModel)
     throw(InvalidConfiguration(
         "detector-coupled WFS calibration does not support deterministic background-map subtraction"))
 end
@@ -310,7 +310,7 @@ end
     require_wfs_calibration_correction(model.stages)
 
 function require_wfs_calibration_correction(
-    ::FrameReadoutCorrectionModel)
+    ::AbstractFrameReadoutCorrectionModel)
     throw(InvalidConfiguration(
         "detector-coupled WFS calibration does not support this readout correction"))
 end
@@ -341,7 +341,7 @@ end
     return nothing
 end
 
-function require_wfs_hgcdte_sampling(::FrameSamplingMode,
+function require_wfs_hgcdte_sampling(::AbstractFrameSamplingMode,
     ::AbstractHgCdTeSensor, ::Detector)
     throw(InvalidConfiguration(
         "detector-coupled WFS calibration does not support this HgCdTe sampling mode"))

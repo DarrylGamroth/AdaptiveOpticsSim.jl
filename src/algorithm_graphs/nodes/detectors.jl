@@ -1,7 +1,7 @@
 struct CCDDetectorAcquisitionNode{T<:AbstractFloat} end
 
 """Construction values for one complete-frame single-read CCD acquisition."""
-struct CCDDetectorAcquisitionNodeConfig{T<:AbstractFloat,N<:NoiseModel}
+struct CCDDetectorAcquisitionNodeConfig{T<:AbstractFloat,N<:AbstractNoiseModel}
     rows::Int
     columns::Int
     binning::Int
@@ -327,7 +327,7 @@ end
 """Construction values for one complete-frame global-shutter CMOS acquisition."""
 struct CMOSDetectorAcquisitionNodeConfig{
     T<:AbstractFloat,
-    N<:NoiseModel,
+    N<:AbstractNoiseModel,
 }
     rows::Int
     columns::Int
@@ -645,7 +645,7 @@ struct EMCCDDetectorAcquisitionNode{T<:AbstractFloat} end
 """Construction values for one complete-frame linear-mode EMCCD acquisition."""
 struct EMCCDDetectorAcquisitionNodeConfig{
     T<:AbstractFloat,
-    N<:NoiseModel,
+    N<:AbstractNoiseModel,
 }
     rows::Int
     columns::Int

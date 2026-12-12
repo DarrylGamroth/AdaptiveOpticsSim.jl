@@ -8,10 +8,10 @@ using LinearAlgebra
 
 @static if Sys.isapple()
 
-abstract type AppleFFTDirection end
-struct AppleFFTForward <: AppleFFTDirection end
-struct AppleFFTInverse <: AppleFFTDirection end
-struct AppleFFTBackward <: AppleFFTDirection end
+abstract type AbstractAppleFFTDirection end
+struct AppleFFTForward <: AbstractAppleFFTDirection end
+struct AppleFFTInverse <: AbstractAppleFFTDirection end
+struct AppleFFTBackward <: AbstractAppleFFTDirection end
 
 """
 Type-stable Apple FFT plan with a vDSP fast path and an FFTW shape fallback.
@@ -23,7 +23,7 @@ concrete fallback field also lets resized prepared state cross the vDSP shape
 boundary without changing its Julia field type.
 """
 struct AdaptiveOpticsAppleFFTPlan{
-    T<:Union{Float32,Float64},N,D<:AppleFFTDirection,P,
+    T<:Union{Float32,Float64},N,D<:AbstractAppleFFTDirection,P,
 } <: AbstractFFTs.Plan{Complex{T}}
     setup::Union{Nothing,AppleAccelerate.FFTSetup{T}}
     real_buffer::Array{T,N}
@@ -65,7 +65,7 @@ end
 
 function _prepare_apple_fft_plan(
     ::Type{D}, buffer::Array{Complex{T},N}, dims, use_vdsp::Bool,
-) where {T<:Union{Float32,Float64},N,D<:AppleFFTDirection}
+) where {T<:Union{Float32,Float64},N,D<:AbstractAppleFFTDirection}
     # Preparing the concrete fallback provides a type witness that keeps this
     # wrapper stable when optical state is resized across the vDSP capability
     # boundary. Supported transforms do not retain or execute that FFTW plan.

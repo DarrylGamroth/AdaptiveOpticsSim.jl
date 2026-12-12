@@ -809,7 +809,7 @@ Analytic Gaussian models retain a lazy operator rather than an eager
 dense backend storage. Use `materialize_influence_matrix(dm)` in setup or
 calibration code that explicitly requires a dense matrix.
 """
-function build_influence_functions!(::ExecutionStyle, dm::DeformableMirror,
+function build_influence_functions!(::AbstractExecutionStyle, dm::DeformableMirror,
     tel::Telescope, ::GaussianInfluenceWidth, ::AbstractDMTopology)
     return _refresh_gaussian_influence_operator!(dm.state.modes, dm, tel)
 end
@@ -825,7 +825,7 @@ function _refresh_gaussian_influence_operator!(
     return dm
 end
 
-function build_influence_functions!(style::ExecutionStyle,
+function build_influence_functions!(style::AbstractExecutionStyle,
     dm::DeformableMirror, tel::Telescope,
     model::GaussianMechanicalCoupling, topology::AbstractDMTopology)
     return build_influence_functions!(style, dm, tel,

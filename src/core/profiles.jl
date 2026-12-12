@@ -1,6 +1,6 @@
-abstract type FidelityProfile end
+abstract type AbstractFidelityProfile end
 
-struct ScientificProfile <: FidelityProfile end
-struct FastProfile <: FidelityProfile end
+struct ScientificProfile <: AbstractFidelityProfile end
+struct FastProfile <: AbstractFidelityProfile end
 
 default_fidelity_profile() = ScientificProfile()

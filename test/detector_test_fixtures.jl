@@ -29,7 +29,7 @@ struct UnkeyedCalibrationFrameResponse{T<:AbstractFloat} <:
 end
 
 struct UnsupportedExactTargetReadoutProducts <:
-    AdaptiveOpticsSim.Detectors.FrameReadoutProducts
+    AdaptiveOpticsSim.Detectors.AbstractFrameReadoutProducts
 end
 
 function AdaptiveOpticsSim.Detectors.convert_frame_response_model(

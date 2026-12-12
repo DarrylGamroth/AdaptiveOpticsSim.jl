@@ -1,4 +1,4 @@
-abstract type NoiseModel end
+abstract type AbstractNoiseModel end
 
 """
     AbstractSensor
@@ -13,9 +13,9 @@ abstract type AbstractCountingSensor <: AbstractSensor end
 
 abstract type AbstractFrameDetector <: AbstractDetector end
 abstract type AbstractCountingDetector <: AbstractDetector end
-abstract type CountingDeadTimeModel end
+abstract type AbstractCountingDeadTimeModel end
 abstract type AbstractCountingGateModel end
-abstract type CountingMeanResponseModel end
+abstract type AbstractCountingMeanResponseModel end
 abstract type AbstractDetectorResponse end
 
 """
@@ -29,17 +29,17 @@ coupling, QE, noise, or readout.
 A usable subtype defines compatible `convert_frame_response_model`,
 `validate_frame_response_model`, and `response_family` methods, plus
 `apply_response!(style, response, frame, scratch)` for every supported
-`ExecutionStyle`. That method overwrites and returns `frame` using `scratch`.
+`AbstractExecutionStyle`. That method overwrites and returns `frame` using `scratch`.
 """
 abstract type AbstractFrameResponse <: AbstractDetectorResponse end
 abstract type AbstractChargeCouplingModel end
-abstract type BackgroundModel end
+abstract type AbstractBackgroundModel end
 abstract type AbstractDetectorDefectModel end
-abstract type FrameSamplingMode end
+abstract type AbstractFrameSamplingMode end
 abstract type AbstractFrameTimingModel end
-abstract type FrameReadoutCorrectionModel end
-abstract type FrameReadoutProducts end
-abstract type FrameReadoutWorkspace end
+abstract type AbstractFrameReadoutCorrectionModel end
+abstract type AbstractFrameReadoutProducts end
+abstract type AbstractFrameReadoutWorkspace end
 abstract type AbstractFrameNonlinearityModel end
 abstract type AbstractPersistenceModel end
 abstract type AbstractDetectorThermalModel end
@@ -90,15 +90,15 @@ supports_detector_response(::AbstractSensor, ::AbstractDetectorResponse) = false
 supports_detector_response(::AbstractFrameSensor, ::AbstractFrameResponse) = true
 supports_multi_read_readout_products(::AbstractFrameSensor) = false
 
-struct SingleRead <: FrameSamplingMode end
+struct SingleRead <: AbstractFrameSamplingMode end
 
-struct AveragedNonDestructiveReads <: FrameSamplingMode
+struct AveragedNonDestructiveReads <: AbstractFrameSamplingMode
     n_reads::Int
 end
 
-struct CorrelatedDoubleSampling <: FrameSamplingMode end
+struct CorrelatedDoubleSampling <: AbstractFrameSamplingMode end
 
-struct FowlerSampling <: FrameSamplingMode
+struct FowlerSampling <: AbstractFrameSamplingMode
     n_pairs::Int
 end
 
@@ -110,7 +110,7 @@ integration. The detector output remains in integrated-frame units and is the
 fitted slope multiplied by the exposure duration. At least two reads are
 required so that both an intercept and slope can be estimated.
 """
-struct UpTheRampSampling <: FrameSamplingMode
+struct UpTheRampSampling <: AbstractFrameSamplingMode
     n_reads::Int
 end
 
@@ -120,7 +120,7 @@ end
 Repeated nondestructive sampling of a CCD charge packet. The detector keeps a
 streaming mean and does not retain a rows-by-columns-by-samples cube.
 """
-struct SkipperSampling <: FrameSamplingMode
+struct SkipperSampling <: AbstractFrameSamplingMode
     n_samples::Int
 end
 
@@ -187,7 +187,7 @@ frame_sampling_signal_reads(mode::FowlerSampling) = mode.n_pairs
 frame_sampling_signal_reads(mode::UpTheRampSampling) = mode.n_reads
 frame_sampling_signal_reads(mode::SkipperSampling) = mode.n_samples
 
-effective_readout_sigma(::FrameSamplingMode, sigma) = sigma
+effective_readout_sigma(::AbstractFrameSamplingMode, sigma) = sigma
 effective_readout_sigma(mode::AveragedNonDestructiveReads, sigma) = sigma / sqrt(mode.n_reads)
 effective_readout_sigma(::CorrelatedDoubleSampling, sigma) = sigma * sqrt(2)
 effective_readout_sigma(mode::FowlerSampling, sigma) = sigma * sqrt(2 / mode.n_pairs)
@@ -222,9 +222,9 @@ function validate_frame_sampling_mode(mode::SkipperSampling)
     return mode
 end
 
-struct NullFrameReadoutCorrection <: FrameReadoutCorrectionModel end
+struct NullFrameReadoutCorrection <: AbstractFrameReadoutCorrectionModel end
 
-struct ReferencePixelCommonModeCorrection <: FrameReadoutCorrectionModel
+struct ReferencePixelCommonModeCorrection <: AbstractFrameReadoutCorrectionModel
     edge_rows::Int
     edge_cols::Int
     function ReferencePixelCommonModeCorrection(edge_rows::Integer=4, edge_cols::Integer=4)
@@ -236,7 +236,7 @@ struct ReferencePixelCommonModeCorrection <: FrameReadoutCorrectionModel
     end
 end
 
-struct ReferenceRowCommonModeCorrection <: FrameReadoutCorrectionModel
+struct ReferenceRowCommonModeCorrection <: AbstractFrameReadoutCorrectionModel
     edge_cols::Int
     function ReferenceRowCommonModeCorrection(edge_cols::Integer=4)
         edge_cols > 0 || throw(InvalidConfiguration("ReferenceRowCommonModeCorrection edge_cols must be > 0"))
@@ -244,7 +244,7 @@ struct ReferenceRowCommonModeCorrection <: FrameReadoutCorrectionModel
     end
 end
 
-struct ReferenceColumnCommonModeCorrection <: FrameReadoutCorrectionModel
+struct ReferenceColumnCommonModeCorrection <: AbstractFrameReadoutCorrectionModel
     edge_rows::Int
     function ReferenceColumnCommonModeCorrection(edge_rows::Integer=4)
         edge_rows > 0 || throw(InvalidConfiguration("ReferenceColumnCommonModeCorrection edge_rows must be > 0"))
@@ -252,7 +252,7 @@ struct ReferenceColumnCommonModeCorrection <: FrameReadoutCorrectionModel
     end
 end
 
-struct ReferenceOutputCommonModeCorrection <: FrameReadoutCorrectionModel
+struct ReferenceOutputCommonModeCorrection <: AbstractFrameReadoutCorrectionModel
     output_cols::Int
     edge_rows::Int
     edge_cols::Int
@@ -266,17 +266,17 @@ struct ReferenceOutputCommonModeCorrection <: FrameReadoutCorrectionModel
     end
 end
 
-struct CompositeFrameReadoutCorrection{M<:Tuple} <: FrameReadoutCorrectionModel
+struct CompositeFrameReadoutCorrection{M<:Tuple} <: AbstractFrameReadoutCorrectionModel
     stages::M
-    function CompositeFrameReadoutCorrection(stages::Tuple{Vararg{FrameReadoutCorrectionModel}})
+    function CompositeFrameReadoutCorrection(stages::Tuple{Vararg{AbstractFrameReadoutCorrectionModel}})
         isempty(stages) && throw(InvalidConfiguration("CompositeFrameReadoutCorrection requires at least one stage"))
         return new{typeof(stages)}(stages)
     end
 end
 
 CompositeFrameReadoutCorrection(stages::Tuple) =
-    throw(InvalidConfiguration("CompositeFrameReadoutCorrection stages must be FrameReadoutCorrectionModel values"))
-CompositeFrameReadoutCorrection(stages::FrameReadoutCorrectionModel...) = CompositeFrameReadoutCorrection(tuple(stages...))
+    throw(InvalidConfiguration("CompositeFrameReadoutCorrection stages must be AbstractFrameReadoutCorrectionModel values"))
+CompositeFrameReadoutCorrection(stages::AbstractFrameReadoutCorrectionModel...) = CompositeFrameReadoutCorrection(tuple(stages...))
 
 readout_correction_symbol(::NullFrameReadoutCorrection) = :none
 readout_correction_symbol(::ReferencePixelCommonModeCorrection) = :reference_pixel_common_mode
@@ -285,11 +285,11 @@ readout_correction_symbol(::ReferenceColumnCommonModeCorrection) = :reference_co
 readout_correction_symbol(::ReferenceOutputCommonModeCorrection) = :reference_output_common_mode
 readout_correction_symbol(::CompositeFrameReadoutCorrection) = :composite
 
-is_null_readout_correction(::FrameReadoutCorrectionModel) = false
+is_null_readout_correction(::AbstractFrameReadoutCorrectionModel) = false
 is_null_readout_correction(::NullFrameReadoutCorrection) = true
 
-correction_edge_rows(::FrameReadoutCorrectionModel) = nothing
-correction_edge_cols(::FrameReadoutCorrectionModel) = nothing
+correction_edge_rows(::AbstractFrameReadoutCorrectionModel) = nothing
+correction_edge_cols(::AbstractFrameReadoutCorrectionModel) = nothing
 correction_edge_rows(model::ReferencePixelCommonModeCorrection) = model.edge_rows
 correction_edge_cols(model::ReferencePixelCommonModeCorrection) = model.edge_cols
 correction_edge_rows(model::ReferenceColumnCommonModeCorrection) = model.edge_rows
@@ -297,14 +297,14 @@ correction_edge_cols(model::ReferenceRowCommonModeCorrection) = model.edge_cols
 correction_edge_rows(model::ReferenceOutputCommonModeCorrection) = model.edge_rows
 correction_edge_cols(model::ReferenceOutputCommonModeCorrection) = model.edge_cols
 
-correction_group_rows(::FrameReadoutCorrectionModel) = nothing
-correction_group_cols(::FrameReadoutCorrectionModel) = nothing
+correction_group_rows(::AbstractFrameReadoutCorrectionModel) = nothing
+correction_group_cols(::AbstractFrameReadoutCorrectionModel) = nothing
 correction_group_cols(model::ReferenceOutputCommonModeCorrection) = model.output_cols
 
-correction_stage_count(::FrameReadoutCorrectionModel) = 1
+correction_stage_count(::AbstractFrameReadoutCorrectionModel) = 1
 correction_stage_count(model::CompositeFrameReadoutCorrection) = length(model.stages)
 
-supports_batched_readout_correction(::FrameReadoutCorrectionModel) = false
+supports_batched_readout_correction(::AbstractFrameReadoutCorrectionModel) = false
 supports_batched_readout_correction(::NullFrameReadoutCorrection) = true
 supports_batched_readout_correction(::ReferencePixelCommonModeCorrection) = true
 supports_batched_readout_correction(::ReferenceRowCommonModeCorrection) = true
@@ -313,16 +313,16 @@ supports_batched_readout_correction(::ReferenceOutputCommonModeCorrection) = tru
 supports_batched_readout_correction(model::CompositeFrameReadoutCorrection) =
     all(supports_batched_readout_correction, model.stages)
 
-struct NoFrameReadoutProducts <: FrameReadoutProducts end
-struct NoFrameReadoutWorkspace <: FrameReadoutWorkspace end
+struct NoFrameReadoutProducts <: AbstractFrameReadoutProducts end
+struct NoFrameReadoutWorkspace <: AbstractFrameReadoutWorkspace end
 
-struct SkipperReadoutProducts{A<:AbstractMatrix} <: FrameReadoutProducts
+struct SkipperReadoutProducts{A<:AbstractMatrix} <: AbstractFrameReadoutProducts
     mean_frame::A
     sample_count::Int
 end
 
 mutable struct SkipperReadoutWorkspace{A<:AbstractMatrix} <:
-    FrameReadoutWorkspace
+    AbstractFrameReadoutWorkspace
     baseline_frame::A
     sample_sum::A
 end
@@ -854,7 +854,7 @@ end
 
 DutyCycleGate(duty_cycle::Real) = DutyCycleGate{Float64}(float(duty_cycle))
 
-struct NullCountingMeanResponse <: CountingMeanResponseModel end
+struct NullCountingMeanResponse <: AbstractCountingMeanResponseModel end
 
 """
     FirstOrderAfterpulseMeanResponse(mean_afterpulses_per_detection)
@@ -864,7 +864,7 @@ nonnegative mean number of first-order afterpulse counts per detection. This
 accumulated-count approximation does not model avalanche history or event-time
 statistics.
 """
-struct FirstOrderAfterpulseMeanResponse{T<:AbstractFloat} <: CountingMeanResponseModel
+struct FirstOrderAfterpulseMeanResponse{T<:AbstractFloat} <: AbstractCountingMeanResponseModel
     mean_afterpulses_per_detection::T
 end
 
@@ -881,7 +881,7 @@ Redistribute the selected fraction of each cell's expected count equally among
 its orthogonal in-bounds neighbors. The operation conserves the array sum and
 does not imply optical blur, electrical crosstalk, or detector MTF.
 """
-struct NearestNeighborCountRedistribution{T<:AbstractFloat} <: CountingMeanResponseModel
+struct NearestNeighborCountRedistribution{T<:AbstractFloat} <: AbstractCountingMeanResponseModel
     redistribution_fraction::T
 end
 
@@ -890,9 +890,9 @@ function NearestNeighborCountRedistribution(redistribution_fraction::Real)
         float(redistribution_fraction))
 end
 
-struct CompositeCountingMeanResponse{M<:Tuple} <: CountingMeanResponseModel
+struct CompositeCountingMeanResponse{M<:Tuple} <: AbstractCountingMeanResponseModel
     stages::M
-    function CompositeCountingMeanResponse(stages::Tuple{Vararg{CountingMeanResponseModel}})
+    function CompositeCountingMeanResponse(stages::Tuple{Vararg{AbstractCountingMeanResponseModel}})
         isempty(stages) && throw(InvalidConfiguration("CompositeCountingMeanResponse requires at least one stage"))
         return new{typeof(stages)}(stages)
     end
@@ -900,9 +900,9 @@ end
 
 function CompositeCountingMeanResponse(stages::Tuple)
     throw(InvalidConfiguration(
-        "CompositeCountingMeanResponse stages must be CountingMeanResponseModel values"))
+        "CompositeCountingMeanResponse stages must be AbstractCountingMeanResponseModel values"))
 end
-CompositeCountingMeanResponse(stages::CountingMeanResponseModel...) = CompositeCountingMeanResponse(tuple(stages...))
+CompositeCountingMeanResponse(stages::AbstractCountingMeanResponseModel...) = CompositeCountingMeanResponse(tuple(stages...))
 
 counting_gate_symbol(::NullCountingGate) = :none
 counting_gate_symbol(::DutyCycleGate) = :duty_cycle
@@ -947,14 +947,14 @@ function BadPixelMask(mask::AbstractMatrix{Bool}; throughput::Real=0.0, T::Type{
             backend_mask, T(throughput)))
 end
 
-struct SampledFrameReadoutProducts{A<:AbstractMatrix,C} <: FrameReadoutProducts
+struct SampledFrameReadoutProducts{A<:AbstractMatrix,C} <: AbstractFrameReadoutProducts
     reference_frame::Union{Nothing,A}
     signal_frame::A
     read_cube::Union{Nothing,C}
 end
 
 mutable struct MultiReadFrameReadoutProducts{A<:AbstractMatrix,C,V} <:
-    FrameReadoutProducts
+    AbstractFrameReadoutProducts
     const reference_frame::Union{Nothing,A}
     const signal_frame::A
     const combined_frame::A
@@ -978,7 +978,7 @@ end
 mutable struct MultiReadFrameReadoutWorkspace{
     A<:AbstractMatrix,
     C,
-} <: FrameReadoutWorkspace
+} <: AbstractFrameReadoutWorkspace
     reference_average::A
     signal_average::A
     reference_cube::Union{Nothing,C}
@@ -1003,7 +1003,7 @@ mutable struct UpTheRampReadoutProducts{
     C<:AbstractArray,
     V<:AbstractVector,
 } <:
-    FrameReadoutProducts
+    AbstractFrameReadoutProducts
     slope_frame::A
     intercept_frame::A
     integrated_frame::A
@@ -1016,7 +1016,7 @@ end
 mutable struct UpTheRampReadoutWorkspace{
     A<:AbstractMatrix,
     C<:AbstractArray,
-} <: FrameReadoutWorkspace
+} <: AbstractFrameReadoutWorkspace
     slope::A
     intercept::A
     integrated::A
@@ -1053,14 +1053,14 @@ function SampledFrameReadoutProducts(reference_frame::Union{Nothing,A}, signal_f
     return SampledFrameReadoutProducts{A,C}(reference_frame, signal_frame, read_cube)
 end
 
-struct NoiseNone <: NoiseModel end
-struct NoisePhoton <: NoiseModel end
+struct NoiseNone <: AbstractNoiseModel end
+struct NoisePhoton <: AbstractNoiseModel end
 
-struct NoiseReadout{T<:AbstractFloat} <: NoiseModel
+struct NoiseReadout{T<:AbstractFloat} <: AbstractNoiseModel
     sigma::T
 end
 
-struct NoisePhotonReadout{T<:AbstractFloat} <: NoiseModel
+struct NoisePhotonReadout{T<:AbstractFloat} <: AbstractNoiseModel
     sigma::T
 end
 
@@ -1191,7 +1191,7 @@ end
 
 @inline _frame_response_kernel_sum(kernel) = _frame_response_kernel_sum(execution_style(kernel), kernel)
 @inline _frame_response_kernel_sum(::ScalarCPUStyle, kernel) = sum(kernel)
-@inline _frame_response_kernel_sum(::ExecutionStyle, kernel) = sum(Array(kernel))
+@inline _frame_response_kernel_sum(::AbstractExecutionStyle, kernel) = sum(Array(kernel))
 
 function _validate_physical_response_kernel(kernel::AbstractArray{T},
     label::AbstractString; require_nonamplifying::Bool=true) where {T<:AbstractFloat}
@@ -1356,13 +1356,13 @@ charge_coupling_symbol(::InterpixelCapacitance) = :interpixel_capacitance
 charge_coupling_support(::NullChargeCoupling) = (nothing, nothing)
 charge_coupling_support(model::InterpixelCapacitance) = size(model.response.kernel)
 
-struct NoBackground <: BackgroundModel end
+struct NoBackground <: AbstractBackgroundModel end
 
-struct ScalarBackground{T<:AbstractFloat} <: BackgroundModel
+struct ScalarBackground{T<:AbstractFloat} <: AbstractBackgroundModel
     level::T
 end
 
-struct BackgroundFrame{T<:AbstractFloat,A<:AbstractMatrix{T}} <: BackgroundModel
+struct BackgroundFrame{T<:AbstractFloat,A<:AbstractMatrix{T}} <: AbstractBackgroundModel
     map::A
     function BackgroundFrame{T,A}(::OwnedDetectorParameterToken,
         map::A) where {T<:AbstractFloat,A<:AbstractMatrix{T}}
@@ -1749,7 +1749,7 @@ end
 struct DetectorParams{T<:AbstractFloat,S<:AbstractSensor,QE<:AbstractQuantumEfficiencyModel,R<:AbstractFrameResponse,
     CC<:AbstractChargeCouplingModel,
     D<:AbstractDetectorDefectModel,FT<:AbstractFrameTimingModel,
-    C<:FrameReadoutCorrectionModel,NL<:AbstractFrameNonlinearityModel,
+    C<:AbstractFrameReadoutCorrectionModel,NL<:AbstractFrameNonlinearityModel,
     TM<:AbstractDetectorThermalModel}
     exposure_duration::T
     qe::T
@@ -1788,7 +1788,7 @@ mutable struct DetectorWorkspace{
     T<:AbstractFloat,
     A<:AbstractMatrix{T},
     OH,
-    RW<:FrameReadoutWorkspace,
+    RW<:AbstractFrameReadoutWorkspace,
 }
     presampling_buffer::A
     presampling_scratch::A
@@ -1805,7 +1805,7 @@ end
 mutable struct DetectorProducts{
     A<:AbstractMatrix,
     O,
-    P<:FrameReadoutProducts,
+    P<:AbstractFrameReadoutProducts,
 }
     frame::A
     output_buffer::O
@@ -1813,13 +1813,13 @@ mutable struct DetectorProducts{
 end
 
 mutable struct Detector{
-    N<:NoiseModel,
+    N<:AbstractNoiseModel,
     P<:DetectorParams,
     S<:DetectorState,
     W<:DetectorWorkspace,
     O<:DetectorProducts,
-    BF<:BackgroundModel,
-    BM<:BackgroundModel,
+    BF<:AbstractBackgroundModel,
+    BM<:AbstractBackgroundModel,
     B<:AbstractArrayBackend,
 } <: AbstractFrameDetector
     const noise::N

@@ -274,7 +274,7 @@ end
     return background
 end
 
-function _validate_target(background::BackgroundModel,
+function _validate_target(background::AbstractBackgroundModel,
     ::AbstractComputeDevice,
     label::AbstractString,
 )
@@ -299,7 +299,7 @@ end
     return detector
 end
 
-@inline function _require_readout_layout(products::FrameReadoutProducts,
+@inline function _require_readout_layout(products::AbstractFrameReadoutProducts,
     expected_fields::Tuple,
 )
     fieldnames(typeof(products)) == expected_fields || throw(
@@ -365,7 +365,7 @@ function _validate_target(
     return products
 end
 
-function _validate_target(products::FrameReadoutProducts, ::AbstractComputeDevice)
+function _validate_target(products::AbstractFrameReadoutProducts, ::AbstractComputeDevice)
     throw(InvalidConfiguration(
         "no exact-target validator is defined for detector readout products " *
         "$(typeof(products))"))
@@ -410,7 +410,7 @@ function _validate_target(
     return workspace
 end
 
-function _validate_target(workspace::FrameReadoutWorkspace, ::AbstractComputeDevice)
+function _validate_target(workspace::AbstractFrameReadoutWorkspace, ::AbstractComputeDevice)
     throw(InvalidConfiguration(
         "no exact-target validator is defined for detector readout workspace " *
         "$(typeof(workspace))"))

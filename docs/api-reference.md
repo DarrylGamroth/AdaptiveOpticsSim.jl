@@ -66,7 +66,8 @@ Major families:
 - plane, coordinate, spectral, normalization, and spatial-measure metadata
 - aperture masks, NCPA, OPD maps, spatial filters, and Zernike bases
 - Fraunhofer/Fresnel propagation and direct imaging
-- `DeformableMirror`, modal controllable optics, tip/tilt and focus stages
+- `DeformableMirror` and `ModalControllableOptic`, including the
+  `tip_tilt_mirror` and `focus_stage` factories
 - reusable WFS optics such as microlens arrays and focal-plane masks
 
 Use `prepare_spatial_filter` and `apply_spatial_filter!` for focal-plane filtering.

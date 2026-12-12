@@ -209,11 +209,11 @@ function _pyramid_modulation_batch_size(
     return 1
 end
 
-@inline _pyramid_modulation_batch_limit(::ExecutionStyle, field,
+@inline _pyramid_modulation_batch_limit(::AbstractExecutionStyle, field,
     point_count::Int, plane_bytes::Int) =
     _PYRAMID_ACCELERATOR_MODULATION_BATCH_LIMIT
 
-@inline _pyramid_modulation_batch_budget_bytes(::ExecutionStyle, field,
+@inline _pyramid_modulation_batch_budget_bytes(::AbstractExecutionStyle, field,
     point_count::Int, plane_bytes::Int) =
     _PYRAMID_ACCELERATOR_MODULATION_BATCH_BUDGET_BYTES
 
@@ -244,7 +244,7 @@ function _prepare_pyramid_transpose_fft(field_stack)
     return first(pair.forward), last(pair.backward), workspace
 end
 
-@inline _prepare_pyramid_modulation_fft(::ExecutionStyle, field_stack,
+@inline _prepare_pyramid_modulation_fft(::AbstractExecutionStyle, field_stack,
     point_count::Int) = _prepare_pyramid_native_fft(field_stack)
 
 # A resized propagation owner preserves its concrete FFT workspace family,
@@ -670,7 +670,7 @@ end
     sample, ::Type{T}) where {T<:AbstractFloat} =
     T(qe_at(model, sample.wavelength))
 
-function accumulate_pyramid_spectral_intensity!(style::ExecutionStyle,
+function accumulate_pyramid_spectral_intensity!(style::AbstractExecutionStyle,
     wfs::PyramidWFS, pupil::PupilFunction, src::SpectralSource,
     qe_model::Union{Nothing,AbstractQuantumEfficiencyModel},
     modulation=pyramid_operating_modulation(wfs))
@@ -688,7 +688,7 @@ function accumulate_pyramid_spectral_intensity!(style::ExecutionStyle,
     return reduce_grouped_stack!(style, pyramid_propagation_workspace(wfs).intensity, stack, count)
 end
 
-accumulate_pyramid_spectral_intensity!(style::ExecutionStyle,
+accumulate_pyramid_spectral_intensity!(style::AbstractExecutionStyle,
     wfs::PyramidWFS, pupil::PupilFunction, src::SpectralSource) =
     accumulate_pyramid_spectral_intensity!(style, wfs, pupil, src, nothing)
 

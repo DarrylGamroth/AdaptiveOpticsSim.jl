@@ -141,7 +141,7 @@ end
 end
 
 @inline function _supports_enqueued_detector_acquisition(
-    ::ExecutionStyle,
+    ::AbstractExecutionStyle,
     prepared::PreparedDetectorAcquisition,
     output,
 )

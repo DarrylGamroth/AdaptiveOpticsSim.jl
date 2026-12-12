@@ -69,7 +69,7 @@ runtime backend.
 function basis_projector(basis::AbstractMatrix{T};
     method::_AOC_RECONSTRUCTORS.AbstractSVDInverse=
         _default_svd_inverse_method(T),
-    build_backend::BuildBackend=
+    build_backend::AbstractBuildBackend=
         default_runtime_calibration_build_backend(basis),
 ) where {T<:AbstractFloat}
     product = _prepare_svd_reconstructor(basis, method)

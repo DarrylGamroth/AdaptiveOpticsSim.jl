@@ -6,10 +6,10 @@
 # `SpatialFilterWorkspace` owns the single-writer FFT plans and scratch.
 # `PreparedSpatialFilter` binds exact caller-visible input and output products.
 #
-abstract type SpatialFilterShape end
-struct CircularFilter <: SpatialFilterShape end
-struct SquareFilter <: SpatialFilterShape end
-struct FoucaultFilter <: SpatialFilterShape end
+abstract type AbstractSpatialFilterShape end
+struct CircularFilter <: AbstractSpatialFilterShape end
+struct SquareFilter <: AbstractSpatialFilterShape end
+struct FoucaultFilter <: AbstractSpatialFilterShape end
 
 struct SpatialFilterParams{T<:AbstractFloat}
     diameter::T
@@ -19,7 +19,7 @@ struct SpatialFilterParams{T<:AbstractFloat}
 end
 
 struct SpatialFilter{
-    S<:SpatialFilterShape,
+    S<:AbstractSpatialFilterShape,
     P<:SpatialFilterParams,
     C<:AbstractMatrix,
     B<:AbstractArrayBackend,
@@ -119,7 +119,7 @@ single-writer workspace, an explicit input `ElectricField`, and a caller-owned
 output `PupilFunction` bound by `prepare_spatial_filter`.
 """
 function SpatialFilter(tel::Telescope;
-    shape::SpatialFilterShape=CircularFilter(),
+    shape::AbstractSpatialFilterShape=CircularFilter(),
     diameter::Real=tel.params.resolution / 2,
     zero_padding::Int=2,
     T::Type{<:AbstractFloat}=eltype(pupil_reflectivity(tel)),

@@ -431,7 +431,7 @@ function build_reference_controllable_optic(cfg::AbstractDict{<:AbstractString,<
     T = Float64
     if kind == "tiptilt"
         scale = Float64(get(cfg, "scale", 1.0))
-        return TipTiltMirror(tel; scale=scale, T=T, backend=backend(tel), label=label)
+        return tip_tilt_mirror(tel; scale=scale, T=T, backend=backend(tel), label=label)
     elseif kind == "dm"
         n_act = Int(get(cfg, "n_act", 0))
         n_act > 0 || throw(InvalidConfiguration("dm controllable optic requires n_act"))
@@ -501,7 +501,7 @@ end
     reset_opd!(pupil)
 
 function apply_reference_controllable_optics!(pupil::PupilFunction,
-    optic_or_optics, mode::DMApplyMode)
+    optic_or_optics, mode::AbstractDMApplyMode)
     _reset_reference_pupil!(pupil, mode)
     for optic in reference_controllable_optics(optic_or_optics)
         update_surface!(optic)

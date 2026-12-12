@@ -5,11 +5,11 @@
 # `AdaptiveOpticsSim.name` or import them explicitly without adding them to the
 # ordinary user namespace.
 
-export AdaptiveOpticsSimError, InvalidConfiguration, DimensionMismatchError
+export AbstractAdaptiveOpticsSimError, InvalidConfiguration, DimensionMismatchError
 export UnsupportedAlgorithm, NumericalConditionError
 export Backends, Optics, Detectors, Atmospheres, WavefrontSensors, Calibration
 export Tomography
 export AlgorithmGraphs
 
-export FidelityProfile, ScientificProfile, FastProfile, default_fidelity_profile
+export AbstractFidelityProfile, ScientificProfile, FastProfile, default_fidelity_profile
 export SplitMix64RNG, runtime_rng, deterministic_reference_rng

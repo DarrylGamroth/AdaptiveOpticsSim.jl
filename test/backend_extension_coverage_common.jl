@@ -6,7 +6,7 @@ using Random
 
 function run_backend_extension_coverage(
     ::Type{B},
-) where {B<:Backends.GPUBackendTag}
+) where {B<:Backends.AbstractGPUBackendTag}
     Backends.disable_scalar_backend!(B)
     ArrayBackend = Backends.gpu_backend_array_type(B)
 

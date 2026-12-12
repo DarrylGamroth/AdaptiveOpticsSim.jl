@@ -373,7 +373,7 @@ end
             prepared_readout_rate)
         @test AdaptiveOpticsSim.Detectors._validate_target(
             prepared_plan, host_target) === prepared_plan
-        @test readout_products(prepared_detector) isa FrameReadoutProducts
+        @test readout_products(prepared_detector) isa AbstractFrameReadoutProducts
         @test !(readout_products(prepared_detector) isa
             NoFrameReadoutProducts)
         @test prepared_detector_exposed_storage_is_zero(prepared_detector)

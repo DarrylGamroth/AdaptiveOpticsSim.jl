@@ -1,5 +1,5 @@
 """A structured preparation or execution failure in a portable algorithm graph."""
-struct AlgorithmGraphError <: AdaptiveOpticsSimError
+struct AlgorithmGraphError <: AbstractAdaptiveOpticsSimError
     msg::String
 end
 

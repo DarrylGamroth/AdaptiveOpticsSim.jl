@@ -76,7 +76,7 @@ function HgCdTeAvalancheArraySensor(;
         ClippedGaussianAvalancheMultiplicationApproximation(),
     glow_rate::Real=0.0,
     read_duration::Real=0.0,
-    sampling_mode::FrameSamplingMode=SingleRead(),
+    sampling_mode::AbstractFrameSamplingMode=SingleRead(),
     persistence_model::AbstractPersistenceModel=NullPersistence(),
     T::Type{<:AbstractFloat}=Float64,
 )

@@ -75,7 +75,7 @@ end
 function run_optional_exact_compute_device_checks(
     ::Type{B},
     BackendArray,
-) where {B<:AdaptiveOpticsSim.Backends.GPUBackendTag}
+) where {B<:AdaptiveOpticsSim.Backends.AbstractGPUBackendTag}
     seed_storage = BackendArray(zeros(Float32, 1))
     device = compute_device(seed_storage)
     availability = AdaptiveOpticsSim.Backends.compute_device_availability(
@@ -282,7 +282,7 @@ function run_optional_exact_compute_device_checks(
 end
 
 function run_optional_cycle_averaged_modulation_checks(::Type{B},
-    BackendArray) where {B<:AdaptiveOpticsSim.Backends.GPUBackendTag}
+    BackendArray) where {B<:AdaptiveOpticsSim.Backends.AbstractGPUBackendTag}
     T = Float32
     policy = CircularModulation(T(2);
         samples=5, phase_offset_rad=T(0.3), T=T)
@@ -402,7 +402,7 @@ end
 function run_optional_cmos_family_checks(
     ::Type{B},
     BackendArray,
-) where {B<:AdaptiveOpticsSim.Backends.GPUBackendTag}
+) where {B<:AdaptiveOpticsSim.Backends.AbstractGPUBackendTag}
     T = Float32
     selector = backend_selector(B)
     zero_input = BackendArray(zeros(T, 4, 4))
@@ -497,7 +497,7 @@ end
 function run_optional_shared_detector_ipc_checks(
     ::Type{B},
     BackendArray,
-) where {B<:AdaptiveOpticsSim.Backends.GPUBackendTag}
+) where {B<:AdaptiveOpticsSim.Backends.AbstractGPUBackendTag}
     T = Float32
     selector = backend_selector(B)
     response_kernel = T[
@@ -588,7 +588,7 @@ function optional_zero_extended_response(
     return output
 end
 
-function run_optional_backend_selector_smoke(::Type{B}, BackendArray) where {B<:AdaptiveOpticsSim.Backends.GPUBackendTag}
+function run_optional_backend_selector_smoke(::Type{B}, BackendArray) where {B<:AdaptiveOpticsSim.Backends.AbstractGPUBackendTag}
     selector = backend_selector(B)
     array_backend = AdaptiveOpticsSim.Backends._resolve_array_backend(selector)
     T = Float32
@@ -675,7 +675,7 @@ function run_optional_backend_selector_smoke(::Type{B}, BackendArray) where {B<:
     return nothing
 end
 
-function run_optional_lgs_convolution_normalization(::Type{B}) where {B<:AdaptiveOpticsSim.Backends.GPUBackendTag}
+function run_optional_lgs_convolution_normalization(::Type{B}) where {B<:AdaptiveOpticsSim.Backends.AbstractGPUBackendTag}
     selector = backend_selector(B)
     array_backend = AdaptiveOpticsSim.Backends._resolve_array_backend(selector)
     T = Float32
@@ -698,7 +698,7 @@ function run_optional_lgs_convolution_normalization(::Type{B}) where {B<:Adaptiv
 end
 
 function run_optional_sodium_layer_profile_wfs(::Type{B},
-    BackendArray) where {B<:AdaptiveOpticsSim.Backends.GPUBackendTag}
+    BackendArray) where {B<:AdaptiveOpticsSim.Backends.AbstractGPUBackendTag}
     selector = backend_selector(B)
     T = Float32
     tel = Telescope(resolution=16, diameter=T(8),
@@ -821,7 +821,7 @@ end
 
 function run_optional_generic_wfs_acquisition_checks(
     ::Type{B}, BackendArray) where {
-    B<:AdaptiveOpticsSim.Backends.GPUBackendTag,
+    B<:AdaptiveOpticsSim.Backends.AbstractGPUBackendTag,
 }
     selector = backend_selector(B)
     T = Float32
@@ -903,7 +903,7 @@ function run_optional_generic_wfs_acquisition_checks(
 end
 
 function run_optional_wfs_stage_contracts(
-    ::Type{B}, BackendArray) where {B<:AdaptiveOpticsSim.Backends.GPUBackendTag}
+    ::Type{B}, BackendArray) where {B<:AdaptiveOpticsSim.Backends.AbstractGPUBackendTag}
     selector = backend_selector(B)
     T = Float32
     tel = Telescope(resolution=4, diameter=T(2),
@@ -1281,7 +1281,7 @@ function run_optional_wfs_stage_contracts(
 end
 
 function run_optional_zernike_curvature_stages(
-    ::Type{B}, BackendArray) where {B<:AdaptiveOpticsSim.Backends.GPUBackendTag}
+    ::Type{B}, BackendArray) where {B<:AdaptiveOpticsSim.Backends.AbstractGPUBackendTag}
     selector = backend_selector(B)
     zernike_field_checks(selector)
     zernike_curvature_precision_checks(selector)
@@ -1754,7 +1754,7 @@ end
 
 function _build_optional_low_order_optic(tel::Telescope, backend,
     ::Type{T}, ::Val{:tiptilt}) where {T<:AbstractFloat}
-    return TipTiltMirror(
+    return tip_tilt_mirror(
         tel;
         scale=T(0.1),
         T=T,
@@ -1776,7 +1776,7 @@ end
 
 function _build_optional_low_order_optic(tel::Telescope, backend,
     ::Type{T}, ::Val{:focus}) where {T<:AbstractFloat}
-    return FocusStage(
+    return focus_stage(
         tel;
         scale=T(0.1),
         T=T,
@@ -1917,7 +1917,7 @@ end
 
 function _run_optional_independent_optics_case(::Type{B}, case::Val{K},
     wfs_case::Val{W}=Val(:pyr)) where {
-    B<:AdaptiveOpticsSim.Backends.GPUBackendTag,K,W,
+    B<:AdaptiveOpticsSim.Backends.AbstractGPUBackendTag,K,W,
 }
     T = Float32
     cpu = _build_optional_independent_optics_case(
@@ -1990,7 +1990,7 @@ end
 function run_optional_independent_optics_parity(
     ::Type{B},
     BackendArray,
-) where {B<:AdaptiveOpticsSim.Backends.GPUBackendTag}
+) where {B<:AdaptiveOpticsSim.Backends.AbstractGPUBackendTag}
     _run_optional_independent_optics_case(B, Val(:tiptilt), Val(:pyr))
     _run_optional_independent_optics_case(B, Val(:tiptilt), Val(:bio))
     _run_optional_independent_optics_case(B, Val(:steering), Val(:pyr))
@@ -1998,7 +1998,7 @@ function run_optional_independent_optics_parity(
     return nothing
 end
 
-function run_optional_counting_detector_parity(::Type{B}, BackendArray) where {B<:AdaptiveOpticsSim.Backends.GPUBackendTag}
+function run_optional_counting_detector_parity(::Type{B}, BackendArray) where {B<:AdaptiveOpticsSim.Backends.AbstractGPUBackendTag}
     T = Float32
     selector = backend_selector(B)
     sensor_kwargs = (
@@ -2049,7 +2049,7 @@ function run_optional_counting_detector_parity(::Type{B}, BackendArray) where {B
     return nothing
 end
 
-function run_optional_avalanche_detector_parity(::Type{B}, BackendArray) where {B<:AdaptiveOpticsSim.Backends.GPUBackendTag}
+function run_optional_avalanche_detector_parity(::Type{B}, BackendArray) where {B<:AdaptiveOpticsSim.Backends.AbstractGPUBackendTag}
     T = Float32
     selector = backend_selector(B)
     input = BackendArray(fill(one(T), 128, 128))
@@ -2146,7 +2146,7 @@ end
 
 function run_optional_skipper_ccd_checks(
     ::Type{B}, BackendArray) where {
-    B<:AdaptiveOpticsSim.Backends.GPUBackendTag}
+    B<:AdaptiveOpticsSim.Backends.AbstractGPUBackendTag}
     T = Float32
     selector = backend_selector(B)
     detector = Detector(
@@ -2184,7 +2184,7 @@ end
 
 function run_optional_ingaas_deterministic_checks(
     ::Type{B}, BackendArray) where {
-    B<:AdaptiveOpticsSim.Backends.GPUBackendTag}
+    B<:AdaptiveOpticsSim.Backends.AbstractGPUBackendTag}
     T = Float32
     selector = backend_selector(B)
     function persistence_detector(gain)
@@ -2235,7 +2235,7 @@ end
 
 function run_optional_spad_moment_checks(
     ::Type{B}, BackendArray) where {
-    B<:AdaptiveOpticsSim.Backends.GPUBackendTag}
+    B<:AdaptiveOpticsSim.Backends.AbstractGPUBackendTag}
     T = Float32
     selector = backend_selector(B)
     stochastic = SPADArrayDetector((128, 128); noise=NoisePhoton(),
@@ -2262,7 +2262,7 @@ run_optional_spad_moment_checks(
 
 function run_optional_spad_qualification_checks(
     ::Type{B}, BackendArray) where {
-    B<:AdaptiveOpticsSim.Backends.GPUBackendTag}
+    B<:AdaptiveOpticsSim.Backends.AbstractGPUBackendTag}
     T = Float32
     selector = backend_selector(B)
 
@@ -2317,7 +2317,7 @@ end
 
 function run_optional_ingaas_moment_checks(
     ::Type{B}, BackendArray) where {
-    B<:AdaptiveOpticsSim.Backends.GPUBackendTag}
+    B<:AdaptiveOpticsSim.Backends.AbstractGPUBackendTag}
     T = Float32
     selector = backend_selector(B)
     stochastic = Detector(
@@ -2350,7 +2350,7 @@ run_optional_ingaas_moment_checks(
 
 function run_optional_ingaas_checks(
     ::Type{B}, BackendArray) where {
-    B<:AdaptiveOpticsSim.Backends.GPUBackendTag}
+    B<:AdaptiveOpticsSim.Backends.AbstractGPUBackendTag}
     run_optional_ingaas_deterministic_checks(B, BackendArray)
     run_optional_ingaas_moment_checks(B, BackendArray)
     return nothing
@@ -2360,7 +2360,7 @@ backend_module_name(::Type{AdaptiveOpticsSim.Backends.CUDABackendTag}) = :CUDA
 backend_module_name(::Type{AdaptiveOpticsSim.Backends.AMDGPUBackendTag}) = :AMDGPU
 
 function backend_preloaded(::Type{B}) where {
-    B<:AdaptiveOpticsSim.Backends.GPUBackendTag}
+    B<:AdaptiveOpticsSim.Backends.AbstractGPUBackendTag}
     return isdefined(Main, backend_module_name(B))
 end
 
@@ -2372,11 +2372,11 @@ function backend_functional(::Type{AdaptiveOpticsSim.Backends.AMDGPUBackendTag})
     return Base.invokelatest(getproperty(getfield(Main, :AMDGPU), :functional))
 end
 
-run_optional_backend_plan_checks(::Type{<:AdaptiveOpticsSim.Backends.GPUBackendTag}, tel, backend) = nothing
+run_optional_backend_plan_checks(::Type{<:AdaptiveOpticsSim.Backends.AbstractGPUBackendTag}, tel, backend) = nothing
 
 function run_optional_pyramid_fractional_shift_checks(
     ::Type{B}, BackendArray,
-) where {B<:AdaptiveOpticsSim.Backends.GPUBackendTag}
+) where {B<:AdaptiveOpticsSim.Backends.AbstractGPUBackendTag}
     T = Float32
     selector = backend_selector(B)
     cpu_tel = Telescope(resolution=16, diameter=T(8), T=T, backend=CPUBackend())
@@ -2432,7 +2432,7 @@ function run_optional_pyramid_fractional_shift_checks(
 end
 
 function run_optional_lift_pipeline_checks(::Type{B}, array_backend,
-    ::Type{T}) where {B<:AdaptiveOpticsSim.Backends.GPUBackendTag,T<:AbstractFloat}
+    ::Type{T}) where {B<:AdaptiveOpticsSim.Backends.AbstractGPUBackendTag,T<:AbstractFloat}
     selector = backend_selector(B)
     lift_src = Source(band=:I, magnitude=zero(T), T=T)
     cpu_tel = Telescope(resolution=8, diameter=T(8),
@@ -3403,7 +3403,7 @@ function run_optional_atmosphere_direction_batch_checks(
     return nothing
 end
 
-function run_optional_backend_smoke(::Type{B}) where {B<:AdaptiveOpticsSim.Backends.GPUBackendTag}
+function run_optional_backend_smoke(::Type{B}) where {B<:AdaptiveOpticsSim.Backends.AbstractGPUBackendTag}
     pkg = backend_package_name(B)
     pkg_path = Base.find_package(pkg)
     if pkg_path === nothing

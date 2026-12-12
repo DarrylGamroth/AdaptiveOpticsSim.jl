@@ -146,14 +146,14 @@ _batched_readout_noise!(det::Detector{NoisePhoton}, cube::AbstractArray, scratch
 _batched_apply_readout_correction!(::NullFrameReadoutCorrection, cube::AbstractArray{T,3}) where {T} = cube
 _batched_apply_readout_correction!(::NullFrameReadoutCorrection, cube::AbstractArray{T,3}, scratch::AbstractArray{T,3}) where {T} = cube
 
-function _batched_apply_readout_correction!(model::FrameReadoutCorrectionModel, cube::AbstractArray{T,3}) where {T}
+function _batched_apply_readout_correction!(model::AbstractFrameReadoutCorrectionModel, cube::AbstractArray{T,3}) where {T}
     for b in axes(cube, 1)
         apply_readout_correction!(model, @view(cube[b, :, :]))
     end
     return cube
 end
 
-function _batched_apply_readout_correction!(model::FrameReadoutCorrectionModel, cube::AbstractArray{T,3}, scratch::AbstractArray{T,3}) where {T}
+function _batched_apply_readout_correction!(model::AbstractFrameReadoutCorrectionModel, cube::AbstractArray{T,3}, scratch::AbstractArray{T,3}) where {T}
     return _batched_apply_readout_correction!(execution_style(cube), model, cube, scratch)
 end
 
@@ -172,7 +172,7 @@ end
     scratch::AbstractArray{T,3}) where {T<:AbstractFloat} = cube
 
 function _batched_apply_readout_correction!(det::Detector,
-    model::FrameReadoutCorrectionModel, cube::AbstractArray{T,3},
+    model::AbstractFrameReadoutCorrectionModel, cube::AbstractArray{T,3},
     scratch::AbstractArray{T,3}) where {T<:AbstractFloat}
     strategy = detector_execution_strategy(
         typeof(execution_style(cube)), typeof(det))
@@ -181,13 +181,13 @@ function _batched_apply_readout_correction!(det::Detector,
 end
 
 function _batched_apply_readout_correction!(::DetectorDirectStrategy, det::Detector,
-    model::FrameReadoutCorrectionModel, cube::AbstractArray{T,3},
+    model::AbstractFrameReadoutCorrectionModel, cube::AbstractArray{T,3},
     scratch::AbstractArray{T,3}) where {T<:AbstractFloat}
     return _batched_apply_readout_correction!(model, cube, scratch)
 end
 
 function _batched_apply_readout_correction!(::DetectorHostMirrorStrategy, det::Detector,
-    model::FrameReadoutCorrectionModel, cube::AbstractArray{T,3},
+    model::AbstractFrameReadoutCorrectionModel, cube::AbstractArray{T,3},
     scratch::AbstractArray{T,3}) where {T<:AbstractFloat}
     host = detector_host_cube!(det, cube)
     _batched_apply_readout_correction!(model, host)
@@ -195,7 +195,7 @@ function _batched_apply_readout_correction!(::DetectorHostMirrorStrategy, det::D
     return cube
 end
 
-function _batched_apply_readout_correction!(::ExecutionStyle, model::FrameReadoutCorrectionModel,
+function _batched_apply_readout_correction!(::AbstractExecutionStyle, model::AbstractFrameReadoutCorrectionModel,
     cube::AbstractArray{T,3}, scratch::AbstractArray{T,3}) where {T}
     return _batched_apply_readout_correction!(model, cube)
 end
@@ -443,7 +443,7 @@ function capture_stack_poisson_noise!(det::Detector{<:NoisePhotonReadout}, cube:
     return cube
 end
 
-function _batched_apply_response!(::ExecutionStyle, ::NullFrameResponse, cube::AbstractArray{T,3}, scratch::AbstractArray{T,3}) where {T}
+function _batched_apply_response!(::AbstractExecutionStyle, ::NullFrameResponse, cube::AbstractArray{T,3}, scratch::AbstractArray{T,3}) where {T}
     return cube
 end
 
@@ -526,10 +526,10 @@ end
 _batched_charge_transfer!(::AbstractFrameSensor, det::Detector, cube::AbstractArray,
     scratch::AbstractArray) = cube
 
-_batched_apply_charge_coupling!(::ExecutionStyle, ::NullChargeCoupling,
+_batched_apply_charge_coupling!(::AbstractExecutionStyle, ::NullChargeCoupling,
     cube::AbstractArray, scratch::AbstractArray) = cube
 
-function _batched_apply_charge_coupling!(style::ExecutionStyle,
+function _batched_apply_charge_coupling!(style::AbstractExecutionStyle,
     model::InterpixelCapacitance, cube::AbstractArray{T,3},
     scratch::AbstractArray{T,3}) where {T}
     return _batched_apply_response!(style, model.response, cube, scratch)

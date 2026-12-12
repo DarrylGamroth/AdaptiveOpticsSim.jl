@@ -122,7 +122,7 @@ function _copy_windowed_cube!(style::AcceleratorStyle,
     return target
 end
 
-_multi_read_products_ready(::FrameReadoutProducts, ::Detector,
+_multi_read_products_ready(::AbstractFrameReadoutProducts, ::Detector,
     ::Int, ::Int, ::Int) = false
 
 function _multi_read_products_ready(products::MultiReadFrameReadoutProducts,
@@ -165,7 +165,7 @@ function _multi_read_workspace_ready(
         size(workspace.signal_cube) == (frame_shape..., n_sig)
 end
 
-_multi_read_workspace_ready(::FrameReadoutWorkspace, ::Detector,
+_multi_read_workspace_ready(::AbstractFrameReadoutWorkspace, ::Detector,
     ::Int, ::Int) = false
 
 function _ensure_multi_read_products!(sensor::AbstractFrameSensor, det::Detector)
@@ -429,7 +429,7 @@ function finalize_multi_read_readout_products!(sensor::AbstractFrameSensor,
     return _finalize_multi_read_readout_products!(products, sensor, det, rng)
 end
 
-function _finalize_multi_read_readout_products!(::FrameReadoutProducts,
+function _finalize_multi_read_readout_products!(::AbstractFrameReadoutProducts,
     ::AbstractFrameSensor, ::Detector, ::AbstractRNG)
     throw(InvalidConfiguration(
         "prepared detector is missing multi-read readout products"))
@@ -503,7 +503,7 @@ function _up_the_ramp_products_ready(products::UpTheRampReadoutProducts,
         length(products.read_offsets_s) == n_reads
 end
 
-_up_the_ramp_products_ready(::FrameReadoutProducts, det::Detector,
+_up_the_ramp_products_ready(::AbstractFrameReadoutProducts, det::Detector,
     n_reads::Int) = false
 
 @inline function _up_the_ramp_workspace_ready(
@@ -521,7 +521,7 @@ function _up_the_ramp_workspace_ready(
         size(workspace.cube) == (frame_shape..., n_reads)
 end
 
-_up_the_ramp_workspace_ready(::FrameReadoutWorkspace, ::Detector,
+_up_the_ramp_workspace_ready(::AbstractFrameReadoutWorkspace, ::Detector,
     ::Int) = false
 
 function _ramp_acquisition_kind(acquisition::Symbol)

@@ -45,7 +45,7 @@ copy_product_to_device(backend, A::AbstractMatrix) =
 copy_product_to_device(backend, A::Diagonal) =
     AOS.Calibration.materialize_build(backend, Matrix(A))
 
-function materialize_model(::Type{B}, cpu_model) where {B<:AOS.Backends.GPUBackendTag}
+function materialize_model(::Type{B}, cpu_model) where {B<:AOS.Backends.AbstractGPUBackendTag}
     backend = AOS.Calibration.GPUArrayBuildBackend(B)
     cpu_ops = cpu_model.operators
     gamma = copy_product_to_device(backend, cpu_ops.gamma)
@@ -64,7 +64,7 @@ function materialize_model(::Type{B}, cpu_model) where {B<:AOS.Backends.GPUBacke
     return synchronize_model!(model)
 end
 
-function build_gpu_model(::Type{B}, case) where {B<:AOS.Backends.GPUBackendTag}
+function build_gpu_model(::Type{B}, case) where {B<:AOS.Backends.AbstractGPUBackendTag}
     backend = AOS.Calibration.GPUArrayBuildBackend(B)
     model = build_reconstructor(
         ModelBasedTomography(), case.atmosphere, case.asterism, case.wfs,
@@ -73,7 +73,7 @@ function build_gpu_model(::Type{B}, case) where {B<:AOS.Backends.GPUBackendTag}
     return synchronize_model!(model)
 end
 
-function measure_routes(::Type{B}, case) where {B<:AOS.Backends.GPUBackendTag}
+function measure_routes(::Type{B}, case) where {B<:AOS.Backends.AbstractGPUBackendTag}
     ensure_host_memory!()
     t0 = time_ns()
     cpu = @timed build_model(case)
@@ -97,7 +97,7 @@ function product_arrays(model)
     )
 end
 
-function verify_products(::Type{B}, measured) where {B<:AOS.Backends.GPUBackendTag}
+function verify_products(::Type{B}, measured) where {B<:AOS.Backends.AbstractGPUBackendTag}
     BackendArray = AOS.Backends.gpu_backend_array_type(B)
     isnothing(BackendArray) && error("GPU backend $(B) is unavailable")
     materialized = product_arrays(measured.transfer.value)
@@ -155,7 +155,7 @@ function print_result(label, measured)
         " native_gpu=", round(gpu.gctime * 1e3; digits=3))
 end
 
-function compare_case(::Type{B}, n_lenslets::Int) where {B<:AOS.Backends.GPUBackendTag}
+function compare_case(::Type{B}, n_lenslets::Int) where {B<:AOS.Backends.AbstractGPUBackendTag}
     ENV["AOS_TOMO_PROFILE_LENSLETS"] = string(n_lenslets)
     case = profile_case(Float32)
     println("case: Float32, n_lenslets=", n_lenslets,
@@ -172,7 +172,7 @@ function compare_case(::Type{B}, n_lenslets::Int) where {B<:AOS.Backends.GPUBack
     return nothing
 end
 
-function compare_host_prep(::Type{B}) where {B<:AOS.Backends.GPUBackendTag}
+function compare_host_prep(::Type{B}) where {B<:AOS.Backends.AbstractGPUBackendTag}
     AOS.Backends.disable_scalar_backend!(B)
     println("AOS model tomography host-prep comparison")
     println("  Julia=", VERSION,

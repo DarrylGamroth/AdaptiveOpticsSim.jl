@@ -39,7 +39,7 @@ import .GraphCore:
 using FixedSizeArrays: FixedSizeVector, FixedSizeVectorDefault
 using KernelAbstractions
 using SHA: sha256
-import ..AdaptiveOpticsSim: AdaptiveOpticsSimError
+import ..AdaptiveOpticsSim: AbstractAdaptiveOpticsSimError
 import ..Backends
 import ..Optics
 import ..Backends:
@@ -122,7 +122,7 @@ import ..Detectors:
     Detector,
     EMCCDSensor,
     GlobalShutter,
-    NoiseModel,
+    AbstractNoiseModel,
     NoiseNone,
     NoisePhoton,
     NoisePhotonReadout,

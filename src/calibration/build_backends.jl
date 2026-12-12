@@ -1,9 +1,9 @@
 # Cold numerical-product backend materialization.
-abstract type BuildBackend end
+abstract type AbstractBuildBackend end
 
-struct NativeBuildBackend <: BuildBackend end
-struct CPUBuildBackend <: BuildBackend end
-struct GPUArrayBuildBackend{B} <: BuildBackend end
+struct NativeBuildBackend <: AbstractBuildBackend end
+struct CPUBuildBackend <: AbstractBuildBackend end
+struct GPUArrayBuildBackend{B} <: AbstractBuildBackend end
 
 default_build_backend(::AbstractArray) = NativeBuildBackend()
 function default_runtime_calibration_build_backend(A::AbstractArray)
@@ -129,5 +129,5 @@ singular_values_host(s::AbstractVector{T}) where {T} = Vector{T}(Array(s))
 
 materialize_runtime_build_result(::CPUBuildBackend, ref, data) =
     materialize_build(NativeBuildBackend(), ref, data)
-materialize_runtime_build_result(backend::BuildBackend, ref, data) =
+materialize_runtime_build_result(backend::AbstractBuildBackend, ref, data) =
     materialize_build(backend, ref, data)

@@ -360,7 +360,7 @@ end
         sensor, frame_shape, window, exposure_duration, T)
 end
 
-@inline _require_hgcdte_sampling_configuration(::FrameSamplingMode,
+@inline _require_hgcdte_sampling_configuration(::AbstractFrameSamplingMode,
     ::AbstractHgCdTeSensor, ::Tuple{Int,Int},
     ::Union{Nothing,FrameWindow}, ::Real, ::Type{<:AbstractFloat}) = nothing
 

@@ -1,32 +1,32 @@
 # Array-backend, compute-device, FFT, and kernel-execution implementation.
-abstract type ExecutionStyle end
+abstract type AbstractExecutionStyle end
 
 abstract type AbstractArrayBackend end
-abstract type GPUBackendTag end
-abstract type GPUPrecisionPolicy end
+abstract type AbstractGPUBackendTag end
+abstract type AbstractGPUPrecisionPolicy end
 
 struct CPUBackend <: AbstractArrayBackend end
 struct CUDABackend <: AbstractArrayBackend end
 struct MetalBackend <: AbstractArrayBackend end
 struct AMDGPUBackend <: AbstractArrayBackend end
 
-struct CUDABackendTag <: GPUBackendTag end
-struct MetalBackendTag <: GPUBackendTag end
-struct AMDGPUBackendTag <: GPUBackendTag end
+struct CUDABackendTag <: AbstractGPUBackendTag end
+struct MetalBackendTag <: AbstractGPUBackendTag end
+struct AMDGPUBackendTag <: AbstractGPUBackendTag end
 
-struct UnifiedGPUPrecision{T<:AbstractFloat} <: GPUPrecisionPolicy end
-struct SplitGPUPrecision{RT<:AbstractFloat,BT<:AbstractFloat} <: GPUPrecisionPolicy end
+struct UnifiedGPUPrecision{T<:AbstractFloat} <: AbstractGPUPrecisionPolicy end
+struct SplitGPUPrecision{RT<:AbstractFloat,BT<:AbstractFloat} <: AbstractGPUPrecisionPolicy end
 
 UnifiedGPUPrecision(::Type{T}) where {T<:AbstractFloat} = UnifiedGPUPrecision{T}()
 SplitGPUPrecision(::Type{RT}, ::Type{BT}) where {RT<:AbstractFloat,BT<:AbstractFloat} = SplitGPUPrecision{RT,BT}()
 
-struct ScalarCPUStyle <: ExecutionStyle end
+struct ScalarCPUStyle <: AbstractExecutionStyle end
 
-struct AcceleratorStyle{B<:KernelAbstractions.Backend} <: ExecutionStyle
+struct AcceleratorStyle{B<:KernelAbstractions.Backend} <: AbstractExecutionStyle
     backend::B
 end
 
-struct KernelLaunchPhase{S<:ExecutionStyle}
+struct KernelLaunchPhase{S<:AbstractExecutionStyle}
     style::S
 end
 
@@ -66,15 +66,15 @@ host_array(A::AbstractArray) = host_array(execution_style(A), A)
 host_array(::ScalarCPUStyle, A::AbstractArray) = A
 host_array(::AcceleratorStyle, A::AbstractArray) = Array(A)
 
-gpu_backend_loaded(::Type{<:GPUBackendTag}) = false
+gpu_backend_loaded(::Type{<:AbstractGPUBackendTag}) = false
 
-gpu_backend_array_type(::Type{<:GPUBackendTag}) = nothing
+gpu_backend_array_type(::Type{<:AbstractGPUBackendTag}) = nothing
 
 gpu_backend_name(::Type) = nothing
 
 array_backend_type(::CPUBackend) = Array
 
-function _require_gpu_array_backend(::Type{B}, label::AbstractString) where {B<:GPUBackendTag}
+function _require_gpu_array_backend(::Type{B}, label::AbstractString) where {B<:AbstractGPUBackendTag}
     backend = gpu_backend_array_type(B)
     isnothing(backend) && throw(InvalidConfiguration("$(label) is unavailable because the corresponding GPU backend extension is not loaded"))
     return backend
@@ -141,7 +141,7 @@ abstract type AbstractComputeDevice end
 
 """Failure to inspect, select, or allocate on one exact compute device."""
 struct ComputeDeviceError{D<:AbstractComputeDevice} <:
-    AdaptiveOpticsSimError
+    AbstractAdaptiveOpticsSimError
     operation::Symbol
     reason::Symbol
     device::D
@@ -502,14 +502,14 @@ gpu_build_type(::UnifiedGPUPrecision{T}) where {T<:AbstractFloat} = T
 gpu_runtime_type(::SplitGPUPrecision{RT,BT}) where {RT<:AbstractFloat,BT<:AbstractFloat} = RT
 gpu_build_type(::SplitGPUPrecision{RT,BT}) where {RT<:AbstractFloat,BT<:AbstractFloat} = BT
 
-default_gpu_precision_policy(::Type{<:GPUBackendTag}) = SplitGPUPrecision(Float32, Float32)
-high_accuracy_gpu_precision_policy(::Type{<:GPUBackendTag}) = SplitGPUPrecision(Float32, Float64)
+default_gpu_precision_policy(::Type{<:AbstractGPUBackendTag}) = SplitGPUPrecision(Float32, Float32)
+high_accuracy_gpu_precision_policy(::Type{<:AbstractGPUBackendTag}) = SplitGPUPrecision(Float32, Float64)
 
-disable_scalar_backend!(::Type{<:GPUBackendTag}) = nothing
-backend_rand(::Type{<:GPUBackendTag}, ::Type, dims::Vararg{Int}) = error("GPU backend random generation is not available")
-backend_randn(::Type{<:GPUBackendTag}, ::Type, dims::Vararg{Int}) = error("GPU backend normal random generation is not available")
-backend_zeros(::Type{<:GPUBackendTag}, ::Type, dims::Vararg{Int}) = error("GPU backend zeros allocation is not available")
-backend_fill(::Type{<:GPUBackendTag}, value, dims::Vararg{Int}) = error("GPU backend fill allocation is not available")
+disable_scalar_backend!(::Type{<:AbstractGPUBackendTag}) = nothing
+backend_rand(::Type{<:AbstractGPUBackendTag}, ::Type, dims::Vararg{Int}) = error("GPU backend random generation is not available")
+backend_randn(::Type{<:AbstractGPUBackendTag}, ::Type, dims::Vararg{Int}) = error("GPU backend normal random generation is not available")
+backend_zeros(::Type{<:AbstractGPUBackendTag}, ::Type, dims::Vararg{Int}) = error("GPU backend zeros allocation is not available")
+backend_fill(::Type{<:AbstractGPUBackendTag}, value, dims::Vararg{Int}) = error("GPU backend fill allocation is not available")
 
 function available_gpu_backends()
     out = DataType[]
@@ -717,7 +717,7 @@ end
 @inline synchronize_backend!(::ScalarCPUStyle) = nothing
 @inline synchronize_backend!(style::AcceleratorStyle) = KernelAbstractions.synchronize(style.backend)
 
-@inline begin_kernel_phase(style::ExecutionStyle) = KernelLaunchPhase(style)
+@inline begin_kernel_phase(style::AbstractExecutionStyle) = KernelLaunchPhase(style)
 @inline finish_kernel_phase!(phase::KernelLaunchPhase) = synchronize_backend!(phase.style)
 
 @inline preferred_workgroupsize(::AcceleratorStyle, ndrange) = nothing

@@ -708,11 +708,11 @@ function prepare_wfs_optics(
     return _sh_commit_optics_candidate!(optics, candidate)
 end
 
-@inline _prepare_sh_source_workspace!(::ExecutionStyle,
+@inline _prepare_sh_source_workspace!(::AbstractExecutionStyle,
     ::ShackHartmannOptics, input, source, wavelength_m) =
     nothing
 
-@inline _prepare_sh_asterism_workspace!(::ExecutionStyle,
+@inline _prepare_sh_asterism_workspace!(::AbstractExecutionStyle,
     ::ShackHartmannOptics, ::Asterism) = nothing
 
 function _prepare_sh_asterism_workspace!(::AcceleratorStyle,
@@ -722,7 +722,7 @@ function _prepare_sh_asterism_workspace!(::AcceleratorStyle,
     return nothing
 end
 
-function _prepare_sh_source_workspace!(style::ExecutionStyle,
+function _prepare_sh_source_workspace!(style::AbstractExecutionStyle,
     optics::ShackHartmannOptics, input::PupilFunction,
     source::Asterism, wavelength_m::Real)
     _prepare_sh_asterism_workspace!(style, optics, source)
@@ -733,7 +733,7 @@ function _prepare_sh_source_workspace!(style::ExecutionStyle,
     return nothing
 end
 
-function _prepare_sh_source_workspace!(::ExecutionStyle,
+function _prepare_sh_source_workspace!(::AbstractExecutionStyle,
     optics::ShackHartmannOptics, input::PupilFunction,
     source::LGSSource, wavelength_m::Real)
     return _prepare_sh_lgs_workspace!(sodium_layer_profile_style(source),
@@ -741,7 +741,7 @@ function _prepare_sh_source_workspace!(::ExecutionStyle,
         source, wavelength_m)
 end
 
-function _prepare_sh_source_workspace!(::ExecutionStyle,
+function _prepare_sh_source_workspace!(::AbstractExecutionStyle,
     optics::ShackHartmannOptics, input::PupilFunction,
     source::ShackHartmannSpectralComponent{<:LGSSource}, wavelength_m::Real)
     return _prepare_sh_lgs_workspace!(
@@ -1039,7 +1039,7 @@ function _form_sh_explicit_stack!(style::AcceleratorStyle,
     return _finish_sh_explicit_stack!(style, sensor, input, nothing)
 end
 
-function _form_sh_explicit_asterism_serial!(style::ExecutionStyle,
+function _form_sh_explicit_asterism_serial!(style::AbstractExecutionStyle,
     sensor::ShackHartmannOptics, input::PupilFunction,
     source::Asterism)
     wavelength(source)
@@ -1122,7 +1122,7 @@ end
     source::Asterism,
     wavelength_m) = _form_sh_explicit_asterism!(style, sensor, input, source)
 
-function _finish_sh_explicit_stack!(style::ExecutionStyle,
+function _finish_sh_explicit_stack!(style::AbstractExecutionStyle,
     sensor::ShackHartmannOptics, input, source, integration=nothing,
     pixel_workspace=nothing)
     workspace = microlens_propagation_workspace(sensor.propagation)
@@ -1136,17 +1136,17 @@ function _finish_sh_explicit_stack!(style::ExecutionStyle,
     return workspace.sampled_spot_cube
 end
 
-@inline _apply_sh_source_spot_model!(::ExecutionStyle,
+@inline _apply_sh_source_spot_model!(::AbstractExecutionStyle,
     ::ShackHartmannOptics, input, source) = nothing
 
-@inline function _apply_sh_source_spot_model!(style::ExecutionStyle,
+@inline function _apply_sh_source_spot_model!(style::AbstractExecutionStyle,
     sensor::ShackHartmannOptics, input, source::LGSSource)
     return _apply_sh_lgs_spot_model!(sodium_layer_profile_style(source),
         style, sensor,
         input, source, wavelength(source))
 end
 
-@inline function _apply_sh_source_spot_model!(style::ExecutionStyle,
+@inline function _apply_sh_source_spot_model!(style::AbstractExecutionStyle,
     sensor::ShackHartmannOptics, input,
     source::ShackHartmannSpectralComponent{<:LGSSource})
     return _apply_sh_lgs_spot_model!(
@@ -1155,7 +1155,7 @@ end
 end
 
 function _apply_sh_lgs_spot_model!(::NoSodiumLayerProfileStyle,
-    ::ExecutionStyle, sensor::ShackHartmannOptics, input,
+    ::AbstractExecutionStyle, sensor::ShackHartmannOptics, input,
     source::LGSSource,
     wavelength_m::Real)
     workspace = microlens_propagation_workspace(sensor.propagation)
@@ -1166,7 +1166,7 @@ function _apply_sh_lgs_spot_model!(::NoSodiumLayerProfileStyle,
 end
 
 function _apply_sh_lgs_spot_model!(::SampledSodiumLayerProfileStyle,
-    ::ExecutionStyle, sensor::ShackHartmannOptics, input,
+    ::AbstractExecutionStyle, sensor::ShackHartmannOptics, input,
     source::LGSSource,
     wavelength_m::Real)
     metadata = input.metadata

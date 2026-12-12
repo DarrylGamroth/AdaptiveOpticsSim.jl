@@ -170,7 +170,7 @@ import ..Backends:
     HostComputeDevice,
     AcceleratorStyle,
     CPUBackend,
-    ExecutionStyle,
+    AbstractExecutionStyle,
     ScalarCPUStyle,
     _enqueue_mul!,
     _prepare_inplace_fft,

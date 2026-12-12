@@ -108,7 +108,7 @@ end
     return host
 end
 
-@inline function _copy_valid_mask_to_host!(::ExecutionStyle, host::Matrix{Bool}, mask::AbstractMatrix{Bool})
+@inline function _copy_valid_mask_to_host!(::AbstractExecutionStyle, host::Matrix{Bool}, mask::AbstractMatrix{Bool})
     copyto!(host, Array(mask))
     return host
 end
@@ -195,7 +195,7 @@ function update_subaperture_layout!(layout::SubapertureLayout,
 end
 
 @inline _host_support_map(::ScalarCPUStyle, support_map::AbstractMatrix) = support_map
-@inline _host_support_map(::ExecutionStyle, support_map::AbstractMatrix) = Array(support_map)
+@inline _host_support_map(::AbstractExecutionStyle, support_map::AbstractMatrix) = Array(support_map)
 
 function update_subaperture_layout!(layout::SubapertureLayout, support_map::AbstractMatrix{T},
     policy::RelativeIlluminationValidSubapertures) where {T<:Real}

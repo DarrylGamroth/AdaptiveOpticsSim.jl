@@ -14,10 +14,10 @@ abstract type AbstractControllableOptic <: AbstractOpticalElement end
 abstract type AbstractDeformableMirror <: AbstractControllableOptic end
 
 """Application policy for an already formed sampled optical surface."""
-abstract type DMApplyMode end
+abstract type AbstractDMApplyMode end
 
 """Add a sampled surface OPD to the current path OPD."""
-struct DMAdditive <: DMApplyMode end
+struct DMAdditive <: AbstractDMApplyMode end
 
 """Replace the current path OPD with a sampled surface OPD."""
-struct DMReplace <: DMApplyMode end
+struct DMReplace <: AbstractDMApplyMode end

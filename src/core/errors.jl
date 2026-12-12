@@ -1,20 +1,20 @@
 """Base exception type for AdaptiveOpticsSim.jl."""
-abstract type AdaptiveOpticsSimError <: Exception end
+abstract type AbstractAdaptiveOpticsSimError <: Exception end
 
-struct InvalidConfiguration <: AdaptiveOpticsSimError
+struct InvalidConfiguration <: AbstractAdaptiveOpticsSimError
     msg::String
 end
 
-struct DimensionMismatchError <: AdaptiveOpticsSimError
+struct DimensionMismatchError <: AbstractAdaptiveOpticsSimError
     msg::String
 end
 
-struct UnsupportedAlgorithm <: AdaptiveOpticsSimError
+struct UnsupportedAlgorithm <: AbstractAdaptiveOpticsSimError
     msg::String
 end
 
-struct NumericalConditionError <: AdaptiveOpticsSimError
+struct NumericalConditionError <: AbstractAdaptiveOpticsSimError
     msg::String
 end
 
-Base.showerror(io::IO, e::AdaptiveOpticsSimError) = print(io, e.msg)
+Base.showerror(io::IO, e::AbstractAdaptiveOpticsSimError) = print(io, e.msg)

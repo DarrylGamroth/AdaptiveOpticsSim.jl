@@ -284,7 +284,7 @@ function apply_post_readout_gain!(::CMOSSensor, det::Detector)
     return det.products.frame
 end
 
-apply_output_model!(::ExecutionStyle, ::NullCMOSOutputModel, frame) = frame
+apply_output_model!(::AbstractExecutionStyle, ::NullCMOSOutputModel, frame) = frame
 apply_output_model!(::ScalarCPUStyle, ::NullCMOSOutputModel, frame) = frame
 
 function apply_output_model!(::ScalarCPUStyle, model::StaticCMOSOutputPattern, frame)

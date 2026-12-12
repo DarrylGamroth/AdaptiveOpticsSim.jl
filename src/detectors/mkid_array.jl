@@ -78,7 +78,7 @@ passband. Matrix-only capture assumes its input was spectrally prefiltered.
 """
 struct MKIDArraySensor{
     T<:AbstractFloat,
-    D<:CountingDeadTimeModel,
+    D<:AbstractCountingDeadTimeModel,
 } <: AbstractMKIDArraySensor
     qe::T
     dark_count_rate::T
@@ -90,7 +90,7 @@ end
 function MKIDArraySensor(; qe::Real=0.7, dark_count_rate::Real=0.0,
     fill_factor::Real=1.0,
     characteristics::MKIDArrayCharacteristics=MKIDArrayCharacteristics(),
-    dead_time_model::CountingDeadTimeModel=NoDeadTime(),
+    dead_time_model::AbstractCountingDeadTimeModel=NoDeadTime(),
     T::Type{<:AbstractFloat}=Float64)
     typed_qe = T(qe)
     typed_dark_count_rate = T(dark_count_rate)
@@ -138,7 +138,7 @@ struct MKIDArrayDetectorParams{
 end
 
 struct MKIDArrayDetector{
-    N<:NoiseModel,
+    N<:AbstractNoiseModel,
     P<:MKIDArrayDetectorParams,
     S<:CountingDetectorState,
     W<:CountingDetectorWorkspace,
@@ -239,7 +239,7 @@ end
 
 dark_count_law(::MKIDArrayDetector) = NullTemperatureLaw()
 
-function _build_mkid_array_detector(noise::NoiseModel;
+function _build_mkid_array_detector(noise::AbstractNoiseModel;
     exposure_duration::Real,
     gate_model::AbstractCountingGateModel,
     thermal_model::AbstractDetectorThermalModel,
@@ -300,7 +300,7 @@ the shared counting pipeline and preallocated buffers. It exports an image, not
 a per-photon event stream or a set of per-photon energy estimates.
 """
 function MKIDArrayDetector(; exposure_duration::Real=1.0,
-    noise::NoiseModel=NoisePhoton(),
+    noise::AbstractNoiseModel=NoisePhoton(),
     sensor::MKIDArraySensor=MKIDArraySensor(),
     output_type::Union{Nothing,DataType}=nothing,
     gate_model::AbstractCountingGateModel=NullCountingGate(),

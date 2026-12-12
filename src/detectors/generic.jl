@@ -22,18 +22,18 @@ detector_ramp_acquisition(det::Detector) =
     T(clamp(round(value), typemin(T), typemax(T)))
 @inline detector_output_value(::Type{T}, value) where {T} = T(value)
 
-detector_reference_frame(::FrameReadoutProducts) = nothing
-detector_signal_frame(::FrameReadoutProducts) = nothing
-detector_combined_frame(::FrameReadoutProducts) = nothing
-detector_reference_cube(::FrameReadoutProducts) = nothing
-detector_signal_cube(::FrameReadoutProducts) = nothing
-detector_read_cube(::FrameReadoutProducts) = nothing
-detector_read_offsets_s(::FrameReadoutProducts) = nothing
-detector_ramp_slope(::FrameReadoutProducts) = nothing
-detector_ramp_intercept(::FrameReadoutProducts) = nothing
-detector_ramp_cube(::FrameReadoutProducts) = nothing
-detector_ramp_read_offsets_s(::FrameReadoutProducts) = nothing
-detector_ramp_acquisition(::FrameReadoutProducts) = nothing
+detector_reference_frame(::AbstractFrameReadoutProducts) = nothing
+detector_signal_frame(::AbstractFrameReadoutProducts) = nothing
+detector_combined_frame(::AbstractFrameReadoutProducts) = nothing
+detector_reference_cube(::AbstractFrameReadoutProducts) = nothing
+detector_signal_cube(::AbstractFrameReadoutProducts) = nothing
+detector_read_cube(::AbstractFrameReadoutProducts) = nothing
+detector_read_offsets_s(::AbstractFrameReadoutProducts) = nothing
+detector_ramp_slope(::AbstractFrameReadoutProducts) = nothing
+detector_ramp_intercept(::AbstractFrameReadoutProducts) = nothing
+detector_ramp_cube(::AbstractFrameReadoutProducts) = nothing
+detector_ramp_read_offsets_s(::AbstractFrameReadoutProducts) = nothing
+detector_ramp_acquisition(::AbstractFrameReadoutProducts) = nothing
 detector_reference_frame(products::SampledFrameReadoutProducts) = products.reference_frame
 detector_signal_frame(products::SampledFrameReadoutProducts) = products.signal_frame
 detector_combined_frame(::SampledFrameReadoutProducts) = nothing
@@ -350,9 +350,9 @@ function reset_integration!(det::Detector)
     return det
 end
 
-normalize_noise(noise::NoiseModel) = noise
+normalize_noise(noise::AbstractNoiseModel) = noise
 
-function normalize_noise(noises::Tuple{Vararg{NoiseModel}})
+function normalize_noise(noises::Tuple{Vararg{AbstractNoiseModel}})
     isempty(noises) && return NoiseNone()
     has_photon = false
     has_readout = false
@@ -450,13 +450,13 @@ has_bad_pixels(model::CompositeDetectorDefectModel) = any(has_bad_pixels, model.
 
 counting_gate_duty_cycle(::AbstractCountingGateModel, ::Type{T}) where {T<:AbstractFloat} = nothing
 counting_gate_duty_cycle(model::DutyCycleGate, ::Type{T}) where {T<:AbstractFloat} = T(model.duty_cycle)
-mean_afterpulses_per_detection(::CountingMeanResponseModel, ::Type{T}) where {T<:AbstractFloat} = nothing
+mean_afterpulses_per_detection(::AbstractCountingMeanResponseModel, ::Type{T}) where {T<:AbstractFloat} = nothing
 mean_afterpulses_per_detection(model::FirstOrderAfterpulseMeanResponse, ::Type{T}) where {T<:AbstractFloat} =
     T(model.mean_afterpulses_per_detection)
 mean_afterpulses_per_detection(model::CompositeCountingMeanResponse, ::Type{T}) where {T<:AbstractFloat} =
     _unique_or_nothing((mean_afterpulses_per_detection(stage, T) for stage in model.stages),
         "FirstOrderAfterpulseMeanResponse")
-redistribution_fraction(::CountingMeanResponseModel, ::Type{T}) where {T<:AbstractFloat} = nothing
+redistribution_fraction(::AbstractCountingMeanResponseModel, ::Type{T}) where {T<:AbstractFloat} = nothing
 redistribution_fraction(model::NearestNeighborCountRedistribution, ::Type{T}) where {T<:AbstractFloat} =
     T(model.redistribution_fraction)
 redistribution_fraction(model::CompositeCountingMeanResponse, ::Type{T}) where {T<:AbstractFloat} =
@@ -726,9 +726,9 @@ function validate_readout_correction_model(model::CompositeFrameReadoutCorrectio
 end
 
 resolve_correction_model(sensor::AbstractSensor, ::Nothing) = NullFrameReadoutCorrection()
-resolve_correction_model(sensor::AbstractSensor, correction_model::FrameReadoutCorrectionModel) = correction_model
+resolve_correction_model(sensor::AbstractSensor, correction_model::AbstractFrameReadoutCorrectionModel) = correction_model
 
-function validate_readout_correction(sensor::AbstractSensor, correction_model::FrameReadoutCorrectionModel)
+function validate_readout_correction(sensor::AbstractSensor, correction_model::AbstractFrameReadoutCorrectionModel)
     supports_readout_correction(sensor) && return correction_model
     is_null_readout_correction(correction_model) && return correction_model
     throw(InvalidConfiguration("readout correction $(typeof(correction_model)) is not supported for sensor $(typeof(sensor))"))
@@ -781,13 +781,13 @@ end
 @inline initial_readout_workspace(::AbstractFrameSensor, frame::AbstractMatrix,
     ::Type{T}) where {T<:AbstractFloat} = NoFrameReadoutWorkspace()
 
-function _build_detector(noise::NoiseModel; exposure_duration::Real, qe::Union{Real,AbstractQuantumEfficiencyModel},
+function _build_detector(noise::AbstractNoiseModel; exposure_duration::Real, qe::Union{Real,AbstractQuantumEfficiencyModel},
     psf_sampling::Int, binning::Int, gain::Real, dark_current::Real,
     bits::Union{Nothing,Int}, full_well::Union{Nothing,Real}, sensor::AbstractSensor,
     response_model::Union{Nothing,AbstractFrameResponse},
     charge_coupling_model::Union{Nothing,AbstractChargeCouplingModel},
     defect_model::Union{Nothing,AbstractDetectorDefectModel},
-    timing_model::Union{Nothing,AbstractFrameTimingModel}, correction_model::Union{Nothing,FrameReadoutCorrectionModel},
+    timing_model::Union{Nothing,AbstractFrameTimingModel}, correction_model::Union{Nothing,AbstractFrameReadoutCorrectionModel},
     nonlinearity_model::Union{Nothing,AbstractFrameNonlinearityModel},
     thermal_model::Union{Nothing,AbstractDetectorThermalModel},
     readout_window::Union{Nothing,FrameWindow},
@@ -950,7 +950,7 @@ function Detector(; exposure_duration::Real=1.0, qe::Union{Real,AbstractQuantumE
     charge_coupling_model::Union{Nothing,AbstractChargeCouplingModel}=nothing,
     defect_model::Union{Nothing,AbstractDetectorDefectModel}=nothing,
     timing_model::Union{Nothing,AbstractFrameTimingModel}=nothing,
-    correction_model::Union{Nothing,FrameReadoutCorrectionModel}=nothing,
+    correction_model::Union{Nothing,AbstractFrameReadoutCorrectionModel}=nothing,
     nonlinearity_model::Union{Nothing,AbstractFrameNonlinearityModel}=nothing,
     thermal_model::Union{Nothing,AbstractDetectorThermalModel}=nothing,
     readout_window::Union{Nothing,FrameWindow}=nothing,
@@ -969,7 +969,7 @@ function Detector(; exposure_duration::Real=1.0, qe::Union{Real,AbstractQuantumE
         T=T, backend=backend)
 end
 
-function Detector(noise::NoiseModel; exposure_duration::Real=1.0, qe::Union{Real,AbstractQuantumEfficiencyModel}=1.0,
+function Detector(noise::AbstractNoiseModel; exposure_duration::Real=1.0, qe::Union{Real,AbstractQuantumEfficiencyModel}=1.0,
     psf_sampling::Int=1, binning::Int=1, gain::Real=1.0, dark_current::Real=0.0,
     bits::Union{Nothing,Int}=nothing, full_well::Union{Nothing,Real}=nothing,
     sensor::AbstractSensor=CCDSensor(),
@@ -977,7 +977,7 @@ function Detector(noise::NoiseModel; exposure_duration::Real=1.0, qe::Union{Real
     charge_coupling_model::Union{Nothing,AbstractChargeCouplingModel}=nothing,
     defect_model::Union{Nothing,AbstractDetectorDefectModel}=nothing,
     timing_model::Union{Nothing,AbstractFrameTimingModel}=nothing,
-    correction_model::Union{Nothing,FrameReadoutCorrectionModel}=nothing,
+    correction_model::Union{Nothing,AbstractFrameReadoutCorrectionModel}=nothing,
     nonlinearity_model::Union{Nothing,AbstractFrameNonlinearityModel}=nothing,
     thermal_model::Union{Nothing,AbstractDetectorThermalModel}=nothing,
     readout_window::Union{Nothing,FrameWindow}=nothing,

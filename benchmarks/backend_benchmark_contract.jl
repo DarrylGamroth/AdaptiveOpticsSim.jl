@@ -1,5 +1,5 @@
 import AdaptiveOpticsSim
-using AdaptiveOpticsSim.Backends: GPUBackendTag, CUDABackendTag, AMDGPUBackendTag,
+using AdaptiveOpticsSim.Backends: AbstractGPUBackendTag, CUDABackendTag, AMDGPUBackendTag,
     SplitGPUPrecision
 using AdaptiveOpticsSim.Tomography: Tomography, LGSWFSParams, LGSAsterismParams,
     TomographyParams, TomographyAtmosphereParams, TomographyDMParams,
@@ -8,7 +8,7 @@ using BenchmarkTools
 
 abstract type BenchmarkExecutionTarget end
 struct CPUBenchmarkTarget <: BenchmarkExecutionTarget end
-struct GPUBenchmarkTarget{B<:GPUBackendTag} <: BenchmarkExecutionTarget end
+struct GPUBenchmarkTarget{B<:AbstractGPUBackendTag} <: BenchmarkExecutionTarget end
 
 _sync_target!(::CPUBenchmarkTarget, _) = nothing
 
@@ -18,19 +18,19 @@ function _sync_target!(::GPUBenchmarkTarget, A)
 end
 
 _benchmark_policy(::CPUBenchmarkTarget) = SplitGPUPrecision(Float32, Float32)
-_benchmark_policy(::GPUBenchmarkTarget{B}) where {B<:GPUBackendTag} =
+_benchmark_policy(::GPUBenchmarkTarget{B}) where {B<:AbstractGPUBackendTag} =
     AdaptiveOpticsSim.Backends.default_gpu_precision_policy(B)
 
 _high_accuracy_policy(::CPUBenchmarkTarget) = SplitGPUPrecision(Float32, Float64)
-_high_accuracy_policy(::GPUBenchmarkTarget{B}) where {B<:GPUBackendTag} =
+_high_accuracy_policy(::GPUBenchmarkTarget{B}) where {B<:AbstractGPUBackendTag} =
     AdaptiveOpticsSim.Backends.high_accuracy_gpu_precision_policy(B)
 
 _build_backend(::CPUBenchmarkTarget) = AdaptiveOpticsSim.Calibration.CPUBuildBackend()
-_build_backend(::GPUBenchmarkTarget{B}) where {B<:GPUBackendTag} =
+_build_backend(::GPUBenchmarkTarget{B}) where {B<:AbstractGPUBackendTag} =
     AdaptiveOpticsSim.Calibration.GPUArrayBuildBackend(B)
 
 _backend_name(::CPUBenchmarkTarget) = "cpu"
-_backend_name(::GPUBenchmarkTarget{B}) where {B<:GPUBackendTag} =
+_backend_name(::GPUBenchmarkTarget{B}) where {B<:AbstractGPUBackendTag} =
     string(something(AdaptiveOpticsSim.Backends.gpu_backend_name(B), B))
 
 function _configure_benchmarks!()

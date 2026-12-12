@@ -238,7 +238,7 @@ function _apply_saturation!(style::AcceleratorStyle, det::Detector)
     return det.products.frame
 end
 
-@inline _detector_value_strategy(strategy::DetectorDirectStrategy, ::ExecutionStyle) = strategy
+@inline _detector_value_strategy(strategy::DetectorDirectStrategy, ::AbstractExecutionStyle) = strategy
 @inline _detector_value_strategy(strategy::DetectorHostMirrorStrategy, ::ScalarCPUStyle) = strategy
 @inline _detector_value_strategy(::DetectorHostMirrorStrategy, style::AcceleratorStyle) = style
 
@@ -520,19 +520,19 @@ function apply_readout_correction!(model::CompositeFrameReadoutCorrection, frame
     return frame
 end
 
-function apply_readout_correction!(model::FrameReadoutCorrectionModel, cube::AbstractArray{T,3}) where {T}
+function apply_readout_correction!(model::AbstractFrameReadoutCorrectionModel, cube::AbstractArray{T,3}) where {T}
     for k in axes(cube, 3)
         apply_readout_correction!(model, @view(cube[:, :, k]))
     end
     return cube
 end
 
-function _apply_readout_correction!(::DetectorDirectStrategy, model::FrameReadoutCorrectionModel,
+function _apply_readout_correction!(::DetectorDirectStrategy, model::AbstractFrameReadoutCorrectionModel,
     frame::AbstractMatrix{T}, det::Detector) where {T<:AbstractFloat}
     return _apply_readout_correction!(execution_style(frame), model, frame, det)
 end
 
-function _apply_readout_correction!(::DetectorDirectStrategy, model::FrameReadoutCorrectionModel,
+function _apply_readout_correction!(::DetectorDirectStrategy, model::AbstractFrameReadoutCorrectionModel,
     cube::AbstractArray{T,3}, det::Detector) where {T<:AbstractFloat}
     return apply_readout_correction!(model, cube)
 end
@@ -545,12 +545,12 @@ function _detector_readout_scratch!(det::Detector, frame::AbstractMatrix{T}) whe
     return det.workspace.noise_buffer
 end
 
-function _apply_readout_correction!(::ScalarCPUStyle, model::FrameReadoutCorrectionModel,
+function _apply_readout_correction!(::ScalarCPUStyle, model::AbstractFrameReadoutCorrectionModel,
     frame::AbstractMatrix{T}, det::Detector) where {T<:AbstractFloat}
     return apply_readout_correction!(model, frame)
 end
 
-function _apply_readout_correction!(style::AcceleratorStyle, model::FrameReadoutCorrectionModel,
+function _apply_readout_correction!(style::AcceleratorStyle, model::AbstractFrameReadoutCorrectionModel,
     frame::AbstractMatrix{T}, det::Detector) where {T<:AbstractFloat}
     if supports_batched_readout_correction(model)
         scratch = _detector_readout_scratch!(det, frame)
@@ -562,7 +562,7 @@ function _apply_readout_correction!(style::AcceleratorStyle, model::FrameReadout
     return apply_readout_correction!(model, frame)
 end
 
-function _apply_readout_correction!(::DetectorHostMirrorStrategy, model::FrameReadoutCorrectionModel,
+function _apply_readout_correction!(::DetectorHostMirrorStrategy, model::AbstractFrameReadoutCorrectionModel,
     frame::AbstractMatrix{T}, det::Detector) where {T<:AbstractFloat}
     style = execution_style(frame)
     if can_apply_device_readout_correction(style, model)
@@ -574,11 +574,11 @@ function _apply_readout_correction!(::DetectorHostMirrorStrategy, model::FrameRe
     return frame
 end
 
-can_apply_device_readout_correction(::ScalarCPUStyle, ::FrameReadoutCorrectionModel) = false
-can_apply_device_readout_correction(::AcceleratorStyle, model::FrameReadoutCorrectionModel) =
+can_apply_device_readout_correction(::ScalarCPUStyle, ::AbstractFrameReadoutCorrectionModel) = false
+can_apply_device_readout_correction(::AcceleratorStyle, model::AbstractFrameReadoutCorrectionModel) =
     supports_batched_readout_correction(model)
 
-function _apply_readout_correction!(strategy::DetectorHostMirrorStrategy, model::FrameReadoutCorrectionModel,
+function _apply_readout_correction!(strategy::DetectorHostMirrorStrategy, model::AbstractFrameReadoutCorrectionModel,
     cube::AbstractArray{T,3}, det::Detector) where {T<:AbstractFloat}
     for b in axes(cube, 1)
         _apply_readout_correction!(strategy, model, @view(cube[b, :, :]), det)
@@ -586,7 +586,7 @@ function _apply_readout_correction!(strategy::DetectorHostMirrorStrategy, model:
     return cube
 end
 
-function apply_readout_correction!(model::FrameReadoutCorrectionModel, frame::AbstractArray{T}, det::Detector) where {T<:AbstractFloat}
+function apply_readout_correction!(model::AbstractFrameReadoutCorrectionModel, frame::AbstractArray{T}, det::Detector) where {T<:AbstractFloat}
     strategy = detector_execution_strategy(typeof(execution_style(frame)), typeof(det))
     return _apply_readout_correction!(strategy, model, frame, det)
 end

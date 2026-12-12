@@ -72,7 +72,7 @@ multiplication, additive read noise, and conversion gain in that order.
 `F = E[M^2] / E[M]^2`. This API is intentionally separate from both
 area-detector frames and Geiger-mode SPAD counting arrays.
 """
-struct LinearAPDDetector{N<:NoiseModel,P<:LinearAPDDetectorParams,
+struct LinearAPDDetector{N<:AbstractNoiseModel,P<:LinearAPDDetectorParams,
     W<:LinearAPDDetectorWorkspace,R<:LinearAPDDetectorProducts,
     B<:AbstractArrayBackend} <: AbstractDetector
     noise::N
@@ -92,7 +92,7 @@ function LinearAPDDetector(;
     excess_noise_factor::Real=1.0,
     dark_current::Real=0.0,
     conversion_gain::Real=1.0,
-    noise::NoiseModel=NoisePhoton(),
+    noise::AbstractNoiseModel=NoisePhoton(),
     T::Type{<:AbstractFloat}=Float64,
     backend::AbstractArrayBackend=CPUBackend(),
 )

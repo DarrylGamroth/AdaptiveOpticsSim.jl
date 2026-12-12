@@ -48,7 +48,7 @@ function _deformable_mirror_surface_config(
             T=T,
         )
     catch error
-        error isa AdaptiveOpticsSimError || rethrow()
+        error isa AbstractAdaptiveOpticsSimError || rethrow()
         throw(AlgorithmGraphError(sprint(showerror, error)))
     end
     return DeformableMirrorSurfaceNodeConfig(
@@ -400,7 +400,7 @@ function _gaussian_deformable_mirror_surface_config(
             T=T,
         )
     catch error
-        error isa AdaptiveOpticsSimError || rethrow()
+        error isa AbstractAdaptiveOpticsSimError || rethrow()
         throw(AlgorithmGraphError(sprint(showerror, error)))
     end
     return GaussianDeformableMirrorSurfaceNodeConfig(
@@ -630,7 +630,7 @@ function _grid_gaussian_deformable_mirror_surface_config(
             T=T,
         )
     catch error
-        error isa AdaptiveOpticsSimError || rethrow()
+        error isa AbstractAdaptiveOpticsSimError || rethrow()
         throw(AlgorithmGraphError(sprint(showerror, error)))
     end
     return GridGaussianDeformableMirrorSurfaceNodeConfig(
