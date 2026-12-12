@@ -18,7 +18,12 @@ julia --project=. test/ci/run_selected_tests.jl algorithm-graphs
 julia --project=. test/ci/run_selected_tests.jl core
 julia --project=. test/ci/run_selected_tests.jl sensors
 julia --project=. test/ci/run_selected_tests.jl backends
+julia --threads=4 --project=. test/ci/run_selected_tests.jl grouped-cpu
 ~~~
+
+The manual `grouped-cpu` job runs the same selector as the local planner.
+It exercises the grouped stack kernels in `ka-cpu` and grouped stream
+execution in `algorithm-graphs` with four Julia threads.
 
 Bare `Pkg.test()` is the full local CPU composition gate:
 

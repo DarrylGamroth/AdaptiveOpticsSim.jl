@@ -138,6 +138,7 @@ jobs:
     timeout-minutes: 30
     env:
       JULIA_NUM_THREADS: "4"
+      ADAPTIVEOPTICS_TEST_SELECTORS: ${{ inputs.gate }}
     steps:
       - uses: actions/checkout@v6
       - uses: julia-actions/setup-julia@v3
@@ -147,7 +148,7 @@ jobs:
       - name: Instantiate
         run: julia --project=. --startup-file=no -e 'using Pkg; Pkg.Registry.add("General"); Pkg.Registry.add(Pkg.RegistrySpec(url="https://github.com/DarrylGamroth/PackageRegistry.git")); Pkg.instantiate()'
       - name: Run grouped CPU tests
-        run: julia --threads=4 --project=. --startup-file=no -e 'using Pkg; Pkg.test(test_args=["gate6"])'
+        run: julia --threads=4 --project=. --startup-file=no test/ci/run_selected_tests.jl
 
   appleaccelerate:
     name: Apple Silicon / AppleAccelerate

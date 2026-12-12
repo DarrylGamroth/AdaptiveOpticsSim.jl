@@ -281,7 +281,7 @@ function local_commands(plan::ValidationPlan)
     plan.run_cpu && push!(commands, "local CPU" =>
         "julia --project=. --startup-file=no test/ci/run_selected_tests.jl $selectors")
     plan.run_grouped_cpu && push!(commands, "local grouped CPU" =>
-        "julia --threads=4 --project=. --startup-file=no test/ci/run_selected_tests.jl backends")
+        "julia --threads=4 --project=. --startup-file=no test/ci/run_selected_tests.jl grouped-cpu")
     accelerator_target = plan.accelerator_scope == DetectorAccelerator ?
         "runtests_amdgpu_detectors.jl" : "runtests_amdgpu.jl"
     plan.run_amdgpu && push!(commands, "local AMDGPU" =>

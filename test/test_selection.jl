@@ -253,6 +253,7 @@ const TEST_GROUP_SPECS = (
     ),
     "references" => ("reference-tutorials", "gate0"),
     "backends" => ("ka-cpu", "backend-smoke"),
+    "grouped-cpu" => ("ka-cpu", "algorithm-graphs"),
 )
 
 const TEST_CI_SHARD_SPECS = (

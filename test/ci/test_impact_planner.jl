@@ -91,6 +91,9 @@ include(joinpath(@__DIR__, "impact_planner.jl"))
     @test !haskey(cmos_commands, "Raspberry Pi aarch64")
 
     project_commands = Dict(local_commands(project))
+    grouped = last(split(project_commands["local grouped CPU"]))
+    @test issubset(("ka-cpu", "algorithm-graphs"),
+        test_suite_names(resolve_test_suites([grouped])))
     @test occursin("ssh raspberrypi",
         project_commands["Raspberry Pi aarch64"])
     @test occursin("runtests_cuda.jl", project_commands["local CUDA"])
