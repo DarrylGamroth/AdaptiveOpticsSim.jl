@@ -50,11 +50,26 @@ function layered_fresnel_checks(storage)
                 L0=25, fractional_cn2=fractions[order], wind_speed=zeros(T, 3),
                 wind_direction_deg=zeros(T, 3), altitude=heights[order], T, backend)
             epoch = advance_by!(atm, zero(T), Backends._prepare_graph_rng(target, UInt64(21)))
-            plan = AtmosphericFieldPropagation(atm, pupil, src;
+            # The 5z/8 and 3z/8 drifts both exceed the limit at width 1.
+            # Only the longer drift exceeds it at width 2, and neither does at 5.
+            warning_count = padding == 1 ? 2 : padding == 2 ? 1 : 0
+            warnings = ntuple(_ -> (:warn, r"Fresnel transfer phase"), warning_count)
+            plan = @test_logs warnings... AtmosphericFieldPropagation(atm, pupil, src;
                 model=LayeredFresnelAtmosphericPropagation(; T), zero_padding=padding)
             slice = only(plan.state.slices)
             @test isnothing(slice.phase_buffer)
             @test isnothing(slice.wave.phase_opd) == (storage !== Array)
+            if padding == 1
+                # A half-width passband doubles the limit to 1024 m between the two drifts.
+                half = @test_logs (:warn, r"Fresnel transfer phase") AtmosphericFieldPropagation(
+                    atm, pupil, src; model=LayeredFresnelAtmosphericPropagation(;
+                        band_limit_factor=0.5, T), zero_padding=padding)
+                transfers = only(half.state.slices).wave.transfers
+                keep = [true, true, true, false, false, false, true, true]
+                for k in 1:2
+                    @test Array(transfers[k]) == Array(slice.wave.transfers[k]) .* (keep .* keep')
+                end
+            end
             # A flat wave must arrive undisturbed. Diffraction by the telescope
             # cannot occur before reception, even on the padded grid.
             for layer in atm.layers
@@ -75,7 +90,7 @@ function layered_fresnel_checks(storage)
                 @test abs2.(propagate()) ≈ abs2.(flat) .* scintillation rtol=tol
             end
             # A zero passband preserves only the mean complex phasor.
-            dc = AtmosphericFieldPropagation(atm, pupil, src;
+            dc = @test_logs AtmosphericFieldPropagation(atm, pupil, src;
                 model=LayeredFresnelAtmosphericPropagation(; band_limit_factor=0, T),
                 zero_padding=padding)
             dc_field = propagate_atmosphere_field!(dc, atm, epoch)

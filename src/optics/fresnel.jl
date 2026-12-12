@@ -64,7 +64,22 @@ _fresnel_axis_type(::ScalarCPUStyle, scale) = typeof(scale)
 _fresnel_axis_type(style::AcceleratorStyle, scale) =
     KernelAbstractions.supports_float64(style.backend) ? Float64 : Float32
 
-function _build_fresnel_transfer!(transfer, params::FresnelPropagationParams)
+function _warn_fresnel_sampling(params::FresnelPropagationParams, band_limit_factor)
+    (; padded_resolution, wavelength, input_sampling_m, distance_m) = params
+    band_limit_factor * padded_resolution < 2 && return nothing  # Only DC survives.
+    # At f = β/(2Δx), the slope of −πλzf² over one bin 1/(NΔx)
+    # reaches π radians when |z| = N Δx² / (λ β).
+    sampling_limit_m = padded_resolution * input_sampling_m^2 / wavelength / band_limit_factor
+    if abs(distance_m) > sampling_limit_m
+        @warn("Fresnel transfer phase may be undersampled at the band edge. " *
+              "Check convergence on a wider grid at fixed pitch.",
+              distance_m, sampling_limit_m, padded_resolution, input_sampling_m,
+              wavelength_m=wavelength, band_limit_factor)
+    end
+    return nothing
+end
+
+function _build_fresnel_transfer!(transfer, params::FresnelPropagationParams, band_limit_factor)
     # H(k,l) = h(k) h(l), h(k) = exp(-iπ λ z k² / (N Δx)²).
     # Form the scale in physical parameter precision before converting it
     # to the backend's axis precision. The product is stored in field precision.
@@ -75,6 +90,14 @@ function _build_fresnel_transfer!(transfer, params::FresnelPropagationParams)
     axis = similar(transfer, Complex{W}, n)
     axis .= _fresnel_axis_phase.(0:(n - 1), n, W(scale))
     transfer .= axis .* transpose(axis)
+    if band_limit_factor < 1
+        # Rectangular passband as a fraction of each axis' Nyquist frequency.
+        T = real(eltype(transfer))
+        limit = band_limit_factor * T(n) / 2
+        bins = [min(i, n - i) <= limit for i in 0:(n - 1)]
+        keep = copyto!(similar(transfer, Bool, n), bins)
+        transfer .*= keep .* transpose(keep)
+    end
     synchronize_backend!(style)
     return transfer
 end
@@ -127,13 +150,8 @@ end
 FresnelPropagationPlan(field::ElectricField; kwargs...) =
     FresnelPropagationPlan(field.metadata; kwargs...)
 
-"""
-Build Fresnel transfer coefficients from an input plane without preparing an FFT.
-Wavelength, pitch and distance share a promoted type of at least Float64.
-The input field determines the storage precision of the transfer plane.
-"""
-function FresnelPropagationPlan(input::OpticalPlaneMetadata; distance_m::Real,
-    output_kind::AbstractOpticalPlaneKind=IntermediatePlane())
+function _prepare_fresnel_transfer(input::OpticalPlaneMetadata, distance_m::Real;
+    band_limit_factor=1)
     _require_propagation_grid(input, "Fresnel propagation")
     n = input.dimensions[1]
     wavelength = electric_field_wavelength(input.spectral)
@@ -146,10 +164,25 @@ function FresnelPropagationPlan(input::OpticalPlaneMetadata; distance_m::Real,
         input_sampling,
         distance_m,
     )
+    _warn_fresnel_sampling(params, band_limit_factor)
     transfer = _with_compute_device(input.device) do
         values = allocate_array(input.backend, input.numeric_type, n, n)
-        _build_fresnel_transfer!(values, params)
+        _build_fresnel_transfer!(values, params, band_limit_factor)
     end
+    return params, transfer
+end
+
+"""
+Build Fresnel transfer coefficients from an input plane without preparing an FFT.
+Wavelength, pitch and distance share a promoted type of at least Float64.
+The input field determines the storage precision of the transfer plane.
+
+Preparation warns when |z| > N Δx² / λ on the supplied grid. This conservative
+full-band check leaves the periodic transfer and the grid unchanged.
+"""
+function FresnelPropagationPlan(input::OpticalPlaneMetadata; distance_m::Real,
+    output_kind::AbstractOpticalPlaneKind=IntermediatePlane())
+    params, transfer = _prepare_fresnel_transfer(input, distance_m)
     output_metadata = OpticalPlaneMetadata(output_kind, transfer;
         coordinate_domain=MetricCoordinates(),
         input.sampling, input.origin, input.centering, input.orientation, input.spectral,

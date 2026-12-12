@@ -90,6 +90,54 @@ function test_fresnel_precision(p, products)
     @test errors.flux < 16eps(T)
 end
 
+function test_fresnel_sampling(selector)
+    storage = Backends.array_backend_type(selector)
+    pitch, wavelength = 0.003, 800e-9
+    @testset "Fresnel sampling at the full-band limit" begin
+        field = train_graph_field(storage(zeros(ComplexF32, 64, 64)); pitch, wavelength)
+        # 64 Δx² / λ = 720 m. Both distances just beyond it round to ±720 in Float32.
+        for distance_m in (0.0, 720.0, -720.0)
+            @test_logs Optics.FresnelPropagationPlan(field.metadata; distance_m)
+        end
+        for distance_m in (nextfloat(720.0), prevfloat(-720.0))
+            logs, _ = Test.collect_test_logs() do
+                Optics.FresnelPropagationPlan(field.metadata; distance_m)
+            end
+            @test length(logs) == 1
+            for log in logs
+                @test log.kwargs[:distance_m] == distance_m
+                @test log.kwargs[:sampling_limit_m] == 720.0
+            end
+        end
+    end
+
+    @testset "Gaussian beam on a $n × $n grid" for n in (64, 128)
+        distance_m = 900.0
+        waist = 6pitch
+        x = ((0:n-1) .- (n - 1) / 2) .* (pitch / waist)
+        r² = [u^2 + v^2 for u in x, v in x]
+        incident = exp.(-r²)
+        field = train_graph_field(storage(ComplexF64.(incident)); pitch, wavelength)
+        # Widening the window at fixed pitch raises the limit from 720 to 1440 m.
+        model = if n == 64
+            @test_logs (:warn, r"Fresnel transfer phase") FresnelPropagation(field; distance_m)
+        else
+            @test_logs FresnelPropagation(field; distance_m)
+        end
+        out = propagation_output(field, model)
+        @test_logs for _ in 1:2
+            Optics.propagate!(out, field, model)
+        end
+        # Analytic free-space Gaussian envelope without the axial carrier.
+        q = 1 + im * wavelength * distance_m / (π * waist^2)
+        expected = exp.(-r² ./ q) ./ q
+        actual = Array(out.values)
+        @test actual ≈ expected rtol=(n == 64 ? 5e-9 : 1e-13)
+        @test abs2.(actual) ≈ abs2.(expected) rtol=1e-13
+        @test sum(abs2, actual) ≈ sum(abs2, incident) rtol=1e-14
+    end
+end
+
 function test_mixed_fresnel_parameters(selector)
     storage = Backends.array_backend_type(selector)
     values = storage(randn(Xoshiro(21), ComplexF32, 16, 16))
@@ -98,7 +146,8 @@ function test_mixed_fresnel_parameters(selector)
             (:wavelength, 0.003f0, 800e-9, 5001f0),
             (:distance, 0.003f0, 800f-9, 5001.0002))
         field = train_graph_field(values; pitch, wavelength)
-        plan = Optics.FresnelPropagationPlan(field.metadata; distance_m)
+        plan = @test_logs (:warn, r"Fresnel transfer phase") Optics.FresnelPropagationPlan(
+            field.metadata; distance_m)
         @test plan.params.wavelength == wavelength
         @test plan.params.input_sampling_m == plan.params.output_sampling_m == pitch
         @test plan.params.distance_m == distance_m
@@ -248,12 +297,15 @@ end
 
 function test_optical_train_graph(selector)
     storage = Backends.array_backend_type(selector)
+    test_fresnel_sampling(selector)
     test_mixed_fresnel_parameters(selector)
     @testset "Shared optical train graph ($T samples, $P parameters)" for (T, P) in
             ((Float32, Float32), (Float64, Float64), (Float32, Float64))
         # The mixed-precision distance rounds to exactly 5001 m in Float32.
         second_distance_m = T === P ? 5001 : 5001.0002
-        optics(values) = train_graph_optics(
+        # Each of the three long drifts deliberately stresses phase precision on a tiny grid.
+        warnings = ntuple(_ -> (:warn, r"Fresnel transfer phase"), 3)
+        optics(values) = @test_logs warnings... train_graph_optics(
             train_graph_field(values; pitch=P(0.003), wavelength=P(800e-9)); second_distance_m)
         @testset "Odd-grid Fresnel precision" begin
             odd = optics(storage(randn(Xoshiro(21), Complex{T}, 15, 15)))
@@ -265,7 +317,7 @@ function test_optical_train_graph(selector)
         cpu = optics(copy(first(frames)))
         target = Backends.compute_device(p.field.values)
         P === Float32 && test_train_graph_contracts(p, target, selector)
-        plans = test_train_plans(p)
+        plans = @test_logs warnings... test_train_plans(p)
         native = train_graph_definition(p.field, plans...)
         if selector isa Backends.CPUBackend
             test_counted_relay(p, target)

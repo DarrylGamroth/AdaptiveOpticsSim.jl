@@ -575,6 +575,16 @@ The graph publishes only the central pupil. The standalone
 propagation and output size. Validate the pitch and compare grid widths
 for the layer distances and wavelength of interest. Periodic wraparound
 can change the received field even when the full grid conserves power.
+
+Fresnel preparation warns for each drift with |Δz| > N Δx² / λ, where N is
+the padded width in samples and Δx is the pitch in metres. At this limit
+the transfer phase slope at Nyquist spans π radians per frequency bin.
+For a layered passband limited to a fraction β of Nyquist, the limit
+increases by 1/β. A grid retaining only the DC bin needs no warning.
+The check leaves the grid and propagation method unchanged. A smooth beam
+can occupy much less than the full band, so compare the complex field on
+successively wider grids at fixed pitch to assess convergence.
+
 For example, at 800 nm, 12 km and a 1.22 m pupil sampled at 480 points,
 the per-axis displacement λz/(2Δx) at Nyquist is about 1.89 m. A width
 of 5 gives 2.44 m of guard on each side. This scale helps choose trial

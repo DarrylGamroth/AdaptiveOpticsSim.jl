@@ -1428,7 +1428,9 @@ end
                 cis(-distance_m * transverse_wavenumber_sq / (2 * (2pi / wavelength_m)))
             end
             expected = sum(amplitudes .* phase_factors .* waves)
-            propagation = FresnelPropagation(field; distance_m)
+            # The discrete modes remain exact even beyond the full-band sampling limit.
+            propagation = @test_logs (:warn, r"Fresnel transfer phase") FresnelPropagation(
+                field; distance_m)
             output = propagation_output(field, propagation)
             Optics.propagate!(output, field, propagation)
             @test output.values ≈ expected atol=tolerance rtol=tolerance
