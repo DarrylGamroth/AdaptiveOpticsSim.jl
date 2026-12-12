@@ -96,9 +96,23 @@ composition is the FGA/JFG fixture at
 
 ## Algorithm Graphs
 
-`AlgorithmGraphs` is a small, deterministic complete-frame scheduler around
-native scientific operations. A definition contains nodes, graph inputs and
-outputs, direct links, and explicit one-frame delayed links. Preparation:
+`AlgorithmGraphs` is the public interface. Its internal
+[`GraphCore`](../src/algorithm_graphs/core/core.jl) module depends on the
+backend interface, fixed-size storage and the package error type. It owns
+topology, storage binding, execution policies, capture, tickets and reset.
+The scheduler calls the [node interface](../src/algorithm_graphs/core/interfaces.jl)
+through multiple dispatch. A node declaration can require capture on a device,
+while the capture trait on each prepared owner determines whether replay is safe.
+
+Add scientific adapters under [`nodes/`](../src/algorithm_graphs/nodes) and
+extend the generics through `AlgorithmGraphs`. Keep scientific state and
+numerical operations in the domain modules. Graph file parsing and composition
+live under [`configuration/`](../src/algorithm_graphs/configuration).
+[`boundaries/`](../src/algorithm_graphs/boundaries) handles external pupils,
+output snapshots, calibration and HIL exchange.
+
+A definition contains nodes, graph inputs and outputs, direct links, and
+explicit one-frame delayed links. During preparation the scheduler
 
 - validates node labels and port contracts
 - rejects missing, duplicate, incompatible, or cyclic direct connections

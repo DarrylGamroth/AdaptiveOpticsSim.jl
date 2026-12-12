@@ -1,9 +1,6 @@
 const _RANDOM_DOMAIN_NORMAL = UInt64(0x6e6f726d616c5f31)
 const _RANDOM_DOMAIN_UNIFORM = UInt64(0x756e69666f726d31)
 const _RANDOM_DOMAIN_POISSON = UInt64(0x706f6973736f6e31)
-const _RANDOM_ELEMENT_STRIDE = UInt64(0x9e3779b97f4a7c15)
-const _POISSON_NORMAL_APPROXIMATION_MEAN = 30
-const _POISSON_INVERSION_DRAWS = 96
 
 """Run-immutable seed for an accelerator graph owner's random stream."""
 struct _CounterRandomPlan
@@ -54,57 +51,13 @@ end
 end
 
 @inline function _counter_element_key(draw_key::UInt64, index::Int)
-    return splitmix64(draw_key + _RANDOM_ELEMENT_STRIDE * UInt64(index))
-end
-
-"""
-Draw one Poisson variate from a per-element SplitMix64 key.
-
-The inversion branch has a fixed execution bound so the same implementation is
-valid in CPU, CUDA, and AMDGPU kernels. At the largest inversion mean, the
-probability of requiring more than `_POISSON_INVERSION_DRAWS` uniforms is below
-floating-point resolution; the normal fallback also keeps the work bounded for
-malformed or unusually unlucky inputs. Means at or above 30 use the same normal
-approximation that the accelerator implementation used previously.
-"""
-@inline function _poisson_sample_from_key(
-    ::Type{T},
-    λ::T,
-    element_key::UInt64,
-) where {T<:AbstractFloat}
-    λ <= zero(T) && return zero(T)
-
-    if λ < T(_POISSON_NORMAL_APPROXIMATION_MEAN)
-        limit = exp(-λ)
-        product = one(T)
-        count = 0
-        active = true
-        for draw in 1:_POISSON_INVERSION_DRAWS
-            if active
-                count += 1
-                product *= uniform01(
-                    T,
-                    splitmix64(element_key + UInt64(draw)),
-                )
-                active = product > limit
-            end
-        end
-        active || return T(count - 1)
-    end
-
-    z = normal01(
-        T,
-        element_key + _RANDOM_ELEMENT_STRIDE,
-        element_key + UInt64(2) * _RANDOM_ELEMENT_STRIDE,
-    )
-    sample = floor(λ + sqrt(λ) * z + T(0.5))
-    return max(zero(T), sample)
+    return splitmix64(draw_key + _SPLITMIX64_INCREMENT * UInt64(index))
 end
 
 @inline function _counter_normal_sample(::Type{T}, seed, draw_sequence, index) where {T<:AbstractFloat}
     draw_key = _counter_draw_key(seed, @inbounds(draw_sequence[1]), _RANDOM_DOMAIN_NORMAL)
     element_key = _counter_element_key(draw_key, index)
-    return normal01(T, element_key, element_key + _RANDOM_ELEMENT_STRIDE)
+    return normal01(T, element_key, element_key + _SPLITMIX64_INCREMENT)
 end
 
 @kernel function _counter_randn_fill_kernel!(
@@ -143,7 +96,7 @@ end
 @inline function _counter_poisson_sample(λ::T, seed, draw_sequence, index) where {T<:AbstractFloat}
     λ <= zero(T) && return zero(T)
     draw_key = _counter_draw_key(seed, @inbounds(draw_sequence[1]), _RANDOM_DOMAIN_POISSON)
-    return _poisson_sample_from_key(T, λ, _counter_element_key(draw_key, index))
+    return poisson_sample(_PoissonKey{T}(_counter_element_key(draw_key, index)), λ)
 end
 
 @kernel function _counter_poisson_noise_kernel!(
@@ -311,7 +264,7 @@ end
         T = eltype(img)
         λ = @inbounds img[i]
         element_key = _counter_element_key(seed, i)
-        @inbounds img[i] = _poisson_sample_from_key(T, λ, element_key)
+        @inbounds img[i] = poisson_sample(_PoissonKey{T}(element_key), λ)
     end
 end
 

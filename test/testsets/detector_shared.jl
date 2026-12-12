@@ -1,3 +1,45 @@
+# Supply known waiting times, including rare arrivals at extremely low flux.
+mutable struct PoissonTestStream{D} <: AbstractRNG
+    draws::D
+    index::Int
+end
+function Random.rand(rng::PoissonTestStream)
+    rng.index += 1
+    return rng.draws[rng.index]
+end
+Random.randn(::PoissonTestStream) = 1.0
+
+@testset "Poisson counts and stream advancement ($T)" for (T, tiny) in
+        ((Float32, 1f-8), (Float64, 1e-17))
+    @test exp(-tiny) == one(T)
+    det = Detector(; noise=NoisePhoton(), T)
+    rng = runtime_rng(42)
+    expected = copy(rng)
+    @test all(iszero, capture!(det, zeros(T, 2, 2), rng))
+    @test rng == expected
+    @test all(iszero, capture!(det, fill(tiny, 2, 2), rng))
+    for _ in 1:4
+        rand(expected)
+    end
+    @test rand(rng, UInt64) == rand(expected, UInt64)
+    Random.seed!(rng, 42)
+    @test all(iszero, capture!(det, fill(tiny, 2, 2), rng))
+
+    # The first word is 64, so 64 / 2^64 falls below both test rates.
+    first_arrival = runtime_rng(0xb19a12e182913973)
+    @test rand(copy(first_arrival), UInt64) == 64
+    @test AdaptiveOpticsSim.poisson_sample(first_arrival, tiny) == 1
+
+    # exp(−λ) rounds to one, but two arrivals still fit before time λ.
+    rare = PoissonTestStream((tiny / 4, tiny / 4, 0.5), 0)
+    @test AdaptiveOpticsSim.poisson_sample(rare, tiny) == 2
+    @test rare.index == 3
+    boundary = PoissonTestStream((0.0,), 0)
+    @test AdaptiveOpticsSim.poisson_sample(boundary, prevfloat(T(30))) == 0
+    @test AdaptiveOpticsSim.poisson_sample(boundary, T(30)) == 35
+    @test boundary.index == 1
+end
+
 @testset "Shared frame-detector behavior" begin
     cadence_free_tel = Telescope(resolution=8, diameter=1.0,
         central_obstruction=0.0)

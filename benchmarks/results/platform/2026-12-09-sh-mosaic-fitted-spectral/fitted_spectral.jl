@@ -103,12 +103,12 @@ function capture_with_tables(baseline, tables)
     end
     empty!(USED)
     (; name, target, context, nodes, delayed_links, inputs, outputs) = baseline
-    state = AOG.AlgorithmGraphState((), UInt64(0), UInt64(0), false, false)
+    state = AOG.GraphCore.AlgorithmGraphState((), UInt64(0), UInt64(0), false, false)
     @assert isempty(delayed_links) && length(nodes) == 1
-    preparation = AOG._GraphExecutionPreparation((context,), (context,))
+    preparation = AOG.GraphCore._GraphExecutionPreparation((context,), (context,))
     try
         execution = B._with_prepared_device_execution_context(context) do
-            AOG._prepare_graph_execution(CapturedGraphExecution(), values(nodes), delayed_links,
+            AOG.GraphCore._prepare_graph_execution(CapturedGraphExecution(), values(nodes), delayed_links,
                 state.delayed_values, context, preparation)
         end
         active = map(synthesis -> synthesis in USED, owner.propagation.synthesis)

@@ -1,40 +1,61 @@
 """
     AlgorithmGraphs
 
-Portable, deterministic composition of AOS-native algorithm nodes. Scientific
-modules retain their domain APIs; this module owns only the graph-node adapter
-protocol, static topology, exact buffer bindings, delayed links, and model-time
-execution policy.
+Compose complete frames from scientific node adapters. GraphCore owns
+the scheduler and the interfaces implemented by each adapter.
 """
 module AlgorithmGraphs
+
+include("core/core.jl")
+
+# Keep the public API and all adapter methods on the scheduler's generics.
+import .GraphCore:
+    AlgorithmGraphError, AlgorithmNodeDefinition, AlgorithmGraphDefinition,
+    AlgorithmLink, DelayedAlgorithmLink, GraphInputDefinition, GraphOutputDefinition,
+    PreparedAlgorithmGraph, GraphStepTicket,
+    StreamGraphExecution, GroupedStreamGraphExecution, CapturedGraphExecution,
+    algorithm_node, algorithm_graph, graph_input, graph_output, link, delayed_link,
+    sparse_parameter, graph_input_contract, graph_output_contract,
+    prepare_algorithm_graph, prepared_graph_node, copyto_graph_input!,
+    step_graph_async!, wait_graph_step!, step_graph!, reset_graph!,
+    graph_name, graph_step_sequence, graph_step_pending, graph_failed,
+    graph_execution_policy, captured_graph_node_count,
+    graph_port_contract, graph_node_ports, prepare_graph_node, step_graph_node!,
+    enqueue_graph_node!, reset_graph_node!, graph_node_capture_capability,
+    GraphNodeCaptureSafe, GraphNodeCaptureUnsupported
+
+# Internal contracts used by native nodes, boundaries and optional extensions.
+import .GraphCore:
+    AlgorithmPortReference, PreparedGraphNode, _GraphPortFormat,
+    _boundary_name, _node_name, _node_type, _port_direction, _port_name, _port_role,
+    _require_unique_names, _validate_link_binding, _prepare_output_nodes,
+    _requires_graph_capture, _capture_safe_node_count, enqueue_captured_graph_node!,
+    _preflight_captured_graph_node!, _enqueue_captured_graph_node_status!,
+    _complete_captured_graph_node!, _reset_nodes!,
+    _PreparedCapturedGraphExecution, _PreparedStreamGraphExecution,
+    _PreparedGroupedStreamGraphExecution, _synchronize_prepared_graph_execution_context!,
+    _submit_graph_step!, _finish_pending_graph_step!, _step_graph!
 
 using FixedSizeArrays: FixedSizeVector, FixedSizeVectorDefault
 using KernelAbstractions
 using SHA: sha256
+import ..AdaptiveOpticsSim: AdaptiveOpticsSimError
 import ..Backends
 import ..Optics
-
-import ..AdaptiveOpticsSim: AdaptiveOpticsSimError
 import ..Backends:
     AbstractComputeDevice,
     AcceleratorComputeDevice,
     AcceleratorStyle,
     HostComputeDevice,
     ScalarCPUStyle,
-    _prepare_device_execution_context,
-    _prepare_device_execution_event,
     _prepare_graph_rng,
     _prepare_mul_coefficients,
-    _capture_prepared_device_graph,
     _launch_prepared_device_graph!,
-    _record_prepared_device_execution_event!,
     _reset_graph_rng!,
     _synchronize_prepared_device_execution_context!,
     _synchronize_prepared_device_execution_context_blocking!,
-    _wait_prepared_device_execution_event!,
     _with_prepared_device_execution_context,
     allocate_device_array,
-    array_backend_type,
     compute_device,
     compute_device_backend,
     copyto_backend_async!,
@@ -143,31 +164,34 @@ import ..WavefrontSensors:
     shack_hartmann_optics,
     shack_hartmann_rate_map
 
-include("definitions.jl")
 include("model_time_values.jl")
-include("preparation.jl")
-include("boundary_contracts.jl")
-include("layered_pupil.jl")
-include("native_nodes.jl")
-include("second_order_response_node.jl")
-include("ingaas_detector_node.jl")
-include("hgcdte_avalanche_detector_node.jl")
-include("pixel_mtf_node.jl")
-include("captured_execution.jl")
-include("proper_node.jl")
-include("ideal_pupil_relay.jl")
-include("optical_train.jl")
-include("pixel_integration_node.jl")
-include("detector_frame_layout_node.jl")
-include("node_defaults.jl")
-include("graph_files.jl")
-include("proper_camera_graph.jl")
-include("execution.jl")
 include("model_time.jl")
-include("hil_boundary.jl")
-include("calibration_boundary.jl")
-include("output_snapshot.jl")
-include("external_pupil.jl")
+
+include("nodes/layered_pupil.jl")
+include("nodes/modal_opd.jl")
+include("nodes/atmosphere.jl")
+include("nodes/deformable_mirror.jl")
+include("nodes/pupil_opd.jl")
+include("nodes/wavefront_sensors.jl")
+include("nodes/detectors.jl")
+include("nodes/second_order_response_node.jl")
+include("nodes/ingaas_detector_node.jl")
+include("nodes/hgcdte_avalanche_detector_node.jl")
+include("nodes/pixel_mtf_node.jl")
+include("nodes/proper_node.jl")
+include("nodes/ideal_pupil_relay.jl")
+include("nodes/optical_train.jl")
+include("nodes/pixel_integration_node.jl")
+include("nodes/detector_frame_layout_node.jl")
+
+include("configuration/node_defaults.jl")
+include("configuration/graph_files.jl")
+include("configuration/proper_camera_graph.jl")
+
+include("boundaries/hil_boundary.jl")
+include("boundaries/calibration_boundary.jl")
+include("boundaries/output_snapshot.jl")
+include("boundaries/external_pupil.jl")
 
 include("api.jl")
 

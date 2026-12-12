@@ -85,6 +85,24 @@ function run_graph_rng_capture_replay(
     rng = Backends._prepare_graph_rng(target, UInt64(0x5eed))
     style = Backends.execution_style(output)
 
+    @testset "Rare photon and device draw reset ($T)" for (T, tiny) in
+            ((Float32, 1f-8), (Float64, 1e-17))
+        # Inverting SplitMix64 gives first-pixel uniform 64 / 2^64 on draw one.
+        seed = 0xce9a56812d0e1f93
+        rare = Backends._prepare_graph_rng(target, seed)
+        rates = T[tiny, 0, prevfloat(T(30)), 30, nextfloat(T(30))]
+        samples = BackendArray(rates)
+        Backends.poisson_noise!(rare, samples)
+        first_frame = Array(samples)
+        @test first_frame[1:2] == T[1, 0]
+        @test all(x -> x >= 0 && isinteger(x), first_frame)
+        @test only(Array(rare.state.draw_sequence)) == 1
+        Backends._reset_graph_rng!(rare, seed)
+        copyto!(samples, rates)
+        Backends.poisson_noise!(rare, samples)
+        @test Array(samples) == first_frame
+    end
+
     Backends._with_prepared_device_execution_context(context) do
         # Compile every stochastic kernel before native command-graph capture
         # begins. Both kernels consume the same device-resident draw sequence.

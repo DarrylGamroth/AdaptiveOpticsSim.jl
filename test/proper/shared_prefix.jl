@@ -386,7 +386,7 @@ end
     owner = shared_prefix_test_owner()
     graph = AlgorithmGraphs.optical_execution_graph(owner,:scc)
     ticket = step_graph_async!(graph)
-    @test_throws ErrorException AlgorithmGraphs._wait_graph_step!(ticket,
+    @test_throws ErrorException AlgorithmGraphs.GraphCore._wait_graph_step!(ticket,
         ()->error("injected product publication failure"))
     @test graph_failed(graph)
     @test graph_step_sequence(graph) == 0

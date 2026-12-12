@@ -118,6 +118,16 @@ Detector noise uses the RNG supplied to its acquisition or capture operation.
 cross-backend tests should compare declared distributions or tolerances unless a
 backend-specific bitwise contract has been established.
 
+The host and device Poisson samplers share one distribution calculation.
+Below a mean of 30, they count arrivals by multiplying uniforms. For means
+at or below machine epsilon, they compare the complementary probability
+with `-expm1(-λ)` so rare arrivals remain possible when `exp(-λ)` rounds
+to one. A zero mean consumes no host draw. Each positive mean consumes at
+least one, including tiny rates that previously returned −1 without advancing
+the stream. A nonempty device fill advances the counter once, independent of
+the pixel values. Device inversion is bounded at 96 draws. Higher means and
+the bounded fallback use a rounded, nonnegative normal approximation.
+
 ## Testing
 
 - Run the same prepared operation twice from reset with the same seed and

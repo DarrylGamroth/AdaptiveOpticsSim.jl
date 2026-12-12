@@ -17,6 +17,8 @@ using Random
 import ..AdaptiveOpticsSim:
     AdaptiveOpticsSimError,
     InvalidConfiguration,
+    _PoissonKey,
+    _SPLITMIX64_INCREMENT,
     normal01,
     poisson_sample,
     runtime_rng,

@@ -54,10 +54,11 @@ end
     end
 end
 
-@inline function _fresnel_axis_phase(k, n, scale::T) where {T}
-    # Only the magnitude of the signed FFT bin enters the quadratic phase.
-    bin = T(min(k, n - k))
-    return cispi(scale * bin^2)
+@inline function _fresnel_axis_phase(k, n, scale::T, last_bin) where {T}
+    # The rectangular passband is separable along the same axes as the phase.
+    bin = min(k, n - k)
+    bin > last_bin && return zero(Complex{T})
+    return cispi(scale * T(bin)^2)
 end
 
 _fresnel_axis_type(::ScalarCPUStyle, scale) = typeof(scale)
@@ -88,16 +89,10 @@ function _build_fresnel_transfer!(transfer, params::FresnelPropagationParams, ba
     style = execution_style(transfer)
     W = _fresnel_axis_type(style, scale)
     axis = similar(transfer, Complex{W}, n)
-    axis .= _fresnel_axis_phase.(0:(n - 1), n, W(scale))
+    T = real(eltype(transfer))
+    last_bin = band_limit_factor == 1 ? n ÷ 2 : floor(Int, band_limit_factor * T(n) / 2)
+    axis .= _fresnel_axis_phase.(0:(n - 1), n, W(scale), last_bin)
     transfer .= axis .* transpose(axis)
-    if band_limit_factor < 1
-        # Rectangular passband as a fraction of each axis' Nyquist frequency.
-        T = real(eltype(transfer))
-        limit = band_limit_factor * T(n) / 2
-        bins = [min(i, n - i) <= limit for i in 0:(n - 1)]
-        keep = copyto!(similar(transfer, Bool, n), bins)
-        transfer .*= keep .* transpose(keep)
-    end
     synchronize_backend!(style)
     return transfer
 end

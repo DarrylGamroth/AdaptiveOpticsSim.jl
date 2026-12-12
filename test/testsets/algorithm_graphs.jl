@@ -2,6 +2,49 @@ using YAML
 
 const AOG = AdaptiveOpticsSim.AlgorithmGraphs
 
+# Compile the engine with only the backend interface and error types in scope.
+# A scheduler dependency on a built-in scientific node should fail here.
+module IsolatedGraphTest
+using Test
+import AdaptiveOpticsSim: Backends
+module AdaptiveOpticsSim
+include("../../src/core/errors.jl")
+end
+module Host
+include("../../src/algorithm_graphs/core/core.jl")
+end
+const G = Host.GraphCore
+
+struct Increment end
+G.graph_node_ports(::Type{Increment}, n) = (
+    G.graph_port_contract(:x, :input, :data, Float32, (n,), "x/1", :column_major),
+    G.graph_port_contract(:y, :output, :data, Float32, (n,), "x/1", :column_major))
+struct Owner{A}
+    x::A
+    y::A
+end
+G.prepare_graph_node(::Type{Increment}, n, props, inputs::NamedTuple,
+    outputs::NamedTuple, parameters::NamedTuple, target) = Owner(inputs.x, outputs.y)
+G.step_graph_node!(owner::Owner) = (owner.y .= owner.x .+ 1f0)
+G.reset_graph_node!(::Owner) = nothing
+
+@testset "Graph core without scientific adapters" begin
+    definition = G.algorithm_graph((G.algorithm_node(:increment, Increment, 2),);
+        delayed_links=(G.delayed_link(:increment => :y, :increment => :x, zeros(Float32, 2)),),
+        outputs=(G.graph_output(:result, :increment => :y),))
+    graph = G.prepare_algorithm_graph(definition)
+    ticket = G.step_graph_async!(graph)
+    @test_throws G.AlgorithmGraphError G.reset_graph!(graph)
+    G.wait_graph_step!(ticket)
+    @test G.graph_output(graph, :result) == Float32[1, 1]
+    G.step_graph!(graph)
+    @test G.graph_output(graph, :result) == Float32[2, 2]
+    G.reset_graph!(graph)
+    G.step_graph!(graph)
+    @test G.graph_output(graph, :result) == Float32[1, 1]
+end
+end
+
 include(joinpath(
     dirname(dirname(@__DIR__)),
     "examples",
@@ -452,7 +495,7 @@ AOG.reset_graph_node!(::GraphTestFailureOwner) = nothing
             link(:add => :output, :response => :input),
             link(:source => :output, :add => :input)))
     graph = prepare_algorithm_graph(definition)
-    @test AOG._node_names(definition.nodes) == (:sink, :response, :other, :add, :source, :isolated)
+    @test AOG.GraphCore._node_names(definition.nodes) == (:sink, :response, :other, :add, :source, :isolated)
     # Select the earliest declared ready node again after every dependency release.
     @test keys(graph.nodes) == (:other, :source, :add, :response, :sink, :isolated)
     source_owner = prepared_graph_node(graph, :source)
@@ -611,7 +654,7 @@ end
             GraphTestSinkConfiguration(2)),))
     definition = load_algorithm_graph(document; node_types)
     graph = prepare_algorithm_graph(definition)
-    @test AOG._node_names(definition.nodes) == (:sink, :response, :source)
+    @test AOG.GraphCore._node_names(definition.nodes) == (:sink, :response, :source)
     @test keys(graph.nodes) == (:source, :response, :sink)
     step_graph!(graph)
     @test prepared_graph_node(graph, :sink).sum ≈ sum(graph_output(graph, :position))
@@ -819,27 +862,27 @@ Backends._wait_prepared_device_execution_event!(event::Int, lane::GraphTestStrea
     trace = Tuple{Symbol,Int,Int}[]
     lanes = FixedSizeVector([GraphTestStreamLane(i, trace) for i in 1:2])
     events = FixedSizeVector([1, 2])
-    traced = AOG._PreparedGroupedStreamGraphExecution(execution, graph.execution.groups,
+    traced = AOG.GraphCore._PreparedGroupedStreamGraphExecution(execution, graph.execution.groups,
         lanes, events)
-    single_group = AOG._PreparedGroupedStreamGraphExecution(
+    single_group = AOG.GraphCore._PreparedGroupedStreamGraphExecution(
         GroupedStreamGraphExecution((:source_a, :source_b)), (first(graph.execution.groups),),
         lanes, events)
-    serial_groups = AOG._PreparedGroupedStreamGraphExecution(
+    serial_groups = AOG.GraphCore._PreparedGroupedStreamGraphExecution(
         GroupedStreamGraphExecution((:source_a,), (:source_b,)),
         map(node -> (node,), first(graph.execution.groups)), lanes, events)
-    for operation in (AOG._EnqueueGroupedGraphNodes(), AOG._ResetGroupedGraphNodes())
+    for operation in (AOG.GraphCore._EnqueueGroupedGraphNodes(), AOG.GraphCore._ResetGroupedGraphNodes())
         empty!(trace)
-        AOG._enqueue_grouped_graph_nodes!(operation, traced)
+        AOG.GraphCore._enqueue_grouped_graph_nodes!(operation, traced)
         @test trace == [
             (:record, 1, 1), (:record, 2, 2),
             (:wait, 1, 2), (:wait, 2, 1), (:record, 2, 2),
             (:wait, 1, 2),
         ]
         empty!(trace)
-        AOG._enqueue_grouped_graph_nodes!(operation, single_group)
+        AOG.GraphCore._enqueue_grouped_graph_nodes!(operation, single_group)
         @test trace == [(:record, 2, 2), (:wait, 1, 2)]
         empty!(trace)
-        AOG._enqueue_grouped_graph_nodes!(operation, serial_groups)
+        AOG.GraphCore._enqueue_grouped_graph_nodes!(operation, serial_groups)
         @test isempty(trace)
     end
 

@@ -59,13 +59,15 @@ function layered_fresnel_checks(storage)
             slice = only(plan.state.slices)
             @test isnothing(slice.phase_buffer)
             @test isnothing(slice.wave.phase_opd) == (storage !== Array)
-            if padding == 1
-                # A half-width passband doubles the limit to 1024 m between the two drifts.
-                half = @test_logs (:warn, r"Fresnel transfer phase") AtmosphericFieldPropagation(
+            if padding <= 2
+                # A half-width passband doubles the limit. Only the longer
+                # unpadded drift still exceeds it. Test integer and fractional cutoffs.
+                expected_logs = padding == 1 ? ((:warn, r"Fresnel transfer phase"),) : ()
+                half = @test_logs expected_logs... AtmosphericFieldPropagation(
                     atm, pupil, src; model=LayeredFresnelAtmosphericPropagation(;
                         band_limit_factor=0.5, T), zero_padding=padding)
                 transfers = only(half.state.slices).wave.transfers
-                keep = [true, true, true, false, false, false, true, true]
+                keep = [k <= m / 4 || k >= 3m / 4 for k in 0:(m - 1)]
                 for k in 1:2
                     @test Array(transfers[k]) == Array(slice.wave.transfers[k]) .* (keep .* keep')
                 end

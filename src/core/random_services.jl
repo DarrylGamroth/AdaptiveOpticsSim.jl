@@ -111,22 +111,61 @@ end
     return radius * cos(phase)
 end
 
-function poisson_sample(rng::AbstractRNG, λ::Real)
-    if λ <= 0
-        return 0
-    elseif λ < 30
-        limit = exp(-float(λ))
-        count = 0
-        product = 1.0
-        while product > limit
-            count += 1
-            product *= rand(rng)
+# A per-pixel key addresses sub-draws without mutating the graph's draw counter.
+struct _PoissonKey{T<:AbstractFloat}
+    value::UInt64
+end
+
+const _POISSON_NORMAL_APPROXIMATION_MEAN = 30
+# Bound device work even for an unusually long sequence of arrivals.
+_poisson_draw_limit(::_PoissonKey) = 96
+_poisson_draw_limit(::AbstractRNG) = typemax(Int)
+
+@inline _poisson_uniform(rng::AbstractRNG, draw) = rand(rng)
+@inline _poisson_uniform(key::_PoissonKey{T}, draw) where {T} =
+    uniform01(T, splitmix64(key.value + UInt64(draw)))
+
+# Preserve the existing stream, precision and rounding convention of each source.
+@inline _poisson_normal(rng::AbstractRNG) = randn(rng)
+@inline _poisson_normal(key::_PoissonKey{T}) where {T} =
+    normal01(T, key.value + _SPLITMIX64_INCREMENT, key.value + 2 * _SPLITMIX64_INCREMENT)
+@inline _poisson_round(::AbstractRNG, value) = round(Int, value)
+@inline _poisson_round(::_PoissonKey{T}, value) where {T} = floor(value + T(0.5))
+
+# Tiny probabilities need the low tail below the clamp used for log(U).
+# Use all 64 bits of the SplitMix word with the same draw advancement.
+@inline _arrival_fraction(word::UInt64) = ldexp(Float64(word), -64)
+@inline _arrival_uniform(rng::AbstractRNG, draw) = rand(rng)
+@inline _arrival_uniform(rng::SplitMix64RNG, draw) = _arrival_fraction(rand(rng, UInt64))
+@inline _arrival_uniform(key::_PoissonKey{T}, draw) where {T} =
+    T(_arrival_fraction(splitmix64(key.value + UInt64(draw))))
+
+@inline poisson_sample(rng::AbstractRNG, λ::Real) = _poisson_sample(rng, float(λ), Int)
+@inline poisson_sample(key::_PoissonKey{T}, λ::T) where {T} = _poisson_sample(key, λ, T)
+
+@inline function _poisson_sample(source, λ, ::Type{R}) where {R}
+    λ <= zero(λ) && return zero(R)
+    if λ < _POISSON_NORMAL_APPROXIMATION_MEAN
+        if λ <= eps(one(λ))
+            # Compare 1 − ∏(1 − Uᵢ) with 1 − exp(−λ) without subtracting
+            # nearly equal numbers. Here exp(−λ) can round to one.
+            probability = -expm1(-λ)
+            cumulative = zero(λ)
+            for draw in 1:_poisson_draw_limit(source)
+                u = _arrival_uniform(source, draw)
+                cumulative += (1 - cumulative) * u
+                cumulative >= probability && return R(draw - 1)
+            end
+        else
+            limit = exp(-λ)
+            product = one(λ)
+            for draw in 1:_poisson_draw_limit(source)
+                product *= _poisson_uniform(source, draw)
+                product <= limit && return R(draw - 1)
+            end
         end
-        return count - 1
-    else
-        return max(
-            0,
-            round(Int, float(λ) + sqrt(float(λ)) * randn(rng)),
-        )
     end
+    # High rates and the bounded device fallback use the same normal approximation.
+    value = λ + sqrt(λ) * _poisson_normal(source)
+    return max(zero(R), _poisson_round(source, value))
 end

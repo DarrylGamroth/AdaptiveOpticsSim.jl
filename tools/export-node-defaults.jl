@@ -2,12 +2,12 @@
 using JSON3, SHA
 
 module NodeDefaults
-include(joinpath(@__DIR__, "..", "src", "algorithm_graphs", "node_defaults.jl"))
+include(joinpath(@__DIR__, "..", "src", "algorithm_graphs", "configuration", "node_defaults.jl"))
 end
 
 function export_node_defaults(; check=false)
     root = normpath(joinpath(@__DIR__, ".."))
-    source = "src/algorithm_graphs/node_defaults.jl"
+    source = "src/algorithm_graphs/configuration/node_defaults.jl"
     document = (;schema_version=1, generated="Generated from AOS YAML-reader defaults.",
         source=(;path=source, sha256=bytes2hex(sha256(read(joinpath(root, source))))),
         regeneration="julia --project=tools tools/export-node-defaults.jl",
