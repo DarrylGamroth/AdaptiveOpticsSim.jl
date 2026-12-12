@@ -19,8 +19,7 @@ end
     @test channel_output(single) === output
     @test single.workspace isa Detectors.LinearAPDDetectorWorkspace
     @test single.products isa Detectors.LinearAPDDetectorProducts
-    @test isconcretetype(typeof(single.workspace))
-    @test isconcretetype(typeof(single.products))
+    @test all(isconcretetype, fieldtypes(typeof(single)))
     @test !hasfield(typeof(single), :state)
     @test single.products.channels === output
     @test !Base.mightalias(single.workspace.noise_buffer,

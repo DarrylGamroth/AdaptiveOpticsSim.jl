@@ -78,16 +78,6 @@ function detector_qualification_samples(detector, input, rng,
     return samples
 end
 
-function test_detector_poisson_moments(samples, expected_mean;
-    sigma_limit=6.0)
-    sample_count = length(samples)
-    mean_limit = sigma_limit * sqrt(expected_mean / sample_count)
-    variance_limit = sigma_limit *
-        sqrt((expected_mean + 2 * expected_mean^2) / (sample_count - 1))
-    @test abs(mean(samples) - expected_mean) <= mean_limit
-    @test abs(var(samples) - expected_mean) <= variance_limit
-end
-
 function test_detector_gaussian_moments(samples, expected_sigma;
     sigma_limit=6.0)
     sample_count = length(samples)

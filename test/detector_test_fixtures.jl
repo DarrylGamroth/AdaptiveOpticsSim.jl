@@ -1,3 +1,22 @@
+function test_detector_poisson_moments(samples, expected_mean;
+    sigma_limit=6.0)
+    sample_count = length(samples)
+    mean_limit = sigma_limit * sqrt(expected_mean / sample_count)
+    variance_limit = sigma_limit *
+        sqrt((expected_mean + 2 * expected_mean^2) / (sample_count - 1))
+    @test abs(mean(samples) - expected_mean) <= mean_limit
+    @test abs(var(samples) - expected_mean) <= variance_limit
+end
+
+function test_counting_detector_storage(detector)
+    @test all(isconcretetype, fieldtypes(typeof(detector)))
+    @test detector.state isa Detectors.CountingDetectorState
+    @test detector.workspace isa Detectors.CountingDetectorWorkspace
+    @test detector.products isa Detectors.CountingDetectorProducts
+    @test Detectors.counting_array(detector) === detector.products.counts
+    @test !Base.mightalias(detector.workspace.noise_buffer, detector.products.counts)
+end
+
 function detector_test_intensity_map(values::AbstractMatrix{T};
     kind::AbstractOpticalPlaneKind=FocalPlane(),
     sampling::NTuple{2,T}=(one(T), one(T)),

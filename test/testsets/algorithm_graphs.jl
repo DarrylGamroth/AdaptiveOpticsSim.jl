@@ -2384,7 +2384,6 @@ end
             Any[1, "two", Any[true, 3.0]],
         )
     @test normalized_yaml == (1, "two", (true, 3.0))
-    @test isconcretetype(typeof(normalized_yaml))
 
     coefficients = Float32[0.1, 0.2]
     basis = zeros(Float32, 2, 2, 2)
@@ -2406,7 +2405,6 @@ end
         ),
     )
     @test graph_name(definition) === :native_modal_opd
-    @test isconcretetype(typeof(definition))
     @test all(isconcretetype, fieldtypes(typeof(definition)))
     graph = prepare_algorithm_graph(definition)
     step_graph!(graph)

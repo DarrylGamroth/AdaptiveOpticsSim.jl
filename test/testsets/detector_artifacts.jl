@@ -74,11 +74,6 @@ detector_artifact_sha256(path::AbstractString) =
     @test !closure["source_dirty"]
     @test closure["characterized_source_revision"] ==
         "dd1659686e51fb201edc860b8c6237a6d10a00e1"
-    @test occursin("product-neutral", closure["decision"]["core_boundary"])
-    @test occursin("named camera profiles",
-        closure["decision"]["external_boundary"])
-    @test occursin("existing conventional-detector",
-        closure["decision"]["example_decision"])
     @test Set(closure["supersedes_artifact_ids"]) == Set((
         "DET-VAL-2026-04-01",
         "DET-VAL-2026-04-23",

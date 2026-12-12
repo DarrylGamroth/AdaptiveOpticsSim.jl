@@ -4,7 +4,6 @@ function pe04_direct_memory_storage(::Type{T}) where {T}
 end
 
 function pe04_assert_owner_storage_contract(owner)
-    @test isconcretetype(typeof(owner))
     for field_type in fieldtypes(typeof(owner))
         @test field_type !== Any
         @test !isabstracttype(field_type)

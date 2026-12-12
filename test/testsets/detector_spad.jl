@@ -1,13 +1,3 @@
-function test_spad_poisson_moments(samples, expected_mean;
-    sigma_limit=6.0)
-    sample_count = length(samples)
-    mean_limit = sigma_limit * sqrt(expected_mean / sample_count)
-    variance_limit = sigma_limit * sqrt(
-        (expected_mean + 2 * expected_mean^2) / (sample_count - 1))
-    @test abs(mean(samples) - expected_mean) <= mean_limit
-    @test abs(var(samples) - expected_mean) <= variance_limit
-end
-
 struct IncompleteSPADContractDetector <: AbstractCountingDetector end
 
 @testset "SPAD counting dispatch contracts" begin
@@ -60,18 +50,10 @@ end
     @test output_frame(detector) === output
     @test channel_output(detector) === output
     @test detector.params.dimensions == (2, 8)
-    @test isconcretetype(typeof(sensor))
+    @test all(isconcretetype, fieldtypes(typeof(sensor)))
     @test !ismutabletype(typeof(sensor))
     @test !ismutabletype(typeof(detector.params))
-    @test detector.state isa Detectors.CountingDetectorState
-    @test detector.workspace isa Detectors.CountingDetectorWorkspace
-    @test detector.products isa Detectors.CountingDetectorProducts
-    @test isconcretetype(typeof(detector.state))
-    @test isconcretetype(typeof(detector.workspace))
-    @test isconcretetype(typeof(detector.products))
-    @test Detectors.counting_array(detector) === detector.products.counts
-    @test !Base.mightalias(detector.workspace.noise_buffer,
-        detector.products.counts)
+    test_counting_detector_storage(detector)
 
     metadata = detector_export_metadata(detector)
     @test metadata isa CountingDetectorExportMetadata
@@ -252,7 +234,7 @@ end
     for (index, (detector, input, expected_mean)) in enumerate(cases)
         samples = vec(copy(capture!(detector, input,
             Xoshiro(9130 + index))))
-        test_spad_poisson_moments(samples, expected_mean)
+        test_detector_poisson_moments(samples, expected_mean)
     end
 end
 

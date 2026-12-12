@@ -1,19 +1,8 @@
-function test_mkid_poisson_moments(samples, expected_mean;
-    sigma_limit=6.0)
-    sample_count = length(samples)
-    mean_limit = sigma_limit * sqrt(expected_mean / sample_count)
-    variance_limit = sigma_limit * sqrt(
-        (expected_mean + 2 * expected_mean^2) / (sample_count - 1))
-    @test abs(mean(samples) - expected_mean) <= mean_limit
-    @test abs(var(samples) - expected_mean) <= variance_limit
-end
-
 @testset "MKID characteristics and observable boundary" begin
     default_characteristics = MKIDArrayCharacteristics()
     @test default_characteristics.energy_resolving_power === nothing
     @test default_characteristics.photon_arrival_time_resolution_s === nothing
     @test default_characteristics.wavelength_passband_m === nothing
-    @test isconcretetype(typeof(default_characteristics))
     @test !ismutabletype(typeof(default_characteristics))
 
     characteristics = MKIDArrayCharacteristics(
@@ -29,16 +18,8 @@ end
     @test output == fill(UInt16(13), 2, 8)
     @test output_frame(detector) === output
     @test channel_output(detector) === output
-    @test detector.state isa Detectors.CountingDetectorState
-    @test detector.workspace isa Detectors.CountingDetectorWorkspace
-    @test detector.products isa Detectors.CountingDetectorProducts
-    @test isconcretetype(typeof(detector.state))
-    @test isconcretetype(typeof(detector.workspace))
-    @test isconcretetype(typeof(detector.products))
-    @test Detectors.counting_array(detector) === detector.products.counts
-    @test !Base.mightalias(detector.workspace.noise_buffer,
-        detector.products.counts)
-    @test isconcretetype(typeof(sensor))
+    test_counting_detector_storage(detector)
+    @test all(isconcretetype, fieldtypes(typeof(sensor)))
     @test !ismutabletype(typeof(sensor))
     @test !ismutabletype(typeof(detector.params))
     @test supports_photon_counting(sensor)
@@ -184,7 +165,7 @@ end
     for (index, (detector, input, expected_mean)) in enumerate(cases)
         samples = vec(copy(capture!(detector, input,
             Xoshiro(9230 + index))))
-        test_mkid_poisson_moments(samples, expected_mean)
+        test_detector_poisson_moments(samples, expected_mean)
     end
 end
 

@@ -65,7 +65,7 @@ end
     kolmogorov = prepare_timed_atmosphere(
         kolmogorov_definition, telescope, target)
     @test kolmogorov isa KolmogorovAtmosphere
-    @test isconcretetype(typeof(kolmogorov))
+    @test all(isconcretetype, fieldtypes(typeof(kolmogorov)))
     @test compute_device(kolmogorov.state.phase_rad) == target
     @test compute_device(kolmogorov.state.psd) == target
     @test compute_device(kolmogorov.state.spectrum) == target

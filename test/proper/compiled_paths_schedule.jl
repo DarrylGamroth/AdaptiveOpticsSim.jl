@@ -18,7 +18,7 @@
     @test [step.kind for step in actions]==[CP.ExecuteLiveEntrance,CP.ExecuteNormalize,
         CP.ExecuteLiveDM,CP.ExecuteGroup10,CP.ExecuteGroup2]
     @test [step.mask for step in actions[4:5]]==[4,19]
-    @test isconcretetype(typeof(execution))
+    @test isconcretetype(fieldtype(typeof(execution), :steps))
     @test isbitstype(eltype(execution.steps))
     @test all(isconcretetype,fieldtypes(eltype(execution.steps)))
 

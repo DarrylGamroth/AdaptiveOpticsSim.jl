@@ -840,8 +840,8 @@ end
     @test measurement_storage(measurement) isa Vector{Float32}
     @test measurement_metadata(measurement).kind === :centroid_slopes
     @test measurement_units(measurement) === :radian
-    @test isconcretetype(typeof(stack_observation))
-    @test isconcretetype(typeof(measurement))
+    @test all(isconcretetype, fieldtypes(typeof(stack_observation)))
+    @test all(isconcretetype, fieldtypes(typeof(measurement)))
 
     missing_units = try
         WFSObservation(zeros(2); units=nothing)

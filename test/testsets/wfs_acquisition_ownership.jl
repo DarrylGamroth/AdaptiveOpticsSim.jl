@@ -22,8 +22,6 @@ function assert_wfs_acquisition_owner_conformance!(
     prepared, observation, optical_product, rng)
     plan = @inferred WavefrontSensors.wfs_acquisition_plan(prepared)
     @test plan isa WavefrontSensors.AbstractWFSAcquisitionPlan
-    @test isconcretetype(typeof(plan))
-    @test isconcretetype(typeof(prepared))
     @test @inferred(WavefrontSensors.validate_wfs_acquisition_binding(
         observation, optical_product, prepared)) === nothing
     @test @inferred(acquire_wfs_observation!(

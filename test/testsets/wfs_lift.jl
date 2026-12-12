@@ -189,7 +189,7 @@ end
     @test aoc_model isa AOCPhaseRetrieval.AbstractLiFTForwardModel{Float64}
     @test fieldnames(typeof(aoc_model)) == (:plan,)
     @test aoc_model.plan === lift_forward_plan(adaptive_forward)
-    @test isconcretetype(typeof(aoc_model))
+    @test isconcretetype(fieldtype(typeof(aoc_model), :plan))
     @test AOCPhaseRetrieval.coefficient_count(aoc_model) == 2
     @test AOCPhaseRetrieval.observation_axes(aoc_model) == axes(adaptive_rate)
     aoc_model_workspace = AOCPhaseRetrieval.allocate_model_workspace(aoc_model)
@@ -208,8 +208,7 @@ end
     analytic = prepare_aoc_lift(adaptive_forward, copy(adaptive_rate),
         rate_domain; common...,
         jacobian_method=AOCPhaseRetrieval.LiFTAnalyticJacobian())
-    @test isconcretetype(typeof(analytic.workspace))
-    @test isconcretetype(typeof(analytic.workspace.model_workspace))
+    @test isconcretetype(fieldtype(typeof(analytic.workspace), :model_workspace))
     @test (@inferred process_aoc_lift!(analytic)) === analytic.result
     @test AOCPhaseRetrieval.lift_coefficients(analytic.result) ≈
         adaptive_truth rtol=2e-3 atol=eps(Float64)

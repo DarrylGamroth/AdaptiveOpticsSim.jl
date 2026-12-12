@@ -10,7 +10,7 @@ end
 
 @testset "InGaAs construction and explicit response" begin
     sensor = InGaAsSensor(glow_rate=3.0)
-    @test isconcretetype(typeof(sensor))
+    @test all(isconcretetype, fieldtypes(typeof(sensor)))
     @test !ismutabletype(typeof(sensor))
     @test sensor.glow_rate == 3.0
     @test sensor.persistence_model isa NullPersistence
