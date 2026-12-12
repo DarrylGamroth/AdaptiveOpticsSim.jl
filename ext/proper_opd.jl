@@ -257,8 +257,16 @@ _begin_optical_train!(owner::RuntimeOPDTrainOwner, phase=nothing) =
 
 _begin_sampled_pupil!(train, ::Nothing, phase=nothing) = _begin_optical_train!(train, phase)
 
+@inline _sample_entrance(input, row, col, grid) =
+    _interpolated_sample(input, row, col, grid...)
+
 function _begin_sampled_pupil!(train, entrance::BilinearInterpolationPlan, phase=nothing)
     workspace = train.workspace
+    if _fuse_entrance(Backends.execution_style(workspace.wavefront.field))
+        grid = (entrance.row_indices, entrance.column_indices, entrance.row_weights,
+            entrance.column_weights, entrance.axes, entrance.outside)
+        return _begin_device_entrance!(train, phase, _sample_entrance, grid)
+    end
     _interpolate_grid!(workspace.padded_opd, train.pupil_opd, entrance)
     _interpolate_grid!(workspace.padded_amplitude, train.pupil_amplitude, entrance)
     return _form_entrance_field!(train, phase)

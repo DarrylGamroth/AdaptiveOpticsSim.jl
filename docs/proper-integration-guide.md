@@ -295,23 +295,38 @@ FFT plans and stable field storage. It converts fixed circular and sampled masks
 from centered optical coordinates to FFT order once. Each frame multiplies the
 complex field directly by those coefficients. The outer AOS graph captures the
 complete pipeline.
+
+With Proper 0.4.5 on Julia 1.13, the accelerator forms the entrance field
+in one kernel. It samples each centered amplitude and OPD map, saves both
+samples in the existing padded buffers and writes A exp(2πi OPD/λ) in FFT
+order. A sampled entrance uses the same bilinear interpolation tables as
+the CPU path. A direct entrance writes zeros outside the pupil on every
+step, even when a mirror reused the OPD buffer on the previous step.
+
+The extension uses Proper's internal `_begin_entrance!` because the public
+`prop_begin!` overload does not take the prepared phase, interpolation
+tables or retained buffers. Keep the CPU calculation as the comparison
+path. Proper 0.4.3 and 0.4.4 also use the separate operations on devices.
+
 The AMDGPU selector `test/amdgpu_proper_capture.jl` compares CPU, streamed
 AMDGPU and captured HIP replay in Float32/Float64, including changing pupil
 inputs, sampled masks, signed propagation, unequal spectral sampling,
 attenuation, clipped support, reset and retained FFT storage and plans.
-These AMDGPU checks use Julia 1.13.3, Proper 0.4.1 and AMDGPU 2.9.2 on a
-Radeon 680M, with `HSA_OVERRIDE_GFX_VERSION=10.3.0`.
-Entrance OPD and amplitude copies use the asynchronous backend kernel path,
-including when the pupil fills the optical array: AMDGPU's contiguous device
-`copyto!` uses a memory-copy operation that HIP stream capture rejects.
+The portability checks passed with Julia 1.13.5, Proper 0.4.5,
+AMDGPU 2.9.2 and KernelAbstractions 0.10.1 on the local Radeon device
+with `HSA_OVERRIDE_GFX_VERSION=10.3.0`. Use normal Julia precompilation.
+With only existing caches enabled on a cold depot, AMDGPU could not
+resolve `KernelState` during its first array fill.
+The separate path also uses a kernel to copy the entrance arrays when the
+pupil fills the optical grid. This keeps the operation inside HIP capture.
 The runtime OPD selector for HIP capture is `test/amdgpu_proper_runtime_opd.jl`.
 
 The hardware selectors `test/cuda_proper_optical_train.jl` and
 `test/cuda_proper_spectrum.jl` compare CPU, streamed CUDA and captured replay on
 Float32/Float64 with changing inputs, masks, signed propagation, unequal spectral
-sampling, attenuation, clipped support and reset. They pass on Julia 1.13.3,
-CUDA 6.4.2 and an RTX 3080. They establish correctness for these software paths;
-no RTC latency or deadline claim follows from them.
+sampling, attenuation, clipped support and reset. They passed on Julia 1.13.5
+with Proper 0.4.5 and CUDA.jl 6.6.0 on an RTX 3080. They cover numerical
+and capture behavior. RTC deadlines require separate measurements.
 
 The scalar selector includes `test/cuda_proper_runtime_opd.jl`, which checks
 real bilinear interpolation
@@ -321,6 +336,15 @@ entrance and screen values, rectangular source grids, both axis permutations,
 fractional centers, sampled masks, reset and retained buffer identities. The
 qualified small-grid fixtures allocate no device memory during streamed steps
 or captured replay, and no Julia heap memory during warmed captured replay.
+
+An isolated CUDA capture of entrance formation on a 32 × 32 grid with
+a 5 × 5 pupil went from five graph nodes to one, for direct and bilinear
+entrances in both precisions. The comparison used AOS `f7f29fc8` and
+the 0.4.0 candidate with Proper 0.4.5. All 256 warmed launches of each
+captured entrance allocated zero Julia heap and device bytes. Calling
+the internal entrance operation outside capture allocated 784 host bytes
+per direct call and 1,136 per interpolated call. This is a separate
+measurement from replay of the complete instrument graphs.
 
 A focused allocation observation of public `step_graph!` on 32 × 32 grids with
 16 × 16 pupils found 0 Julia heap bytes for each of 20 warmed CUDA capture

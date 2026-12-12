@@ -462,8 +462,25 @@ function _copy_entrance_pupil!(style::Backends.AcceleratorStyle, opd, amplitude,
     return nothing
 end
 
+# Keep the ordinary host path as the reference. Older supported Proper
+# releases expose only the separate amplitude and OPD operations.
+_fuse_entrance(::Backends.ScalarCPUStyle) = false
+_fuse_entrance(::Backends.AcceleratorStyle) = isdefined(Proper, :_begin_entrance!)
+
+function _begin_device_entrance!(owner, phase, sampling...)
+    plan, workspace = owner.plan, owner.workspace
+    Proper._begin_entrance!(workspace.wavefront, plan.diameter_m,
+        plan.wavelength_um * oftype(plan.wavelength_um, 1e-6),
+        plan.pupil_resolution / plan.resolution, owner.pupil_amplitude, owner.pupil_opd,
+        phase, (workspace.padded_amplitude, workspace.padded_opd), sampling...)
+    return nothing
+end
+
 function _begin_optical_train!(owner::OpticalTrainOwner, phase=nothing)
     plan, workspace = owner.plan, owner.workspace
+    if _fuse_entrance(Backends.execution_style(workspace.wavefront.field))
+        return _begin_device_entrance!(owner, phase)
+    end
     opd, amplitude = workspace.padded_opd, workspace.padded_amplitude
     # The amplitude border stays zero after preparation or reset. A live DM
     # can write the OPD border, so clear it before the next padded entrance.
