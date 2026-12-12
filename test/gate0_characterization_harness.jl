@@ -50,7 +50,9 @@ function gate0_electric_field(case::ReferenceCase)
     wavefront = gate0_pupil(case, tel; T=Float64)
     field = ElectricField(wavefront, src; zero_padding=zero_padding,
         T=Float64)
-    plan = prepare_pupil_field(wavefront, src, field)
+    # The frozen field was modulated for a raw FFT. Current propagation applies
+    # the centering phase itself, so request it here only for this fixture.
+    plan = prepare_pupil_field(wavefront, src, field; center_even_grid=true)
     fill_electric_field!(field, wavefront, plan)
     duration = gate0_legacy_optical_duration(case)
     amplitude_duration_scale = sqrt(duration)
