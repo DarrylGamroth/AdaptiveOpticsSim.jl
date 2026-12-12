@@ -74,6 +74,38 @@ after reset. The relative tolerances are 2 × 10⁻⁵ and 2 × 10⁻¹² respec
 Accelerator runs require graph capture. The spectral bundle is a separate
 check of the public multi-channel sensor interfaces.
 
+## Pyramid sensitivity
+
+The [physical replay](../physical_replay.jl) illuminates a circular pupil
+with one photon per second per open cell at 800 nm. With N = 16 cells across
+diameter D, the coordinate along either axis is xᵢ/D = (i − (N + 1)/2) / N.
+A tilt of q λ/D adds q xᵢ/D waves of phase. The independent calculation
+uses explicit unitary Fourier sums on a 32 × 32 grid, an ideal four-face
+mask and 2 × 2 intensity binning. At radii 1.5 and 3 λ/D it averages
+intensities at 24 equally spaced angles. The unmodulated case uses one point.
+
+For each axis, apply opposite probes of a = 1/32 λ/D. Compare each image,
+its integrated photon rate Φ and the signed image response
+(I(+a) − I(−a)) / (2a Φ). The response norms per λ/D are 0.18655,
+0.030056 and 0.015009 at radii 0, 1.5 and 3 λ/D. This checks the optical
+response before slope estimation or reconstruction.
+
+Using the first and last cell centers as aperture edges raised the effective
+radius by N/(N−1). At N = 16 this turned 3 λ/D into 3.2 λ/D. Relative
+response errors were 23.2% and 35.3% at the two nonzero radii. With the
+cell pitch corrected, the maximum relative 2-norm errors over both axes
+and all radii were as follows on Julia 1.13.5 with CUDA.jl 6.6.0.
+
+| Precision | CPU | Captured CUDA | Test limit |
+| --- | ---: | ---: | ---: |
+| Float32 | 7.26 × 10⁻⁶ | 6.97 × 10⁻⁶ | 2 × 10⁻⁵ |
+| Float64 | 2.57 × 10⁻¹⁴ | 2.58 × 10⁻¹⁴ | 2 × 10⁻¹² |
+
+The older frozen fixtures marked `modulation_span = "first_to_last_center"`
+retain their original phase ramp and angular sample count. Only the
+[reference reader](../reference_harness.jl) converts those radii by
+N/(N−1). The stored images and comparison tolerances are unchanged.
+
 ## Reproduction
 
 Use clean sibling checkouts at the revisions above and a Python environment

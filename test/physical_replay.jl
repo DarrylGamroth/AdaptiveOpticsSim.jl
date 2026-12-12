@@ -27,6 +27,60 @@ function reference_pyramid(field)
     return [sum(abs2, @view detector[2i-1:2i, 2j-1:2j]) for i in 1:n, j in 1:n]
 end
 
+# Coordinates are the centers of N cells across D. A tilt of one λ/D
+# introduces one wave across the full diameter, or 1/N wave per cell.
+function reference_modulated_pyramid(pupil, x, radius, samples)
+    image = zeros(size(pupil))
+    for k in 0:samples-1
+        θ = 2π * k / samples
+        waves = radius .* (sin(θ) .* x .+ cos(θ) .* transpose(x))
+        image .+= reference_pyramid(pupil .* cispi.(2 .* waves))
+    end
+    return image ./ samples
+end
+
+function check_pyramid_sensitivity(storage, T, radius)
+    n, λ, probe = 16, 800e-9, 1 / 32
+    samples = iszero(radius) ? 1 : 24
+    node = pyramid_rate_node(:sensor; resolution=n, telescope_diameter_m=n,
+        source_wavelength_m=λ, source_photon_irradiance_m2_s=1, pupil_samples=n ÷ 2,
+        modulation=radius, modulation_points=samples, opd_schema="test.opd/1",
+        photon_rate_schema="test.rate/1", T)
+    input = storage(zeros(T, n, n))
+    definition = algorithm_graph((node,);
+        inputs=(graph_input(:opd, :sensor => :opd, input),),
+        outputs=(graph_output(:rate, :sensor => :photon_rate),))
+    target = Backends.compute_device(input)
+    captured = storage !== Array
+    execution = captured ? CapturedGraphExecution() : StreamGraphExecution()
+    graph = prepare_algorithm_graph(definition; target, execution)
+    @test captured_graph_node_count(graph) == Int(captured)
+    x = ((1:n) .- (n + 1) / 2) ./ n
+    aperture = reference_aperture(n)
+    flux = count(aperture)
+    tol = T === Float32 ? 2e-5 : 2e-12
+    # Use equal and opposite optical path probes. Differencing the entire
+    # image preserves the orientation and sign of the response in every face.
+    @testset "Axis $axis" for axis in 1:2
+        ramp = axis == 1 ? repeat(x, 1, n) : repeat(transpose(x), n, 1)
+        pairs = map((-probe, probe)) do a
+            waves = a .* ramp
+            AlgorithmGraphs.copyto_graph_input!(graph, :opd, T.(λ .* waves))
+            step_graph!(graph)
+            measured = Float64.(Array(graph_output(graph, :rate)))
+            expected = reference_modulated_pyramid(aperture .* cispi.(2 .* waves),
+                x, radius, samples)
+            @test sum(measured) ≈ flux rtol=tol
+            @test norm(measured - expected) / norm(expected) < tol
+            return (; measured, expected)
+        end
+        minus, plus = pairs
+        response = (plus.measured - minus.measured) ./ (2probe * flux)
+        reference = (plus.expected - minus.expected) ./ (2probe * flux)
+        @test norm(response - reference) / norm(reference) < tol
+    end
+end
+
 # The spectral bundle uses native-cell overlap. The graph uses the continuous
 # Fourier integral of the same lenslet. Both detectors crop without rescaling.
 function reference_lenslets(field, ratio; fourier)
@@ -181,6 +235,9 @@ function test_physical_replay(storage)
     @testset "Physical sensor replay ($T)" for T in (Float32, Float64)
         tol = T === Float32 ? 2e-5 : 2e-12
         @testset "Spectral bundle" check_spectral_sensors(c, backend, T, tol)
+        @testset "Pyramid sensitivity at $radius λ/D" for radius in (0, 1.5, 3)
+            check_pyramid_sensitivity(storage, T, radius)
+        end
         @testset "Layered field at $λ m" for (λ, weight) in zip(c["wavelengths_m"], c["weights"])
             check_layered_replay(c, λ, weight, T, target, storage !== Array, tol)
         end

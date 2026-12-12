@@ -185,6 +185,7 @@ function specula_reference_cases()
                 "threshold" => 0.0,
                 "mode" => "diffractive",
                 "modulation" => 3.0,
+                "modulation_span" => "first_to_last_center",
                 "modulation_points" => 16,
                 "diffraction_padding" => 2,
                 "n_pix_separation" => 20,

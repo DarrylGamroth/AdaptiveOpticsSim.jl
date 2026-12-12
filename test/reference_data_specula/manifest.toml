@@ -64,6 +64,7 @@ specula_contract = "polychromatic pyramid sensing yields a stable sampled detect
     binning = 1
     diffraction_padding = 2
     modulation = 3.0
+    modulation_span = "first_to_last_center"
     n_pix_separation = 20
     modulation_points = 16
     pupil_samples = 30

@@ -894,10 +894,21 @@ function build_reference_wfs(kind::Symbol, cfg::AbstractDict{<:AbstractString,<:
             threshold_convolution=threshold_convolution,
             half_pixel_shift=half_pixel_shift)
     elseif kind === :pyramid_frame
-        pupil_samples = Int(cfg["pupil_samples"])
+        # Preserve the physical phase ramp of endpoint-sampled references.
+        # Their N−1 intervals cover (N−1)/N of the telescope diameter.
+        radius = Float64(get(cfg, "modulation", 0.0))
+        span = get(cfg, "modulation_span", "diameter")
+        if span == "first_to_last_center"
+            n = tel.params.resolution
+            n > 1 && haskey(cfg, "modulation_points") || throw(InvalidConfiguration(
+                "endpoint modulation needs at least two pupil samples and an explicit point count"))
+            radius *= n / (n - 1)
+        elseif span != "diameter"
+            throw(InvalidConfiguration("unknown reference modulation span '$span'"))
+        end
         return PyramidWFS(tel;
-            pupil_samples=pupil_samples,
-            modulation=Float64(get(cfg, "modulation", 0.0)),
+            pupil_samples=Int(cfg["pupil_samples"]),
+            modulation=radius,
             modulation_points=get(cfg, "modulation_points", nothing),
             extra_modulation_factor=Int(get(cfg, "extra_modulation_factor", 0)),
             rooftop=Float64(get(cfg, "rooftop", 0.0)),

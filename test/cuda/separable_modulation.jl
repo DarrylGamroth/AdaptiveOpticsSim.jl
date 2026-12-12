@@ -18,7 +18,7 @@ function check_separable_modulation(prepared, policy, ::Type{T}) where {T}
     first_factors = Array(prepared.axis_1_factors)
     second_factors = Array(prepared.axis_2_factors)
     resolution, points = size(first_factors)
-    coordinates = collect(range(-T(pi), T(pi); length=resolution))
+    coordinates = T[2π * ((i - 0.5) / resolution - 0.5) for i in 1:resolution]
     dense = O.prepare_focal_plane_modulation(policy, resolution, zeros(T, 1), T)
     @test size(second_factors) == (resolution, points)
     @test O.modulation_point_count(prepared) == points

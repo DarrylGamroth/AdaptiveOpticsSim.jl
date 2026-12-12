@@ -259,7 +259,7 @@ end
                 @test workspace.pyramid_mask ≈ mask rtol=tol atol=tol
                 phasor = [cis(-T(pi) * T(side+1) / T(side) * (i+j-2))
                     for i in 1:side, j in 1:side]
-                pupil_coordinates = range(-T(pi), T(pi); length=16)
+                pupil_coordinates = T[2π * (i - 8.5) / 16 for i in 1:16]
                 field = zeros(Complex{T}, side, side)
                 offset = div(side - 16, 2)
                 modulation = shifted.front_end.modulation

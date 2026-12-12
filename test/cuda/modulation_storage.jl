@@ -74,7 +74,7 @@ end
 function modulation_storage_check_phases(owner, ::Type{T};
     policy=owner.policy, rtol, atol) where {T}
     points = length(owner.amplitude_weights)
-    coordinates = collect(range(-T(pi), T(pi); length=16))
+    coordinates = T[2π * (i - 8.5) / 16 for i in 1:16]
     expected = Array{Complex{T}}(undef, 16, 16, points)
     for point in 1:points
         x, y = ModulationOptics.modulation_offset(policy, point, T)

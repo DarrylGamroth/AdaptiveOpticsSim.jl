@@ -12,8 +12,15 @@ abstract type AbstractFocalPlaneModulation end
 """A stationary focal-plane sensor with one unit-weight optical sample."""
 struct NoModulation <: AbstractFocalPlaneModulation end
 
+# One λ/D of tilt produces a phase ramp of 2π across the aperture.
+# The N samples are cell centers with pitch D/N, as in TelescopeAperture.
+@inline function _modulation_coordinates(::Type{T}, n::Int) where {T<:AbstractFloat}
+    edge = T(pi) * (T(n - 1) / T(n))
+    return range(-edge, edge; length=n)
+end
+
 @kernel function circular_modulation_phases_kernel!(
-    phases, radius, phase_offset_rad, coordinate_start, coordinate_step,
+    phases, radius, phase_offset_rad, coordinates,
     point_count::Int, resolution::Int)
     axis_1, axis_2, point = @index(Global, NTuple)
     if axis_1 <= resolution && axis_2 <= resolution && point <= point_count
@@ -23,12 +30,8 @@ struct NoModulation <: AbstractFocalPlaneModulation end
         sine, cosine = sincos(angle)
         offset_x = radius * cosine
         offset_y = radius * sine
-        coordinate_1 = coordinate_start +
-            typeof(radius)(axis_1 - 1) * coordinate_step
-        coordinate_2 = coordinate_start +
-            typeof(radius)(axis_2 - 1) * coordinate_step
         @inbounds phases[axis_1, axis_2, point] = cis(
-            offset_x * coordinate_2 + offset_y * coordinate_1)
+            offset_x * coordinates[axis_2] + offset_y * coordinates[axis_1])
     end
 end
 
@@ -193,7 +196,7 @@ end
 function _prepare_modulation_phases!(::ScalarCPUStyle, phases,
     policy::AbstractFocalPlaneModulation, ::Type{T}) where {T<:AbstractFloat}
     resolution = size(phases, 1)
-    coordinates = range(-T(pi), T(pi); length=resolution)
+    coordinates = _modulation_coordinates(T, resolution)
     @inbounds for point_index in axes(phases, 3)
         offset_x, offset_y = modulation_offset(policy, point_index, T)
         for axis_2 in 1:resolution, axis_1 in 1:resolution
@@ -226,7 +229,7 @@ end
 function _prepare_separable_modulation_factors!(::ScalarCPUStyle,
     axis_1_factors, axis_2_factors, policy::AbstractFocalPlaneModulation,
     ::Type{T}) where {T<:AbstractFloat}
-    coordinates = range(-T(pi), T(pi); length=size(axis_1_factors, 1))
+    coordinates = _modulation_coordinates(T, size(axis_1_factors, 1))
     @inbounds for point in axes(axis_1_factors, 2)
         offset_x, offset_y = modulation_offset(policy, point, T)
         for axis in axes(axis_1_factors, 1)
@@ -253,7 +256,7 @@ function _prepare_separable_modulation_factors!(style::AcceleratorStyle,
     axis_1_factors, axis_2_factors, policy::AbstractFocalPlaneModulation,
     ::Type{T}) where {T<:AbstractFloat}
     resolution, point_count = size(axis_1_factors)
-    host_coordinates = collect(range(-T(pi), T(pi); length=resolution))
+    host_coordinates = collect(_modulation_coordinates(T, resolution))
     host_offsets = Matrix{T}(undef, 2, point_count)
     @inbounds for point in 1:point_count
         offset_x, offset_y = modulation_offset(policy, point, T)
@@ -291,7 +294,7 @@ function _update_cycle_averaged_circular_modulation!(
     axis_1_factors = prepared.axis_1_factors
     axis_2_factors = prepared.axis_2_factors
     resolution, point_count = size(axis_1_factors)
-    coordinates = range(-T(pi), T(pi); length=resolution)
+    coordinates = _modulation_coordinates(T, resolution)
     @inbounds for point in axes(axis_1_factors, 2)
         angle = phase_offset_rad + T(2pi * (point - 1) / point_count)
         sine, cosine = sincos(angle)
@@ -309,7 +312,7 @@ function _update_cycle_averaged_circular_modulation!(
     resolution, point_count = size(prepared.axis_1_factors)
     # The isbits range retains the host's compensated coordinate rounding
     # without an allocated staging buffer or changing captured array pointers.
-    coordinates = range(-T(pi), T(pi); length=resolution)
+    coordinates = _modulation_coordinates(T, resolution)
     launch_kernel!(style, circular_separable_modulation_factors_kernel!,
         prepared.axis_1_factors, prepared.axis_2_factors, radius,
         phase_offset_rad, coordinates, point_count;
@@ -352,7 +355,7 @@ function _prepare_modulation_phases!(style::AcceleratorStyle, phases,
     point_count = size(phases, 3)
     # Preserve the host quadrature and range rounding while transferring only
     # O(resolution + point_count) values instead of a dense phase cube.
-    host_coordinates = collect(range(-T(pi), T(pi); length=resolution))
+    host_coordinates = collect(_modulation_coordinates(T, resolution))
     host_offsets = Matrix{T}(undef, 2, point_count)
     @inbounds for point in 1:point_count
         offset_x, offset_y = modulation_offset(policy, point, T)
@@ -368,19 +371,13 @@ function _prepare_modulation_phases!(style::AcceleratorStyle, phases,
     return phases
 end
 
-@inline function _circular_modulation_coordinate_step(
-    ::Type{T}, resolution::Int) where {T<:AbstractFloat}
-    resolution == 1 && return zero(T)
-    return T(2pi) / T(resolution - 1)
-end
-
 function _update_cycle_averaged_circular_modulation!(
     ::ScalarCPUStyle, prepared::PreparedFocalPlaneModulation,
     radius::T, phase_offset_rad::T) where {T<:AbstractFloat}
     phases = prepared.phases
     resolution = size(phases, 1)
     point_count = size(phases, 3)
-    coordinates = range(-T(pi), T(pi); length=resolution)
+    coordinates = _modulation_coordinates(T, resolution)
     @inbounds for point in axes(phases, 3)
         angle = phase_offset_rad + T(2pi * (point - 1) / point_count)
         sine, cosine = sincos(angle)
@@ -401,10 +398,9 @@ function _update_cycle_averaged_circular_modulation!(
     phases = prepared.phases
     resolution = size(phases, 1)
     point_count = size(phases, 3)
-    coordinate_start = -T(pi)
-    coordinate_step = _circular_modulation_coordinate_step(T, resolution)
+    coordinates = _modulation_coordinates(T, resolution)
     launch_kernel!(style, circular_modulation_phases_kernel!, phases,
-        radius, phase_offset_rad, coordinate_start, coordinate_step,
+        radius, phase_offset_rad, coordinates,
         point_count, resolution; ndrange=size(phases))
     return prepared
 end
