@@ -232,7 +232,8 @@ function add_test_impacts!(plan::ValidationPlan, path::String)
 end
 
 is_documentation_path(path::String) =
-    startswith(path, "docs/") || path in ("README.md", "LICENSE", "LICENSE.md")
+    startswith(path, "docs/") || path in ("README.md", "LICENSE", "LICENSE.md",
+        "test/reference_propagation/README.md")
 
 function add_path_impacts!(plan::ValidationPlan, raw_path::AbstractString)
     path = normalized_repository_path(raw_path)
@@ -250,6 +251,11 @@ function add_path_impacts!(plan::ValidationPlan, raw_path::AbstractString)
     elseif startswith(path, "examples/")
         add_selectors!(plan, ("reference-tutorials",))
         return plan
+    elseif path in ("scripts/propagation_references.py", "test/reference_propagation/fields.toml",
+            "test/optical_train_graph.jl")
+        # The shared optical train checks run on the CPU and both GPU targets.
+        add_selectors!(plan, REGISTERED_TEST_PATH_SELECTORS["test/optical_train_graph.jl"])
+        return request_accelerators!(plan, FullAccelerator)
     elseif startswith(path, "scripts/") || startswith(path, "benchmarks/")
         add_selectors!(plan, ("quality",))
         return plan

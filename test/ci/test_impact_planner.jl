@@ -50,6 +50,14 @@ include(joinpath(@__DIR__, "impact_planner.jl"))
     shared_fixture = plan_validation(("test/detector_test_fixtures.jl",))
     @test issubset(Set(DETECTOR_TEST_SUITE_NAMES), shared_fixture.selectors)
 
+    for path in ("scripts/propagation_references.py", "test/reference_propagation/fields.toml",
+            "test/optical_train_graph.jl")
+        optics = plan_validation((path,))
+        @test optics.selectors == Set(("algorithm-graphs",))
+        @test optics.run_cuda && optics.run_amdgpu
+        @test isempty(optics.manual_gates)
+    end
+
     cuda_extension = plan_validation(("ext/AdaptiveOpticsSimCUDAExt.jl",))
     @test cuda_extension.run_cuda
     @test !cuda_extension.run_amdgpu

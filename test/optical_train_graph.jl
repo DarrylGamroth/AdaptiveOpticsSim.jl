@@ -295,9 +295,42 @@ function test_counted_relay(p, target)
     @test iszero(first(other_relay.model.stages).calls[])
 end
 
+function test_external_propagation(selector)
+    refs = TOML.parsefile(joinpath(@__DIR__, "reference_propagation", "fields.toml"))
+    storage = Backends.array_backend_type(selector)
+    @testset "HCIPy and SPECULA ($n × $n, $T)" for
+            n in (7, 8), T in (Float32, Float64)
+        case = only(c for c in refs["cases"] if c["n"] == n)
+        # The fixture stores one vector per column, with no phase or flux fitting.
+        plane(name) = hcat(case[name]...)
+        wave(name) = complex.(plane(name * "_real"), plane(name * "_imag"))
+        input = wave("input")
+        field = train_graph_field(storage(Complex{T}.(input));
+            pitch=refs["pitch_m"], wavelength=refs["wavelength_m"])
+        drift = FresnelPropagation(field; distance_m=refs["distance_m"])
+        lens = FraunhoferPropagation(field)
+        relay = ElectricField(field, drift)
+        focal = ElectricField(field, lens)
+        image = IntensityMap(field, lens)
+        Optics.propagate!(relay, field, drift)
+        Optics.propagate!(focal, field, lens)
+        Optics.propagate!(image, field, lens)
+
+        tol = T === Float32 ? 2e-6 : 2e-12
+        propagated = Array(field_values(relay))
+        @test propagated ≈ wave("hcipy_fresnel") rtol=tol
+        @test propagated ≈ wave("specula_fresnel") rtol=tol
+        @test Array(field_values(focal)) ≈ wave("hcipy_fraunhofer") rtol=tol
+        psf = Array(intensity_values(image))
+        @test psf ≈ plane("specula_psf") rtol=tol
+        @test sum(psf) ≈ sum(abs2, input) rtol=tol
+    end
+end
+
 function test_optical_train_graph(selector)
     storage = Backends.array_backend_type(selector)
     on_cpu = selector isa Backends.CPUBackend
+    test_external_propagation(selector)
     test_fresnel_sampling(selector)
     test_mixed_fresnel_parameters(selector)
     @testset "Shared optical train graph ($T samples, $P parameters)" for (T, P) in

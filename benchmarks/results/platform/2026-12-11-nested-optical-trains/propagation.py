@@ -3,57 +3,15 @@ import csv
 from pathlib import Path
 import sys
 
-import hcipy as hp
 import numpy as np
-import specula
 
-specula.init(-1, precision=0)
-from specula.data_objects.simul_params import SimulParams
-from specula.data_objects.source import Source
-from specula.lib.calc_psf import calc_psf_from_ef
-from specula.processing_objects.atmo_propagation import (
-    AtmoPropagation, angular_spectrum_propagation, fraunhofer_far_field_propagation,
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "scripts"))
+from propagation_references import (
+    atmosphere, dx, hcipy_drift, hcipy_focus, specula_drift,
+    specula_image, wavelength,
 )
 
-dx, wavelength = 0.003, 800e-9
 directory = Path(sys.argv[1])
-
-
-def hcipy_drift(u, z, padding=1, oversampling=1):
-    grid = hp.make_pupil_grid(len(u), len(u) * dx)
-    wave = hp.Wavefront(hp.Field((u / dx).ravel(), grid), wavelength)
-    # Match the periodic AOS grid and its sampled transfer, without cell averaging.
-    drift = hp.FresnelPropagator(grid, z, num_oversampling=oversampling, zero_padding=padding)
-    phase = np.exp(1j * (2 * np.pi / wavelength) * z)
-    return np.asarray(drift(wave).electric_field.shaped) * dx / phase
-
-
-def hcipy_focus(u):
-    n = len(u)
-    grid = hp.make_pupil_grid(n, n * dx)
-    wave = hp.Wavefront(hp.Field((u / dx).ravel(), grid), wavelength)
-    pitch = wavelength / (n * dx)
-    focal = hp.make_uniform_grid([n, n], n * pitch)
-    lens = hp.FraunhoferPropagator(grid, focal, focal_length=1)
-    # Convert field density to cell amplitudes and remove the lens factor 1/i.
-    return np.asarray(lens(wave).electric_field.shaped) * (1j * pitch)
-
-
-def atmosphere(n):
-    sim = SimulParams(pixel_pupil=n, pixel_pitch=dx)
-    star = Source([0, 0], 0, wavelengthInNm=800)
-    return AtmoPropagation(sim, {"star": star}, doFresnel=True, wavelengthInNm=800,
-                           mergeLayersContrib=False, padding_factor=1)
-
-
-def specula_drift(model, u, z):
-    plan, far = model.calc_propagators(z)
-    out = u.copy()
-    if far:
-        fraunhofer_far_field_propagation(out, plan, model.ft_ef1)
-    else:
-        angular_spectrum_propagation(out, plan, model.ft_ef1, np)
-    return out
 
 
 def specula_focus(model, u):
@@ -68,16 +26,6 @@ def specula_focus(model, u):
     delta = (n % 2) / 2
     ramp = np.exp(2j * np.pi * delta * (s[:, None] + s + delta) / n)
     return ramp * (dft @ (ramp * u) @ dft.T) / n
-
-
-def specula_image(u):
-    # calc_psf_from_ef shifts DC to floor(N/2). On even grids evaluate the
-    # Fourier sum half a bin higher on both axes to match AOS coordinates.
-    n = len(u)
-    j = np.arange(n)
-    delta = n // 2 - (n - 1) / 2
-    ramp = np.exp(-2j * np.pi * delta * (j[:, None] + j) / n)
-    return calc_psf_from_ef(u * ramp, normalize=False) / n**2
 
 
 def relative(actual, reference):

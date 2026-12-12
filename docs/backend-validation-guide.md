@@ -26,6 +26,13 @@ The manual `grouped-cpu` job runs the same selector as the local planner.
 It exercises the grouped stack kernels in `ka-cpu` and grouped stream
 execution in `algorithm-graphs` with four Julia threads.
 
+The CPU `algorithm-graphs` suite and the shared GPU runner compare Fresnel
+fields, Fraunhofer fields and focal intensity with
+[HCIPy and SPECULA outputs](../test/reference_propagation/README.md).
+They also check integrated focal intensity against incident flux.
+The older `test/reference_data_specula` bundle preserves AOS outputs from
+scenarios based on SPECULA contracts. Use it to detect changes in AOS.
+
 Bare `Pkg.test()` is the full local CPU composition gate:
 
 ~~~bash
