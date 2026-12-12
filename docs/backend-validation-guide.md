@@ -18,6 +18,7 @@ julia --project=. test/ci/run_selected_tests.jl algorithm-graphs
 julia --project=. test/ci/run_selected_tests.jl core
 julia --project=. test/ci/run_selected_tests.jl sensors
 julia --project=. test/ci/run_selected_tests.jl backends
+julia --project=. test/ci/run_selected_tests.jl ka-cpu
 julia --threads=4 --project=. test/ci/run_selected_tests.jl grouped-cpu
 ~~~
 
@@ -211,6 +212,30 @@ julia --project=test/cuda --startup-file=no test/runtests_cuda.jl
 For detector-only changes, use `test/runtests_cuda_detectors.jl`. Record Julia,
 CUDA.jl, toolkit, driver, and GPU versions. CUDA is manually validated but is
 not a continuously available release gate.
+
+The following checks run separately from `test/runtests_cuda.jl`. Choose
+the script for the operation under review and start a fresh Julia process
+for each. For the two scripts that take a backend argument, use the AMDGPU
+project and `amdgpu` on that hardware.
+
+~~~bash
+julia --startup-file=no --project=test/cuda test/cuda_spectral_synthesis.jl
+julia --startup-file=no --project=test/cuda test/cuda_second_order_response.jl
+julia --startup-file=no --project=test/cuda test/test_detector_frame_layout_gpu.jl cuda
+julia --startup-file=no --project=test/cuda test/spatial_ao_residual_gpu.jl cuda
+~~~
+
+For pyramid modulation, `modulation_batch_policy.jl` checks the default
+policy. `modulation_batches.jl` overrides batch selection. `fft_layout.jl`
+forces the transposed FFT and includes the storage checks under that
+override. Run `modulation_storage.jl` separately for the default layout.
+
+~~~bash
+for check in modulation_batch_policy modulation_batches separable_modulation modulation_storage fft_layout
+do
+    julia --startup-file=no --project=test/cuda "test/cuda/$check.jl" || exit 1
+done
+~~~
 
 The CUDA test and benchmark projects use compatibility ranges. On Julia 1.13.4,
 CUDA.jl 6.6.0, KernelAbstractions 0.10.9, and AdaptiveOpticsCalibration 0.17.7,
