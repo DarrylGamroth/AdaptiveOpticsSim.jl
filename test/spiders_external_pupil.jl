@@ -133,9 +133,9 @@ function timing_replay!(plant, pupil, amplitude, period, coordinated, frames)
     return (; warmup_frames=WARMUP_FRAMES, elapsed_ns)
 end
 
-function unmasked_scc(source, name)
+function unmasked_scc(source, name, target)
     # Remove only the sampled focal mask. Keep both focal-plane propagations,
-    # the apodizer, the unfringed Lyot stop and the detector crop unchanged.
+    # the apodizer, selected Lyot stop and detector crop unchanged.
     (; declaration, configured) = source
     document = IC.graph_document(declaration, configured; simulation_graph=name)
     node = only(n for n in document["nodes"] if n["name"] == "scc")
@@ -146,23 +146,55 @@ function unmasked_scc(source, name)
     for key in ("amplitude", "opd")
         delete!(node["bindings"], mask[key])
     end
-    system = IC.prepare_system((; declaration, configured, document);
-        target=CPU, execution=StreamGraphExecution())
+    system = IC.prepare_system((; declaration, configured, document); target, execution=nothing)
+    @assert captured_graph_node_count(system.graph) == (target == CPU ? 0 : 2)
     return system.graph
 end
 
-function coronagraph_control(source, name, plant, reference, amplitude, period)
-    clear = unmasked_scc(source, name)
-    _, fringed, unfringed = reference
-    dm = zeros(Float32, size(graph_input(unfringed, :dm_opd)))
-    for graph in (values(branch_graphs(plant))..., clear, fringed, unfringed)
-        AG.copyto_graph_input!(graph, :dm_opd, dm)
+function scc_image(graph)
+    return AG._with_prepared_device_execution_context(graph.context) do
+        Array(graph_output(graph, :intensity))
     end
-    function intensity(graph, pupil)
-        AG.copyto_graph_input!(graph, :pupil_amplitude, amplitude)
-        AG.copyto_graph_input!(graph, :pupil_opd, pupil)
-        step_graph!(graph)
-        return graph_output(graph, :intensity)
+end
+
+function scc_frame!(graph, pupil, amplitude)
+    AG.copyto_graph_input!(graph, :pupil_amplitude, amplitude)
+    AG.copyto_graph_input!(graph, :pupil_opd, pupil)
+    step_graph!(graph)
+    return scc_image(graph)
+end
+
+# Raw contrast is the mean masked intensity in a one-λ/D annulus divided
+# by the peak of the on-axis clear PSF. Throughput uses the entire crop.
+function check_scc_curve(masked, clear, expected)
+    peak = maximum(clear[1])
+    @assert isapprox(peak, expected["clear_peak"]; rtol=1e-3)
+    scale = expected["pixels_per_lambda_d"]
+    center = (size(masked[1], 1) + 1) ÷ 2
+    r = (axes(masked[1], 1) .- center) ./ scale
+    radius = hypot.(r, transpose(r))
+    contrast = map(expected["radii"]) do i
+        annulus = (i - 0.5 .<= radius) .& (radius .< i + 0.5)
+        sum(Float64, masked[1][annulus]) / (count(annulus) * peak)
+    end
+    throughput = map(masked, clear) do image, baseline
+        sum(Float64, image) / sum(Float64, baseline)
+    end
+    contrast_error = maximum(abs, contrast ./ expected["contrast"] .- 1)
+    throughput_error = maximum(abs, throughput ./ expected["throughput"] .- 1)
+    @assert contrast_error < 2e-3 && throughput_error < 1e-3 (contrast_error, throughput_error)
+    return (; contrast, throughput, contrast_error, throughput_error)
+end
+
+function coronagraph_control(source, name, plant, reference, amplitude, period, target)
+    refs = TOML.parsefile(joinpath(@__DIR__, "reference_propagation", "spiders.toml"))
+    separations = refs[name]["separations"]
+    @assert first(separations) == 0 && refs["scc"]["separations"] == separations
+    _, fringed, unfringed = reference
+    graphs = branch_graphs(plant)
+    dm = zeros(Float32, size(graph_input(unfringed, :dm_opd)))
+    for graph in (values(graphs)..., fringed, unfringed)
+        AG.copyto_graph_input!(graph, :dm_opd, dm)
     end
     function chopped_pair(pupil)
         reset_external_pupil!(plant)
@@ -190,22 +222,38 @@ function coronagraph_control(source, name, plant, reference, amplitude, period)
     # A source displaced by q λ/D has q waves of OPD across the pupil.
     n = size(amplitude, 1)
     λ = source.configured["wavelength_um"] * 1e-6
-    on_axis, off_axis = map((0, 6)) do q
-        pupil = Float32[q * λ * (i - (n+1)/2) / n for i in 1:n, j in 1:n]
+    pupils = [Float32[q * λ * (i - (n + 1) / 2) / n for i in 1:n, j in 1:n]
+        for q in separations]
+    measurements = map(separations, pupils) do q, pupil
         frames = chopped_pair(pupil)
-        @assert chopped_pair(pupil) == frames
-        for (graph, frame) in zip((fringed, unfringed), frames)
-            expected = detector_expectation(source.declaration.document, "scc",
-                "scc_detector", intensity(graph, pupil))
-            compare(frame, expected; image_rtol=1e-4, flux_rtol=2e-5)
+        if q in (0, 6)
+            @assert chopped_pair(pupil) == frames
         end
-        masked = graph_output(unfringed, :intensity)
-        return sum(Float64, masked) / sum(Float64, intensity(clear, pupil))
+        map((fringed, unfringed), (graphs.fringed, graphs.unfringed),
+                Tuple(frames)) do cpu, live, frame
+            image = scc_frame!(cpu, pupil, amplitude)
+            expected = detector_expectation(source.declaration.document, "scc", "scc_detector", image)
+            compare(frame, expected; image_rtol=1e-4, flux_rtol=2e-5)
+            return (; cpu=image, live=scc_image(live))
+        end
     end
-    # Broad regression bounds for this specific sampled prescription. The
-    # 221 × 221 crop retained 1.95% and 99.45% respectively in the CPU control.
-    @assert 0 < on_axis < 0.1 && 0.9 < off_axis < 1.1 (on_axis, off_axis)
-    return (; on_axis, off_axis)
+    metric = Union{Float64,Vector{Float64}}
+    results = Dict{String,Dict{String,metric}}()
+    for (branch, key) in enumerate(("scc", name))
+        for (label, device) in ((:cpu, CPU), (:live, target))
+            label === :live && target == CPU && continue
+            control = unmasked_scc(source, key, device)
+            AG.copyto_graph_input!(control, :dm_opd, dm)
+            clear = map(pupil -> scc_frame!(control, pupil, amplitude), pupils)
+            masked = [getproperty(pair[branch], label) for pair in measurements]
+            curve = check_scc_curve(masked, clear, refs[key])
+            platform = label === :cpu ? "cpu" : BACKEND
+            results["$(key)_$(platform)"] = Dict{String,metric}(string(k) => v for (k, v) in pairs(curve))
+        end
+    end
+    unfringed_flux = results["$(name)_cpu"]["throughput"]
+    return (; on_axis=first(unfringed_flux), off_axis=unfringed_flux[only(findall(==(6), separations))],
+        curves=results)
 end
 
 function replay(instrument, target, additional_replay, observe_fields!)
@@ -316,9 +364,7 @@ function replay(instrument, target, additional_replay, observe_fields!)
             # The joint graph publishes even the inactive chopped variant.
             # Independent propagation only produces the branch(s) used here.
             (shared || index in (1, active)) || continue
-            image = AG._with_prepared_device_execution_context(graph.context) do
-                Array(graph_output(graph, :intensity))
-            end
+            image = scc_image(graph)
             stats = compare(image, graph_output(reference[index], :intensity);
                 image_rtol=1e-4, flux_rtol=2e-5)
             push!(results, (; sequence, shared, product="relative_pixel_flux", path=string(name),
@@ -329,7 +375,7 @@ function replay(instrument, target, additional_replay, observe_fields!)
     end
     @assert length(results) == 19 && shared_steps == 3
     extra = CORONAGRAPH ? coronagraph_control(source, chopping.scc.unfringed_graph,
-        plant, reference, amplitude, period) :
+        plant, reference, amplitude, period, target) :
         additional_replay(plant, pupil, amplitude, period, coordinated)
     return (; prefix_operations=length(prefix), captured_nodes=captured, shared_steps,
         independent_steps, trace_steps=0, extra...,

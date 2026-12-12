@@ -261,6 +261,9 @@ function add_path_impacts!(plan::ValidationPlan, raw_path::AbstractString)
     elseif path == "test/instruments/Project.toml"
         union!(plan.manual_gates, keys(INSTRUMENT_REPLAYS))
         return plan
+    elseif path in ("scripts/spiders_contrast.py", "test/reference_propagation/spiders.toml")
+        push!(plan.manual_gates, "test/spiders_external_pupil.jl")
+        return plan
     elseif haskey(INSTRUMENT_REPLAYS, path)
         push!(plan.manual_gates, path)
         return plan

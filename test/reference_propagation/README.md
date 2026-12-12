@@ -106,6 +106,41 @@ retain their original phase ramp and angular sample count. Only the
 [reference reader](../reference_harness.jl) converts those radii by
 N/(N−1). The stored images and comparison tolerances are unchanged.
 
+## SPIDERS coronagraph
+
+The [SPIDERS generator](../../scripts/spiders_contrast.py) reads the
+`scc` and `scc_unfringed` prescriptions and verifies the FITS input hashes
+from `adaptive-optics-simulations` revision
+`321af0da7231597ce1a279a67e7607f76213a5e4`. It computes
+[reference curves](spiders.toml) in double precision without calling AOS
+or Proper. Both implementations share the instrument prescription, masks
+and sampling assumptions. This checks their numerical propagation. It
+cannot determine the contrast achievable with a real instrument.
+
+A 102-cell pupil spans 7.92 m on a 1024 × 1024 grid. The mirror is flat and
+the wavelength is 1.55 μm. The reference tracks the Gaussian beam parameter
+to select the reference spheres. It evaluates scaled Fresnel propagation by
+a convolution and signed magnification between like planes and a chirped
+Fourier transform at focus transitions. A chirp-Z transform resamples the
+complex focal mask. A summed-area table integrates the intensity into
+221 × 221 detector pixels of pitch 15 μm. Propagating a unit-angle ray
+gives 6.55482 pixels per λ/D, independent of the measured PSF.
+
+- **Raw contrast** divides the mean on-axis masked intensity in each annulus
+  by the clear on-axis peak. Annuli span [r − 0.5, r + 0.5) for integer
+  radii r from 1 to 15 λ/D.
+- **Throughput** divides the total masked flux by the total clear flux in
+  the same crop at the same source offset. The source moves along the
+  first axis from 0 to 12 λ/D. Each branch retains its own Lyot stop.
+  This finite-window ratio can slightly exceed one.
+
+The Float32 graphs must agree within 0.1% for the clear peak and each
+throughput value and 0.2% for every contrast sample. Increasing circular
+aperture edge integration from 65 to 257 chords per cell changed the
+reference contrast by at most 3.1 × 10⁻⁶ relative and throughput by less
+than 7 × 10⁻⁸. See the [instrument replays](../../docs/backend-validation-guide.md#instrument-replays)
+for measured errors and the command that exercises both CPU and CUDA.
+
 ## Reproduction
 
 Use clean sibling checkouts at the revisions above and a Python environment
@@ -118,4 +153,13 @@ candidate=$(mktemp)
 PYTHONPATH=../hcipy:../SPECULA ITERAS_DISABLE_GPU=1 OPENBLAS_NUM_THREADS=1 \
     python3 scripts/propagation_references.py "$candidate"
 diff -u test/reference_propagation/fields.toml "$candidate"
+```
+
+Generate the SPIDERS curves separately with the same Python, NumPy and
+SciPy versions, plus Astropy 8.0.3 and PyYAML 6.0.4.
+
+```sh
+candidate=$(mktemp)
+OPENBLAS_NUM_THREADS=1 python3 scripts/spiders_contrast.py ../adaptive-optics-simulations "$candidate"
+diff -u test/reference_propagation/spiders.toml "$candidate"
 ```

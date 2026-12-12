@@ -69,6 +69,9 @@ include(joinpath(@__DIR__, "impact_planner.jl"))
         "test/instrument_replay.jl ../adaptive-optics-simulations")
     @test endswith(scripts["spiders_external_pupil.jl"],
         "cuda ../adaptive-optics-simulations coronagraph")
+    for path in ("scripts/spiders_contrast.py", "test/reference_propagation/spiders.toml")
+        @test only(local_commands(plan_validation((path,)))).first == "spiders_external_pupil.jl"
+    end
 
     cuda_extension = plan_validation(("ext/AdaptiveOpticsSimCUDAExt.jl",))
     @test cuda_extension.run_cuda
