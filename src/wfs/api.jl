@@ -53,8 +53,7 @@ export pyramid_modulation_frame!
 export pyramid_focal_mask
 export valid_subaperture_mask
 export wfs_detector_image
-export wfs_calibration_signature
-export prepare_runtime_wfs!
+export prepare_sensor!
 export n_valid_subapertures
 export PreparedLiFTForward
 export LiFTObservation
@@ -70,7 +69,7 @@ export lift_forward_output
 export lift_observation_contract
 export LiFTForwardModel
 
-public supports_prepared_runtime
+public supports_sensor_preparation
 public supports_detector_output
 public supports_stacked_sources
 public supports_grouped_execution

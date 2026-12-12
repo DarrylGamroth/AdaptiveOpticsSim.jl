@@ -77,7 +77,7 @@ const REVIEWED_SUPPORTED_API = (
             :apply_misregistration, :apply_opd!, :apply_spiders!, :apply_surface!,
             :build_mask!, :compute_zernike!, :direct_imaging_components,
             :direct_imaging_output, :diffraction_limited_peak, :extended_source_asterism, :field_values,
-            :fill_electric_field!, :fill_electric_field_async!, :filter!,
+            :fill_electric_field!, :fill_electric_field_async!, :apply_spatial_filter!,
             :focal_plane_pixel_scale_arcsec, :form_direct_image!,
             :influence_model, :influence_width,
             :intensity_values, :mechanical_coupling, :microlens_array, :n_actuators, :opd_map,
@@ -105,7 +105,7 @@ const REVIEWED_SUPPORTED_API = (
             :SpectralSynthesisProducts, :SpectralSynthesisWorkspace, :SpatialFilterPlan,
             :StackedFraunhoferDirectImagingBatchCapability, :TelescopeDefinition,
             :UnsupportedDirectImagingBatchCapability, :direct_imaging_batch_count,
-            :direct_imaging_batch_inputs, :direct_imaging_batch_products,
+            :direct_imaging_batch_inputs,
             :direct_imaging_batch_sources, :direct_imaging_plan, :microlens_propagation_plan,
             :intensity!, :prepare_spectral_synthesis, :synthesize_spectrum!,
             :prepare_compiled_optical_paths, :propagate_compiled_optical_paths!,
@@ -233,11 +233,11 @@ const REVIEWED_SUPPORTED_API = (
             :measurement_metadata, :measurement_storage, :measurement_units,
             :n_valid_subapertures, :observation_metadata, :observation_storage,
             :observation_units, :predict_lift_observation!, :prepare_lift_forward_model,
-            :prepare_runtime_wfs!, :prepare_wfs_acquisition, :prepare_wfs_estimation,
+            :prepare_sensor!, :prepare_wfs_acquisition, :prepare_wfs_estimation,
             :prepare_wfs_optics, :pyramid_focal_mask, :pyramid_modulation_frame,
             :pyramid_modulation_frame!, :pyramid_rate_map, :set_valid_subapertures!,
             :shack_hartmann_optics, :shack_hartmann_rate_map, :subaperture_layout,
-            :valid_subaperture_indices, :valid_subaperture_mask, :wfs_calibration_signature,
+            :valid_subaperture_indices, :valid_subaperture_mask,
             :wfs_detector_image, :wfs_measurement_path, :zernike_rate_map,
         ),
         exported_integration =
@@ -262,7 +262,7 @@ const REVIEWED_SUPPORTED_API = (
         (
             :AbstractWFSAcquisitionPlan, :AbstractWFSEstimationPlan, :AbstractWFSOpticsPlan,
             :supports_detector_output, :supports_grouped_execution,
-            :supports_prepared_runtime, :supports_stacked_sources, :validate_wfs_target,
+            :supports_sensor_preparation, :supports_stacked_sources, :validate_wfs_target,
         ),
     ),
     Calibration = (
@@ -277,7 +277,7 @@ const REVIEWED_SUPPORTED_API = (
         ),
         public_advanced =
         (
-            :ModalOPDExpansionPlan, :combine_basis!,
+            :ModalOPDExpansionPlan, :combine_basis!, :compute_meta_sensitivity_matrix,
         ),
         public_extension =
         (),
@@ -387,6 +387,8 @@ const REVIEWED_SUPPORTED_API = (
 )
 
 @testset "Reviewed supported API allowlists" begin
+    @test filter! === Base.filter!
+    @test Base.ispublic(Calibration, :compute_meta_sensitivity_matrix)
     for (owner, contract) in pairs(REVIEWED_SUPPORTED_API)
         mod = owner === :AdaptiveOpticsSim ? AdaptiveOpticsSim :
             getfield(AdaptiveOpticsSim, owner)

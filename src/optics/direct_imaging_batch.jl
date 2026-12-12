@@ -200,9 +200,6 @@ end
 @inline direct_imaging_batch_inputs(
     prepared::PreparedDirectImagingBatch,
 ) = prepared.inputs
-@inline direct_imaging_batch_products(
-    prepared::PreparedDirectImagingBatch,
-) = prepared.output
 @inline direct_imaging_batch_count(
     prepared::PreparedDirectImagingBatch,
 ) = prepared.signature.sample_count

@@ -103,7 +103,7 @@ function make_gate0_card(raw::AbstractDict)
         prepared = prepare_spatial_filter(
             tel, spatial_filter, field, output)
         let prepared=prepared
-            () -> filter!(prepared)
+            () -> apply_spatial_filter!(prepared)
         end
     elseif kind == "atmosphere_direction"
         tel = Telescope(resolution=resolution, diameter=8.0,

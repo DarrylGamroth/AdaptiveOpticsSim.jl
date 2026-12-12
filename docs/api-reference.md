@@ -69,6 +69,9 @@ Major families:
 - `DeformableMirror`, modal controllable optics, tip/tilt and focus stages
 - reusable WFS optics such as microlens arrays and focal-plane masks
 
+Use `prepare_spatial_filter` and `apply_spatial_filter!` for focal-plane filtering.
+`direct_imaging_output` returns the bound result for both single and batched imaging.
+
 Prepared paths use names such as `prepare_direct_imaging`,
 `form_direct_image!`, `prepare_pupil_field`, `fill_electric_field!`,
 `Optics.propagate!`, `set_command!`, `update_surface!`, and `apply_surface!`.
@@ -207,7 +210,12 @@ using AdaptiveOpticsSim.WavefrontSensors
 ~~~
 
 Implemented WFS families include Shack-Hartmann, Pyramid, Bi-O-edge, Zernike,
-Curvature, and LiFT paths. The general staged contract is:
+Curvature, and LiFT paths. The optional `prepare_sensor!` hook
+configures sampling or validates sensor geometry. The qualified
+`WavefrontSensors.supports_sensor_preparation` trait describes this hook alone.
+Shack–Hartmann optics support prepared execution without a setup hook.
+
+The general staged contract is:
 
 1. `prepare_wfs_optics` / `form_wfs_optical_products!`
 2. `prepare_wfs_acquisition` / `acquire_wfs_observation!`

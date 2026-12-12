@@ -12,7 +12,7 @@
     fill_electric_field!(field, wavefront, formation)
     filtered = PupilFunction(tel)
     prepared = prepare_spatial_filter(tel, sf, field, filtered)
-    filter!(prepared)
+    apply_spatial_filter!(prepared)
     @test size(filtered.opd) == (8, 8)
     @test size(filtered.amplitude) == (8, 8)
 end

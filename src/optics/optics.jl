@@ -239,10 +239,6 @@ include("second_order_response.jl")
 include("deformable_mirror.jl")
 include("measured_influences.jl")
 
-# Canonical Optics-owned operation; do not extend Base.filter! because this
-# contract transforms optical products rather than filtering a collection.
-function filter! end
-
 include("spatial_filter.jl")
 include("focal_plane_modulation.jl")
 include("microlens_array.jl")

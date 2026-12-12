@@ -25,15 +25,6 @@ interface.
 @inline reference_signal(::AbstractWFS) = nothing
 
 """
-    wfs_calibration_signature(wfs::AbstractWFS)
-
-Return the optical calibration signature currently bound to a wavefront
-sensor. This accessor intentionally hides the family-specific ownership of
-calibration state.
-"""
-function wfs_calibration_signature end
-
-"""
     wfs_detector_image(wfs, det)
 
 Return the current two-dimensional output storage of a detector compatible
@@ -58,12 +49,12 @@ end
 @inline wfs_output_metadata(::AbstractWFS) = nothing
 
 """
-    supports_prepared_runtime(wfs, source)
+    supports_sensor_preparation(wfs, source)
 
-Return whether a WFS/source pairing provides meaningful preparation for
-repeated measurement.
+Return whether `prepare_sensor!` has sensor-specific setup for this source.
+This is independent of whether `prepare_wfs_optics` can bind a prepared stage.
 """
-@inline supports_prepared_runtime(::AbstractWFS, ::Any) = false
+@inline supports_sensor_preparation(::AbstractWFS, ::Any) = false
 
 """Return whether `wfs` supports detector-coupled measurement with `detector`."""
 @inline supports_detector_output(::AbstractWFS, ::AbstractDetector) = false
@@ -75,9 +66,9 @@ repeated measurement.
 @inline supports_grouped_execution(::AbstractWFS, ::Any) = false
 
 """
-    prepare_runtime_wfs!(wfs, pupil, source)
+    prepare_sensor!(wfs, pupil, source)
 
-Perform WFS-specific preparation for repeated measurement. The default is a
-no-op. This is a WFS preparation hook, not a simulation-runtime constructor.
+Configure sensor sampling or validate pupil geometry for this source.
+Return the sensor unchanged when no setup is required.
 """
-@inline prepare_runtime_wfs!(wfs::AbstractWFS, ::PupilFunction, source) = wfs
+@inline prepare_sensor!(wfs::AbstractWFS, ::PupilFunction, source) = wfs

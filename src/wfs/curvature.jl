@@ -614,7 +614,7 @@ end
         size(curvature_acquisition_products(wfs).frame),
         length(curvature_acquisition_products(wfs).frame))
 
-@inline supports_prepared_runtime(::CurvatureWFS, src::AbstractSource) =
+@inline supports_sensor_preparation(::CurvatureWFS, src::AbstractSource) =
     is_leaf_source(src)
 @inline supports_detector_output(wfs::CurvatureWFS,
     det::AbstractDetector) = supports_detector_output(
@@ -625,7 +625,7 @@ end
 @inline supports_detector_output(::CurvatureChannelReadout,
     ::LinearAPDDetector) = true
 
-@inline function prepare_runtime_wfs!(wfs::CurvatureWFS,
+@inline function prepare_sensor!(wfs::CurvatureWFS,
     pupil::PupilFunction, src::AbstractSource)
     require_leaf_source(src, "CurvatureWFS runtime preparation")
     _require_curvature_pupil_geometry(wfs, pupil)

@@ -80,7 +80,7 @@ function gate0_spatial_filter(case::ReferenceCase)
     fill_electric_field!(field, wavefront, formation)
     output = PupilFunction(tel; T=Float64)
     prepared = prepare_spatial_filter(tel, sf, field, output)
-    filter!(prepared)
+    apply_spatial_filter!(prepared)
     phase = output.opd .* (2pi / wavelength(src))
     return cat(Array(phase), Array(output.amplitude); dims=3)
 end

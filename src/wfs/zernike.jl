@@ -248,11 +248,11 @@ function build_zernike_phase_mask!(wfs::ZernikeWFS, pupil::PupilFunction)
     return phase_mask
 end
 
-@inline supports_prepared_runtime(::ZernikeWFS, src::AbstractSource) =
+@inline supports_sensor_preparation(::ZernikeWFS, src::AbstractSource) =
     is_leaf_source(src)
 @inline supports_detector_output(::ZernikeWFS, ::AbstractDetector) = true
 
-@inline function prepare_runtime_wfs!(wfs::ZernikeWFS, pupil::PupilFunction, src::AbstractSource)
+@inline function prepare_sensor!(wfs::ZernikeWFS, pupil::PupilFunction, src::AbstractSource)
     require_leaf_source(src, "ZernikeWFS runtime preparation")
     _require_zernike_pupil_geometry(wfs, pupil)
     return wfs

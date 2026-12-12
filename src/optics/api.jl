@@ -55,7 +55,7 @@ export NCPA
 
 export SpatialFilter
 export CircularFilter, SquareFilter, FoucaultFilter
-export prepare_spatial_filter, filter!
+export prepare_spatial_filter, apply_spatial_filter!
 
 export ActuatorGridTopology, SampledActuatorTopology
 export GaussianInfluenceWidth, GaussianMechanicalCoupling
@@ -111,7 +111,7 @@ public UnsupportedDirectImagingBatchCapability
 public PreparedDirectImagingBatch
 public direct_imaging_batch_capability
 public direct_imaging_batch_sources, direct_imaging_batch_inputs
-public direct_imaging_batch_products, direct_imaging_batch_count
+public direct_imaging_batch_count
 public validate_direct_imaging_batch
 
 public with_propagation_checkpoint

@@ -3,7 +3,6 @@ using AdaptiveOpticsSim
 import AdaptiveOpticsCalibration
 import KernelAbstractions
 using AdaptiveOpticsSim.Optics
-import AdaptiveOpticsSim.Optics: filter!
 using AdaptiveOpticsSim.Backends
 using AdaptiveOpticsSim.Detectors
 using AdaptiveOpticsSim.Atmospheres

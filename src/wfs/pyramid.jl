@@ -9,8 +9,8 @@ include("pyramid/setup.jl")
 include("pyramid/optics.jl")
 include("pyramid/stages.jl")
 
-@inline supports_prepared_runtime(::PyramidWFS, ::AbstractSource) = true
-@inline supports_prepared_runtime(::PyramidWFS, ::Asterism) = true
+@inline supports_sensor_preparation(::PyramidWFS, ::AbstractSource) = true
+@inline supports_sensor_preparation(::PyramidWFS, ::Asterism) = true
 @inline supports_detector_output(::PyramidWFS, ::AbstractDetector) = true
 @inline supports_stacked_sources(::PyramidWFS, ::Asterism) = true
 @inline supports_stacked_sources(::PyramidWFS, ::SpectralSource) = true
@@ -19,17 +19,17 @@ include("pyramid/stages.jl")
 @inline supports_grouped_execution(::PyramidWFS, ::SpectralSource) = true
 @inline supports_grouped_execution(::PyramidWFS, ::ExtendedSource) = true
 
-@inline function prepare_runtime_wfs!(wfs::PyramidWFS, pupil::PupilFunction, src::AbstractSource)
+@inline function prepare_sensor!(wfs::PyramidWFS, pupil::PupilFunction, src::AbstractSource)
     prepare_pyramid_sampling!(wfs, pupil)
     return wfs
 end
 
-@inline function prepare_runtime_wfs!(wfs::PyramidWFS, pupil::PupilFunction, src::SpectralSource)
+@inline function prepare_sensor!(wfs::PyramidWFS, pupil::PupilFunction, src::SpectralSource)
     prepare_pyramid_sampling!(wfs, pupil)
     return wfs
 end
 
-@inline function prepare_runtime_wfs!(wfs::PyramidWFS, pupil::PupilFunction, ast::Asterism)
+@inline function prepare_sensor!(wfs::PyramidWFS, pupil::PupilFunction, ast::Asterism)
     prepare_pyramid_sampling!(wfs, pupil)
     return wfs
 end

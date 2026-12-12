@@ -1726,7 +1726,7 @@ function run_optional_plane_product_checks(tel::Telescope,
     prepared_spatial_filter = prepare_spatial_filter(
         tel, spatial_filter, spatial_field,
         filtered)
-    filter!(prepared_spatial_filter)
+    apply_spatial_filter!(prepared_spatial_filter)
     @test filtered.opd isa BackendArray
     @test filtered.amplitude isa BackendArray
     @test all(isfinite, Array(filtered.opd))
@@ -1871,7 +1871,7 @@ function _build_optional_independent_optics_case(backend, ::Type{T},
         T=T,
         backend=backend,
     )
-    prepare_runtime_wfs!(wfs, pupil, source)
+    prepare_sensor!(wfs, pupil, source)
     prepared_wfs = _prepare_optional_independent_wfs(
         wfs, pupil, source, detector)
     return (; pupil, source, low_order, dm, wfs, detector, prepared_wfs...)

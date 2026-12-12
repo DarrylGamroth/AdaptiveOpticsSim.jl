@@ -1,9 +1,9 @@
 function pe03_optics_hot_path_allocations(direct, spatial)
     form_direct_image!(direct)
-    filter!(spatial)
+    apply_spatial_filter!(spatial)
     return @allocated begin
         form_direct_image!(direct)
-        filter!(spatial)
+        apply_spatial_filter!(spatial)
     end
 end
 
@@ -192,7 +192,7 @@ end
     @test foreign_spatial_output.opd == foreign_opd_before
 
     first_spatial = begin
-        filter!(spatial)
+        apply_spatial_filter!(spatial)
         (copy(spatial_output.amplitude), copy(spatial_output.opd))
     end
     replacement_spatial_workspace =
@@ -207,12 +207,12 @@ end
     )
     fill!(spatial_output.amplitude, zero(T))
     fill!(spatial_output.opd, zero(T))
-    filter!(replacement_spatial)
+    apply_spatial_filter!(replacement_spatial)
     @test spatial_output.amplitude ≈ first_spatial[1]
     @test spatial_output.opd ≈ first_spatial[2]
 
     @test @inferred(form_direct_image!(direct)) === output
-    @test @inferred(filter!(spatial)) === spatial_output
+    @test @inferred(apply_spatial_filter!(spatial)) === spatial_output
     if coverage_instrumented()
         @test_skip "allocation assertions are disabled under coverage instrumentation"
     else

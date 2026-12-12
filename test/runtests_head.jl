@@ -2,7 +2,6 @@ using Test
 import AdaptiveOpticsCalibration
 using AdaptiveOpticsSim
 using AdaptiveOpticsSim.Optics
-import AdaptiveOpticsSim.Optics: filter!
 using AdaptiveOpticsSim.Backends
 using AdaptiveOpticsSim.Detectors
 using AdaptiveOpticsSim.Atmospheres

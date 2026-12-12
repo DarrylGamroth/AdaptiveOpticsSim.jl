@@ -96,7 +96,7 @@ function explicit_direct_image_cycle!(prepared)
 end
 
 function explicit_spatial_filter_cycle!(prepared)
-    return filter!(prepared)
+    return apply_spatial_filter!(prepared)
 end
 
 @testset "API export curation" begin
@@ -253,10 +253,10 @@ end
     @test !isdefined(AdaptiveOpticsSim, :CurvatureWFS)
     @test Base.isexported(WavefrontSensors, :ZernikeWFS)
     @test Base.isexported(WavefrontSensors, :CurvatureWFS)
-    @test !Base.isexported(AdaptiveOpticsSim, :prepare_runtime_wfs!)
-    @test !Base.ispublic(AdaptiveOpticsSim, :prepare_runtime_wfs!)
-    @test Base.isexported(WavefrontSensors, :prepare_runtime_wfs!)
-    @test parentmodule(WavefrontSensors.prepare_runtime_wfs!) ===
+    @test !Base.isexported(AdaptiveOpticsSim, :prepare_sensor!)
+    @test !Base.ispublic(AdaptiveOpticsSim, :prepare_sensor!)
+    @test Base.isexported(WavefrontSensors, :prepare_sensor!)
+    @test parentmodule(WavefrontSensors.prepare_sensor!) ===
         WavefrontSensors
     @test !Base.isexported(AdaptiveOpticsSim, :subaperture_layout)
     @test Base.isexported(WavefrontSensors, :subaperture_layout)
@@ -403,7 +403,7 @@ end
     @test !Base.isexported(AdaptiveOpticsSim, :DetectorParams)
     @test !Base.isexported(AdaptiveOpticsSim, :DetectorState)
     @test !Base.isexported(AdaptiveOpticsSim, :supports_detector_mtf)
-    @test !Base.isexported(AdaptiveOpticsSim, :supports_prepared_runtime)
+    @test !Base.isexported(AdaptiveOpticsSim, :supports_sensor_preparation)
     @test !Base.isexported(AdaptiveOpticsSim, :backend_rand)
     @test !Base.isexported(AdaptiveOpticsSim, :backend_zeros)
     @test !Base.isexported(AdaptiveOpticsSim, :BuildBackend)
@@ -1596,7 +1596,7 @@ end
     spatial = SpatialFilter(tel; zero_padding=2)
     fill!(spatial.mask_shifted, 1)  # An all-pass mask isolates the crop geometry.
     recovered = PupilFunction(tel)
-    filter!(prepare_spatial_filter(tel, spatial, field, recovered))
+    apply_spatial_filter!(prepare_spatial_filter(tel, spatial, field, recovered))
     @test recovered.amplitude ≈ pupil.amplitude
     @test recovered.opd[pupil.support] ≈ pupil.opd[pupil.support]
 end

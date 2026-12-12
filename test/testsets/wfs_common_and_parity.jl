@@ -106,7 +106,7 @@ struct CommonContractWFS <: WavefrontSensors.AbstractWFS end
 
     sensor = CommonContractWFS()
     @test @inferred(WavefrontSensors.sensing_mode(sensor)) isa Diffractive
-    @test !(@inferred supports_prepared_runtime(sensor, nothing))
+    @test !(@inferred supports_sensor_preparation(sensor, nothing))
     @test !(@inferred supports_stacked_sources(sensor, nothing))
     @test !(@inferred supports_grouped_execution(sensor, nothing))
     @test @inferred(valid_subaperture_mask(sensor)) === nothing

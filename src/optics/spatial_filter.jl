@@ -66,7 +66,7 @@ const _PREPARED_SPATIAL_FILTER_TOKEN = _PreparedSpatialFilterToken()
 
 Exact prepared owner for one focal-plane spatial-filter stage. The filter,
 input field, output pupil function, and single-writer workspace are bound for
-the lifetime of this owner. Call `filter!(prepared)` for repeated execution.
+the lifetime of this owner. Call `apply_spatial_filter!(prepared)` for repeated execution.
 """
 struct PreparedSpatialFilter{
     F<:SpatialFilter,
@@ -365,7 +365,7 @@ function _filter_prepared_spatial_filter!(
 end
 
 """Execute one prepared focal-plane spatial-filter stage."""
-function filter!(prepared::PreparedSpatialFilter)
+function apply_spatial_filter!(prepared::PreparedSpatialFilter)
     return _filter_prepared_spatial_filter!(
         prepared,
         prepared.spatial_filter,

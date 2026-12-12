@@ -4,7 +4,6 @@ using AdaptiveOpticsSim.Optics
 using AdaptiveOpticsSim.WavefrontSensors
 using AdaptiveOpticsSim.Calibration
 using AdaptiveOpticsSim.Tomography
-import AdaptiveOpticsSim.Optics: filter!
 using Logging
 using Random
 using Statistics

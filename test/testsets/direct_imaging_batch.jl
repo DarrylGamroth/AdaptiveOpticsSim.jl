@@ -142,8 +142,6 @@ end
 
     @test prepared isa AdaptiveOpticsSim.Optics.PreparedDirectImagingBatch
     @test direct_imaging_output(prepared) === prepared.output
-    @test AdaptiveOpticsSim.Optics.direct_imaging_batch_products(prepared) ===
-        prepared.output
     @test AdaptiveOpticsSim.Optics.direct_imaging_batch_count(prepared) == 2
     @test AdaptiveOpticsSim.Optics.direct_imaging_batch_inputs(prepared)[1] ===
         first_pupil

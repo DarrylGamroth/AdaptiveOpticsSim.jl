@@ -15,7 +15,7 @@ function main(; resolution::Int=24)
     fill_electric_field!(field, wavefront, formation)
     filtered = PupilFunction(tel)
     prepared = prepare_spatial_filter(tel, filter, field, filtered)
-    AdaptiveOpticsSim.Optics.filter!(prepared)
+    AdaptiveOpticsSim.Optics.apply_spatial_filter!(prepared)
     phase = filtered.opd .* (2pi / wavelength(src))
 
     @info "Spatial-filter tutorial complete" phase_rms=pupil_rms(phase, pupil_mask(tel))
