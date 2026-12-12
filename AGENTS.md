@@ -43,6 +43,28 @@
 #   module: export routine vocabulary there, mark stable advanced seams
 #   `public`, and leave implementation details unmarked.
 #
+# Julia interfaces and naming
+# - Follow SciMLStyle for new interfaces. Use snake_case for functions,
+#   including factories, CamelCase for types and modules, and Abstract as the
+#   prefix for abstract types. Keep public identifiers ASCII. Use the existing
+#   single leading underscore for private helpers where a marker is useful.
+# - Give a generic function one scientific meaning. Dispatch on concrete
+#   models, products and destinations. Use traits for independent capabilities
+#   and document exactly what they guarantee. Prefer instances for policies.
+# - Preserve units, branch counts, synchronization and ownership distinctions.
+#   Favor descriptive words and established scientific abbreviations. Avoid
+#   repeating names already supplied by an argument type or a qualified module.
+#   Check new exports for conflicts with Base and the other domain modules.
+# - Put callbacks first to support do blocks, then any IO argument, then
+#   mutated destinations before inputs. Mark mutating calls with !. Document
+#   any temporary mutation and what is restored on success and failure.
+# - Constructors allocate initialized optical products or explicitly bind
+#   supplied storage. Accessors return existing objects. Use prepare_* for
+#   reusable execution and keep private, fully overwritten scratch separate.
+# - Update callers, guides, examples, benchmarks and test/reviewed_supported_api.jl
+#   with public API changes. Keep behavioral fixes in separate commits from
+#   breaking interface migrations. Preserve external schemas unless requested.
+#
 # Agent reasoning budget:
 # - Reserve `max` reasoning for architecture, planning, cross-cutting design
 #   decisions, and difficult gate or final reviews. Do not spend `max`
