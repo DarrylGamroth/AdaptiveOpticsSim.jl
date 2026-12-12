@@ -7,7 +7,10 @@ function test_calibration_measurement(selector)
         buffer = fill!(similar(pupil.opd, 64), -2f0)
         measurement = WFSMeasurement(buffer; units=:metre, kind=:phase)
         measure! = (product, input) -> copyto!(measurement_storage(product), vec(input.opd))
-        result = interaction_matrix(dm, measurement, pupil, measure!; amplitude=0.125f0)
+        result = interaction_matrix(dm, measurement, pupil; amplitude=0.125f0) do product, input
+            @test measurement_storage(product) === buffer
+            measure!(product, input)
+        end
         @test any(!iszero, Array(result.matrix))
         @test all(==(-2f0), Array(buffer))
 
@@ -15,12 +18,12 @@ function test_calibration_measurement(selector)
             fill!(measurement_storage(product), 99f0)
             error("failed measurement")
         end
-        @test_throws ErrorException interaction_matrix(dm, measurement, pupil, fail!)
+        @test_throws ErrorException interaction_matrix(fail!, dm, measurement, pupil)
         @test all(==(-2f0), Array(buffer))
         @test all(iszero, Array(pupil.opd))
 
         out = similar(result.matrix)
-        stored = Calibration.interaction_matrix!(out, dm, measurement, pupil, measure!;
+        stored = Calibration.interaction_matrix!(measure!, out, dm, measurement, pupil;
             amplitude=0.125f0)
         @test stored.matrix === out
         @test Array(out) ≈ Array(result.matrix)

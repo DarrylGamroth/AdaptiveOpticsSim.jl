@@ -271,14 +271,14 @@ end
         cd(root) do
             @test isempty(readdir())
             local_meta = Calibration.compute_meta_sensitivity_matrix(
-                tel, dm, measurement, basis.M2C[:, 1:2], measure_callback;
+                measure_callback, tel, dm, measurement, basis.M2C[:, 1:2];
                 n_mis_reg=2)
             local_fd = Calibration.compute_meta_sensitivity_matrix(
-                tel, dm, measurement, basis.M2C[:, 1:2], measure_callback;
+                measure_callback, tel, dm, measurement, basis.M2C[:, 1:2];
                 n_mis_reg=length(fields), field_order=fields,
                 sensitivity=:finite_difference)
             local_ad = Calibration.compute_meta_sensitivity_matrix(
-                tel, dm, measurement, basis.M2C[:, 1:2], measure_callback;
+                measure_callback, tel, dm, measurement, basis.M2C[:, 1:2];
                 n_mis_reg=length(fields), field_order=fields)
             @test isempty(readdir())
             return local_meta, local_fd, local_ad
@@ -354,8 +354,8 @@ end
         observed_dm = DeformableMirror(tel; topology=topology(dm),
             influence_model=influence_model(dm),
             misregistration=observed_misregistration)
-        observed_matrix = interaction_matrix(observed_dm, measurement,
-            PupilFunction(tel), basis.M2C[:, 1:2], measure_callback;
+        observed_matrix = interaction_matrix(measure_callback, observed_dm, measurement,
+            PupilFunction(tel), basis.M2C[:, 1:2];
             amplitude=fixture["calibration_amplitude"])
         @test observed_matrix.matrix ≈ d_observed rtol=1e-12 atol=1e-22
 
@@ -433,10 +433,7 @@ end
             end
 
             reacquired_meta = Calibration.compute_meta_sensitivity_matrix(
-                tel,
-                dm,
-                measurement,
-                basis.M2C[:, 1:2], measure_callback;
+                measure_callback, tel, dm, measurement, basis.M2C[:, 1:2];
                 misregistration_zero=updated_zero,
                 n_mis_reg=length(fields),
                 field_order=fields,
@@ -469,7 +466,7 @@ end
     mktempdir() do root
         cache_path = joinpath(root, "meta-sensitivity.bin")
         @test_throws MethodError Calibration.compute_meta_sensitivity_matrix(
-            tel, dm, measurement, basis.M2C[:, 1:2], measure_callback;
+            measure_callback, tel, dm, measurement, basis.M2C[:, 1:2];
             n_mis_reg=2,
             cache_path=cache_path)
         @test !isdefined(Calibration, :SPRINT)
@@ -484,8 +481,7 @@ end
     measured_dm = DeformableMirror(tel; topology=sampled_topology,
         influence_model=MeasuredInfluenceFunctions(Array(dm.state.modes[:, 1:2])))
     @test_throws UnsupportedAlgorithm Calibration.compute_meta_sensitivity_matrix(
-        tel, measured_dm, measurement, basis.M2C[:, 1:2],
-        measure_callback; n_mis_reg=2)
+        measure_callback, tel, measured_dm, measurement, basis.M2C[:, 1:2]; n_mis_reg=2)
 end
 
 @testset "Calibration workflow contracts" begin
@@ -504,22 +500,20 @@ end
     basis = modal_basis(dm, tel; n_modes=2)
     assert_modal_basis_contract(basis, length(dm.state.coefs), 2)
 
-    imat = interaction_matrix(dm, measurement, pupil, measure_callback;
+    imat = interaction_matrix(measure_callback, dm, measurement, pupil;
         amplitude=0.1)
     assert_interaction_matrix_contract(imat, length(measurement_storage(measurement)),
         length(dm.state.coefs), 0.1)
 
-    imat_basis = interaction_matrix(dm, measurement, pupil, basis.M2C,
-        measure_callback;
+    imat_basis = interaction_matrix(measure_callback, dm, measurement, pupil, basis.M2C;
         amplitude=0.1)
     assert_interaction_matrix_contract(imat_basis,
         length(measurement_storage(measurement)), size(basis.M2C, 2), 0.1)
 
     aliased_commands = reshape(dm.state.coefs, :, 1)
     coefficients_before_alias_rejection = copy(dm.state.coefs)
-    @test_throws InvalidConfiguration interaction_matrix(
-        dm, measurement, pupil, aliased_commands, measure_callback;
-        amplitude=0.1)
+    @test_throws InvalidConfiguration interaction_matrix(measure_callback, dm,
+        measurement, pupil, aliased_commands; amplitude=0.1)
     @test dm.state.coefs == coefficients_before_alias_rejection
 
     specification = AOCReconstructors.ReconstructorSpecification(
@@ -544,14 +538,14 @@ end
     @test AOCReconstructors.truncation_count(truncated_product) == 1
     default_basis = modal_basis(dm, tel; n_modes=2)
     assert_modal_basis_contract(default_basis, length(dm.state.coefs), 2)
-    default_imat = interaction_matrix(dm, measurement, pupil,
-        default_basis.M2C, measure_callback;
+    default_imat = interaction_matrix(measure_callback, dm, measurement, pupil,
+        default_basis.M2C;
         amplitude=0.1)
     assert_interaction_matrix_contract(
         default_imat, length(measurement_storage(measurement)),
         size(default_basis.M2C, 2), 0.1)
-    basis_imat = interaction_matrix(dm, measurement, pupil, basis.M2C,
-        measure_callback; amplitude=0.1)
+    basis_imat = interaction_matrix(measure_callback, dm, measurement, pupil,
+        basis.M2C; amplitude=0.1)
     assert_interaction_matrix_contract(
         basis_imat, length(measurement_storage(measurement)),
         size(basis.M2C, 2), 0.1)
@@ -566,8 +560,8 @@ end
         measurement_storage(product) ./= input.metadata.sampling[1]
         return product
     end
-    slope_imat = interaction_matrix(dm, slope_measurement, pupil,
-        basis.M2C, slope_callback; amplitude=0.1)
+    slope_imat = interaction_matrix(slope_callback, dm, slope_measurement, pupil,
+        basis.M2C; amplitude=0.1)
     @test measurement_metadata(slope_measurement).kind ===
         :shack_hartmann_slopes
     @test measurement_units(slope_measurement) === :radian
@@ -575,23 +569,23 @@ end
         imat_basis.matrix ./ pupil.metadata.sampling[1]
 
     out = similar(imat_basis.matrix)
-    @test interaction_matrix!(out, dm, measurement, pupil, basis.M2C,
-        measure_callback; amplitude=0.1).matrix === out
+    @test interaction_matrix!(measure_callback, out, dm, measurement, pupil,
+        basis.M2C; amplitude=0.1).matrix === out
     @test out == imat_basis.matrix
-    @test_throws DimensionMismatchError interaction_matrix!(
+    @test_throws DimensionMismatchError interaction_matrix!(measure_callback,
         zeros(size(out, 1) - 1, size(out, 2)), dm, measurement, pupil,
-        basis.M2C, measure_callback; amplitude=0.1)
-    @test_throws InvalidConfiguration interaction_matrix!(
+        basis.M2C; amplitude=0.1)
+    @test_throws InvalidConfiguration interaction_matrix!(measure_callback,
         zeros(Float32, size(out)), dm, measurement, pupil,
-        basis.M2C, measure_callback; amplitude=0.1)
+        basis.M2C; amplitude=0.1)
     image_measurement = WFSMeasurement(zeros(2, 2);
         units=:electron_count, kind=:detector_image)
-    @test_throws InvalidConfiguration interaction_matrix(dm,
-        image_measurement, pupil, measure_callback; amplitude=0.1)
+    @test_throws InvalidConfiguration interaction_matrix(measure_callback, dm,
+        image_measurement, pupil; amplitude=0.1)
     scalar_measurement = WFSMeasurement(Ref(0.0);
         units=:electron_count, kind=:total_signal)
-    @test_throws InvalidConfiguration interaction_matrix(dm,
-        scalar_measurement, pupil, measure_callback; amplitude=0.1)
+    @test_throws InvalidConfiguration interaction_matrix(measure_callback, dm,
+        scalar_measurement, pupil; amplitude=0.1)
 
     saved_coefs = copy(dm.state.coefs)
     saved_surface = copy(dm.state.opd)
@@ -605,8 +599,8 @@ end
         alias_calls[] += 1
         mul!(measurement_storage(product), wfs.projection, vec(input.opd))
     end
-    @test_throws InvalidConfiguration interaction_matrix!(aliased_out, dm,
-        aliased_measurement, pupil, basis.M2C, alias_callback;
+    @test_throws InvalidConfiguration interaction_matrix!(alias_callback, aliased_out, dm,
+        aliased_measurement, pupil, basis.M2C;
         amplitude=0.1)
     @test alias_calls[] == 0
     @test all(==(-1.0), aliased_out)
@@ -617,8 +611,8 @@ end
 
     pupil_backed_measurement = WFSMeasurement(vec(pupil.opd);
         units=:metre, kind=:phase)
-    @test_throws InvalidConfiguration interaction_matrix(dm,
-        pupil_backed_measurement, pupil, alias_callback; amplitude=0.1)
+    @test_throws InvalidConfiguration interaction_matrix(alias_callback, dm,
+        pupil_backed_measurement, pupil; amplitude=0.1)
     @test alias_calls[] == 0
     @test dm.state.coefs == saved_coefs
     @test dm.state.opd == saved_surface
@@ -627,8 +621,8 @@ end
 
     aliased_commands = @view aliased_out[1:length(dm.state.coefs),
         1:size(basis.M2C, 2)]
-    @test_throws InvalidConfiguration interaction_matrix!(aliased_out, dm,
-        measurement, pupil, aliased_commands, alias_callback; amplitude=0.1)
+    @test_throws InvalidConfiguration interaction_matrix!(alias_callback, aliased_out, dm,
+        measurement, pupil, aliased_commands; amplitude=0.1)
     @test alias_calls[] == 0
     @test all(==(-1.0), aliased_out)
     @test dm.state.coefs == saved_coefs
@@ -638,8 +632,8 @@ end
         fill!(input.opd, 2.0)
         error("intentional measurement failure")
     end
-    @test_throws ErrorException interaction_matrix!(out, dm, measurement,
-        pupil, basis.M2C, failing_callback; amplitude=0.1)
+    @test_throws ErrorException interaction_matrix!(failing_callback, out, dm, measurement,
+        pupil, basis.M2C; amplitude=0.1)
     @test dm.state.coefs == saved_coefs
     @test dm.state.opd == saved_surface
     @test dm.state.actuator_coefs == saved_actuator_coefs
@@ -647,7 +641,7 @@ end
 
     fill!(measurement_storage(measurement), -7.0)
     meta = Calibration.compute_meta_sensitivity_matrix(
-        tel, dm, measurement, basis.M2C[:, 1:2], measure_callback;
+        measure_callback, tel, dm, measurement, basis.M2C[:, 1:2];
         n_mis_reg=2)
     @test all(==(-7.0), measurement_storage(measurement))
     assert_meta_sensitivity_contract(meta, 2)

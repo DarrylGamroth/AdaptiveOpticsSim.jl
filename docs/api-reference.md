@@ -294,10 +294,29 @@ Reusable inverse methods and compact-SVD products come from
 `interaction_matrix` and `modal_basis`. Compose modal-basis construction,
 plant response acquisition, and inverse construction explicitly so the AOC
 numerical products remain separate from AOS plant behavior.
-For `interaction_matrix` and `compute_meta_sensitivity_matrix`, pass a typed
-caller-owned `WFSMeasurement` vector and a callable
-`(measurement, pupil)` that writes its exact storage. The callable owns the
-chosen optical, detector, source, and estimator composition.
+
+Pass the measurement callback first. This example records a calibrated
+projection of the pupil OPD in a caller-supplied `WFSMeasurement` vector.
+
+```julia
+using AdaptiveOpticsSim.Calibration: interaction_matrix
+using AdaptiveOpticsSim.Optics: opd_map
+using AdaptiveOpticsSim.WavefrontSensors: measurement_storage
+using LinearAlgebra: mul!
+
+response = interaction_matrix(dm, measurement, pupil) do product, input
+    mul!(measurement_storage(product), projection, vec(opd_map(input)))
+end
+```
+
+`interaction_matrix(measure!, dm, measurement, pupil, commands)` uses the
+columns of `commands` as perturbations. Omitting them probes each actuator.
+Both this operation and
+`Calibration.compute_meta_sensitivity_matrix(measure!, tel, dm, measurement, basis)`
+restore the measurement vector on success or failure. Use
+`Calibration.interaction_matrix!(measure!, out, dm, measurement, pupil)`
+to fill `out` and keep the final measurement. The callback owns any additional
+sensor, detector or estimator state.
 
 `KarhunenLoeveBasis` is owned by
 `AdaptiveOpticsCalibration.ModalBases`. AOS supplies the sampled physical DM,

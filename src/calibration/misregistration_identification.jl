@@ -68,7 +68,7 @@ function _misregistration_field_units(fields::Tuple{Vararg{Symbol}})
 end
 
 """
-    compute_meta_sensitivity_matrix(tel, dm, measurement, basis, measure_callback; ...)
+    compute_meta_sensitivity_matrix(measure!, tel, dm, measurement, basis; ...)
 
 Build the sensitivity of the interaction matrix to selected misregistration
 parameters.
@@ -79,8 +79,8 @@ The caller-owned `MetaSensitivity` retains physical D₀, J, finite-difference
 epsilon, and ordered parameter metadata. This operation performs no numerical
 inversion, cache lookup, serialization, or filesystem I/O.
 """
-function compute_meta_sensitivity_matrix(tel::Telescope, dm::DeformableMirror,
-    measurement::WFSMeasurement, basis::AbstractMatrix, measure_callback;
+function compute_meta_sensitivity_matrix(measure!, tel::Telescope, dm::DeformableMirror,
+    measurement::WFSMeasurement, basis::AbstractMatrix;
     misregistration_zero::Misregistration=Misregistration(T=eltype(pupil_reflectivity(tel))),
     epsilon::Misregistration=Misregistration(shift_x=1e-3, shift_y=1e-3, rotation_deg=1e-3, radial_scaling=1e-3,
         tangential_scaling=1e-3, T=eltype(pupil_reflectivity(tel))),
@@ -88,15 +88,13 @@ function compute_meta_sensitivity_matrix(tel::Telescope, dm::DeformableMirror,
     sensitivity::Symbol=:ad)
 
     if sensitivity === :ad
-        return _compute_meta_sensitivity_matrix_ad(tel, dm, measurement, basis,
-            measure_callback;
+        return _compute_meta_sensitivity_matrix_ad(measure!, tel, dm, measurement, basis;
             misregistration_zero=misregistration_zero,
             epsilon=epsilon,
             n_mis_reg=n_mis_reg,
             field_order=field_order)
     elseif sensitivity === :finite_difference || sensitivity === :fd
-        return _compute_meta_sensitivity_matrix_fd(tel, dm, measurement, basis,
-            measure_callback;
+        return _compute_meta_sensitivity_matrix_fd(measure!, tel, dm, measurement, basis;
             misregistration_zero=misregistration_zero,
             epsilon=epsilon,
             n_mis_reg=n_mis_reg,
@@ -105,8 +103,8 @@ function compute_meta_sensitivity_matrix(tel::Telescope, dm::DeformableMirror,
     throw(InvalidConfiguration("sensitivity must be :ad or :finite_difference"))
 end
 
-function _compute_meta_sensitivity_matrix_fd(tel::Telescope, dm::DeformableMirror,
-    measurement::WFSMeasurement, basis::AbstractMatrix, measure_callback;
+function _compute_meta_sensitivity_matrix_fd(measure!, tel::Telescope, dm::DeformableMirror,
+    measurement::WFSMeasurement, basis::AbstractMatrix;
     misregistration_zero::Misregistration=Misregistration(T=eltype(pupil_reflectivity(tel))),
     epsilon::Misregistration=Misregistration(shift_x=1e-3, shift_y=1e-3, rotation_deg=1e-3, radial_scaling=1e-3,
         tangential_scaling=1e-3, T=eltype(pupil_reflectivity(tel))),
@@ -123,8 +121,7 @@ function _compute_meta_sensitivity_matrix_fd(tel::Telescope, dm::DeformableMirro
 
     dm0 = DeformableMirror(tel; topology=topology(dm), influence_model=dm_model,
         misregistration=misregistration_zero, T=T)
-    calib0 = interaction_matrix(dm0, measurement, pupil, basis,
-        measure_callback; amplitude=amplitude)
+    calib0 = interaction_matrix(measure!, dm0, measurement, pupil, basis; amplitude=amplitude)
 
     n_elements = length(calib0.matrix)
     meta = zeros(T, n_elements, length(fields))
@@ -143,10 +140,8 @@ function _compute_meta_sensitivity_matrix_fd(tel::Telescope, dm::DeformableMirro
             influence_model=dm_model, misregistration=mis_p, T=T)
         dm_n = DeformableMirror(tel; topology=topology(dm),
             influence_model=dm_model, misregistration=mis_n, T=T)
-        imat_p = interaction_matrix(dm_p, measurement, pupil, basis,
-            measure_callback; amplitude=amplitude)
-        imat_n = interaction_matrix(dm_n, measurement, pupil, basis,
-            measure_callback; amplitude=amplitude)
+        imat_p = interaction_matrix(measure!, dm_p, measurement, pupil, basis; amplitude=amplitude)
+        imat_n = interaction_matrix(measure!, dm_n, measurement, pupil, basis; amplitude=amplitude)
         meta[:, idx] .= vec((imat_p.matrix .- imat_n.matrix) ./ (2 * eps_val))
     end
 

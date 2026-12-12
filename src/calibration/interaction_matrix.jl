@@ -42,10 +42,6 @@ end
     return n_rows
 end
 
-@inline function _interaction_matrix_buffer(ref::AbstractArray{T}, n_rows::Int, n_cols::Int) where {T}
-    return similar(ref, T, n_rows, n_cols)
-end
-
 """
     AbstractCalibrationCommandPlan
 
@@ -121,6 +117,12 @@ function validate_interaction_matrix_output(out::AbstractMatrix,
     return out
 end
 
+function validate_calibration_commands(dm::DeformableMirror, ::Nothing)
+    count = length(dm.state.coefs)
+    count > 0 || throw(InvalidConfiguration("interaction matrix requires at least one actuator"))
+    return ActuatorCalibrationCommands(count)
+end
+
 function validate_calibration_commands(dm::DeformableMirror,
     commands::AbstractMatrix)
     size(commands, 1) == length(dm.state.coefs) ||
@@ -133,11 +135,10 @@ function validate_calibration_commands(dm::DeformableMirror,
     return MatrixCalibrationCommands(commands)
 end
 
-function _fill_prepared_interaction_matrix!(out::AbstractMatrix{T},
-    dm::DeformableMirror, measurement::WFSMeasurement,
-    pupil::PupilFunction, plan::AbstractCalibrationCommandPlan,
-    measure_callback, amplitude::T; restore_measurement=false) where {T<:AbstractFloat}
-    values = _calibration_measurement_storage(measurement, pupil)
+function _fill_interaction_matrix!(measure!, out::AbstractMatrix, dm::DeformableMirror,
+        measurement::WFSMeasurement, pupil::PupilFunction, plan::AbstractCalibrationCommandPlan,
+        amplitude; restore_measurement=false)
+    values = measurement_storage(measurement)
     validate_interaction_matrix_output(out, dm, measurement, pupil, plan)
     saved_values = restore_measurement ? copy(values) : nothing
     coefs = dm.state.coefs
@@ -150,7 +151,7 @@ function _fill_prepared_interaction_matrix!(out::AbstractMatrix{T},
             stage_calibration_command!(coefs, plan, k, amplitude)
             update_surface!(dm)
             apply_surface!(pupil, dm, DMReplace())
-            measure_callback(measurement, pupil)
+            measure!(measurement, pupil)
             WavefrontSensors.validate_wfs_measurement(measurement)
             copyto!(@view(out[:, k]), values)
         end
@@ -161,83 +162,45 @@ function _fill_prepared_interaction_matrix!(out::AbstractMatrix{T},
         copyto!(pupil.opd, opd_base)
         isnothing(saved_values) || copyto!(values, saved_values)
     end
-    return out
+    return InteractionMatrix(out, amplitude)
 end
 
-function _fill_interaction_matrix!(out::AbstractMatrix{T},
-    dm::DeformableMirror, measurement::WFSMeasurement,
-    pupil::PupilFunction, plan::AbstractCalibrationCommandPlan,
-    measure_callback, amplitude::T) where {T<:AbstractFloat}
+"""
+    interaction_matrix!(measure!, out, dm, measurement, pupil[, commands]; amplitude=1)
+
+Fill `out` with one measured vector per perturbation and return an
+`InteractionMatrix` backed by it. The callback `measure!(measurement, pupil)`
+writes the supplied measurement vector. On success it holds the last column.
+If a callback fails, both output buffers may contain partial results.
+
+Commands, output, measurement, mirror storage and pupil OPD must be disjoint.
+The mirror and pupil OPD are restored even on failure.
+"""
+function interaction_matrix!(measure!, out::AbstractMatrix{T}, dm::DeformableMirror,
+        measurement::WFSMeasurement, pupil::PupilFunction,
+        commands::Union{Nothing,AbstractMatrix}=nothing; amplitude::Real=1.0) where {T<:AbstractFloat}
+    plan = validate_calibration_commands(dm, commands)
     _interaction_measurement_length(measurement, pupil)
-    return _fill_prepared_interaction_matrix!(out, dm, measurement, pupil,
-        plan, measure_callback, amplitude)
+    return _fill_interaction_matrix!(measure!, out, dm, measurement, pupil, plan, T(amplitude))
 end
 
 """
-    interaction_matrix!(out, dm, measurement, pupil, measure_callback; amplitude=1)
-    interaction_matrix!(out, dm, measurement, pupil, commands, measure_callback; amplitude=1)
+    interaction_matrix(measure!, dm, measurement, pupil[, commands]; amplitude=1)
 
-Fill caller-owned interaction-matrix storage and return an `InteractionMatrix`
-view of that storage. The `WFSMeasurement` storage must be an explicitly
-ordered vector; a caller using an image or scalar product must define its
-vector ordering and units before calibration. `measure_callback(measurement,
-pupil)` writes that exact caller-owned vector; its callable owns any source,
-detector, or estimator context. `out` may be a normal array, backend-native
-array, or a disk-backed `AbstractMatrix` supplied by an integration package.
-Output, measurement, commands, DM storage, and pupil OPD must not alias.
+Allocate an interaction matrix for individual actuator pushes or the columns
+of `commands`. For each perturbation, `measure!(measurement, pupil)` writes the
+same caller-supplied measurement vector. Its contents, the mirror and pupil
+OPD are restored on return or failure. The callback owns its other state.
+
+Use [`interaction_matrix!`](@ref) to supply output storage and keep the last
+measurement.
 """
-function interaction_matrix!(out::AbstractMatrix{T}, dm::DeformableMirror,
-    measurement::WFSMeasurement, pupil::PupilFunction, measure_callback;
-    amplitude::Real=1.0) where {T<:AbstractFloat}
-    plan = ActuatorCalibrationCommands(length(dm.state.coefs))
-    _fill_interaction_matrix!(out, dm, measurement, pupil, plan, measure_callback,
-        T(amplitude))
-    return InteractionMatrix(out, T(amplitude))
-end
-
-function interaction_matrix!(out::AbstractMatrix{T}, dm::DeformableMirror,
-    measurement::WFSMeasurement, pupil::PupilFunction,
-    commands::AbstractMatrix, measure_callback;
-    amplitude::Real=1.0) where {T<:AbstractFloat}
+function interaction_matrix(measure!, dm::DeformableMirror, measurement::WFSMeasurement,
+        pupil::PupilFunction, commands::Union{Nothing,AbstractMatrix}=nothing;
+        amplitude::Real=1.0)
     plan = validate_calibration_commands(dm, commands)
-    _fill_interaction_matrix!(out, dm, measurement, pupil, plan,
-        measure_callback, T(amplitude))
-    return InteractionMatrix(out, T(amplitude))
-end
-
-"""
-    interaction_matrix(dm, measurement, pupil, measure_callback; amplitude=1)
-    interaction_matrix(dm, measurement, pupil, commands, measure_callback; amplitude=1)
-
-Build the declared WFS measurement's interaction matrix for either
-actuator-space pushes or an explicit command basis.
-
-The returned matrix stores one measured signal vector per commanded
-perturbation, scaled by the requested calibration amplitude.
-"""
-function interaction_matrix(dm::DeformableMirror,
-    measurement::WFSMeasurement, pupil::PupilFunction, measure_callback;
-    amplitude::Real=1.0)
-    n_act = length(dm.state.coefs)
-    T = eltype(dm.state.coefs)
-    n_act > 0 || throw(InvalidConfiguration("interaction matrix requires at least one actuator"))
-    plan = ActuatorCalibrationCommands(n_act)
-    n_rows = _interaction_measurement_length(measurement, pupil)
-    out = _interaction_matrix_buffer(pupil.opd, n_rows, n_act)
-    _fill_prepared_interaction_matrix!(out, dm, measurement, pupil, plan,
-        measure_callback, T(amplitude); restore_measurement=true)
-    return InteractionMatrix(out, T(amplitude))
-end
-
-function interaction_matrix(dm::DeformableMirror,
-    measurement::WFSMeasurement, pupil::PupilFunction,
-    commands::AbstractMatrix, measure_callback; amplitude::Real=1.0)
-    plan = validate_calibration_commands(dm, commands)
-    T = eltype(dm.state.coefs)
-    n_rows = _interaction_measurement_length(measurement, pupil)
-    out = _interaction_matrix_buffer(pupil.opd, n_rows,
-        calibration_command_count(plan))
-    _fill_prepared_interaction_matrix!(out, dm, measurement, pupil, plan,
-        measure_callback, T(amplitude); restore_measurement=true)
-    return InteractionMatrix(out, T(amplitude))
+    rows = _interaction_measurement_length(measurement, pupil)
+    out = similar(pupil.opd, rows, calibration_command_count(plan))
+    return _fill_interaction_matrix!(measure!, out, dm, measurement, pupil, plan,
+        eltype(dm.state.coefs)(amplitude); restore_measurement=true)
 end

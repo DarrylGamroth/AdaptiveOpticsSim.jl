@@ -8,8 +8,8 @@ const MISREGISTRATION_AD_FIELDS = (
     :tangential_scaling,
 )
 
-function _compute_meta_sensitivity_matrix_ad(tel::Telescope, dm::DeformableMirror,
-    measurement::WFSMeasurement, basis::AbstractMatrix, measure_callback;
+function _compute_meta_sensitivity_matrix_ad(measure!, tel::Telescope, dm::DeformableMirror,
+    measurement::WFSMeasurement, basis::AbstractMatrix;
     misregistration_zero::Misregistration=Misregistration(T=eltype(pupil_reflectivity(tel))),
     epsilon::Misregistration=Misregistration(shift_x=1e-3, shift_y=1e-3, rotation_deg=1e-3, radial_scaling=1e-3,
         tangential_scaling=1e-3, T=eltype(pupil_reflectivity(tel))),
@@ -34,13 +34,11 @@ function _compute_meta_sensitivity_matrix_ad(tel::Telescope, dm::DeformableMirro
 
     dm0 = DeformableMirror(tel; topology=dm_topology, influence_model=dm_model,
         misregistration=misregistration_zero, T=T)
-    calib0 = interaction_matrix(dm0, measurement, pupil, basis,
-        measure_callback; amplitude=amplitude)
+    calib0 = interaction_matrix(measure!, dm0, measurement, pupil, basis; amplitude=amplitude)
 
     d_modes = _gaussian_dm_mode_parameter_jacobians(tel, dm0, fields)
     base_modes = sampled_influence_matrix(dm0)
-    meta = _wfs_directional_meta_sensitivity(pupil, measurement,
-        measure_callback, basis,
+    meta = _wfs_directional_meta_sensitivity(measure!, pupil, measurement, basis,
         calib0.matrix,
         base_modes, d_modes, T(amplitude), T(direction_epsilon))
 
@@ -105,8 +103,8 @@ function _gaussian_dm_mode_parameter_jacobians(tel, dm, fields::Tuple)
     return out
 end
 
-function _wfs_directional_meta_sensitivity(pupil::PupilFunction,
-    measurement::WFSMeasurement, measure_callback, basis,
+function _wfs_directional_meta_sensitivity(measure!, pupil::PupilFunction,
+    measurement::WFSMeasurement, basis,
     calib0::AbstractMatrix{T},
     modes::AbstractMatrix{T}, d_modes::AbstractVector, amplitude::T,
     direction_epsilon::T) where {T<:AbstractFloat}
@@ -133,12 +131,12 @@ function _wfs_directional_meta_sensitivity(pupil::PupilFunction,
                 d_vec .*= amplitude
 
                 @. pupil.opd = base_opd + direction_epsilon * d_opd
-                measure_callback(measurement, pupil)
+                measure!(measurement, pupil)
                 WavefrontSensors.validate_wfs_measurement(measurement)
                 copyto!(signals_p, measurement_storage(measurement))
 
                 @. pupil.opd = base_opd - direction_epsilon * d_opd
-                measure_callback(measurement, pupil)
+                measure!(measurement, pupil)
                 WavefrontSensors.validate_wfs_measurement(measurement)
                 copyto!(signals_m, measurement_storage(measurement))
 

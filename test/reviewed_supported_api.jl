@@ -277,7 +277,7 @@ const REVIEWED_SUPPORTED_API = (
         ),
         public_advanced =
         (
-            :ModalOPDExpansionPlan, :combine_basis!, :compute_meta_sensitivity_matrix,
+            :ModalOPDExpansionPlan, :combine_basis!, :compute_meta_sensitivity_matrix, :interaction_matrix!,
         ),
         public_extension =
         (),
