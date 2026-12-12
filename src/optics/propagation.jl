@@ -85,8 +85,13 @@ end
     model::AbstractPropagationModel) =
     (_require_plan_match(field, propagation_plan(model)); model)
 
-"""Allocate a complex field on the input backend using the model’s output grid and element type."""
-function propagation_output(field::ElectricField,
+"""
+    ElectricField(field::ElectricField, model::AbstractPropagationModel)
+
+Allocate a zeroed complex destination on the input backend with the output
+grid and element type of `model`. Call [`propagate!`](@ref) to populate it.
+"""
+function ElectricField(field::ElectricField,
     model::AbstractPropagationModel)
     _require_model_match(field, model)
     return _allocate_propagation_output(field, propagation_output_metadata(model); initialize=true)

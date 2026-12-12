@@ -206,7 +206,7 @@ function run_gpu_smoke_matrix(::Type{B}) where {B<:AdaptiveOpticsSim.Backends.GP
         prepared = prepared_gpu_field(tel, src; zero_padding=2, T=T)
         field = prepared.field
         fraunhofer = FraunhoferPropagation(field)
-        propagated = propagation_output(field, fraunhofer)
+        propagated = ElectricField(field, fraunhofer)
         Optics.propagate!(propagated, field, fraunhofer)
         rate_from_propagation = similar(field.values, T)
         Optics.intensity!(rate_from_propagation, propagated)
@@ -217,12 +217,12 @@ function run_gpu_smoke_matrix(::Type{B}) where {B<:AdaptiveOpticsSim.Backends.GP
         @assert rel < 1f-5
 
         fresnel = FresnelPropagation(field; distance_m=T(10))
-        fresnel_out = propagation_output(field, fresnel)
+        fresnel_out = ElectricField(field, fresnel)
         Optics.propagate!(fresnel_out, field, fresnel)
         @assert fresnel_out.values isa BackendArray
         reverse = FresnelPropagation(fresnel_out; distance_m=T(-10),
             output_kind=PupilPlane())
-        field_reverse = propagation_output(fresnel_out, reverse)
+        field_reverse = ElectricField(fresnel_out, reverse)
         Optics.propagate!(field_reverse, fresnel_out, reverse)
         roundtrip_rel = maximum(abs.(Array(field_reverse.values) .-
             Array(field.values))) /

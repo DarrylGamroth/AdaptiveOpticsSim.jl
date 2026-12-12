@@ -92,7 +92,7 @@ and storage. Field values need only be populated at execution.
 The train shares the supplied models' single-writer FFT workspaces and nested
 trains' intermediate fields. Execute these owners serially. Pass
 `propagation_plan(model)` for independent workspaces with shared coefficients. Use
-`propagation_output(field, train)` to allocate the final complex field.
+`ElectricField(field, train)` to allocate the final complex field.
 A terminal Fraunhofer stage also accepts an intensity destination directly.
 """
 function prepare_optical_train(field::ElectricField, stages...)

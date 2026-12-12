@@ -1259,7 +1259,7 @@ end
     intensity!(intensity_buffer, field_simple)
     @test intensity_buffer ≈ abs2.(field_simple.values)
 
-    propagated = propagation_output(field, fraunhofer)
+    propagated = ElectricField(field, fraunhofer)
     Optics.propagate!(propagated, field, fraunhofer)
     propagated_intensity = similar(propagated.values, Float64)
     @. propagated_intensity = abs2(propagated.values)
@@ -1270,19 +1270,19 @@ end
     @test propagated.metadata.kind isa FocalPlane
 
     fresnel = FresnelPropagation(field; distance_m=25.0)
-    fresnel_out = propagation_output(field, fresnel)
+    fresnel_out = ElectricField(field, fresnel)
     @test Optics.propagate!(fresnel_out, field, fresnel) === fresnel_out
     @test Atmospheres.propagate! === Optics.propagate!
     @test size(fresnel_out.values) == size(field.values)
     @test isfinite(sum(abs, fresnel_out.values))
     reverse_fresnel = FresnelPropagation(fresnel_out; distance_m=-25.0,
         output_kind=PupilPlane())
-    reverse_output = propagation_output(fresnel_out, reverse_fresnel)
+    reverse_output = ElectricField(fresnel_out, reverse_fresnel)
     Optics.propagate!(reverse_output, fresnel_out, reverse_fresnel)
     @test reverse_output.values ≈ field.values atol=1e-9 rtol=1e-9
 
     zero_fresnel = FresnelPropagation(field; distance_m=0.0)
-    zero_out = propagation_output(field, zero_fresnel)
+    zero_out = ElectricField(field, zero_fresnel)
     Optics.propagate!(zero_out, field, zero_fresnel)
     @test zero_out.values ≈ field.values atol=1e-10 rtol=1e-10
 
@@ -1429,7 +1429,7 @@ end
             # The discrete modes remain exact even beyond the full-band sampling limit.
             propagation = @test_logs (:warn, r"Fresnel transfer phase") FresnelPropagation(
                 field; distance_m)
-            output = propagation_output(field, propagation)
+            output = ElectricField(field, propagation)
             Optics.propagate!(output, field, propagation)
             @test output.values ≈ expected atol=tolerance rtol=tolerance
             @test sum(abs2, output.values) ≈ n^2 * sum(abs2, amplitudes) rtol=tolerance

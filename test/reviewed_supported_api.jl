@@ -85,7 +85,7 @@ const REVIEWED_SUPPORTED_API = (
             :prepare_direct_imaging_batch, :prepare_incoherent_sum,
             :prepare_microlens_propagation, :prepare_optical_train, :prepare_pupil_field, :prepare_spatial_filter,
             :prepare_second_order_response,
-            :propagate!, :propagation_output, :pupil_amplitude, :pupil_mask, :reset_response!,
+            :propagate!, :pupil_amplitude, :pupil_mask, :reset_response!,
             :pupil_photon_rate_map, :pupil_reflectivity, :pupil_support, :reset_opd!,
             :set_command!, :set_pupil!, :set_pupil_reflectivity!, :sodium_layer_profile,
             :source_radiometric_value, :source_radiometry,

@@ -29,16 +29,16 @@ end
 
 function train_graph_optics(field; second_distance_m=5001)
     first_drift = FresnelPropagation(field; distance_m=745)
-    mid = propagation_output(field, first_drift)
+    mid = ElectricField(field, first_drift)
     second_drift = FresnelPropagation(mid; distance_m=second_distance_m)
-    relay = propagation_output(mid, second_drift)
+    relay = ElectricField(mid, second_drift)
     science = FraunhoferPropagation(relay)
     extra_drift = FresnelPropagation(relay; distance_m=-320)
-    sensor_plane = propagation_output(relay, extra_drift)
+    sensor_plane = ElectricField(relay, extra_drift)
     sensor = FraunhoferPropagation(sensor_plane)
     return (; field, first_drift, mid, second_drift, second_distance_m, relay, science,
         extra_drift, sensor_plane, sensor,
-        focal=propagation_output(relay, science), image=IntensityMap(sensor_plane, sensor))
+        focal=ElectricField(relay, science), image=IntensityMap(sensor_plane, sensor))
 end
 
 function explicit_train_graph!(p)
@@ -124,7 +124,7 @@ function test_fresnel_sampling(selector)
         else
             @test_logs FresnelPropagation(field; distance_m)
         end
-        out = propagation_output(field, model)
+        out = ElectricField(field, model)
         @test_logs for _ in 1:2
             Optics.propagate!(out, field, model)
         end

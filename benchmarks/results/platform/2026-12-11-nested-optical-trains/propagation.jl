@@ -79,7 +79,7 @@ for n in (64, 128)
     beam = train_graph_field(storage(ComplexF64[exp(-u^2 - v^2) for u in x, v in x]);
         pitch=0.003, wavelength=800e-9)
     drift = FresnelPropagation(beam; distance_m=900)
-    out = propagation_output(beam, drift)
+    out = ElectricField(beam, drift)
     Optics.propagate!(out, beam, drift)
     write(joinpath(directory, "$target-$n-beam.bin"), Array(out.values))
 end

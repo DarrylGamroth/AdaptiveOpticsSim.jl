@@ -16,12 +16,12 @@ end
     field = train_graph_field(CUDA.CuArray(input))
     cpu = train_graph_field(input)
     reference = FresnelPropagation(cpu; distance_m=745)
-    expected = propagation_output(cpu, reference)
+    expected = ElectricField(cpu, reference)
     Optics.propagate!(expected, cpu, reference)
 
     plan = Optics.FresnelPropagationPlan(field; distance_m=745)
     model = prepare_optical_train(field, plan)
-    out = propagation_output(field, model)
+    out = ElectricField(field, model)
     relay = optical_train_node(:relay, plan; input_schema="incident/1", output_schema="relay/1")
     definition = algorithm_graph((relay,);
         inputs=(graph_input(:light, :relay => :input, field.values),),

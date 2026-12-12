@@ -1708,7 +1708,7 @@ function run_optional_plane_product_checks(tel::Telescope,
     @test sum(@view(edge_stack_host[2, :, :])) ≈ T(0.9) atol=T(2e-6) rtol=T(2e-6)
 
     fraunhofer = FraunhoferPropagation(field)
-    propagated = propagation_output(field, fraunhofer)
+    propagated = ElectricField(field, fraunhofer)
     Optics.propagate!(propagated, field, fraunhofer)
     @test propagated.values isa BackendArray
     @test propagated.metadata.kind isa FocalPlane

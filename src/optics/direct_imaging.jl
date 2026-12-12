@@ -348,11 +348,11 @@ function _prepare_direct_imaging(
     input_plan::Union{PupilDirectImagingInputPlan,PreformedFieldDirectImagingStrategy},
     field::ElectricField, output::IntensityMap,
     propagation::FraunhoferPropagation, src::AbstractSource)
-    propagation_output = propagation_output_metadata(propagation)
-    require_same_plane_grid(output.metadata, propagation_output;
+    output_metadata = propagation_output_metadata(propagation)
+    require_same_plane_grid(output.metadata, output_metadata;
         label="direct-imaging output", require_numeric_type=false)
     require_compatible_radiometry(output.metadata,
-        propagation_output; label="direct-imaging output")
+        output_metadata; label="direct-imaging output")
     validate_direct_imaging_output(output)
     eltype(output.values) === real(eltype(field.values)) || throw(
         InvalidConfiguration(

@@ -29,7 +29,7 @@ Backends.set_fft_provider_threads!(1)
 function eager(input)
     relay = prepare_optical_train(input, f -> FresnelPropagation(f; distance_m=745),
         f -> FresnelPropagation(f; distance_m=5001))
-    junction = propagation_output(input, relay)
+    junction = ElectricField(input, relay)
     science = FraunhoferPropagation(junction)
     sensor = prepare_optical_train(junction,
         f -> FresnelPropagation(f; distance_m=-320), FraunhoferPropagation)

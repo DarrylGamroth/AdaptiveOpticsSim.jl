@@ -83,7 +83,7 @@ signatures are implementation details.
 reference. Later writes to either matrix are visible to prepared sensors.
 Omitting `amplitude` derives the field amplitude from telescope reflectivity.
 
-`propagation_output(field, model)` allocates a complex destination with the
+`ElectricField(field, model)` allocates a zeroed complex destination with the
 model’s declared output dimensions and precision on the input backend.
 `Optics.propagate!(out, field, model)` writes a complex `ElectricField` for
 either Fraunhofer or Fresnel propagation. A Fraunhofer model can also write
@@ -107,7 +107,7 @@ Optics.propagate!(image, input, camera)
 ```
 
 Here the final Fraunhofer stage writes the image directly. Use
-`propagation_output(input, camera)` for a complex focal field. The train and
+`ElectricField(input, camera)` for a complex focal field. The train and
 its supplied stages share FFT resources and intermediate storage. Run them
 serially, or prepare independent stages for concurrent execution.
 To reuse coefficients with independent workspaces, pass

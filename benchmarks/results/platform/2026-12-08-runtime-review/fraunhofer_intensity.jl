@@ -30,7 +30,7 @@ end
 function verify(stage)
     image = form_direct_image!(stage)
     model = FraunhoferPropagation(stage.field)
-    focal = propagation_output(stage.field, model)
+    focal = ElectricField(stage.field, model)
     Optics.propagate!(focal, stage.field, model)
     reference = similar(image.values)
     Optics.intensity!(reference, focal)
