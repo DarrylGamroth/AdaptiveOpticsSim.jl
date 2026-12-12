@@ -124,8 +124,10 @@ function load_tutorial_example(name::AbstractString)
 end
 
 function run_tutorial_example(name::AbstractString; kwargs...)
-    main_fn = getfield(load_tutorial_example(name), :main)
-    return Base.invokelatest(main_fn; kwargs...)
+    tutorial = load_tutorial_example(name)
+    return Base.invokelatest() do
+        tutorial.main(; kwargs...)
+    end
 end
 
 function assert_source_interface(src)
