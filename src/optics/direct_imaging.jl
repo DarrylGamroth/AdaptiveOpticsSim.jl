@@ -422,10 +422,7 @@ function _prepare_direct_imaging(src::Union{Source,LGSSource},
     _require_physical_field_normalization(field.metadata.normalization)
     _require_cell_integrated_field(field.metadata.spatial_measure)
     _require_coherent_field(field.metadata.coherence)
-    field.metadata.spectral == MonochromaticChannel(
-        real(eltype(field.values))(wavelength(src))) || throw(
-        InvalidConfiguration(
-            "direct-imaging source wavelength must match its input field"))
+    _require_field_wavelength(field, src)
     input_plan = PreformedFieldDirectImagingStrategy()
     prepared = _prepare_direct_imaging(input_plan, field, output,
         propagation, src)
@@ -876,12 +873,14 @@ end
 
 function _spectral_leaf_source(reference::Union{Source,LGSSource}, sample,
     total, ::Type{T}) where {T<:AbstractFloat}
+    P = promote_type(typeof(wavelength(reference)), typeof(sample.wavelength))
     sample_wavelength = _converted_positive_finite(sample.wavelength,
-        T, "direct-imaging spectral wavelength")
+        P, "direct-imaging spectral wavelength")
+    # The weighted rate must fit the field even when the source total does not.
     sample_value = _converted_nonnegative_finite(total * sample.weight, T,
         "direct-imaging spectral radiometric value")
     return source_with_wavelength_and_radiometric_value(reference,
-        sample_wavelength, sample_value)
+        sample_wavelength, P(sample_value))
 end
 
 function _spectral_leaf_sources(src::SpectralSource,

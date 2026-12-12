@@ -382,7 +382,7 @@ function _bi_o_edge_rate_map(front_end::BiOEdgeOpticalFrontEnd, input, source)
     metadata = OpticalPlaneMetadata(DetectorPlane(), values;
         coordinate_domain=NormalizedPupilCoordinates(),
         sampling=(normalized_sampling, normalized_sampling),
-        spectral=MonochromaticChannel(T(wavelength_m)),
+        spectral=MonochromaticChannel(wavelength_m),
         normalization=PhotonRateNormalization(),
         spatial_measure=CellIntegratedMeasure(),
         coherence=IncoherentIntensityAddition())

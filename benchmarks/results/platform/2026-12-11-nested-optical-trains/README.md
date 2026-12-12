@@ -344,6 +344,89 @@ allocated zero host bytes on CPU and CUDA and zero device bytes on CUDA.
 The sibling archive `aos-fresnel-destinations-20261211-fSlSE1mx` contains
 the replay harness, frame dumps, reference checks and traces.
 
+## Fraunhofer precision and external propagation checks
+
+The angular pitch Δθ = λ / (N Δx) uses the promoted physical parameters
+with at least Float64 arithmetic. A Float32 field still uses ComplexF32
+centering phases and FFT storage. The [regressions](../../../../test/fraunhofer_intensity.jl)
+cover separate wavelength and pitch precision, direct Fourier sums, and a
+source at 0.500000001 pixels. Rounding its wavelength to Float32 previously
+selected zero shift. Single and batched imaging now select one pixel and
+resolve the two sides of the boundary in a two-wavelength observation.
+
+The [comparison](propagation.csv) used tilted, displaced Gaussian beams on
+63² and 64² grids and the random 480² field above. All cases used 3 mm pitch
+and 800 nm wavelength. Each 480² drift (745, 5001.0002 and −320 m) was
+scaled by N / 480 for smaller grids. The relay includes the first two drifts.
+The science branch focuses the relay and the sensor branch adds the last
+drift before forming intensity.
+
+The maxima below cover AOS CPU and captured CUDA against each Float64 CPU
+reference. Field and image errors are relative L₂ norms. Flux is the
+largest relative difference from the corresponding reference product.
+
+| Reference | AOS samples | Relay field | Science field | Sensor image | Flux |
+|---|---|---:|---:|---:|---:|
+| HCIPy | Float32 | 5.65 × 10⁻⁷ | 6.44 × 10⁻⁷ | 1.37 × 10⁻⁶ | 1.09 × 10⁻⁶ |
+| SPECULA | Float32 | 5.65 × 10⁻⁷ | 6.44 × 10⁻⁷ | 1.37 × 10⁻⁶ | 1.09 × 10⁻⁶ |
+| HCIPy | Float64 | 8.43 × 10⁻¹⁴ | 1.22 × 10⁻¹³ | 8.69 × 10⁻¹⁴ | 8.88 × 10⁻¹⁶ |
+| SPECULA | Float64 | 4.72 × 10⁻¹⁴ | 7.44 × 10⁻¹⁴ | 3.30 × 10⁻¹⁴ | 6.66 × 10⁻¹⁶ |
+
+The [reference script](propagation.py) uses fixed coordinate and unit
+conversions. It fits no phase, image translation or flux factor.
+
+- [HCIPy](https://github.com/ehpor/hcipy/tree/a4f6ce55d49a2d58d9e7235edddaea9b7a20cb7c/hcipy/propagation)
+  uses one transfer sample per frequency and no extra padding. We remove
+  exp(ikz) from each drift and convert the unit-focal-length lens output
+  from field density to AOS cell amplitudes, including the lens phase.
+- [SPECULA](https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/d36e8d20eb541b5d32341baba696fb295116b399/specula/processing_objects/atmo_propagation.py)
+  supplies the Fresnel propagators and the DFT matrix for complex focus.
+  Its full far-field step includes quadratic Fresnel phases. We use the DFT
+  factor alone at z = N Δx² / λ and translate its odd-grid coordinates by
+  half a sample. The independent [PSF routine](https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/d36e8d20eb541b5d32341baba696fb295116b399/specula/lib/calc_psf.py)
+  uses a half-bin input ramp on even grids and a 1/N² intensity factor.
+
+Feeding the same relay samples to each Fraunhofer transform isolated the
+focus error at ≤ 2.14 × 10⁻⁷ for Float32 and ≤ 1.42 × 10⁻¹³ for Float64.
+All three CUDA nodes were captured. Reset reproduced every output, and
+480² outputs matched `00a9fd36` bit for bit. The final 256-step runs
+recorded zero host and device bytes. During a separate 480² Float64 run,
+one step recorded 288 host bytes. Julia's allocation profiler traced the
+allocation to a timer in CUDA.jl's `drain_retired_periodically`, where
+`preserve_handle` rehashed a Julia table. No GC or timer was disabled.
+
+### Sampling sensitivity
+
+The [Gaussian probe](gaussian.csv) holds pitch, wavelength, propagation
+distance (900 m) and 1/e amplitude radius (18 mm) fixed. The analytic field
+is exp(−r² / (w²q)) / q with q = 1 + iλz / (πw²). The distance exceeds
+N Δx² / λ on the 64² grid (720 m) and falls below it on 128² (1440 m).
+On 64² the two reference libraries switch formulations. AOS retains
+periodic propagation. Relative field errors were 2.22 × 10⁻⁹ for AOS,
+1.15 × 10⁻¹³ for SPECULA and 5.18 × 10⁻² for unpadded HCIPy. Doubling
+HCIPy's padding reduced its error to 1.19 × 10⁻¹³ with oversampling fixed
+at one. HCIPy labels in the CSV give padding × oversampling. On 128²
+all three methods with unit padding and oversampling were within 2 × 10⁻¹⁵.
+This check applies to this smooth beam. Sampling and window convergence
+still need to be checked for each physical scene.
+
+### Reproducing the comparison
+
+Use Julia 1.13.4, CUDA.jl 6.6.0 and the two linked Python checkouts with
+their dependencies installed. The run used Python 3.13.5, NumPy 2.5.5
+and SciPy 1.18.1. The sibling archive
+`aos-fraunhofer-precision-20261211-tet4zIW8` retains the inputs, outputs,
+allocation trace, environment and test logs.
+
+```sh
+dir=benchmarks/results/platform/2026-12-11-nested-optical-trains
+out=$(mktemp -d)
+julia --project=. --threads=1 "$dir/propagation.jl" cpu "$out"
+julia --project=test/cuda --threads=1 "$dir/propagation.jl" cuda "$out"
+PYTHONPATH=../hcipy:../SPECULA ITERAS_DISABLE_GPU=1 OPENBLAS_NUM_THREADS=1 \
+    python3 "$dir/propagation.py" "$out"
+```
+
 ## Earlier environment and reproduction
 
 Julia 1.13.4, AMDGPU.jl 2.9.2, ROCm 7.2.1, Radeon 680M,

@@ -362,6 +362,8 @@ end
             T=Float32))
     @test_throws InvalidConfiguration prepare_direct_imaging(
         PupilFunction(float32_tel), excessive_spectral; zero_padding=1)
+    @test_throws InvalidConfiguration prepare_direct_imaging_batch(
+        PupilFunction(float32_tel), excessive_spectral; zero_padding=1)
 
     leaf_excessive = Source(band=:custom, wavelength=0.8e-6,
         photon_irradiance=floatmax(Float64))

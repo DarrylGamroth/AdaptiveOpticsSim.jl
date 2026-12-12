@@ -419,11 +419,10 @@ function PupilFunction(tel::Telescope, opd::AbstractMatrix{T};
     else
         Base.require_one_based_indexing(amplitude)
     end
-    sampling = (T(tel.aperture.sampling_m[1]),
-        T(tel.aperture.sampling_m[2]))
-    origin = (T(tel.aperture.origin_m[1]), T(tel.aperture.origin_m[2]))
+    # The telescope defines the grid independently of the OPD storage type.
     metadata = OpticalPlaneMetadata(PupilPlane(), opd;
-        coordinate_domain=MetricCoordinates(), sampling=sampling, origin=origin,
+        coordinate_domain=MetricCoordinates(), sampling=tel.aperture.sampling_m,
+        origin=tel.aperture.origin_m,
         spectral=AchromaticSpectralCoordinate(),
         normalization=DimensionlessNormalization(),
         spatial_measure=PointSampledMeasure(),

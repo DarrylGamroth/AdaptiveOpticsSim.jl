@@ -107,18 +107,14 @@ function _pupil_field_metadata(
     spatial_measure::AbstractSpatialMeasure,
     coherence::AbstractCombinationPolicy,
 ) where {T<:AbstractFloat}
-    sampling = (
-        T(wavefront.metadata.sampling[1]),
-        T(wavefront.metadata.sampling[2]),
-    )
     return OpticalPlaneMetadata(
         PupilPlane(),
         values;
         coordinate_domain=MetricCoordinates(),
-        sampling=sampling,
+        sampling=wavefront.metadata.sampling,
         centering=wavefront.metadata.centering,
         orientation=wavefront.metadata.orientation,
-        spectral=MonochromaticChannel(T(wavelength(src))),
+        spectral=MonochromaticChannel(wavelength(src)),
         normalization=normalization,
         spatial_measure=spatial_measure,
         coherence=coherence,
@@ -196,6 +192,14 @@ function _validate_formation_pupil(wavefront::PupilFunction)
     return nothing
 end
 
+# An explicitly supplied field declares the precision of its spectral channel.
+function _require_field_wavelength(field, src)
+    λ = electric_field_wavelength(field)
+    λ == typeof(λ)(wavelength(src)) || throw(InvalidConfiguration(
+        "source wavelength must match ElectricField wavelength"))
+    return λ
+end
+
 function _prepare_pupil_field(wavefront::PupilFunction, src::AbstractSource,
     field::ElectricField, phases; amplitude_scale=nothing)
     _validate_formation_pupil(wavefront)
@@ -223,10 +227,7 @@ function _prepare_pupil_field(wavefront::PupilFunction, src::AbstractSource,
     eltype(wavefront.opd) === real(eltype(field.values)) ||
         throw(InvalidConfiguration(
             "PupilFunction and ElectricField real numeric types must match"))
-    field.metadata.spectral == MonochromaticChannel(
-        eltype(wavefront.opd)(wavelength(src))) ||
-        throw(InvalidConfiguration(
-            "source wavelength must match ElectricField wavelength"))
+    λ = _require_field_wavelength(field, src)
 
     n, m = wavefront.metadata.dimensions
     n_pad, m_pad = field.metadata.dimensions
@@ -250,7 +251,7 @@ function _prepare_pupil_field(wavefront::PupilFunction, src::AbstractSource,
         field.metadata,
         (ox, oy),
         resolved_amplitude_scale,
-        T(2) / T(wavelength(src)),
+        T(2.0 / λ),
         phases,
     )
 end

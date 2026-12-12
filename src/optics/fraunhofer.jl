@@ -78,10 +78,13 @@ end
     @inbounds out[i, j] = _fraunhofer_phase_sample(input[i, j], phases, i + j - 2 - offset, scale)
 end
 
-@inline function _fraunhofer_output_sampling(input::OpticalPlaneMetadata)
-    T = real(input.numeric_type)
+function FraunhoferPropagationParams(input::OpticalPlaneMetadata)
     n = input.dimensions[1]
-    return T(electric_field_wavelength(input.spectral) / (n * input.sampling[1]))
+    λ = electric_field_wavelength(input.spectral)
+    dx = input.sampling[1]
+    # Δθ = λ / (N Δx). Promote before forming the physical width of the grid.
+    P = promote_type(Float64, typeof(λ), typeof(dx))
+    return FraunhoferPropagationParams(n, P(λ), P(dx), P(λ) / (n * P(dx)))
 end
 
 function _fraunhofer_output_metadata(
@@ -128,19 +131,18 @@ end
 
 FraunhoferPropagationPlan(field::ElectricField) = FraunhoferPropagationPlan(field.metadata)
 
-"""Plan the focal grid and centering phases without allocating a field or preparing an FFT."""
+"""
+Plan the focal grid and centering phases without allocating a field or preparing an FFT.
+Wavelength, pupil pitch and angular sampling share a promoted type of at least
+Float64. Centering phases and the propagated field retain the sample precision.
+"""
 function FraunhoferPropagationPlan(input::OpticalPlaneMetadata)
     _require_propagation_grid(input, "Fraunhofer propagation")
     T = real(input.numeric_type)
     n = input.dimensions[1]
-    output_sampling = _fraunhofer_output_sampling(input)
-    params = FraunhoferPropagationParams{T}(
-        n,
-        electric_field_wavelength(input.spectral),
-        input.sampling[1],
-        output_sampling,
-    )
-    output = _fraunhofer_output_metadata(input, input.numeric_type, output_sampling, input.coherence)
+    params = FraunhoferPropagationParams(input)
+    output = _fraunhofer_output_metadata(input, input.numeric_type,
+        params.output_sampling_rad, input.coherence)
     pre_fft_phases = _fraunhofer_centering_phases(input.device, T, n, output.centering[1])
     post_fft_phases = input.centering == output.centering ? pre_fft_phases :
         _fraunhofer_centering_phases(input.device, T, n, input.centering[1])

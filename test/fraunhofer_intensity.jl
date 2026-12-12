@@ -233,7 +233,106 @@ function test_prepared_optical_train(selector)
     end
 end
 
+function test_mixed_fraunhofer_parameters(selector)
+    storage = Backends.array_backend_type(selector)
+    @testset "Fraunhofer grid with $T samples, $(typeof(λ)) wavelength and $(typeof(dx)) pitch" for
+            (T, λ, dx) in ((Float32, 800e-9, 0.003f0), (Float32, 800f-9, 0.003),
+                (Float32, 800e-9, 0.003), (Float64, 800f-9, 0.003f0))
+        n = 9  # The centered input origin −4Δx is exact even for a Float32 pitch.
+        input = randn(Xoshiro(37), Complex{T}, n, n)
+        values = storage(input)
+        metadata = OpticalPlaneMetadata(PupilPlane(), values;
+            coordinate_domain=MetricCoordinates(), sampling=(dx, dx),
+            spectral=MonochromaticChannel(λ), normalization=DimensionlessNormalization(),
+            spatial_measure=CellIntegratedMeasure(), coherence=CoherentFieldCombination())
+        field = ElectricField(metadata, values)
+        model = FraunhoferPropagation(field)
+        plan = Optics.propagation_plan(model)
+        focal = propagation_output(field, model)
+        image = IntensityMap(field, model)
+        pitch = Float64(BigFloat(λ) / (n * BigFloat(dx)))
+        @test plan.params.wavelength == λ
+        @test plan.params.input_sampling_m == dx
+        @test plan.params.output_sampling_rad ≈ pitch rtol=2eps(Float64)
+        @test focal.metadata.sampling == image.metadata.sampling ==
+            (plan.params.output_sampling_rad, plan.params.output_sampling_rad)
+        @test focal.metadata.origin[1] ≈ -4pitch rtol=3eps(Float64)
+        @test eltype(plan.pre_fft_phases) === eltype(plan.post_fft_phases) === Complex{T}
+        @test eltype(focal.values) === Complex{T}
+        @test eltype(image.values) === T
+        Optics.propagate!(focal, field, model)
+        Optics.propagate!(image, field, model)
+        expected = fraunhofer_coordinate_sum(input, metadata, focal.metadata, λ)
+        @test Array(focal.values) ≈ expected rtol=128eps(T)
+        @test Array(image.values) ≈ abs2.(expected) rtol=128eps(T)
+        @test sum(Array(image.values)) ≈ sum(abs2, input) rtol=32eps(T)
+    end
+
+    @testset "Mixed-precision direct-imaging pixel boundary" begin
+        n = 15
+        dx = 0.003
+        tel = Telescope(resolution=n, diameter=n * dx, T=Float64, backend=selector)
+        pupil = PupilFunction(tel; T=Float32, backend=selector)
+        λ = 800e-9
+        # Rounding λ to Float32 moves this source below half a pixel.
+        pitch = λ / (n * dx)
+        separation = (0.5 + 1e-9) * pitch * (180 * 3600 / pi)
+        source(x) = Source(band=:custom, wavelength=λ, photon_irradiance=2,
+            separation_arcsec=x, T=Float64)
+        on_axis, shifted = source(0), source(separation)
+        single = prepare_direct_imaging(pupil, shifted)
+        batch = Optics.prepare_direct_imaging_batch([pupil, pupil], [on_axis, shifted])
+        @test single.field.metadata.spectral.wavelength_m === λ
+        @test single.field.metadata.sampling == (dx, dx)
+        @test single.output.metadata.sampling == (pitch, pitch)
+        @test batch.signature.samples[2].wavelength_m === λ
+        @test batch.signature.samples[2].output_sampling_rad === pitch
+        @test single.plan.shift_samples == batch.signature.samples[2].shift_samples == (1, 0)
+        images = form_direct_image!(batch)
+        expected = circshift(Array(images[1].values), (1, 0))
+        @test Array(images[2].values) ≈ expected rtol=32eps(Float32)
+        @test Array(form_direct_image!(single).values) ≈ expected rtol=32eps(Float32)
+        preformed = prepare_direct_imaging(shifted, single.field)
+        @test Array(form_direct_image!(preformed).values) ≈ expected rtol=32eps(Float32)
+
+        # These wavelengths coincide in Float32, but straddle the shift boundary.
+        wavelengths = [λ, λ * (1 + 4e-9)]
+        spectral = with_spectrum(shifted, SpectralBundle(wavelengths, [1, 1]))
+        serial = prepare_direct_imaging(pupil, spectral)
+        stacked = Optics.prepare_direct_imaging_batch(pupil, spectral)
+        for products in (form_direct_image!(serial), form_direct_image!(stacked))
+            @test [m.metadata.spectral.wavelength_m for m in products] == wavelengths
+            @test [m.metadata.sampling[1] for m in products] == wavelengths ./ (n * dx)
+            @test Array(products[1].values) ≈ circshift(Array(products[2].values), (1, 0)) rtol=32eps(Float32)
+        end
+        other = Source(band=:custom, wavelength=last(wavelengths), photon_irradiance=2)
+        @test_throws InvalidConfiguration prepare_direct_imaging(other, single.field)
+        narrow = ElectricField(pupil, Source(band=:custom, wavelength=λ, photon_irradiance=2, T=Float32))
+        @test prepare_direct_imaging(on_axis, narrow).field === narrow
+    end
+end
+
+function test_mixed_field_consumers(selector)
+    tel = Telescope(resolution=16, diameter=4, T=Float32, backend=selector)
+    pupil = PupilFunction(tel)
+    source = Source(band=:custom, wavelength=800e-9, photon_irradiance=2)
+    field = ElectricField(pupil, source)
+    fill_electric_field!(field, pupil, prepare_pupil_field(pupil, source, field))
+    @testset "Mixed-precision field in $sensor" for (sensor, front_end, rate_map) in (
+            (PyramidWFS, PyramidOpticalFrontEnd, pyramid_rate_map),
+            (BiOEdgeWFS, BiOEdgeOpticalFrontEnd, bi_o_edge_rate_map))
+        front = front_end(sensor(tel; pupil_samples=4, modulation=0, T=Float32, backend=selector))
+        rate = rate_map(front, field)
+        @test rate.metadata.spectral == field.metadata.spectral
+        plan = prepare_wfs_optics(front, field, rate)
+        form_wfs_optical_products!(rate, field, plan)
+        @test sum(Array(rate.values)) > 0
+    end
+end
+
 function test_fraunhofer_normalization(selector)
+    test_mixed_fraunhofer_parameters(selector)
+    test_mixed_field_consumers(selector)
     test_propagation_output_grid(selector)
     test_padded_pupil_coordinates(selector)
     test_prepared_optical_train(selector)

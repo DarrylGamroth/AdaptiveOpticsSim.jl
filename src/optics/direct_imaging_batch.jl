@@ -29,11 +29,11 @@ One ordered direct-imaging source sample in a compatibility signature.
 The focal-plane sampling is wavelength dependent and therefore remains a
 per-sample value even though every sample shares one FFT shape.
 """
-struct DirectImagingBatchSampleParams{T<:AbstractFloat}
+struct DirectImagingBatchSampleParams{T<:AbstractFloat,P<:AbstractFloat}
     coordinates_xy_arcsec::NTuple{2,T}
     wavelength_m::T
     photon_irradiance::T
-    output_sampling_rad::T
+    output_sampling_rad::P
     shift_samples::NTuple{2,Int}
 end
 
@@ -73,7 +73,7 @@ struct DirectImagingBatchCompatibilitySignature{
     B<:AbstractArrayBackend,
     D<:AbstractComputeDevice,
     P<:DirectImagingBatchProductContract,
-    S<:FixedSizeVector{DirectImagingBatchSampleParams{T}},
+    S<:FixedSizeVector{<:DirectImagingBatchSampleParams},
 }
     model_type::Type{M}
     capability::C
@@ -207,38 +207,29 @@ end
     prepared::PreparedDirectImagingBatch,
 ) = prepared.signature.sample_count
 
-@inline function _direct_imaging_batch_source(
-    source::Source,
-    ::Type{T},
-) where {T<:AbstractFloat}
+@inline function _direct_imaging_batch_source(source::Source)
     _require_physical_photon_irradiance(source, "direct-imaging batch")
     return freeze_source(source)
 end
 
-function _direct_imaging_batch_source(
-    source::AbstractSource,
-    ::Type{<:AbstractFloat},
-)
+function _direct_imaging_batch_source(source::AbstractSource)
     throw(UnsupportedAlgorithm(
         "direct-imaging batching currently supports physical Source leaves; " *
         "$(typeof(source)) must use an ordinary independent prepared path",
     ))
 end
 
-function _direct_imaging_batch_sources(
-    sources::AbstractVector{<:AbstractSource},
-    ::Type{T},
-) where {T<:AbstractFloat}
+function _direct_imaging_batch_sources(sources::AbstractVector{<:AbstractSource})
     isempty(sources) && throw(InvalidConfiguration(
         "a direct-imaging batch requires at least one source sample",
     ))
-    first_source = _direct_imaging_batch_source(first(sources), T)
+    first_source = _direct_imaging_batch_source(first(sources))
     P = typeof(first_source)
     frozen = Vector{P}(undef, length(sources))
     @inbounds frozen[1] = first_source
     slot = 2
     for source_definition in Iterators.drop(sources, 1)
-        source = _direct_imaging_batch_source(source_definition, T)
+        source = _direct_imaging_batch_source(source_definition)
         typeof(source) === P || throw(InvalidConfiguration(
             "direct-imaging batch sources must have one concrete numeric " *
             "and radiometric storage contract",
@@ -249,49 +240,35 @@ function _direct_imaging_batch_sources(
     return FixedSizeVectorDefault{P}(frozen)
 end
 
-function _direct_imaging_batch_sources(
-    source::Source,
-    ::Type{T},
-) where {T<:AbstractFloat}
-    frozen_source = _direct_imaging_batch_source(source, T)
+function _direct_imaging_batch_sources(source::Source, ::Type{<:AbstractFloat})
+    frozen_source = _direct_imaging_batch_source(source)
     P = typeof(frozen_source)
     frozen = Vector{P}(undef, 1)
     @inbounds frozen[1] = frozen_source
     return FixedSizeVectorDefault{P}(frozen)
 end
 
-function _direct_imaging_batch_sources(
-    asterism::Asterism,
-    ::Type{T},
-) where {T<:AbstractFloat}
+function _direct_imaging_batch_sources(asterism::Asterism, ::Type{<:AbstractFloat})
     wavelength(asterism)
     frozen = freeze_source(asterism)
-    return _direct_imaging_batch_sources(frozen.sources, T)
+    return _direct_imaging_batch_sources(frozen.sources)
 end
 
-function _direct_imaging_batch_sources(
-    source::SpectralSource{<:Source},
-    ::Type{T},
-) where {T<:AbstractFloat}
+function _direct_imaging_batch_sources(source::SpectralSource{<:Source},
+    ::Type{T}) where {T<:AbstractFloat}
     frozen = freeze_source(source)
     leaves = _spectral_leaf_sources(frozen, T)
-    return _direct_imaging_batch_sources(leaves, T)
+    return _direct_imaging_batch_sources(leaves)
 end
 
-function _direct_imaging_batch_sources(
-    source::SpectralSource,
-    ::Type{<:AbstractFloat},
-)
+function _direct_imaging_batch_sources(source::SpectralSource, ::Type{<:AbstractFloat})
     throw(UnsupportedAlgorithm(
         "direct-imaging spectral batching currently supports Source leaves; " *
         "$(typeof(source.source)) must use an ordinary independent prepared path",
     ))
 end
 
-function _direct_imaging_batch_sources(
-    source::AbstractSource,
-    ::Type{<:AbstractFloat},
-)
+function _direct_imaging_batch_sources(source::AbstractSource, ::Type{<:AbstractFloat})
     throw(UnsupportedAlgorithm(
         "direct-imaging batching does not support source composition " *
         "$(typeof(source)); prepare its physical Source leaves independently",
@@ -396,7 +373,7 @@ function _prepare_direct_imaging_batch_component(
     )
     field = ElectricField(field_metadata, field_values)
     formation_plan = _prepare_pupil_field(input, source, field, centering_phases)
-    output_sampling = _fraunhofer_output_sampling(field_metadata)
+    output_sampling = FraunhoferPropagationParams(field_metadata).output_sampling_rad
     output_metadata = _fraunhofer_output_metadata(
         field_metadata,
         T,
@@ -406,14 +383,11 @@ function _prepare_direct_imaging_batch_component(
     output = IntensityMap(output_metadata, output_values)
     validate_direct_imaging_output(output)
     shift_samples = _direct_imaging_shift(output, source)
-    sample = DirectImagingBatchSampleParams{T}(
-        (
-            T(coordinates_xy_arcsec(source)[1]),
-            T(coordinates_xy_arcsec(source)[2]),
-        ),
-        T(wavelength(source)),
-        T(photon_irradiance(source)),
-        T(output_sampling),
+    sample = DirectImagingBatchSampleParams(
+        coordinates_xy_arcsec(source),
+        wavelength(source),
+        photon_irradiance(source),
+        output_sampling,
         shift_samples,
     )
     return (; field, formation_plan, output, sample)
@@ -492,7 +466,8 @@ function _prepare_direct_imaging_batch(
     fields = Vector{Field}(undef, count)
     formation_plans = Vector{Formation}(undef, count)
     products = Vector{Product}(undef, count)
-    samples = Vector{DirectImagingBatchSampleParams{T}}(undef, count)
+    Sample = typeof(first_component.sample)
+    samples = Vector{Sample}(undef, count)
     shift_axis1_host = Vector{Int}(undef, count)
     shift_axis2_host = Vector{Int}(undef, count)
     fields[1] = first_component.field
@@ -562,8 +537,7 @@ function _prepare_direct_imaging_batch(
         shift_axis2,
         fft_plan,
     )
-    fixed_samples =
-        FixedSizeVectorDefault{DirectImagingBatchSampleParams{T}}(samples)
+    fixed_samples = FixedSizeVectorDefault{Sample}(samples)
     signature = DirectImagingBatchCompatibilitySignature(
         model_type,
         capability,
@@ -651,8 +625,7 @@ function prepare_direct_imaging_batch(
     source::AbstractSource;
     zero_padding::Int=1,
 )
-    T = eltype(input.opd)
-    sources = _direct_imaging_batch_sources(source, T)
+    sources = _direct_imaging_batch_sources(source, eltype(input.opd))
     inputs = _repeat_direct_imaging_batch_input(input, length(sources))
     return _prepare_direct_imaging_batch(
         model_type,
@@ -669,8 +642,7 @@ function prepare_direct_imaging_batch(
     zero_padding::Int=1,
 )
     fixed_inputs = _direct_imaging_batch_inputs(inputs)
-    T = eltype(first(fixed_inputs).opd)
-    fixed_sources = _direct_imaging_batch_sources(sources, T)
+    fixed_sources = _direct_imaging_batch_sources(sources)
     return _prepare_direct_imaging_batch(
         model_type,
         fixed_inputs,
@@ -875,19 +847,13 @@ function _validate_direct_imaging_batch_components(
             typeof(signature.radiometry) || throw(InvalidConfiguration(
             "direct-imaging batch source radiometry changed after preparation",
         ))
-        coordinates = coordinates_xy_arcsec(source)
-        (
-            signature.numeric_type(coordinates[1]),
-            signature.numeric_type(coordinates[2]),
-        ) == sample.coordinates_xy_arcsec || throw(InvalidConfiguration(
+        coordinates_xy_arcsec(source) == sample.coordinates_xy_arcsec || throw(InvalidConfiguration(
             "direct-imaging batch source coordinates changed after preparation",
         ))
-        signature.numeric_type(wavelength(source)) ==
-            sample.wavelength_m || throw(InvalidConfiguration(
+        wavelength(source) == sample.wavelength_m || throw(InvalidConfiguration(
             "direct-imaging batch source wavelength changed after preparation",
         ))
-        signature.numeric_type(photon_irradiance(source)) ==
-            sample.photon_irradiance || throw(InvalidConfiguration(
+        photon_irradiance(source) == sample.photon_irradiance || throw(InvalidConfiguration(
             "direct-imaging batch source photon irradiance changed after preparation",
         ))
         input.metadata === formation.input_metadata || throw(
