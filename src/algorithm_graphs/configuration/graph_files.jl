@@ -507,7 +507,7 @@ function _gaussian_deformable_mirror_surface_f32_node(
     aperture_revision = hasproperty(config, :aperture_revision) ?
         _file_integer(config.aperture_revision, "$context.aperture_revision") :
         0
-    return gaussian_deformable_mirror_surface_node(
+    return gaussian_mirror_node(
         name;
         resolution=_file_integer(config.resolution, "$context.resolution"),
         telescope_diameter_m=_file_real(
@@ -587,7 +587,7 @@ function _grid_gaussian_deformable_mirror_surface_f32_node(
     aperture_revision = hasproperty(config, :aperture_revision) ?
         _file_integer(config.aperture_revision, "$context.aperture_revision") :
         0
-    return grid_gaussian_deformable_mirror_surface_node(
+    return grid_gaussian_mirror_node(
         name;
         resolution=_file_integer(config.resolution, "$context.resolution"),
         telescope_diameter_m=_file_real(
@@ -1047,7 +1047,7 @@ function _ccd_detector_acquisition_f32_node(
         config.binning,
         "$context.binning",
     ) : 1
-    return ccd_detector_acquisition_node(
+    return ccd_acquisition_node(
         name;
         rows=_file_integer(config.rows, "$context.rows"),
         columns=_file_integer(config.columns, "$context.columns"),
@@ -1166,7 +1166,7 @@ function _cmos_detector_acquisition_f32_node(
             "$context.row_readout_noise_e",
         ) : _NODE_DEFAULTS.cmos.row_readout_noise_e
 
-    return cmos_detector_acquisition_node(
+    return cmos_acquisition_node(
         name;
         rows=_file_integer(config.rows, "$context.rows"),
         columns=_file_integer(config.columns, "$context.columns"),
@@ -1296,7 +1296,7 @@ function _emccd_detector_acquisition_f32_node(
     em_gain_max = hasproperty(config, :em_gain_max) ?
         _file_real(config.em_gain_max, "$context.em_gain_max") : Inf
 
-    return emccd_detector_acquisition_node(
+    return emccd_acquisition_node(
         name;
         rows=_file_integer(config.rows, "$context.rows"),
         columns=_file_integer(config.columns, "$context.columns"),
@@ -1399,7 +1399,7 @@ function _ingaas_detector_acquisition_f32_node(
     sampling = _file_real_tuple(config.pixel_sampling_m, "$context.pixel_sampling_m")
     length(sampling) == 2 || throw(_file_error(
         "$context.pixel_sampling_m", "expected row and column pitches"))
-    return ingaas_detector_acquisition_node(name;
+    return ingaas_acquisition_node(name;
         rows=_file_integer(config.rows, "$context.rows"),
         columns=_file_integer(config.columns, "$context.columns"),
         pixel_sampling_m=sampling,
@@ -1455,7 +1455,7 @@ function _hgcdte_avalanche_detector_acquisition_f32_node(
     sampling = _file_real_tuple(config.pixel_sampling_m, "$context.pixel_sampling_m")
     length(sampling) == 2 || throw(_file_error(
         "$context.pixel_sampling_m", "expected row and column pitches"))
-    return hgcdte_avalanche_detector_acquisition_node(name;
+    return hgcdte_avalanche_acquisition_node(name;
         rows=_file_integer(config.rows, "$context.rows"),
         columns=_file_integer(config.columns, "$context.columns"),
         pixel_sampling_m=sampling,

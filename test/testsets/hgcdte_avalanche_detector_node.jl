@@ -8,7 +8,7 @@ function hgcdte_avalanche_test_graph(input; kwargs...)
             photon_rate_schema="test.hgcdte.photon-rate/1",
             frame_schema="test.hgcdte.frame/1", photon_noise=false, T=eltype(input)),
         (; kwargs...))
-    node = hgcdte_avalanche_detector_acquisition_node(:detector; config...)
+    node = hgcdte_avalanche_acquisition_node(:detector; config...)
     return algorithm_graph((node,); name=:hgcdte_avalanche_test,
         inputs=(graph_input(:rate, :detector => :photon_rate, input),),
         outputs=(graph_output(:frame, :detector => :frame),))
@@ -89,9 +89,9 @@ end
         @test_throws AlgorithmGraphError hgcdte_avalanche_test_graph(input; bad...)
     end
     @test_throws MethodError hgcdte_avalanche_test_graph(input; sampling_mode=SingleRead())
-    @test Base.isexported(graphs, :hgcdte_avalanche_detector_acquisition_node)
-    @test Base.ispublic(graphs, :HgCdTeAvalancheDetectorAcquisitionNode)
-    @test !Base.ispublic(AdaptiveOpticsSim, :HgCdTeAvalancheDetectorAcquisitionNode)
+    @test Base.isexported(graphs, :hgcdte_avalanche_acquisition_node)
+    @test Base.ispublic(graphs, :HgCdTeAvalancheAcquisitionNode)
+    @test !Base.ispublic(AdaptiveOpticsSim, :HgCdTeAvalancheAcquisitionNode)
 end
 
 @testset "Declarative HgCdTe linear-avalanche acquisition" begin

@@ -20,7 +20,7 @@ function cuda_ingaas_definition(rate; kwargs...)
             rng_seed=0x1984, photon_rate_schema="test.ingaas.cuda-photon-rate.f32/1",
             frame_schema="test.ingaas.cuda-frame.f32/1", photon_noise=false),
         (; kwargs...))
-    return algorithm_graph((ingaas_detector_acquisition_node(:detector; config...),);
+    return algorithm_graph((ingaas_acquisition_node(:detector; config...),);
         name=:cuda_ingaas_capture,
         inputs=(graph_input(:rate, :detector => :photon_rate, rate),),
         outputs=(graph_output(:frame, :detector => :frame),))
@@ -85,7 +85,7 @@ end
         graph = prepare_algorithm_graph(cuda_ingaas_definition(rate; T);
             target, execution=StreamGraphExecution())
         owner = AlgorithmGraphs.prepared_graph_node(graph, Val(:detector))
-        detector = Detectors.detector_acquisition_detector(owner.prepared)
+        detector = Detectors.acquisition_detector(owner.prepared)
         bin_buffer = detector.workspace.bin_buffer
         frame = output_frame(detector)
         output = graph_output(graph, Val(:frame))

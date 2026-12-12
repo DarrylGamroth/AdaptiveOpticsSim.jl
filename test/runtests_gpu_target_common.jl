@@ -346,7 +346,7 @@ function _coordinate_gaussian_capture_definition(command, coordinates)
     pupil_schema = "test.graph.coordinate-pupil-opd.f32/1"
     return algorithm_graph(
         (
-            gaussian_deformable_mirror_surface_node(
+            gaussian_mirror_node(
                 :dm;
                 resolution=16,
                 telescope_diameter_m=1.22,
@@ -505,10 +505,10 @@ function run_constant_poisson_frame_checks(BackendArray)
             quantum_efficiency=1, photon_noise=false, dark_current_e_per_pixel_s=dark,
             rng_seed=seed, T, photon_rate_schema="test.poisson.rate/1", frame_schema="test.poisson.frame/1")
         node = if sensor === :emccd
-            emccd_detector_acquisition_node(:detector; config..., normalized_pupil_sampling=0.125,
+            emccd_acquisition_node(:detector; config..., normalized_pupil_sampling=0.125,
                 wavelength_m=0.55e-6, clock_induced_charge_e_per_pixel_frame=sensor_rate)
         else
-            ingaas_detector_acquisition_node(:detector; config..., pixel_sampling_m=(12e-6, 14e-6),
+            ingaas_acquisition_node(:detector; config..., pixel_sampling_m=(12e-6, 14e-6),
                 spectral_channel=:infrared, glow_e_per_pixel_s=sensor_rate)
         end
         definition = algorithm_graph((node,); name=:poisson_frame,
@@ -552,7 +552,7 @@ function run_emccd_multiplication_checks(BackendArray)
     @testset "Seeded EM register ($T)" for T in (Float32, Float64)
         input = reshape(T.(0:84) ./ 32, 5, 17)
         rate = BackendArray(input)
-        node = emccd_detector_acquisition_node(:detector; rows=5, columns=17,
+        node = emccd_acquisition_node(:detector; rows=5, columns=17,
             normalized_pupil_sampling=0.125, wavelength_m=0.55e-6, exposure_duration_s=1,
             quantum_efficiency=1, photon_noise=false, gain=4, excess_noise_factor=1.25,
             rng_seed=seed, T, photon_rate_schema="test.em.rate/1", frame_schema="test.em.frame/1")
@@ -592,7 +592,7 @@ function run_captured_detector_replay_smoke(
     ccd_rate = BackendArray(fill(1_000.0f0, 8, 8))
     ccd_definition = algorithm_graph(
         (
-            ccd_detector_acquisition_node(
+            ccd_acquisition_node(
                 :detector;
                 rows=8,
                 columns=8,
@@ -621,7 +621,7 @@ function run_captured_detector_replay_smoke(
     cmos_rate = BackendArray(fill(200_000.0f0, 8, 8))
     cmos_definition = algorithm_graph(
         (
-            cmos_detector_acquisition_node(
+            cmos_acquisition_node(
                 :detector;
                 rows=8,
                 columns=8,
@@ -656,7 +656,7 @@ function run_captured_detector_replay_smoke(
     emccd_rate = BackendArray(fill(4_000.0f0, 8, 8))
     emccd_definition = algorithm_graph(
         (
-            emccd_detector_acquisition_node(
+            emccd_acquisition_node(
                 :detector;
                 rows=8,
                 columns=8,
@@ -1057,7 +1057,7 @@ function run_captured_graph_execution_smoke(
     pupil_schema = "test.graph.captured-pupil-opd.f32/1"
     definition = algorithm_graph(
         (
-            grid_gaussian_deformable_mirror_surface_node(
+            grid_gaussian_mirror_node(
                 :dm;
                 resolution=16,
                 telescope_diameter_m=1.22,
@@ -1382,7 +1382,7 @@ function run_algorithm_graph_backend_smoke(
     gaussian_coordinates = BackendArray(Float32[-0.25 0.25; -0.25 0.25])
     gaussian_definition = algorithm_graph(
         (
-            gaussian_deformable_mirror_surface_node(
+            gaussian_mirror_node(
                 :dm;
                 resolution=4,
                 telescope_diameter_m=1.22,
@@ -1434,7 +1434,7 @@ function run_algorithm_graph_backend_smoke(
     cmos_target = compute_device(cmos_photon_rate)
     cmos_definition = algorithm_graph(
         (
-            cmos_detector_acquisition_node(
+            cmos_acquisition_node(
                 :cmos_detector;
                 rows=4,
                 columns=4,
@@ -1472,7 +1472,7 @@ function run_algorithm_graph_backend_smoke(
     stochastic_rate = BackendArray(fill(1_000.0f0, 8, 8))
     stochastic_definition = algorithm_graph(
         (
-            ccd_detector_acquisition_node(
+            ccd_acquisition_node(
                 :detector;
                 rows=8,
                 columns=8,
@@ -1543,7 +1543,7 @@ function run_algorithm_graph_backend_smoke(
                 photon_rate_schema=
                     "test.graph.pwfs-photon-rate.f32/1",
             ),
-            emccd_detector_acquisition_node(
+            emccd_acquisition_node(
                 :pwfs_detector;
                 rows=12,
                 columns=12,
@@ -1601,7 +1601,7 @@ function run_algorithm_graph_backend_smoke(
                 opd_schema="test.graph.pupil-opd.f32/1",
                 photon_rate_schema="test.graph.shwfs-photon-rate.f32/1",
             ),
-            ccd_detector_acquisition_node(
+            ccd_acquisition_node(
                 :detector;
                 rows=24,
                 columns=24,

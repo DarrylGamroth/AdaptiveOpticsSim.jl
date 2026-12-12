@@ -33,7 +33,7 @@ function optical_owner(target; spectrum=false, response=false, shared_execution=
         pitch=optical_sampling_m(AlgorithmGraphs.prepared_graph_node(graph,:optics))
         reset_graph!(graph)
         duration=AlgorithmGraphs.model_nanoseconds(getproperty(durations,name))*1e-9
-        detector=ingaas_detector_acquisition_node(:detector;rows=32,columns=32,
+        detector=ingaas_acquisition_node(:detector;rows=32,columns=32,
             pixel_sampling_m=(pitch,pitch),spectral_channel=:reference,
             exposure_duration_s=duration,quantum_efficiency=0.5,
             photon_noise=false,rng_seed=17,photon_rate_schema="test.rate/1",

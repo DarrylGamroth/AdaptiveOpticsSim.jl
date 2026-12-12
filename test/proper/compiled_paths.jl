@@ -464,7 +464,7 @@ end
 
         # The ordinary observation validator consumes the calibrated coordinates;
         # matching dimensions alone cannot admit a mismatched detector grid.
-        detector=ingaas_detector_acquisition_node(:detector;rows=5,columns=5,
+        detector=ingaas_acquisition_node(:detector;rows=5,columns=5,
             pixel_sampling_m=(15e-6,15e-6),spectral_channel=:synthetic,
             exposure_duration_s=1e-3,quantum_efficiency=0.5,photon_noise=false,
             readout_noise=false,rng_seed=17,photon_rate_schema="test.rate/1",

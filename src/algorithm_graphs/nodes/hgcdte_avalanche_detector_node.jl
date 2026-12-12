@@ -1,8 +1,8 @@
 """Graph operation for one complete-frame HgCdTe linear-avalanche acquisition."""
-struct HgCdTeAvalancheDetectorAcquisitionNode{T<:AbstractFloat} end
+struct HgCdTeAvalancheAcquisitionNode{T<:AbstractFloat} end
 
 """Immutable configuration for one complete-frame HgCdTe linear-avalanche acquisition."""
-struct HgCdTeAvalancheDetectorAcquisitionNodeConfig{T,N,S,L}
+struct HgCdTeAvalancheAcquisitionNodeConfig{T,N,S,L}
     rows::Int
     columns::Int
     pixel_sampling_m::Tuple{T,T}
@@ -21,7 +21,7 @@ struct HgCdTeAvalancheDetectorAcquisitionNodeConfig{T,N,S,L}
     frame_schema::String
 end
 
-function _hgcdte_avalanche_detector_acquisition_config(::Type{T};
+function _hgcdte_avalanche_acquisition_config(::Type{T};
         rows::Integer, columns::Integer, pixel_sampling_m::Tuple{Real,Real},
         spectral_channel::Symbol, exposure_duration_s::Real,
         quantum_efficiency::Real, gain::Real, dark_current_e_per_pixel_s::Real,
@@ -83,7 +83,7 @@ function _hgcdte_avalanche_detector_acquisition_config(::Type{T};
     sensor = HgCdTeAvalancheArraySensor(; glow_rate=glow, persistence_model,
         avalanche_gain=avalanche, excess_noise_factor=factor, multiplication_model, T)
     nonlinearity = _hgcdte_avalanche_graph_nonlinearity(nonlinearity_model, T)
-    return HgCdTeAvalancheDetectorAcquisitionNodeConfig(n_rows, n_columns, sampling,
+    return HgCdTeAvalancheAcquisitionNodeConfig(n_rows, n_columns, sampling,
         spectral_channel, exposure, qe, linear_gain, dark, output_bits,
         full_well, noise, sensor, nonlinearity, UInt64(rng_seed),
         String(photon_rate_schema), String(frame_schema))
@@ -101,7 +101,7 @@ function _hgcdte_avalanche_graph_nonlinearity(model::SaturatingFrameNonlinearity
 end
 
 """
-    hgcdte_avalanche_detector_acquisition_node(name; rows, columns, pixel_sampling_m,
+    hgcdte_avalanche_acquisition_node(name; rows, columns, pixel_sampling_m,
         spectral_channel, exposure_duration_s, quantum_efficiency, rng_seed,
         photon_rate_schema, frame_schema, ...)
 
@@ -131,7 +131,7 @@ wavelength-dependent QE, read-cadence glow, or nondestructive-read timing are
 inferred. CPU stream execution is supported; this adapter adds no accelerator
 capture qualification.
 """
-function hgcdte_avalanche_detector_acquisition_node(name::Symbol;
+function hgcdte_avalanche_acquisition_node(name::Symbol;
         rows::Integer, columns::Integer, pixel_sampling_m::Tuple{Real,Real},
         spectral_channel::Symbol, exposure_duration_s::Real,
         quantum_efficiency::Real, rng_seed::Integer,
@@ -148,18 +148,18 @@ function hgcdte_avalanche_detector_acquisition_node(name::Symbol;
         persistence_model::Union{NullPersistence,ExponentialPersistence}=NullPersistence(),
         nonlinearity_model::Union{NullFrameNonlinearity,SaturatingFrameNonlinearity}=
             NullFrameNonlinearity(), T::Type{<:AbstractFloat}=Float32)
-    config = _hgcdte_avalanche_detector_acquisition_config(T; rows, columns,
+    config = _hgcdte_avalanche_acquisition_config(T; rows, columns,
         pixel_sampling_m, spectral_channel, exposure_duration_s, quantum_efficiency,
         gain, dark_current_e_per_pixel_s, glow_e_per_pixel_s, avalanche_gain,
         excess_noise_factor, multiplication_model, bits, full_well_e,
         photon_noise, readout_noise, readout_noise_e, persistence_model,
         nonlinearity_model, rng_seed, photon_rate_schema, frame_schema)
-    return algorithm_node(name, HgCdTeAvalancheDetectorAcquisitionNode{T}, config;
+    return algorithm_node(name, HgCdTeAvalancheAcquisitionNode{T}, config;
         props=NamedTuple())
 end
 
-function graph_node_ports(::Type{HgCdTeAvalancheDetectorAcquisitionNode{T}},
-        config::HgCdTeAvalancheDetectorAcquisitionNodeConfig{T}) where {T}
+function graph_node_ports(::Type{HgCdTeAvalancheAcquisitionNode{T}},
+        config::HgCdTeAvalancheAcquisitionNodeConfig{T}) where {T}
     shape = (config.rows, config.columns)
     return (graph_port_contract(:photon_rate, :input, :data, T, shape,
             config.photon_rate_schema, :column_major),
@@ -167,8 +167,8 @@ function graph_node_ports(::Type{HgCdTeAvalancheDetectorAcquisitionNode{T}},
             config.frame_schema, :column_major))
 end
 
-function prepare_graph_node(::Type{HgCdTeAvalancheDetectorAcquisitionNode{T}},
-        config::HgCdTeAvalancheDetectorAcquisitionNodeConfig{T}, ::NamedTuple{()},
+function prepare_graph_node(::Type{HgCdTeAvalancheAcquisitionNode{T}},
+        config::HgCdTeAvalancheAcquisitionNodeConfig{T}, ::NamedTuple{()},
         inputs::NamedTuple{(:photon_rate,)}, outputs::NamedTuple{(:frame,)},
         ::NamedTuple{()}, target) where {T}
     metadata = OpticalPlaneMetadata(DetectorPlane(), inputs.photon_rate;
@@ -188,7 +188,7 @@ function prepare_graph_node(::Type{HgCdTeAvalancheDetectorAcquisitionNode{T}},
     prepared = prepare_detector_acquisition(detector, photon_rate)
     size(output_frame(detector)) == size(outputs.frame) || throw(AlgorithmGraphError(
         "prepared HgCdTe linear-avalanche output shape does not match its graph frame port"))
-    state = detector_acquisition_state(prepared)
+    state = acquisition_state(prepared)
     return _FrameDetectorAcquisitionOwner(prepared,
         _prepare_graph_rng(target, config.rng_seed), outputs.frame,
         state.latent_buffer, config.rng_seed)

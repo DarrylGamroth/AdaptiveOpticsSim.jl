@@ -2,7 +2,7 @@ using AdaptiveOpticsSim.AlgorithmGraphs
 using Test
 
 function external_response_graph(; exposure_s=4e-9, sampling=(1.0,1.0), noise=false, transfer=nothing)
-    detector = ingaas_detector_acquisition_node(:detector; rows=4, columns=4,
+    detector = ingaas_acquisition_node(:detector; rows=4, columns=4,
         pixel_sampling_m=sampling, spectral_channel=:reference,
         exposure_duration_s=exposure_s, quantum_efficiency=0.5,
         photon_noise=noise, rng_seed=17, photon_rate_schema="test.rate/1",

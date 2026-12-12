@@ -204,6 +204,11 @@ avoid repeating response effects already represented by the calibration. It
 does not change any sensor default or define detector noise covariance. The
 qualified advanced owner types are `PixelMTFPlan` and `PreparedPixelMTF`.
 
+For a prepared detector acquisition, use the qualified `Detectors` accessors
+`acquisition_detector`, `acquisition_input`, `acquisition_plan`, `acquisition_state`,
+`acquisition_workspace` and `acquisition_products`. They return the objects
+bound at preparation.
+
 ## Wavefront Sensors
 
 ~~~julia
@@ -427,6 +432,14 @@ partial input values. Keep source production complete and source storage stable
 until the subsequent graph completion. This preserves prepared stream ordering
 for ordinary and captured execution without exposing backend context internals.
 
+### Output snapshots
+
+Bind a completed frame output with `AlgorithmGraphs.prepare_graph_output_snapshot`.
+The producer calls `AlgorithmGraphs.try_snapshot!` before the next step.
+On a successful `AlgorithmGraphs.poll_snapshot!`, the consumer can read
+`snapshot_values` and `snapshot_metadata` until `release_snapshot!`.
+Stop both participants before calling `reset_snapshot!` or `close`.
+
 ### Native Nodes
 
 Factory functions include:
@@ -434,14 +447,15 @@ Factory functions include:
 - `multilayer_atmosphere_opd_node`
 - `spatial_ao_residual_node` with `Atmospheres.SpatialAORejection`
 - `deformable_mirror_surface_node`
-- `gaussian_deformable_mirror_surface_node`
-- `grid_gaussian_deformable_mirror_surface_node`
+- `gaussian_mirror_node`
+- `grid_gaussian_mirror_node`
 - `pupil_opd_composition_node`
 - `shack_hartmann_rate_node` and `pyramid_rate_node`
-- `ccd_detector_acquisition_node`, `cmos_detector_acquisition_node`, and
-  `emccd_detector_acquisition_node`
-- `ingaas_detector_acquisition_node` for complete-frame acquisition on an
+- `ccd_acquisition_node`, `cmos_acquisition_node`, and
+  `emccd_acquisition_node`
+- `ingaas_acquisition_node` for complete-frame acquisition on an
   explicit metric pixel grid and integrated spectral channel
+- `hgcdte_avalanche_acquisition_node` for linear avalanche acquisition
 - `pixel_mtf_node` for a caller-calibrated response on exact image buffers
 - `pixel_integration_node` for CPU rectangular overlap integration from
   cell-integrated flux to an explicitly registered detector grid. Both shapes,
@@ -475,7 +489,7 @@ frequency/damping parameters are provisional or measured. No instrument values,
 extra pure delay, or controller filter are supplied. Host stream and CUDA
 captured execution are covered by focused response tests.
 
-`ingaas_detector_acquisition_node` declares one complete-frame, global-shutter
+`ingaas_acquisition_node` declares one complete-frame, global-shutter
 InGaAs acquisition. The photon-rate input is cell-integrated photons per
 second on a metric detector grid, and `spectral_channel` explicitly identifies
 the already integrated passband. The node uses scalar effective-band QE; if an
@@ -485,7 +499,7 @@ current, glow, saturation, and optional quantization. Pixel MTF remains a
 separate upstream operation. Captured execution is restricted to the admitted
 full-frame null-persistence and null-nonlinearity path.
 
-`hgcdte_avalanche_detector_acquisition_node` uses the same metric photon-rate
+`hgcdte_avalanche_acquisition_node` uses the same metric photon-rate
 and frame contracts for `HgCdTeAvalancheArraySensor`, including caller-supplied
 SAPHIRA configurations. It prepares the existing numerical detector with
 single-read sampling. `avalanche_gain` multiplies charge before read noise;

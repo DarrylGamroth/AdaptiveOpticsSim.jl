@@ -85,17 +85,17 @@ struct PreparedDetectorAcquisition{
     end
 end
 
-@inline detector_acquisition_detector(prepared::PreparedDetectorAcquisition) =
+@inline acquisition_detector(prepared::PreparedDetectorAcquisition) =
     prepared.detector
-@inline detector_acquisition_input(prepared::PreparedDetectorAcquisition) =
+@inline acquisition_input(prepared::PreparedDetectorAcquisition) =
     prepared.input
-@inline detector_acquisition_plan(prepared::PreparedDetectorAcquisition) =
+@inline acquisition_plan(prepared::PreparedDetectorAcquisition) =
     prepared.plan
-@inline detector_acquisition_state(prepared::PreparedDetectorAcquisition) =
+@inline acquisition_state(prepared::PreparedDetectorAcquisition) =
     prepared.state
-@inline detector_acquisition_workspace(
+@inline acquisition_workspace(
     prepared::PreparedDetectorAcquisition) = prepared.workspace
-@inline detector_acquisition_products(prepared::PreparedDetectorAcquisition) =
+@inline acquisition_products(prepared::PreparedDetectorAcquisition) =
     prepared.products
 
 @inline _require_detector_acquisition_plane(::FocalPlane) = nothing
@@ -832,7 +832,7 @@ end
 
 function _rebind_prepared_detector_acquisition(det::Detector,
     candidate::PreparedDetectorAcquisition)
-    candidate_detector = detector_acquisition_detector(candidate)
+    candidate_detector = acquisition_detector(candidate)
     det.params === candidate.plan.detector_params || throw(
         InvalidConfiguration(
             "detached detector acquisition does not match detector parameters"))
@@ -846,7 +846,7 @@ end
 
 @inline function _commit_prepared_detector_acquisition!(
     prepared::PreparedDetectorAcquisition)
-    det = detector_acquisition_detector(prepared)
+    det = acquisition_detector(prepared)
     det.state = prepared.state
     det.workspace = prepared.workspace
     det.products = prepared.products

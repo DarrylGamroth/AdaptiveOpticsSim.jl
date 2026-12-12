@@ -734,7 +734,7 @@ function _require_exact_wfs_target(
     plan::PreparedWFSDetectorAcquisition,
     target::AbstractComputeDevice,
 )
-    optical_product = detector_acquisition_input(plan.acquisition)
+    optical_product = acquisition_input(plan.acquisition)
     validate_wfs_acquisition_binding(
         plan.observation, optical_product, plan)
     _require_exact_wfs_product_target(

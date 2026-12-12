@@ -1296,7 +1296,7 @@ end
 @testset "analytic Gaussian deformable-mirror surface graph node" begin
     pdm_command = Float32[2.0f-8, -1.0f-8]
     actuator_coordinates = Float32[-0.25 0.25; -0.25 0.25]
-    node = gaussian_deformable_mirror_surface_node(
+    node = gaussian_mirror_node(
         :dm;
         resolution=4,
         telescope_diameter_m=1.22,
@@ -1343,7 +1343,7 @@ end
     step_graph!(graph)
     @test output[2, 2] ≈ 2.0f-8 - 1.0f-8 * diagonal_response
 
-    @test_throws AlgorithmGraphError gaussian_deformable_mirror_surface_node(
+    @test_throws AlgorithmGraphError gaussian_mirror_node(
         :invalid_dm;
         resolution=4,
         telescope_diameter_m=1.22,
@@ -1377,7 +1377,7 @@ end
         actuator_coordinates[2, command_index] =
             grid_coordinates[grid_index[2]]
     end
-    general_node = gaussian_deformable_mirror_surface_node(
+    general_node = gaussian_mirror_node(
         :general_dm;
         resolution=16,
         telescope_diameter_m=1.22,
@@ -1388,7 +1388,7 @@ end
         actuator_coordinates_schema=
             "test.graph.dm-normalized-pupil-coordinates.f32/1",
     )
-    grid_node = grid_gaussian_deformable_mirror_surface_node(
+    grid_node = grid_gaussian_mirror_node(
         :grid_dm;
         resolution=16,
         telescope_diameter_m=1.22,
@@ -1465,7 +1465,7 @@ end
     @test_throws AlgorithmGraphError prepare_algorithm_graph(
         duplicate_mapping,
     )
-    @test_throws AlgorithmGraphError grid_gaussian_deformable_mirror_surface_node(
+    @test_throws AlgorithmGraphError grid_gaussian_mirror_node(
         :invalid_grid_dm;
         resolution=16,
         telescope_diameter_m=1.22,
@@ -1908,7 +1908,7 @@ end
 
 @testset "single-read CCD detector-acquisition graph node" begin
     photon_rate = fill(1_000.0f0, 4, 4)
-    node = ccd_detector_acquisition_node(
+    node = ccd_acquisition_node(
         :detector;
         rows=4,
         columns=4,
@@ -1953,7 +1953,7 @@ end
     step_graph!(graph)
     @test frame == first_frame
 
-    deterministic = ccd_detector_acquisition_node(
+    deterministic = ccd_acquisition_node(
         :detector;
         rows=4,
         columns=4,
@@ -1982,7 +1982,7 @@ end
     @test graph_output(deterministic_graph, Val(:frame)) ==
         fill(20.0f0, 2, 2)
 
-    @test_throws AlgorithmGraphError ccd_detector_acquisition_node(
+    @test_throws AlgorithmGraphError ccd_acquisition_node(
         :invalid_detector;
         rows=4,
         columns=4,
@@ -2016,7 +2016,7 @@ end
 
 @testset "global-shutter CMOS detector-acquisition graph node" begin
     photon_rate = fill(1_000.0f0, 4, 4)
-    node = cmos_detector_acquisition_node(
+    node = cmos_acquisition_node(
         :detector;
         rows=4,
         columns=4,
@@ -2068,7 +2068,7 @@ end
     step_graph!(graph)
     @test frame == fill(41.0f0, 4, 4)
 
-    @test_throws AlgorithmGraphError cmos_detector_acquisition_node(
+    @test_throws AlgorithmGraphError cmos_acquisition_node(
         :invalid_detector;
         rows=4,
         columns=4,
@@ -2085,7 +2085,7 @@ end
 
 @testset "complete-frame EMCCD detector-acquisition graph node" begin
     photon_rate = fill(1_000.0f0, 4, 4)
-    node = emccd_detector_acquisition_node(
+    node = emccd_acquisition_node(
         :detector;
         rows=4,
         columns=4,
@@ -2135,7 +2135,7 @@ end
     step_graph!(graph)
     @test frame == first_frame
 
-    @test_throws AlgorithmGraphError emccd_detector_acquisition_node(
+    @test_throws AlgorithmGraphError emccd_acquisition_node(
         :invalid_detector;
         rows=4,
         columns=4,
@@ -2169,9 +2169,9 @@ end
         frame_schema="test.detector.frame/1",
     )
     families = (
-        ("ccd", ccd_detector_acquisition_node, (; pixel_scale_arcsec=0.1)),
-        ("cmos", cmos_detector_acquisition_node, (; pixel_scale_arcsec=0.1)),
-        ("emccd", emccd_detector_acquisition_node,
+        ("ccd", ccd_acquisition_node, (; pixel_scale_arcsec=0.1)),
+        ("cmos", cmos_acquisition_node, (; pixel_scale_arcsec=0.1)),
+        ("emccd", emccd_acquisition_node,
             (; normalized_pupil_sampling=0.05, gain=10, em_gain_max=10)),
     )
     for (detector, constructor, response) in families
@@ -2243,7 +2243,7 @@ end
         pixel_mtf_node(:response; input_shape=(3, 5), padding=2, T=Float32,
             input_schema="test.ingaas.photon-rate/1",
             output_schema="test.ingaas.photon-rate/1", transfer=calibration),
-        ingaas_detector_acquisition_node(:camera; rows=3, columns=5,
+        ingaas_acquisition_node(:camera; rows=3, columns=5,
             pixel_sampling_m=(12e-6, 14e-6), spectral_channel=:test_ingaas_band,
             exposure_duration_s=0.5, quantum_efficiency=0.75, gain=2,
             dark_current_e_per_pixel_s=2, glow_e_per_pixel_s=3,

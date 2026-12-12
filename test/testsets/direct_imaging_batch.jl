@@ -405,9 +405,9 @@ end
     )
     short_plan = prepare_detector_acquisition(short, selected)
     long_plan = prepare_detector_acquisition(long, selected)
-    @test Detectors.detector_acquisition_input(short_plan).values ===
+    @test Detectors.acquisition_input(short_plan).values ===
         selected.values
-    @test Detectors.detector_acquisition_input(long_plan).values ===
+    @test Detectors.acquisition_input(long_plan).values ===
         selected.values
     short_frame = copy(capture!(
         short_plan;

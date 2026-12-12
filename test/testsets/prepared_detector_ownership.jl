@@ -30,7 +30,7 @@ function pe04_state_values_match(state, values)
 end
 
 function pe04_rejected_capture_preserves_state_and_rng(prepared, rng)
-    before = pe04_state_values(detector_acquisition_state(prepared))
+    before = pe04_state_values(acquisition_state(prepared))
     expected_rng = copy(rng)
     error = try
         capture!(prepared, rng)
@@ -39,7 +39,7 @@ function pe04_rejected_capture_preserves_state_and_rng(prepared, rng)
         caught
     end
     return error isa InvalidConfiguration &&
-        pe04_state_values_match(detector_acquisition_state(prepared), before) &&
+        pe04_state_values_match(acquisition_state(prepared), before) &&
         rand(rng) == rand(expected_rng)
 end
 
@@ -75,17 +75,17 @@ end
     input = detector_test_intensity_map(reshape(Float64.(1:16), 4, 4))
     detector = pe04_frame_detector()
     prepared = prepare_detector_acquisition(detector, input)
-    plan = detector_acquisition_plan(prepared)
-    state = detector_acquisition_state(prepared)
-    workspace = detector_acquisition_workspace(prepared)
-    products = detector_acquisition_products(prepared)
+    plan = acquisition_plan(prepared)
+    state = acquisition_state(prepared)
+    workspace = acquisition_workspace(prepared)
+    products = acquisition_products(prepared)
 
-    @test Detectors.detector_acquisition_detector(prepared) === detector
-    @test Detectors.detector_acquisition_input(prepared) === input
-    @test Detectors.detector_acquisition_plan(prepared) === plan
-    @test Detectors.detector_acquisition_state(prepared) === state
-    @test Detectors.detector_acquisition_workspace(prepared) === workspace
-    @test Detectors.detector_acquisition_products(prepared) === products
+    @test Detectors.acquisition_detector(prepared) === detector
+    @test Detectors.acquisition_input(prepared) === input
+    @test Detectors.acquisition_plan(prepared) === plan
+    @test Detectors.acquisition_state(prepared) === state
+    @test Detectors.acquisition_workspace(prepared) === workspace
+    @test Detectors.acquisition_products(prepared) === products
     @test state === detector.state
     @test workspace === detector.workspace
     @test products === detector.products
@@ -236,7 +236,7 @@ end
     previous_workspace = rebuilt.workspace
     rebuilt.workspace = deepcopy(previous_workspace)
     rebuilt_prepared = prepare_detector_acquisition(rebuilt, stochastic_input)
-    @test detector_acquisition_workspace(rebuilt_prepared) !==
+    @test acquisition_workspace(rebuilt_prepared) !==
         previous_workspace
     @test_throws InvalidConfiguration capture!(stale, Xoshiro(23048))
     @test copy(capture!(rebuilt_prepared, Xoshiro(23049))) ==

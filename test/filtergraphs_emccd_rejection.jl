@@ -26,7 +26,7 @@ end
     pixels = A.pixel_integration_node(:pixels; input_shape=shape, output_shape=shape,
         input_sampling_m=sampling, output_sampling_m=sampling, input_center_pixel=center,
         output_center_pixel=center, input_schema=rate_schema, output_schema=rate_schema)
-    detector = A.emccd_detector_acquisition_node(:camera; rows=8, columns=8,
+    detector = A.emccd_acquisition_node(:camera; rows=8, columns=8,
         normalized_pupil_sampling=0.05, wavelength_m=0.55e-6, exposure_duration_s=500e-6,
         quantum_efficiency=0.82, rng_seed=12, photon_rate_schema=rate_schema,
         frame_schema="test.emccd/1", gain=70, readout_noise=true, readout_noise_e=5,

@@ -77,7 +77,7 @@ function exposure_execution_optical(target,value;earlier_intensity=nothing,hidde
 end
 
 function exposure_detector_response(target, pixel_sampling_m)
-    detector = ingaas_detector_acquisition_node(:detector;rows=4,columns=4,
+    detector = ingaas_acquisition_node(:detector;rows=4,columns=4,
         pixel_sampling_m,spectral_channel=:reference,
         exposure_duration_s=4e-9,quantum_efficiency=0.5,photon_noise=false,
         rng_seed=17,photon_rate_schema="test.rate/1",frame_schema="test.frame/1",T=Float32)

@@ -1,7 +1,7 @@
-struct CCDDetectorAcquisitionNode{T<:AbstractFloat} end
+struct CCDAcquisitionNode{T<:AbstractFloat} end
 
 """Construction values for one complete-frame single-read CCD acquisition."""
-struct CCDDetectorAcquisitionNodeConfig{T<:AbstractFloat,N<:AbstractNoiseModel}
+struct CCDAcquisitionNodeConfig{T<:AbstractFloat,N<:AbstractNoiseModel}
     rows::Int
     columns::Int
     binning::Int
@@ -39,7 +39,7 @@ end
     return photon_noise ? NoisePhoton() : NoiseNone()
 end
 
-function _ccd_detector_acquisition_config(
+function _ccd_acquisition_config(
     ::Type{T};
     rows::Integer,
     columns::Integer,
@@ -109,7 +109,7 @@ function _ccd_detector_acquisition_config(
         readout_noise,
         readout_noise_e,
     )
-    return CCDDetectorAcquisitionNodeConfig(
+    return CCDAcquisitionNodeConfig(
         n_rows,
         n_columns,
         bin,
@@ -125,7 +125,7 @@ function _ccd_detector_acquisition_config(
 end
 
 """
-    ccd_detector_acquisition_node(name; ...)
+    ccd_acquisition_node(name; ...)
 
 Declare one complete-frame, single-read CCD acquisition. The node consumes a
 cell-integrated detector-plane photon-rate mosaic and writes a detector frame.
@@ -133,7 +133,7 @@ Its RNG is explicit persistent state and is restored by `reset_graph!`.
 Partial exposure timing, rolling shutters, frame transfer, and readout
 readiness are outside the complete-frame graph contract.
 """
-function ccd_detector_acquisition_node(
+function ccd_acquisition_node(
     name::Symbol;
     rows::Integer,
     columns::Integer,
@@ -150,7 +150,7 @@ function ccd_detector_acquisition_node(
     readout_noise_e::Real=0,
     T::Type{<:AbstractFloat}=Float32,
 )
-    config = _ccd_detector_acquisition_config(
+    config = _ccd_acquisition_config(
         T;
         rows,
         columns,
@@ -168,15 +168,15 @@ function ccd_detector_acquisition_node(
     )
     return algorithm_node(
         name,
-        CCDDetectorAcquisitionNode{T},
+        CCDAcquisitionNode{T},
         config;
         props=NamedTuple(),
     )
 end
 
 function graph_node_ports(
-    ::Type{CCDDetectorAcquisitionNode{T}},
-    config::CCDDetectorAcquisitionNodeConfig{T},
+    ::Type{CCDAcquisitionNode{T}},
+    config::CCDAcquisitionNodeConfig{T},
 ) where {T}
     return (
         graph_port_contract(
@@ -213,8 +213,8 @@ end
     value * T(pi / (180 * 3600))
 
 function prepare_graph_node(
-    ::Type{CCDDetectorAcquisitionNode{T}},
-    config::CCDDetectorAcquisitionNodeConfig{T},
+    ::Type{CCDAcquisitionNode{T}},
+    config::CCDAcquisitionNodeConfig{T},
     ::NamedTuple{()},
     inputs::NamedTuple{(:photon_rate,)},
     outputs::NamedTuple{(:frame,)},
@@ -250,7 +250,7 @@ function prepare_graph_node(
             "prepared CCD output shape does not match its graph frame port",
         ))
     rng = _prepare_graph_rng(target, config.rng_seed)
-    state = detector_acquisition_state(prepared)
+    state = acquisition_state(prepared)
     return _FrameDetectorAcquisitionOwner(
         prepared,
         rng,
@@ -305,7 +305,7 @@ end
 end
 
 function reset_graph_node!(owner::_FrameDetectorAcquisitionOwner)
-    detector = detector_acquisition_detector(owner.prepared)
+    detector = acquisition_detector(owner.prepared)
     reset_integration!(detector)
     fill!(owner.latent_buffer, zero(eltype(owner.latent_buffer)))
     fill!(output_frame(detector), zero(eltype(output_frame(detector))))
@@ -314,7 +314,7 @@ function reset_graph_node!(owner::_FrameDetectorAcquisitionOwner)
     return nothing
 end
 
-struct CMOSDetectorAcquisitionNode{T<:AbstractFloat} end
+struct CMOSAcquisitionNode{T<:AbstractFloat} end
 
 @inline function _graph_adc_output_type(bits::Union{Nothing,Int})
     bits === nothing && return nothing
@@ -325,7 +325,7 @@ struct CMOSDetectorAcquisitionNode{T<:AbstractFloat} end
 end
 
 """Construction values for one complete-frame global-shutter CMOS acquisition."""
-struct CMOSDetectorAcquisitionNodeConfig{
+struct CMOSAcquisitionNodeConfig{
     T<:AbstractFloat,
     N<:AbstractNoiseModel,
 }
@@ -348,7 +348,7 @@ struct CMOSDetectorAcquisitionNodeConfig{
     frame_schema::String
 end
 
-function _cmos_detector_acquisition_config(
+function _cmos_acquisition_config(
     ::Type{T};
     rows::Integer,
     columns::Integer,
@@ -464,7 +464,7 @@ function _cmos_detector_acquisition_config(
         readout_noise,
         readout_noise_e,
     )
-    return CMOSDetectorAcquisitionNodeConfig(
+    return CMOSAcquisitionNodeConfig(
         n_rows,
         n_columns,
         bin,
@@ -486,7 +486,7 @@ function _cmos_detector_acquisition_config(
 end
 
 """
-    cmos_detector_acquisition_node(name; ...)
+    cmos_acquisition_node(name; ...)
 
 Declare one complete-frame global-shutter CMOS acquisition. The node consumes
 a cell-integrated detector-plane photon-rate mosaic and writes one completed
@@ -498,7 +498,7 @@ remains `T` and therefore carries integer-valued samples in its floating-point
 buffer.
 Its RNG is explicit persistent state and is restored by `reset_graph!`.
 """
-function cmos_detector_acquisition_node(
+function cmos_acquisition_node(
     name::Symbol;
     rows::Integer,
     columns::Integer,
@@ -521,7 +521,7 @@ function cmos_detector_acquisition_node(
     row_readout_noise_e::Real=0,
     T::Type{<:AbstractFloat}=Float32,
 )
-    config = _cmos_detector_acquisition_config(
+    config = _cmos_acquisition_config(
         T;
         rows,
         columns,
@@ -545,15 +545,15 @@ function cmos_detector_acquisition_node(
     )
     return algorithm_node(
         name,
-        CMOSDetectorAcquisitionNode{T},
+        CMOSAcquisitionNode{T},
         config;
         props=NamedTuple(),
     )
 end
 
 function graph_node_ports(
-    ::Type{CMOSDetectorAcquisitionNode{T}},
-    config::CMOSDetectorAcquisitionNodeConfig{T},
+    ::Type{CMOSAcquisitionNode{T}},
+    config::CMOSAcquisitionNodeConfig{T},
 ) where {T}
     return (
         graph_port_contract(
@@ -579,8 +579,8 @@ function graph_node_ports(
 end
 
 function prepare_graph_node(
-    ::Type{CMOSDetectorAcquisitionNode{T}},
-    config::CMOSDetectorAcquisitionNodeConfig{T},
+    ::Type{CMOSAcquisitionNode{T}},
+    config::CMOSAcquisitionNodeConfig{T},
     ::NamedTuple{()},
     inputs::NamedTuple{(:photon_rate,)},
     outputs::NamedTuple{(:frame,)},
@@ -630,7 +630,7 @@ function prepare_graph_node(
         ),
     )
     rng = _prepare_graph_rng(target, config.rng_seed)
-    state = detector_acquisition_state(prepared)
+    state = acquisition_state(prepared)
     return _FrameDetectorAcquisitionOwner(
         prepared,
         rng,
@@ -640,10 +640,10 @@ function prepare_graph_node(
     )
 end
 
-struct EMCCDDetectorAcquisitionNode{T<:AbstractFloat} end
+struct EMCCDAcquisitionNode{T<:AbstractFloat} end
 
 """Construction values for one complete-frame linear-mode EMCCD acquisition."""
-struct EMCCDDetectorAcquisitionNodeConfig{
+struct EMCCDAcquisitionNodeConfig{
     T<:AbstractFloat,
     N<:AbstractNoiseModel,
 }
@@ -668,7 +668,7 @@ struct EMCCDDetectorAcquisitionNodeConfig{
     frame_schema::String
 end
 
-function _emccd_detector_acquisition_config(
+function _emccd_acquisition_config(
     ::Type{T};
     rows::Integer,
     columns::Integer,
@@ -800,7 +800,7 @@ function _emccd_detector_acquisition_config(
         readout_noise,
         readout_noise_e,
     )
-    return EMCCDDetectorAcquisitionNodeConfig(
+    return EMCCDAcquisitionNodeConfig(
         n_rows,
         n_columns,
         bin,
@@ -824,7 +824,7 @@ function _emccd_detector_acquisition_config(
 end
 
 """
-    emccd_detector_acquisition_node(name; ...)
+    emccd_acquisition_node(name; ...)
 
 Declare one complete-frame linear-mode EMCCD acquisition. The node consumes a
 cell-integrated four-pupil photon-rate frame and writes a detector frame. Its
@@ -834,7 +834,7 @@ Frame-transfer timing and readout readiness are outside the complete-frame
 graph contract; this node performs one complete sequential acquisition per
 graph step.
 """
-function emccd_detector_acquisition_node(
+function emccd_acquisition_node(
     name::Symbol;
     rows::Integer,
     columns::Integer,
@@ -860,7 +860,7 @@ function emccd_detector_acquisition_node(
     em_gain_max::Real=Inf,
     T::Type{<:AbstractFloat}=Float32,
 )
-    config = _emccd_detector_acquisition_config(
+    config = _emccd_acquisition_config(
         T;
         rows,
         columns,
@@ -887,15 +887,15 @@ function emccd_detector_acquisition_node(
     )
     return algorithm_node(
         name,
-        EMCCDDetectorAcquisitionNode{T},
+        EMCCDAcquisitionNode{T},
         config;
         props=NamedTuple(),
     )
 end
 
 function graph_node_ports(
-    ::Type{EMCCDDetectorAcquisitionNode{T}},
-    config::EMCCDDetectorAcquisitionNodeConfig{T},
+    ::Type{EMCCDAcquisitionNode{T}},
+    config::EMCCDAcquisitionNodeConfig{T},
 ) where {T}
     return (
         graph_port_contract(
@@ -921,8 +921,8 @@ function graph_node_ports(
 end
 
 function prepare_graph_node(
-    ::Type{EMCCDDetectorAcquisitionNode{T}},
-    config::EMCCDDetectorAcquisitionNodeConfig{T},
+    ::Type{EMCCDAcquisitionNode{T}},
+    config::EMCCDAcquisitionNodeConfig{T},
     ::NamedTuple{()},
     inputs::NamedTuple{(:photon_rate,)},
     outputs::NamedTuple{(:frame,)},
@@ -971,7 +971,7 @@ function prepare_graph_node(
         ),
     )
     rng = _prepare_graph_rng(target, config.rng_seed)
-    state = detector_acquisition_state(prepared)
+    state = acquisition_state(prepared)
     return _FrameDetectorAcquisitionOwner(
         prepared,
         rng,

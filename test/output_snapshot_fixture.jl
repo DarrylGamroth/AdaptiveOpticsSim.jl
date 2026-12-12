@@ -19,7 +19,7 @@ end
 function snapshot_wait!(snapshot)
     graphs = AdaptiveOpticsSim.AlgorithmGraphs
     deadline = time_ns() + 5_000_000_000
-    while !graphs.poll_graph_output_snapshot!(snapshot)
+    while !graphs.poll_snapshot!(snapshot)
         time_ns() < deadline || error("snapshot completion timed out")
         yield()
     end
@@ -28,8 +28,8 @@ end
 
 function snapshot_cycle!(snapshot)
     graphs = AdaptiveOpticsSim.AlgorithmGraphs
-    graphs.try_snapshot_graph_output!(snapshot) || error("snapshot is occupied")
+    graphs.try_snapshot!(snapshot) || error("snapshot is occupied")
     snapshot_wait!(snapshot)
-    graphs.release_graph_output_snapshot!(snapshot)
+    graphs.release_snapshot!(snapshot)
     return nothing
 end

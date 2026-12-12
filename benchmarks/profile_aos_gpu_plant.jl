@@ -111,7 +111,7 @@ function _plant_definition(command, uncompensated_opd, coordinates;
     frame_schema = "org.adaptiveopticssim.profile.shwfs-electron-frame.f32/1"
     return algorithm_graph(
         (
-            gaussian_deformable_mirror_surface_node(
+            gaussian_mirror_node(
                 :dm;
                 resolution=pupil_resolution,
                 telescope_diameter_m=8.0f0,
@@ -141,7 +141,7 @@ function _plant_definition(command, uncompensated_opd, coordinates;
                 opd_schema=pupil_schema,
                 photon_rate_schema=rate_schema,
             ),
-            ccd_detector_acquisition_node(
+            ccd_acquisition_node(
                 :detector;
                 rows=lenslets_per_axis * pixels_per_lenslet,
                 columns=lenslets_per_axis * pixels_per_lenslet,

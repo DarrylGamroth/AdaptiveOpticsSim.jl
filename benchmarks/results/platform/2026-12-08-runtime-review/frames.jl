@@ -25,7 +25,7 @@ function run(T)
     end
     n = 512
     rates = rand(rng, T, n,n) .* 1000
-    node = ccd_detector_acquisition_node(:camera; rows=n, columns=n,
+    node = ccd_acquisition_node(:camera; rows=n, columns=n,
         pixel_scale_arcsec=1, wavelength_m=800e-9, exposure_duration_s=0.01,
         quantum_efficiency=0.73, rng_seed=41, photon_noise=false, readout_noise=false,
         photon_rate_schema="detector.rate/1", frame_schema="detector.frame/1", T)

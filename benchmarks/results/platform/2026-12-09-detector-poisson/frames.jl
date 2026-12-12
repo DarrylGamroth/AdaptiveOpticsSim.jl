@@ -32,7 +32,7 @@ else
 end
 
 function detector_graph(input, config)
-    detector = emccd_detector_acquisition_node(
+    detector = emccd_acquisition_node(
         :detector;
         rows=WIDTH,
         columns=WIDTH,

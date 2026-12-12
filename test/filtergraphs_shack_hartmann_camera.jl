@@ -34,7 +34,7 @@ sampling_modes = (:cell_overlap, :fourier)
         pixel_scale_arcsec=0.1, source_wavelength_m=0.55e-6,
         source_photon_irradiance_m2_s=2e8, opd_schema=schema*"opd/1",
         photon_rate_schema=schema*"photon-rate/1", detector_sampling)
-    detector = A.cmos_detector_acquisition_node(:camera; rows=8, columns=8,
+    detector = A.cmos_acquisition_node(:camera; rows=8, columns=8,
         pixel_scale_arcsec=0.1, wavelength_m=0.55e-6, exposure_duration_s=0.001,
         quantum_efficiency=0.7, gain=2, dark_current_e_per_pixel_s=0.2,
         bits=12, full_well_e=90_000, photon_noise=true, readout_noise=true,

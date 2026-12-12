@@ -208,9 +208,9 @@ HIL boundary explicitly copies complete products and commands through host
 
 Optional `AlgorithmGraphs.prepare_graph_output_snapshot` binds one graph output
 to a capacity-one host snapshot. The graph owner calls
-`try_snapshot_graph_output!` after completion and before the next step. One
-consumer calls `poll_graph_output_snapshot!`, reads `snapshot_values` and
-`snapshot_metadata`, then calls `release_graph_output_snapshot!`. Metadata is
+`try_snapshot!` after completion and before the next step. One
+consumer calls `poll_snapshot!`, reads `snapshot_values` and
+`snapshot_metadata`, then calls `release_snapshot!`. Metadata is
 published with the sample; occupied slots drop observations. CPU copying is
 synchronous bounded work. CUDA orders two captured array copies with one
 reusable event. The consumer polls its dedicated transfer stream before

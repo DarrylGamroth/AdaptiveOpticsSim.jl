@@ -48,7 +48,7 @@ function prepare_graph_output_snapshot(graph::PreparedAlgorithmGraph, output)
 end
 
 """
-    try_snapshot_graph_output!(snapshot; generation=UInt64(0), pts=Int64(0),
+    try_snapshot!(snapshot; generation=UInt64(0), pts=Int64(0),
                                model_time_ns=Int64(0)) -> Bool
 
 The graph's single producer makes one slot reservation attempt after a completed
@@ -59,7 +59,7 @@ transfer. Submission does not wait for the consumer or GPU completion. The
 producer must submit before the next graph step; it must not reset the graph
 concurrently with either snapshot participant.
 """
-function try_snapshot_graph_output!(snapshot::PreparedGraphOutputSnapshot;
+function try_snapshot!(snapshot::PreparedGraphOutputSnapshot;
     generation::UInt64=UInt64(0), pts::Int64=Int64(0), model_time_ns::Int64=Int64(0))
     state = snapshot.state
     Base.Threads.atomic_cas!(state.phase, _SNAPSHOT_FREE, _SNAPSHOT_CAPTURING) ==
@@ -84,14 +84,14 @@ function try_snapshot_graph_output!(snapshot::PreparedGraphOutputSnapshot;
 end
 
 """
-    poll_graph_output_snapshot!(snapshot) -> Bool
+    poll_snapshot!(snapshot) -> Bool
 
 The single consumer starts any pending host transfer and makes one nonblocking
 completion query. True grants read ownership of the host values and metadata
-until `release_graph_output_snapshot!`. Repeated polls while ready return true.
+until `release_snapshot!`. Repeated polls while ready return true.
 False means no sample is ready, including a failed or closed observer.
 """
-function poll_graph_output_snapshot!(snapshot::PreparedGraphOutputSnapshot)
+function poll_snapshot!(snapshot::PreparedGraphOutputSnapshot)
     state = snapshot.state
     phase = state.phase[]
     phase == _SNAPSHOT_READY && return true
@@ -127,7 +127,7 @@ function snapshot_metadata(snapshot::PreparedGraphOutputSnapshot)
 end
 
 "Release consumer read ownership after all readers have finished using values."
-function release_graph_output_snapshot!(snapshot::PreparedGraphOutputSnapshot)
+function release_snapshot!(snapshot::PreparedGraphOutputSnapshot)
     Base.Threads.atomic_cas!(snapshot.state.phase, _SNAPSHOT_READY, _SNAPSHOT_FREE) ==
         _SNAPSHOT_READY || throw(AlgorithmGraphError("no ready snapshot to release"))
     return nothing
@@ -138,7 +138,7 @@ Drain and discard a snapshot before resetting the graph. Cold, potentially
 blocking: stop producer admission and join the consumer first. Successful drain
 invalidates old metadata; a failed drain retains ownership in failed state.
 """
-function reset_graph_output_snapshot!(snapshot::PreparedGraphOutputSnapshot)
+function reset_snapshot!(snapshot::PreparedGraphOutputSnapshot)
     state = snapshot.state
     state.phase[] == _SNAPSHOT_CLOSED && throw(AlgorithmGraphError("snapshot is closed"))
     state.phase[] = _SNAPSHOT_FAILED

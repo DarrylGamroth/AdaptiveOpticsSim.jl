@@ -53,6 +53,6 @@ public MKIDArrayExportMetadata
 public detector_ramp_acquisition
 public DetectorAcquisitionPlan, PreparedDetectorAcquisition
 public PixelMTFPlan, PreparedPixelMTF
-public detector_acquisition_detector, detector_acquisition_input
-public detector_acquisition_plan, detector_acquisition_state
-public detector_acquisition_workspace, detector_acquisition_products
+public acquisition_detector, acquisition_input
+public acquisition_plan, acquisition_state
+public acquisition_workspace, acquisition_products

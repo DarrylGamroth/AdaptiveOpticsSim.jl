@@ -46,18 +46,18 @@ end
         prepared, observation, rate, rng)
     @test plan isa WavefrontSensors.WFSDetectorAcquisitionPlan
     @test !ismutabletype(typeof(plan))
-    @test plan.detector_plan === Detectors.detector_acquisition_plan(
+    @test plan.detector_plan === Detectors.acquisition_plan(
         prepared.acquisition)
     @test plan.observation_metadata === observation.metadata
     @test all(field_type -> !(field_type <: AbstractArray),
         fieldtypes(typeof(plan)))
     @test validate_wfs_target(prepared, HostComputeDevice()) === prepared
 
-    state_before = Detectors.detector_acquisition_state(
+    state_before = Detectors.acquisition_state(
         prepared.acquisition)
-    workspace_before = Detectors.detector_acquisition_workspace(
+    workspace_before = Detectors.acquisition_workspace(
         prepared.acquisition)
-    products_before = Detectors.detector_acquisition_products(
+    products_before = Detectors.acquisition_products(
         prepared.acquisition)
     wrong_shape = WFSObservation(zeros(T, 3, 3);
         units=:electron_count, layout=:detector_frame)
@@ -66,11 +66,11 @@ end
     end
     @test shape_error isa WFSPreparationError
     @test shape_error.reason === :shape
-    @test Detectors.detector_acquisition_state(prepared.acquisition) ===
+    @test Detectors.acquisition_state(prepared.acquisition) ===
         state_before
-    @test Detectors.detector_acquisition_workspace(prepared.acquisition) ===
+    @test Detectors.acquisition_workspace(prepared.acquisition) ===
         workspace_before
-    @test Detectors.detector_acquisition_products(prepared.acquisition) ===
+    @test Detectors.acquisition_products(prepared.acquisition) ===
         products_before
     @test WavefrontSensors.validate_wfs_acquisition_binding(
         observation, rate, prepared) === nothing

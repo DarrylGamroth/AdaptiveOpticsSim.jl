@@ -558,7 +558,7 @@ function run_optional_shared_detector_ipc_checks(
     @test compute_device(coupling.response.kernel) == device
     @test optional_detector_runtime_owners_device_resident(detector, device,
         BackendArray)
-    @test AdaptiveOpticsSim.Detectors.detector_acquisition_input(
+    @test AdaptiveOpticsSim.Detectors.acquisition_input(
         acquisition).values === map.values
     @test detector_export_metadata(detector).charge_coupling ==
         :interpixel_capacitance
@@ -1607,9 +1607,9 @@ function run_optional_plane_product_checks(tel::Telescope,
         backend=selector)
     long_acquisition = prepare_detector_acquisition(long_detector,
         prepared.output)
-    @test Detectors.detector_acquisition_input(acquisition).values ===
+    @test Detectors.acquisition_input(acquisition).values ===
         prepared.output.values
-    @test Detectors.detector_acquisition_input(long_acquisition).values ===
+    @test Detectors.acquisition_input(long_acquisition).values ===
         prepared.output.values
     short_snapshot = copy(Array(detector_frame))
     long_frame = capture!(long_acquisition; rng=MersenneTwister(307))
@@ -3284,9 +3284,9 @@ function run_optional_direct_imaging_batch_checks(
         prepare_detector_acquisition(short_detector, selected)
     long_acquisition =
         prepare_detector_acquisition(long_detector, selected)
-    @test Detectors.detector_acquisition_input(short_acquisition).values ===
+    @test Detectors.acquisition_input(short_acquisition).values ===
         selected.values
-    @test Detectors.detector_acquisition_input(long_acquisition).values ===
+    @test Detectors.acquisition_input(long_acquisition).values ===
         selected.values
     short_frame = capture!(short_acquisition; rng=MersenneTwister(611))
     long_frame = capture!(long_acquisition; rng=MersenneTwister(612))

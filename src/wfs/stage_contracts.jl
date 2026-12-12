@@ -653,7 +653,7 @@ function _prepare_wfs_acquisition_candidate(detector::Detector,
         detector, optical_product, observation)
     candidate = _prepare_detached_detector_acquisition(
         detector, optical_product)
-    candidate_detector = detector_acquisition_detector(candidate)
+    candidate_detector = acquisition_detector(candidate)
     _validate_wfs_detector_observation_contract(
         candidate_detector, optical_product, observation)
     _require_wfs_detector_observation_ownership(
@@ -661,7 +661,7 @@ function _prepare_wfs_acquisition_candidate(detector::Detector,
     acquisition = _rebind_prepared_detector_acquisition(detector, candidate)
     plan = WFSDetectorAcquisitionPlan(
         _WFS_DETECTOR_ACQUISITION_PLAN_TOKEN,
-        detector_acquisition_plan(acquisition), observation.metadata)
+        acquisition_plan(acquisition), observation.metadata)
     prepared = PreparedWFSDetectorAcquisition(
         _PREPARED_WFS_DETECTOR_ACQUISITION_TOKEN,
         plan, acquisition, observation)
@@ -701,11 +701,11 @@ function validate_wfs_acquisition_binding(observation::WFSObservation,
     observation.metadata === plan.plan.observation_metadata || throw(
         WFSPreparationError(:acquisition, :prepared_binding,
             "WFS observation metadata changed after preparation"))
-    detector_acquisition_plan(plan.acquisition) ===
+    acquisition_plan(plan.acquisition) ===
         plan.plan.detector_plan || throw(WFSPreparationError(
             :acquisition, :prepared_binding,
             "WFS detector acquisition plan changed after preparation"))
-    prepared_input = detector_acquisition_input(plan.acquisition)
+    prepared_input = acquisition_input(plan.acquisition)
     optical_product === prepared_input || throw(
         WFSPreparationError(:acquisition, :prepared_binding,
             "WFS optical product does not match its prepared detector input"))

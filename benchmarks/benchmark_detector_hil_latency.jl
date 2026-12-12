@@ -201,7 +201,7 @@ end
 
 detector_hil_input_values(card::DetectorHILCard) = card.input
 detector_hil_input_values(card::PreparedDetectorHILCard) =
-    intensity_values(Detectors.detector_acquisition_input(card.acquisition))
+    intensity_values(Detectors.acquisition_input(card.acquisition))
 
 function bytes_sha256(values::AbstractArray)
     bytes = reinterpret(UInt8, vec(values))

@@ -386,9 +386,9 @@ end
         response_model=NullFrameResponse())
     short_plan = prepare_detector_acquisition(short, rate_map)
     long_plan = prepare_detector_acquisition(long, rate_map)
-    @test Detectors.detector_acquisition_input(short_plan).values ===
+    @test Detectors.acquisition_input(short_plan).values ===
         rate_map.values
-    @test Detectors.detector_acquisition_input(long_plan).values ===
+    @test Detectors.acquisition_input(long_plan).values ===
         rate_map.values
     short_frame = copy(capture!(short_plan;
         rng=MersenneTwister(1)))
@@ -402,7 +402,7 @@ end
         response_model=SampledFrameResponse(response_kernel),
         sensor=CCDSensor(sampling_mode=SkipperSampling(3)))
     skipper_plan = prepare_detector_acquisition(skipper, rate_map)
-    @test Detectors.detector_acquisition_input(skipper_plan).values ===
+    @test Detectors.acquisition_input(skipper_plan).values ===
         rate_map.values
     skipper_frame = capture!(skipper_plan;
         rng=MersenneTwister(4))

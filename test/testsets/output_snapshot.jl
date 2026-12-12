@@ -10,18 +10,18 @@ function check_output_snapshot(target; execution=AdaptiveOpticsSim.AlgorithmGrap
     snapshot = graphs.prepare_graph_output_snapshot(graph, Val(:opd))
     values = graphs.snapshot_values(snapshot)
     @test size(values) == (8, 8)
-    @test !graphs.poll_graph_output_snapshot!(snapshot)
+    @test !graphs.poll_snapshot!(snapshot)
     @test_throws graphs.AlgorithmGraphError graphs.snapshot_metadata(snapshot)
-    @test_throws graphs.AlgorithmGraphError graphs.release_graph_output_snapshot!(snapshot)
+    @test_throws graphs.AlgorithmGraphError graphs.release_snapshot!(snapshot)
     # The actual consumer task can be warmed before admitting the first frame.
-    @test graphs.try_snapshot_graph_output!(snapshot)
+    @test graphs.try_snapshot!(snapshot)
     snapshot_wait!(snapshot)
     @test graphs.snapshot_metadata(snapshot).sequence == 0
-    graphs.release_graph_output_snapshot!(snapshot)
+    graphs.release_snapshot!(snapshot)
     graphs.step_graph!(graph)
-    @test graphs.try_snapshot_graph_output!(snapshot;
+    @test graphs.try_snapshot!(snapshot;
         generation=UInt64(7), pts=Int64(123), model_time_ns=Int64(456))
-    @test !graphs.try_snapshot_graph_output!(snapshot; generation=UInt64(99))
+    @test !graphs.try_snapshot!(snapshot; generation=UInt64(99))
     # Advance the plant before the observer starts its transfer: the retained
     # sample must still contain frame one rather than the overwritten output.
     fill!(graphs.graph_input(graph, Val(:first)), 10.0f0)
@@ -31,34 +31,34 @@ function check_output_snapshot(target; execution=AdaptiveOpticsSim.AlgorithmGrap
     @test all(==(3.0f0), values)
     @test graphs.snapshot_metadata(snapshot) ==
         (sequence=UInt64(1), generation=UInt64(7), pts=Int64(123), model_time_ns=Int64(456))
-    @test graphs.poll_graph_output_snapshot!(snapshot)
-    @test !graphs.try_snapshot_graph_output!(snapshot)
-    graphs.release_graph_output_snapshot!(snapshot)
-    @test graphs.try_snapshot_graph_output!(snapshot)
+    @test graphs.poll_snapshot!(snapshot)
+    @test !graphs.try_snapshot!(snapshot)
+    graphs.release_snapshot!(snapshot)
+    @test graphs.try_snapshot!(snapshot)
     snapshot_wait!(snapshot)
     @test all(==(12.0f0), values)
     @test graphs.snapshot_metadata(snapshot).sequence == 2
-    graphs.release_graph_output_snapshot!(snapshot)
+    graphs.release_snapshot!(snapshot)
 
     snapshot_cycle!(snapshot)
     snapshot_cycle!(snapshot)
     @test (@allocated snapshot_cycle!(snapshot)) == 0
-    @test graphs.try_snapshot_graph_output!(snapshot)
-    graphs.reset_graph_output_snapshot!(snapshot)
-    @test !graphs.poll_graph_output_snapshot!(snapshot)
+    @test graphs.try_snapshot!(snapshot)
+    graphs.reset_snapshot!(snapshot)
+    @test !graphs.poll_snapshot!(snapshot)
     graphs.reset_graph!(graph)
-    @test graphs.try_snapshot_graph_output!(snapshot; generation=UInt64(8))
+    @test graphs.try_snapshot!(snapshot; generation=UInt64(8))
     snapshot_wait!(snapshot)
     @test graphs.snapshot_metadata(snapshot).generation == 8
     @test graphs.snapshot_metadata(snapshot).sequence == 0
-    graphs.release_graph_output_snapshot!(snapshot)
-    @test graphs.try_snapshot_graph_output!(snapshot)
-    graphs.poll_graph_output_snapshot!(snapshot)
+    graphs.release_snapshot!(snapshot)
+    @test graphs.try_snapshot!(snapshot)
+    graphs.poll_snapshot!(snapshot)
     close(snapshot)
     close(snapshot)
-    @test !graphs.try_snapshot_graph_output!(snapshot)
-    @test !graphs.poll_graph_output_snapshot!(snapshot)
-    @test_throws graphs.AlgorithmGraphError graphs.reset_graph_output_snapshot!(snapshot)
+    @test !graphs.try_snapshot!(snapshot)
+    @test !graphs.poll_snapshot!(snapshot)
+    @test_throws graphs.AlgorithmGraphError graphs.reset_snapshot!(snapshot)
 end
 
 @testset "Prepared graph output snapshot CPU" begin
@@ -99,14 +99,14 @@ end
     fill!(graphs.graph_input(graph, Val(:second)), 2.0f-8)
     graphs.step_graph!(graph)
     snapshot = graphs.prepare_graph_output_snapshot(graph, Val(:opd))
-    @test graphs.try_snapshot_graph_output!(snapshot)
+    @test graphs.try_snapshot!(snapshot)
     snapshot_wait!(snapshot)
     check_snapshot_imaging(graphs.snapshot_values(snapshot))
     # Explicit Vector backing is also host storage; default backing is selected
     # exclusively through FixedSizeArrays' public alias, without naming it here.
     check_snapshot_imaging(FixedSizeArray{Float32,2,Vector{Float32}}(
         graphs.snapshot_values(snapshot)))
-    graphs.release_graph_output_snapshot!(snapshot)
+    graphs.release_snapshot!(snapshot)
     close(snapshot)
 end
 
@@ -118,7 +118,7 @@ if get(ENV, "ADAPTIVEOPTICS_TEST_SNAPSHOT_CUDA", "false") == "true"
         snapshot_wait!(snapshot)
         value = first(graphs.snapshot_values(snapshot))
         sequence = graphs.snapshot_metadata(snapshot).sequence
-        graphs.release_graph_output_snapshot!(snapshot)
+        graphs.release_snapshot!(snapshot)
         return value, sequence
     end
 
@@ -149,7 +149,7 @@ if get(ENV, "ADAPTIVEOPTICS_TEST_SNAPSHOT_CUDA", "false") == "true"
                 for i in 1:4
                     fill!(graphs.graph_input(graph, Val(:first)), Float32(i))
                     graphs.step_graph!(graph)
-                    @test graphs.try_snapshot_graph_output!(snapshot)
+                    @test graphs.try_snapshot!(snapshot)
                     put!(requests, nothing)
                     value, sequence, bytes = take!(responses)
                     @test value == Float32(i + 2)

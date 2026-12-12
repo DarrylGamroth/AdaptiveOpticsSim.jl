@@ -203,11 +203,11 @@ struct ContractDetectorBinding{A,O}
 end
 
 @inline _contract_binding_detector(binding::ContractDetectorBinding) =
-    AdaptiveOpticsSim.Detectors.detector_acquisition_detector(
+    AdaptiveOpticsSim.Detectors.acquisition_detector(
         binding.acquisition)
 
 @inline _contract_binding_input(binding::ContractDetectorBinding) =
-    AdaptiveOpticsSim.Detectors.detector_acquisition_input(
+    AdaptiveOpticsSim.Detectors.acquisition_input(
         binding.acquisition)
 
 function contract_detector_binding(detector::Detector, input::IntensityMap;

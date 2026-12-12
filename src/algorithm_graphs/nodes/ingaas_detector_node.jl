@@ -1,7 +1,7 @@
-struct InGaAsDetectorAcquisitionNode{T<:AbstractFloat} end
+struct InGaAsAcquisitionNode{T<:AbstractFloat} end
 
 """Immutable configuration for one complete-frame InGaAs acquisition."""
-struct InGaAsDetectorAcquisitionNodeConfig{T,N,P,L}
+struct InGaAsAcquisitionNodeConfig{T,N,P,L}
     rows::Int
     columns::Int
     pixel_sampling_m::Tuple{T,T}
@@ -21,7 +21,7 @@ struct InGaAsDetectorAcquisitionNodeConfig{T,N,P,L}
     frame_schema::String
 end
 
-function _ingaas_detector_acquisition_config(::Type{T};
+function _ingaas_acquisition_config(::Type{T};
         rows::Integer, columns::Integer, pixel_sampling_m::Tuple{Real,Real},
         spectral_channel::Symbol, exposure_duration_s::Real,
         quantum_efficiency::Real, gain::Real, dark_current_e_per_pixel_s::Real,
@@ -74,7 +74,7 @@ function _ingaas_detector_acquisition_config(::Type{T};
     # evolving latent charge is created only during detector preparation.
     sensor = InGaAsSensor(; glow_rate=glow, persistence_model, T)
     nonlinearity = _ingaas_graph_nonlinearity(nonlinearity_model, T)
-    return InGaAsDetectorAcquisitionNodeConfig(n_rows, n_columns, sampling,
+    return InGaAsAcquisitionNodeConfig(n_rows, n_columns, sampling,
         spectral_channel, exposure, qe, linear_gain, dark, glow, output_bits,
         full_well, noise, sensor.persistence_model, nonlinearity, UInt64(rng_seed),
         String(photon_rate_schema), String(frame_schema))
@@ -92,7 +92,7 @@ function _ingaas_graph_nonlinearity(model::SaturatingFrameNonlinearity,
 end
 
 """
-    ingaas_detector_acquisition_node(name; rows, columns, pixel_sampling_m,
+    ingaas_acquisition_node(name; rows, columns, pixel_sampling_m,
         spectral_channel, exposure_duration_s, quantum_efficiency, rng_seed,
         photon_rate_schema, frame_schema, ...)
 
@@ -121,7 +121,7 @@ acquisition models remain available through the general detector API; they are
 not implicit options of this scalar node. GPU capture requires target validation
 of the complete composed graph.
 """
-function ingaas_detector_acquisition_node(name::Symbol;
+function ingaas_acquisition_node(name::Symbol;
         rows::Integer, columns::Integer, pixel_sampling_m::Tuple{Real,Real},
         spectral_channel::Symbol, exposure_duration_s::Real,
         quantum_efficiency::Real, rng_seed::Integer,
@@ -133,17 +133,17 @@ function ingaas_detector_acquisition_node(name::Symbol;
         persistence_model::Union{NullPersistence,ExponentialPersistence}=NullPersistence(),
         nonlinearity_model::Union{NullFrameNonlinearity,SaturatingFrameNonlinearity}=
             NullFrameNonlinearity(), T::Type{<:AbstractFloat}=Float32)
-    config = _ingaas_detector_acquisition_config(T; rows, columns,
+    config = _ingaas_acquisition_config(T; rows, columns,
         pixel_sampling_m, spectral_channel, exposure_duration_s, quantum_efficiency,
         gain, dark_current_e_per_pixel_s, glow_e_per_pixel_s, bits, full_well_e,
         photon_noise, readout_noise, readout_noise_e, persistence_model,
         nonlinearity_model, rng_seed, photon_rate_schema, frame_schema)
-    return algorithm_node(name, InGaAsDetectorAcquisitionNode{T}, config;
+    return algorithm_node(name, InGaAsAcquisitionNode{T}, config;
         props=NamedTuple())
 end
 
-function graph_node_ports(::Type{InGaAsDetectorAcquisitionNode{T}},
-        config::InGaAsDetectorAcquisitionNodeConfig{T}) where {T}
+function graph_node_ports(::Type{InGaAsAcquisitionNode{T}},
+        config::InGaAsAcquisitionNodeConfig{T}) where {T}
     shape = (config.rows, config.columns)
     return (graph_port_contract(:photon_rate, :input, :data, T, shape,
             config.photon_rate_schema, :column_major),
@@ -151,8 +151,8 @@ function graph_node_ports(::Type{InGaAsDetectorAcquisitionNode{T}},
             config.frame_schema, :column_major))
 end
 
-function prepare_graph_node(::Type{InGaAsDetectorAcquisitionNode{T}},
-        config::InGaAsDetectorAcquisitionNodeConfig{T}, ::NamedTuple{()},
+function prepare_graph_node(::Type{InGaAsAcquisitionNode{T}},
+        config::InGaAsAcquisitionNodeConfig{T}, ::NamedTuple{()},
         inputs::NamedTuple{(:photon_rate,)}, outputs::NamedTuple{(:frame,)},
         ::NamedTuple{()}, target) where {T}
     metadata = OpticalPlaneMetadata(DetectorPlane(), inputs.photon_rate;
@@ -174,7 +174,7 @@ function prepare_graph_node(::Type{InGaAsDetectorAcquisitionNode{T}},
     prepared = prepare_detector_acquisition(detector, photon_rate)
     size(output_frame(detector)) == size(outputs.frame) || throw(AlgorithmGraphError(
         "prepared InGaAs output shape does not match its graph frame port"))
-    state = detector_acquisition_state(prepared)
+    state = acquisition_state(prepared)
     return _FrameDetectorAcquisitionOwner(prepared,
         _prepare_graph_rng(target, config.rng_seed), outputs.frame,
         state.latent_buffer, config.rng_seed)

@@ -29,7 +29,7 @@ end
     rate_schema = "test.photon-rate/1"
     frame_schema = "test.cmos-frame/1"
     binning = selection == "cpu" ? 2 : 1
-    detector = A.cmos_detector_acquisition_node(:camera; rows=shape[1], columns=shape[2],
+    detector = A.cmos_acquisition_node(:camera; rows=shape[1], columns=shape[2],
         binning, pixel_scale_arcsec=0.697, wavelength_m=0.8e-6, exposure_duration_s=0.001896,
         quantum_efficiency=0.27, gain=15.848932, dark_current_e_per_pixel_s=0.96,
         bits=12, full_well_e=94_000, photon_noise=true, readout_noise=true,

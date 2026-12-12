@@ -346,10 +346,10 @@ end
     return nothing
 end
 
-struct GaussianDeformableMirrorSurfaceNode{T<:AbstractFloat} end
+struct GaussianMirrorNode{T<:AbstractFloat} end
 
 """Construction values for one analytic Gaussian deformable-mirror node."""
-struct GaussianDeformableMirrorSurfaceNodeConfig{TD,T,AM}
+struct GaussianMirrorNodeConfig{TD,T,AM}
     telescope::TD
     actuator_count::Int
     influence_width::T
@@ -359,7 +359,7 @@ struct GaussianDeformableMirrorSurfaceNodeConfig{TD,T,AM}
     actuator_coordinates_schema::String
 end
 
-function _gaussian_deformable_mirror_surface_config(
+function _gaussian_mirror_config(
     ::Type{T};
     resolution::Integer,
     telescope_diameter_m::Real,
@@ -403,7 +403,7 @@ function _gaussian_deformable_mirror_surface_config(
         error isa AbstractAdaptiveOpticsSimError || rethrow()
         throw(AlgorithmGraphError(sprint(showerror, error)))
     end
-    return GaussianDeformableMirrorSurfaceNodeConfig(
+    return GaussianMirrorNodeConfig(
         telescope,
         count,
         width,
@@ -415,7 +415,7 @@ function _gaussian_deformable_mirror_surface_config(
 end
 
 """
-    gaussian_deformable_mirror_surface_node(name; resolution,
+    gaussian_mirror_node(name; resolution,
         telescope_diameter_m, actuator_count, influence_width,
         pdm_command_schema, surface_opd_schema,
         actuator_coordinates_schema, ...)
@@ -432,7 +432,7 @@ command requires an explicit, separately qualified command-calibration adapter.
 Use [`deformable_mirror_surface_node`](@ref) when sampled measured influence
 functions are available.
 """
-function gaussian_deformable_mirror_surface_node(
+function gaussian_mirror_node(
     name::Symbol;
     resolution::Integer,
     telescope_diameter_m::Real,
@@ -447,7 +447,7 @@ function gaussian_deformable_mirror_surface_node(
     actuator_model=nothing,
     T::Type{<:AbstractFloat}=Float32,
 )
-    config = _gaussian_deformable_mirror_surface_config(
+    config = _gaussian_mirror_config(
         T;
         resolution,
         telescope_diameter_m,
@@ -463,15 +463,15 @@ function gaussian_deformable_mirror_surface_node(
     )
     return algorithm_node(
         name,
-        GaussianDeformableMirrorSurfaceNode{T},
+        GaussianMirrorNode{T},
         config;
         props=NamedTuple(),
     )
 end
 
 function graph_node_ports(
-    ::Type{GaussianDeformableMirrorSurfaceNode{T}},
-    config::GaussianDeformableMirrorSurfaceNodeConfig,
+    ::Type{GaussianMirrorNode{T}},
+    config::GaussianMirrorNodeConfig,
 ) where {T}
     resolution = config.telescope.resolution
     return (
@@ -506,8 +506,8 @@ function graph_node_ports(
 end
 
 function prepare_graph_node(
-    ::Type{GaussianDeformableMirrorSurfaceNode{T}},
-    config::GaussianDeformableMirrorSurfaceNodeConfig,
+    ::Type{GaussianMirrorNode{T}},
+    config::GaussianMirrorNodeConfig,
     ::NamedTuple{()},
     inputs::NamedTuple{(:pdm_command,)},
     outputs::NamedTuple{(:surface_opd,)},
@@ -544,10 +544,10 @@ function prepare_graph_node(
     )
 end
 
-struct GridGaussianDeformableMirrorSurfaceNode{T<:AbstractFloat} end
+struct GridGaussianMirrorNode{T<:AbstractFloat} end
 
 """Construction values for one separable regular-grid Gaussian DM node."""
-struct GridGaussianDeformableMirrorSurfaceNodeConfig{TD,T<:AbstractFloat}
+struct GridGaussianMirrorNodeConfig{TD,T<:AbstractFloat}
     telescope::TD
     actuator_count::Int
     actuator_axis_count::Int
@@ -558,7 +558,7 @@ struct GridGaussianDeformableMirrorSurfaceNodeConfig{TD,T<:AbstractFloat}
     actuator_grid_indices_schema::String
 end
 
-function _grid_gaussian_deformable_mirror_surface_config(
+function _grid_gaussian_mirror_config(
     ::Type{T};
     resolution::Integer,
     telescope_diameter_m::Real,
@@ -633,7 +633,7 @@ function _grid_gaussian_deformable_mirror_surface_config(
         error isa AbstractAdaptiveOpticsSimError || rethrow()
         throw(AlgorithmGraphError(sprint(showerror, error)))
     end
-    return GridGaussianDeformableMirrorSurfaceNodeConfig(
+    return GridGaussianMirrorNodeConfig(
         telescope,
         count,
         axis_count,
@@ -646,7 +646,7 @@ function _grid_gaussian_deformable_mirror_surface_config(
 end
 
 """
-    grid_gaussian_deformable_mirror_surface_node(name; resolution,
+    grid_gaussian_mirror_node(name; resolution,
         telescope_diameter_m, actuator_count, actuator_axis_count,
         actuator_pitch, influence_width, pdm_command_schema,
         surface_opd_schema, actuator_grid_indices_schema, ...)
@@ -662,7 +662,7 @@ mathematically equivalent to summing the declared Gaussian influence function
 at every mapped actuator coordinate. It is not valid for an irregular grid or
 for a registration that breaks separability.
 """
-function grid_gaussian_deformable_mirror_surface_node(
+function grid_gaussian_mirror_node(
     name::Symbol;
     resolution::Integer,
     telescope_diameter_m::Real,
@@ -678,7 +678,7 @@ function grid_gaussian_deformable_mirror_surface_node(
     aperture_revision::Integer=0,
     T::Type{<:AbstractFloat}=Float32,
 )
-    config = _grid_gaussian_deformable_mirror_surface_config(
+    config = _grid_gaussian_mirror_config(
         T;
         resolution,
         telescope_diameter_m,
@@ -695,15 +695,15 @@ function grid_gaussian_deformable_mirror_surface_node(
     )
     return algorithm_node(
         name,
-        GridGaussianDeformableMirrorSurfaceNode{T},
+        GridGaussianMirrorNode{T},
         config;
         props=NamedTuple(),
     )
 end
 
 function graph_node_ports(
-    ::Type{GridGaussianDeformableMirrorSurfaceNode{T}},
-    config::GridGaussianDeformableMirrorSurfaceNodeConfig,
+    ::Type{GridGaussianMirrorNode{T}},
+    config::GridGaussianMirrorNodeConfig,
 ) where {T}
     resolution = config.telescope.resolution
     return (
@@ -737,7 +737,7 @@ function graph_node_ports(
     )
 end
 
-struct _GridGaussianDeformableMirrorSurfaceOwner{
+struct _GridGaussianMirrorOwner{
     DM,
     Command,
     Indices,
@@ -772,8 +772,8 @@ end
 end
 
 function prepare_graph_node(
-    ::Type{GridGaussianDeformableMirrorSurfaceNode{T}},
-    config::GridGaussianDeformableMirrorSurfaceNodeConfig,
+    ::Type{GridGaussianMirrorNode{T}},
+    config::GridGaussianMirrorNodeConfig,
     ::NamedTuple{()},
     inputs::NamedTuple{(:pdm_command,)},
     outputs::NamedTuple{(:surface_opd,)},
@@ -815,7 +815,7 @@ function prepare_graph_node(
         T=T,
         backend=compute_device_backend(target),
     )
-    return _GridGaussianDeformableMirrorSurfaceOwner(
+    return _GridGaussianMirrorOwner(
         deformable_mirror,
         inputs.pdm_command,
         command_indices,
@@ -824,7 +824,7 @@ function prepare_graph_node(
 end
 
 @inline function step_graph_node!(
-    owner::_GridGaussianDeformableMirrorSurfaceOwner,
+    owner::_GridGaussianMirrorOwner,
 )
     grid_command = command_storage(owner.deformable_mirror)
     _fill_grid_dm_command!(execution_style(grid_command), grid_command,
@@ -835,7 +835,7 @@ end
 end
 
 @inline function enqueue_graph_node!(
-    owner::_GridGaussianDeformableMirrorSurfaceOwner,
+    owner::_GridGaussianMirrorOwner,
 )
     grid_command = command_storage(owner.deformable_mirror)
     _fill_grid_dm_command!(execution_style(grid_command), grid_command,
@@ -849,11 +849,11 @@ end
 end
 
 @inline graph_node_capture_capability(
-    ::_GridGaussianDeformableMirrorSurfaceOwner,
+    ::_GridGaussianMirrorOwner,
 ) = GraphNodeCaptureSafe()
 
 @inline function reset_graph_node!(
-    owner::_GridGaussianDeformableMirrorSurfaceOwner,
+    owner::_GridGaussianMirrorOwner,
 )
     fill!(
         command_storage(owner.deformable_mirror),

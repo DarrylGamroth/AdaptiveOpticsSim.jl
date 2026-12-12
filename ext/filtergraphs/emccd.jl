@@ -1,19 +1,19 @@
 function emccd_config(definition)
     config = definition.config
-    AOG._node_type(definition) === AOG.EMCCDDetectorAcquisitionNode{Float32} &&
-        config isa AOG.EMCCDDetectorAcquisitionNodeConfig{Float32} &&
+    AOG._node_type(definition) === AOG.EMCCDAcquisitionNode{Float32} &&
+        config isa AOG.EMCCDAcquisitionNodeConfig{Float32} &&
         isempty(definition.props) ||
         throw(ArgumentError("EMCCD acquisition requires a Float32 definition with no properties"))
     return config
 end
 
 function emccd_format(definition, name)
-    ports = AOG.graph_node_ports(AOG.EMCCDDetectorAcquisitionNode{Float32}, emccd_config(definition))
+    ports = AOG.graph_node_ports(AOG.EMCCDAcquisitionNode{Float32}, emccd_config(definition))
     return only(port for port in ports if AOG._port_name(port) === name).format
 end
 
 function prepare_emccd(definition, photon_rate, frame)
-    return AOG.prepare_graph_node(AOG.EMCCDDetectorAcquisitionNode{Float32},
+    return AOG.prepare_graph_node(AOG.EMCCDAcquisitionNode{Float32},
         emccd_config(definition), (;), (; photon_rate), (; frame), (;), B.compute_device(frame))
 end
 

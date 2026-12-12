@@ -31,7 +31,7 @@ function _gpu_hil_command_definition(BackendArray, commands)
             n_lenslets=4, n_pix_subap=8, pixel_scale_arcsec=0.5,
             source_wavelength_m=0.75e-6, source_photon_irradiance_m2_s=2e8,
             opd_schema, photon_rate_schema),
-        ccd_detector_acquisition_node(:ccd; rows=32, columns=32, pixel_scale_arcsec=0.5,
+        ccd_acquisition_node(:ccd; rows=32, columns=32, pixel_scale_arcsec=0.5,
             wavelength_m=0.75e-6, exposure_duration_s=0.001, quantum_efficiency=1,
             photon_noise=false, readout_noise=false, rng_seed=1, photon_rate_schema,
             frame_schema="test.hil.ccd-frame.f32/1"),

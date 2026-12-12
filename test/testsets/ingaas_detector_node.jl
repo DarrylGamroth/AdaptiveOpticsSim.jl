@@ -7,7 +7,7 @@ function ingaas_test_graph_definition(input; kwargs...)
             rng_seed=0xabc1, photon_rate_schema="test.ingaas.photon-rate/1",
             frame_schema="test.ingaas.frame/1", photon_noise=false, T=eltype(input)),
         (; kwargs...))
-    node = ingaas_detector_acquisition_node(:detector; config...)
+    node = ingaas_acquisition_node(:detector; config...)
     return algorithm_graph((node,); name=:ingaas_test,
         inputs=(graph_input(:rate, :detector => :photon_rate, input),),
         outputs=(graph_output(:frame, :detector => :frame),))
@@ -175,7 +175,7 @@ end
     @test_throws MethodError ingaas_test_graph_definition(input;
         defect_model=NullDetectorDefectModel())
     @test_throws MethodError ingaas_test_graph_definition(input; binning=2)
-    @test Base.isexported(graphs, :ingaas_detector_acquisition_node)
-    @test Base.ispublic(graphs, :InGaAsDetectorAcquisitionNode)
-    @test !Base.ispublic(AdaptiveOpticsSim, :InGaAsDetectorAcquisitionNode)
+    @test Base.isexported(graphs, :ingaas_acquisition_node)
+    @test Base.ispublic(graphs, :InGaAsAcquisitionNode)
+    @test !Base.ispublic(AdaptiveOpticsSim, :InGaAsAcquisitionNode)
 end

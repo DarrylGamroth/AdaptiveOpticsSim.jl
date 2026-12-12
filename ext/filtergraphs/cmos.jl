@@ -1,18 +1,18 @@
 function cmos_config(definition::AOG.AlgorithmNodeDefinition)
     config = definition.config
-    AOG._node_type(definition) === AOG.CMOSDetectorAcquisitionNode{Float32} &&
-        config isa AOG.CMOSDetectorAcquisitionNodeConfig{Float32} &&
+    AOG._node_type(definition) === AOG.CMOSAcquisitionNode{Float32} &&
+        config isa AOG.CMOSAcquisitionNodeConfig{Float32} &&
         isempty(definition.props) || throw(
         ArgumentError("CMOS acquisition requires a Float32 definition with no properties"))
     return config
 end
 
 function cmos_ports(definition)
-    return AOG.graph_node_ports(AOG.CMOSDetectorAcquisitionNode{Float32}, cmos_config(definition))
+    return AOG.graph_node_ports(AOG.CMOSAcquisitionNode{Float32}, cmos_config(definition))
 end
 
 function prepare_cmos(definition, photon_rate, frame)
-    return AOG.prepare_graph_node(AOG.CMOSDetectorAcquisitionNode{Float32},
+    return AOG.prepare_graph_node(AOG.CMOSAcquisitionNode{Float32},
         cmos_config(definition), (;), (; photon_rate), (; frame), (;), B.compute_device(frame))
 end
 
@@ -70,7 +70,7 @@ function O.cmos_filter_graph(definition::AOG.AlgorithmNodeDefinition)
     return (; document, algorithms=(CMOSF32,))
 end
 
-function prepare_cpu_camera_algorithm(::Type{AOG.CMOSDetectorAcquisitionNode{Float32}},
+function prepare_cpu_camera_algorithm(::Type{AOG.CMOSAcquisitionNode{Float32}},
         definition, input, output)
     return prepare_bound_camera_algorithm(CMOSF32, definition,
         prepare_host_cmos(definition, input, output))
@@ -118,6 +118,6 @@ function FGA.enqueue!(node::CapturedCMOS)
     return nothing
 end
 
-captured_camera_algorithm(::Type{AOG.CMOSDetectorAcquisitionNode{Float32}}) = prepare_captured_cmos
+captured_camera_algorithm(::Type{AOG.CMOSAcquisitionNode{Float32}}) = prepare_captured_cmos
 AOG._preflight_captured_graph_node!(node::CapturedCMOS) = FGA.preflight(node)
 AOG._complete_captured_graph_node!(node::CapturedCMOS) = FGA.complete!(node, Int32(0))

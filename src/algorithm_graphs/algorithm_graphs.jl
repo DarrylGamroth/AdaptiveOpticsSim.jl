@@ -142,8 +142,8 @@ import ..Detectors:
     _preflight_enqueued_detector_acquisition!,
     _supports_enqueued_detector_acquisition,
     capture!,
-    detector_acquisition_detector,
-    detector_acquisition_state,
+    acquisition_detector,
+    acquisition_state,
     output_frame,
     prepare_detector_acquisition,
     reset_integration!
