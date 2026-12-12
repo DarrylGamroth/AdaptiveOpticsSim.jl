@@ -10,7 +10,7 @@ YAML = "ddb6d928-2868-570f-bddf-ab3f9cf99eb6"
 AdaptiveOpticsSim = {path = "../.."}
 
 [compat]
-AdaptiveOpticsSim = "0.3"
+AdaptiveOpticsSim = "0.4"
 FFTW = "1.10.0"
 FITSIO = "0.17"
 Proper = "0.4"
