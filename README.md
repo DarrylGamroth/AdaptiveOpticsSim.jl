@@ -109,7 +109,7 @@ form_wfs_optical_products!(photon_rate, pupil, prepared_optics)
 
 The resulting mosaic is the physical detector-plane photon rate. A detector
 acquisition produces the complete frame consumed by an external RTC. AOS does
-not convert Shack–Hartmann frames to operational slopes; the maintained FGA/JFG
+not convert Shack–Hartmann frames to operational slopes; the maintained FGA
 composition below owns that estimation contract.
 
 ### 3. Compose an AO plant with an RTC
@@ -118,17 +118,18 @@ AOS owns the physical plant: atmosphere, optics, WFS products, detector
 acquisition, and application of complete PDM commands. The maintained
 in-process RTC reference is
 [`examples/integrations/filter_graph_algorithms/`](examples/integrations/filter_graph_algorithms/):
-FilterGraphAlgorithms/JuliaFilterGraph owns reconstruction, controller state,
-frame delay, and VDM/PDM routing. The fixture contains maintained
+FilterGraphs runs the FilterGraphAlgorithms reconstruction, controller,
+frame delay and VDM/PDM routing stages. See the fixture README for the
+current AOC compatibility requirement. The fixture contains maintained
 Shack–Hartmann and complete-frame Pyramid plant/RTC references.
 
 The legacy AOS closed-loop scripts and tutorials were retired. Bi-O-edge and
 Zernike RTC composition belongs in a downstream package with its calibration
 and acceptance evidence: AOS supplies the physical optics and complete detector
-acquisition, while registered FilterGraphAlgorithms and JuliaFilterGraph own
+acquisition, while FilterGraphAlgorithms and FilterGraphs own
 signal estimation and RTC processing. The same boundary applies to Curvature:
 AOS supplies the paired-defocus optical products and complete image or channel
-acquisition, while registered FilterGraphAlgorithms owns estimation. AOS
+acquisition, while FilterGraphAlgorithms owns estimation. AOS
 supplies LiFT physical forward prediction and its analytic Jacobian callback;
 registered `AdaptiveOpticsCalibration.PhaseRetrieval` owns inverse policies,
 solves, products, and diagnostics through its direct API. The

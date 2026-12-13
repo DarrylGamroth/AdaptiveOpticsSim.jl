@@ -91,7 +91,7 @@ Direct Julia composition is the unrestricted modeling surface. It owns explicit
 ordering when a scenario has generated topology, multiple cadences, conditional
 execution, or sub-frame optical sampling. AdaptiveOpticsSim supplies the optical
 plant and physical deformable-mirror response; the maintained in-process RTC
-composition is the FGA/JFG fixture at
+composition is the FGA fixture at
 [`examples/integrations/filter_graph_algorithms/`](../examples/integrations/filter_graph_algorithms/).
 
 ## Algorithm Graphs

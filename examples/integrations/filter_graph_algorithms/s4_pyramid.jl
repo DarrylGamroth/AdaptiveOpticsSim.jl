@@ -4,7 +4,6 @@ using AdaptiveOpticsSim.Detectors
 using AdaptiveOpticsSim.Optics
 using AdaptiveOpticsSim.WavefrontSensors
 using FilterGraphAlgorithms
-using JuliaFilterGraph
 using Random
 
 import FilterGraphAlgorithms: commit!, process!, reset!
@@ -23,10 +22,6 @@ const S4_DETECTOR_FRAME_SCHEMA =
     "org.adaptiveopticssim.integration.pyramid-electron-counts-xy.f32/1"
 const _FRAME_PERIOD_NANOSECONDS = Int64(1_000_000)
 const _MODEL_TIMESTAMP_ORIGIN_NANOSECONDS = Int64(0)
-const _FGA_VERSION_CLAIM = v"0.5.2"
-const _JFG_VERSION_CLAIM = v"0.2.3"
-const _FGA_TREE_CLAIM =
-    "922a65f3ac9486abeb7baa3e29f08794133b5bc6"
 const _SIGNATURE_OFFSET = UInt64(0xcbf29ce484222325)
 const _SIGNATURE_PRIME = UInt64(0x00000100000001b3)
 
@@ -80,7 +75,6 @@ struct S4CalibrationIdentity{T<:AbstractFloat}
     model_timestamp_origin_nanoseconds::Int64
     model_timestamp_period_nanoseconds::Int64
     fga_version::VersionNumber
-    fga_tree_claim::String
     order_signature::UInt64
     calibration_signature::UInt64
     signature::UInt64
@@ -218,12 +212,6 @@ end
 
 function _identity(reference::AbstractMatrix{Float32},
     gain::AbstractMatrix{Float32})
-    Base.pkgversion(FilterGraphAlgorithms) == _FGA_VERSION_CLAIM || error(
-        "S4 requires FilterGraphAlgorithms $_FGA_VERSION_CLAIM",
-    )
-    Base.pkgversion(JuliaFilterGraph) == _JFG_VERSION_CLAIM || error(
-        "S4 requires JuliaFilterGraph $_JFG_VERSION_CLAIM",
-    )
     order_signature = _order_signature()
     calibration_signature = _calibration_signature(reference, gain)
     signature = _signature_text(_SIGNATURE_OFFSET, "AOS-FGA-S4-PYRAMID-IDENTITY/1")
@@ -231,8 +219,7 @@ function _identity(reference::AbstractMatrix{Float32},
     signature = _signature_integer(signature, calibration_signature)
     signature = _signature_integer(signature, _MODEL_TIMESTAMP_ORIGIN_NANOSECONDS)
     signature = _signature_integer(signature, _FRAME_PERIOD_NANOSECONDS)
-    signature = _signature_text(signature, string(_FGA_VERSION_CLAIM))
-    signature = _signature_text(signature, _FGA_TREE_CLAIM)
+    signature = _signature_text(signature, string(Base.pkgversion(FilterGraphAlgorithms)))
     return S4CalibrationIdentity{Float32}(
         (:x, :y),
         (:row, :column),
@@ -247,8 +234,7 @@ function _identity(reference::AbstractMatrix{Float32},
         :metre,
         _MODEL_TIMESTAMP_ORIGIN_NANOSECONDS,
         _FRAME_PERIOD_NANOSECONDS,
-        _FGA_VERSION_CLAIM,
-        _FGA_TREE_CLAIM,
+        Base.pkgversion(FilterGraphAlgorithms),
         order_signature,
         calibration_signature,
         signature,
@@ -269,8 +255,7 @@ function _prepare_plant()
     source = Source(;
         band=:custom,
         magnitude=zero(T),
-        Main.source_direction_keywords(Main.AOS_FGA_SOURCE_DIRECTION_STYLE,
-            zero(T), zero(T))...,
+        separation_arcsec=zero(T), position_angle_deg=zero(T),
         wavelength=750.0f-9,
         photon_irradiance=2.0f8,
         radiometry=PhysicalPhotonIrradianceSource(),
@@ -402,10 +387,8 @@ function prepare_s4_pyramid()
     image = prepare_algorithm(
         PyramidImageF32,
         PyramidImageF32Configuration(
-            image_rows=4,
-            image_columns=4,
-            pupil_rows=2,
-            pupil_columns=2,
+            image_size=(4, 4),
+            pupil_size=(2, 2),
             pupil_origins=[[0, 0], [2, 0], [2, 2], [0, 2]],
             i4q_support=Bool[true, true, true, true],
             initial_reference_signal=vec(reference),
@@ -440,12 +423,10 @@ function prepare_s4_pyramid()
         owner.disturbance_opd,
         S4State(0, false, false),
     )
-    # A deterministic non-flat pupil OPD makes the qualified command path
-    # observable while retaining the flat frame as calibration reference.
-    @inbounds for column in axes(prepared.disturbance_opd, 2),
-        row in axes(prepared.disturbance_opd, 1)
-        prepared.disturbance_opd[row, column] =
-            30.0f-9 * Float32(row - 1) / 3.0f0
+    # The detector transpose maps pupil y to the row direction. A tilt on
+    # this axis excites the mean X I4Q component (top minus bottom pupils).
+    for y in axes(prepared.disturbance_opd, 2)
+        prepared.disturbance_opd[:, y] .= 30.0f-9 * Float32(y - 1) / 3.0f0
     end
     Random.seed!(prepared.rng, 0x5334)
     return prepared

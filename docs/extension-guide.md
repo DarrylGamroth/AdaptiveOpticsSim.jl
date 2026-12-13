@@ -313,7 +313,7 @@ an estimator or use slope/flux vocabulary interchangeably.
 
 AOS calibration owns simulated physical response acquisition and plant-side
 observables. AdaptiveOpticsCalibration owns reusable inverse methods and
-calibration products. FilterGraphAlgorithms/JuliaFilterGraph owns runtime
+calibration products. FilterGraphAlgorithms and FilterGraphs own runtime
 reconstruction, controller state, frame delay, and VDM/PDM routing. Tomography
 owns atmospheric reconstruction geometry and DM projection. Keep large
 prepared arrays in plans or parameter owners and mutable histories in state.

@@ -1,7 +1,5 @@
 using Test
 
-const AOS_FGA_SOURCE_DIRECTION_STYLE = Val(:frozen)
-include("source_direction_keywords.jl")
 include("s1_lockstep.jl")
 include("rtc_parity.jl")
 include("s4_pyramid.jl")
@@ -20,7 +18,7 @@ include("s4_curvature_test.jl")
 using AdaptiveOpticsCalibration.Reconstructors: reconstructor
 using AdaptiveOpticsSim.WavefrontSensors: observation_storage
 using FilterGraphAlgorithms: SampleMetadata
-using JuliaFilterGraph
+import FilterGraphs
 using LinearAlgebra
 
 # Cold-calibration products captured from pre-S2 commit d0cfead. CPU FFTW
@@ -119,6 +117,20 @@ function verify_rejection!(prepared, transform, expected)
     return nothing
 end
 
+function s1_centroids(frame, origins)
+    centroids = zeros(Float64, length(origins), 2)
+    for (index, (row, column)) in enumerate(origins)
+        patch = Float64.(frame[(row + 1):(row + 4), (column + 1):(column + 4)])
+        flux = sum(patch)
+        for pixel in CartesianIndices(patch)
+            y, x = Tuple(pixel)
+            centroids[index, 1] += (x - 2.5) * patch[pixel] / flux
+            centroids[index, 2] += (y - 2.5) * patch[pixel] / flux
+        end
+    end
+    return centroids
+end
+
 @testset "AOS plant and FGA RTC S1 lockstep" begin
     prepared = prepare_s1_lockstep()
 
@@ -159,7 +171,7 @@ end
     @test !prepared.state.outstanding
     @test !all(iszero, prepared.adopted_command)
     first_command = copy(prepared.adopted_command)
-    metadata = JuliaFilterGraph.output_metadata(prepared.graph).demanded
+    metadata = FilterGraphs.output_metadata(prepared.graph).demanded
     @test metadata isa SampleMetadata
     @test metadata.sequence == frame.sequence
     @test metadata.has_timestamp
@@ -169,12 +181,19 @@ end
     @test prepared.applied_command == first_command
     @test @allocated(step_lockstep!(prepared)) == 0
 
+    flat = prepare_s1_lockstep(; disturbance_command=0f0)
+    step_lockstep!(flat)
+    reference = s1_centroids(flat.fga_frame, identity.subaperture_order)
     reset_s1_lockstep!(prepared)
     for index in eachindex(S1_EXPECTED_RESIDUAL_NORMS)
         sequence = UInt64(index)
         @test step_lockstep!(prepared) == sequence
+        # Subtracting two pixel centroids leaves an absolute Float32 rounding
+        # error even as the closed-loop residual approaches zero.
+        measured = s1_centroids(prepared.fga_frame, identity.subaperture_order)
+        @test prepared.outputs.slopes ≈ measured - reference atol = 2eps(Float32) rtol = 0
         @test norm(prepared.outputs.slopes) ≈
-            S1_EXPECTED_RESIDUAL_NORMS[index] rtol = 2.0f-5 atol = 0.0f0
+            S1_EXPECTED_RESIDUAL_NORMS[index] rtol = 2.0f-5 atol = 2eps(Float32)
         @test prepared.outputs.demanded[1] ≈
               S1_EXPECTED_DEMANDED_COMMANDS[index] rtol=1f-6
         @test prepared.adopted_command[1] == prepared.outputs.demanded[1]

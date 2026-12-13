@@ -28,7 +28,7 @@ The Julia 1.13 CPU baseline includes
   tomography; interaction-matrix and misregistration acquisition require a
   caller-owned typed `WFSMeasurement` and an explicitly composed measurement
   callback; maintained RTC reconstruction and controller execution is in
-  FilterGraphAlgorithms/JuliaFilterGraph
+  FilterGraphAlgorithms and FilterGraphs
 - static `AlgorithmGraphs` definitions in Julia and YAML
 - direct and explicit one-frame delayed graph links
 - exact model-time values and deterministic drivers
@@ -79,7 +79,8 @@ backend coverage; it does not qualify capture, multiple-device hardware,
 physical instruments or acquisition rates.
 
 The CPU qualification environment (`test/cpu`) and CPU benchmark environment
-(`benchmarks`) pin KernelAbstractions 0.10.1 and require AOC 0.18.1 or a later 0.18.x release.
+(`benchmarks`) accept KernelAbstractions 0.10.x starting at 0.10.1 and AOC
+0.18.x starting at 0.18.1.
 KA CPU kernels and algorithm graphs are checked on Julia 1.13. This version
 selection also applies to ordinary CPU execution without changing its dispatch
 to KA kernels. KA CPU is a test fallback for exercising kernel implementations
@@ -105,8 +106,8 @@ validation. Its tests and documented assumptions define their support status.
 
 ## Accelerator Surfaces
 
-The AMDGPU test and benchmark environments pin AMDGPU 2.9.2 and
-KernelAbstractions 0.10.1. This includes the upstream
+The AMDGPU test and benchmark environments accept AMDGPU 2.x starting at
+2.9.2 and KernelAbstractions 0.10.x starting at 0.10.1. AMDGPU 2.9.2 includes the upstream
 [Julia 1.13 precompilation fix](https://github.com/JuliaGPU/AMDGPU.jl/commit/d276a5cd42bf52a869f8f414873526ee3cc999bd)
 for checked integer division, transpose matrix-vector multiplication, and
 cropped array copies. These AMDGPU environments use the CPU project's AOC range.

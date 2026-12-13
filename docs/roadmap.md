@@ -33,7 +33,7 @@ the maintained package.
   composition, Shack–Hartmann and Pyramid optical rates, detector acquisition,
   ending at complete detector frames. RTC estimation, reconstruction,
   controller operations, frame delay, and VDM/PDM routing are owned by
-  FilterGraphAlgorithms and JuliaFilterGraph.
+  FilterGraphAlgorithms and FilterGraphs.
 - Lockstep host command/frame exchange for external RTC integration.
 - A downstream-package seam for instrument-owned graph files, geometry,
   calibration policy, pyRTC tests, and model-validity claims.

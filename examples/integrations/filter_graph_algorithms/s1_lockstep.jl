@@ -6,7 +6,7 @@ using AdaptiveOpticsSim.Detectors
 using AdaptiveOpticsSim.Optics
 using AdaptiveOpticsSim.WavefrontSensors
 using FilterGraphAlgorithms
-using JuliaFilterGraph
+import FilterGraphs
 using LinearAlgebra
 using Random
 
@@ -472,8 +472,8 @@ function _prepare_plant()
     source = Source(;
         band=_SOURCE_BAND,
         magnitude=_SOURCE_MAGNITUDE,
-        Main.source_direction_keywords(Main.AOS_FGA_SOURCE_DIRECTION_STYLE,
-            _SOURCE_SEPARATION_ARCSEC, _SOURCE_POSITION_ANGLE_DEG)...,
+        separation_arcsec=_SOURCE_SEPARATION_ARCSEC,
+        position_angle_deg=_SOURCE_POSITION_ANGLE_DEG,
         wavelength=_SOURCE_WAVELENGTH_M,
         photon_irradiance=_SOURCE_PHOTON_IRRADIANCE_M2_S,
         radiometry=_SOURCE_RADIOMETRY,
@@ -572,14 +572,14 @@ function _calibrate_reconstructor!(
 
     _form_plant_frame!(prepared)
     permutedims!(prepared.fga_frame, observation_storage(prepared.observation), (2, 1))
-    JuliaFilterGraph.process!(
+    FilterGraphs.process!(
         outputs,
         graph,
         inputs,
         (image=SampleMetadata(1; terminal=true),),
     )
     reference_slopes = copy(outputs.slopes)
-    replace_parameters!(graph, Symbol("reference-slopes") => reference_slopes)
+    FilterGraphs.replace_parameters!(graph, Symbol("reference-slopes") => reference_slopes)
 
     probe_plan = AdaptiveOpticsCalibration.prepare(
         AdaptiveOpticsCalibration.ProbeBases.ZonalPushPull(
@@ -607,7 +607,7 @@ function _calibrate_reconstructor!(
             observation_storage(prepared.observation),
             (2, 1),
         )
-        JuliaFilterGraph.process!(
+        FilterGraphs.process!(
             outputs,
             graph,
             inputs,
@@ -647,7 +647,7 @@ function _calibrate_reconstructor!(
         plan,
         calibration_inputs,
     )
-    replace_parameters!(graph, :reconstructor => reconstructor(product))
+    FilterGraphs.replace_parameters!(graph, :reconstructor => reconstructor(product))
     identity = _calibration_identity(
         prepared.plant_signature,
         _estimator_signature(
@@ -670,13 +670,13 @@ end
 Prepare the deterministic S1 Float32 composition. AOS owns the physical
 SHWFS, one-actuator plant, and probe exposures. AdaptiveOpticsCalibration
 constructs the zonal probe basis, estimates the interaction matrix from the
-complete response cycle, and prepares the cold reconstructor. FGA/JFG own the
+complete response cycle, and prepares the cold reconstructor. FGA and FilterGraphs own the
 per-frame estimator and RTC chain.
 """
 function prepare_s1_lockstep(; disturbance_command::Float32=3.0f-8)
     plant = _prepare_plant()
     graph_path = joinpath(@__DIR__, "s1-shwfs-f32.conf")
-    graph = prepare_graph(
+    graph = FilterGraphs.prepare_graph(
         graph_path;
         algorithms=algorithms(),
     )
@@ -689,7 +689,7 @@ function prepare_s1_lockstep(; disturbance_command::Float32=3.0f-8)
     controller_to_vdm = ones(Float32, 1, 1)
     active_to_full_vdm = ones(Float32, 1, 1)
     vdm_to_pdm = ones(Float32, 1, 1)
-    replace_parameters!(
+    FilterGraphs.replace_parameters!(
         graph,
         Symbol("controller-to-vdm") => controller_to_vdm,
         Symbol("active-to-full") => active_to_full_vdm,
@@ -732,7 +732,7 @@ function prepare_s1_lockstep(; disturbance_command::Float32=3.0f-8)
         vdm_to_pdm,
         subaperture_order,
     )
-    JuliaFilterGraph.reset!(graph)
+    FilterGraphs.reset!(graph)
 
     prepared = PreparedS1Lockstep(
         plant.pupil,
@@ -764,7 +764,7 @@ function prepare_s1_lockstep(; disturbance_command::Float32=3.0f-8)
     return prepared
 end
 
-"""Form the next complete AOS detector frame without yet invoking the RTC."""
+"""Form the next complete AOS detector frame before invoking the RTC."""
 function produce_detector_frame!(prepared::PreparedS1Lockstep)
     state = prepared.state
     state.blocked && throw(ArgumentError("S1 lockstep is blocked; reset is required"))
@@ -823,7 +823,7 @@ function process_detector_frame!(
         timestamp_nanoseconds=frame.timestamp_nanoseconds,
         terminal=true,
     )
-    result = JuliaFilterGraph.process!(
+    result = FilterGraphs.process!(
         prepared.outputs,
         prepared.graph,
         prepared.inputs,
@@ -833,7 +833,7 @@ function process_detector_frame!(
     result.demanded && result.slopes && result.flux && result.validity ||
         return _reject!(prepared, FrameRejectedRTCUnavailable)
 
-    published = JuliaFilterGraph.output_metadata(prepared.graph).demanded
+    published = FilterGraphs.output_metadata(prepared.graph).demanded
     published isa SampleMetadata ||
         return _reject!(prepared, FrameRejectedRTCMetadata)
     published.sequence == frame.sequence && published.has_timestamp &&
@@ -862,7 +862,7 @@ end
 
 """Restore the RTC and exchange state while retaining the calibrated products."""
 function reset_s1_lockstep!(prepared::PreparedS1Lockstep)
-    JuliaFilterGraph.reset!(prepared.graph)
+    FilterGraphs.reset!(prepared.graph)
     fill!(prepared.adopted_command, 0.0f0)
     fill!(prepared.applied_command, 0.0f0)
     fill!(prepared.fga_frame, 0.0f0)

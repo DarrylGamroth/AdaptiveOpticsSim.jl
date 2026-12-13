@@ -4,7 +4,6 @@ using AdaptiveOpticsSim.Detectors
 using AdaptiveOpticsSim.Optics
 using AdaptiveOpticsSim.WavefrontSensors
 using FilterGraphAlgorithms
-using JuliaFilterGraph
 using Random
 
 import FilterGraphAlgorithms: process!
@@ -23,10 +22,6 @@ export S4CurvatureRejectedSequence, S4CurvatureRejectedModelTimestamp
 export S4CurvatureRejectedExposure, S4CurvatureRejectedLayout
 export S4CurvatureRejectedCalibrationSignature, S4CurvatureRejectedEstimator
 
-const _FGA_VERSION_CLAIM = v"0.5.2"
-const _JFG_VERSION_CLAIM = v"0.2.3"
-const _FGA_TREE_CLAIM = "922a65f3ac9486abeb7baa3e29f08794133b5bc6"
-const _JFG_TREE_CLAIM = "1893cea2d29f0cd89303939308e23ce7546bc240"
 const _CALIBRATION_SIGNATURE = UInt64(0x43555256)
 const _NANOSECONDS_PER_SECOND = Int64(1_000_000_000)
 const _FRAME_LAYOUT = :curvature_branch_regions
@@ -131,8 +126,7 @@ function _prepare_plant()
     pupil = PupilFunction(telescope; T=T)
     source = Source(;
         band=:custom, magnitude=zero(T),
-        Main.source_direction_keywords(Main.AOS_FGA_SOURCE_DIRECTION_STYLE,
-            zero(T), zero(T))...,
+        separation_arcsec=zero(T), position_angle_deg=zero(T),
         wavelength=750.0f-9, photon_irradiance=12.0f0,
         radiometry=PhysicalPhotonIrradianceSource(), T=T,
     )
@@ -183,12 +177,6 @@ estimators. AOS owns the two optical branches and complete detector acquisition;
 FGA owns support, reference, branch-scale, and differential-signal calibration.
 """
 function prepare_s4_curvature()
-    Base.pkgversion(FilterGraphAlgorithms) == _FGA_VERSION_CLAIM || error(
-        "S4 Curvature requires FilterGraphAlgorithms $_FGA_VERSION_CLAIM",
-    )
-    Base.pkgversion(JuliaFilterGraph) == _JFG_VERSION_CLAIM || error(
-        "S4 Curvature requires JuliaFilterGraph $_JFG_VERSION_CLAIM",
-    )
     plant = _prepare_plant()
     image = _image_owner()
     channels = _channel_owner()
@@ -198,8 +186,7 @@ function prepare_s4_curvature()
         reference=zeros(Float32, 2, 2), branch_scales=(1.0f0, 1.0f0))
     return (; plant..., frozen_fga_frame=zeros(Float32, 2, 4),
         plant_fga_frame=zeros(Float32, 2, 4), image, channels,
-        plant_image, plant_channels, fga_tree_claim=_FGA_TREE_CLAIM,
-        jfg_tree_claim=_JFG_TREE_CLAIM)
+        plant_image, plant_channels)
 end
 
 @inline function _model_timestamp_nanoseconds(sequence::UInt64,

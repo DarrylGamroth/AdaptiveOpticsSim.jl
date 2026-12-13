@@ -114,7 +114,7 @@ sensing physics changes. A `ShackHartmannWFS` composes a `MicrolensArray`.
 The AOS Shack–Hartmann and Pyramid surfaces end at physical optical products
 and complete detector observations. FilterGraphAlgorithms owns their maintained
 operational estimation. Bi-O-edge, Zernike, and Curvature use AOS optical
-formation and acquisition, then registered FilterGraphAlgorithms for
+formation and acquisition, then FilterGraphAlgorithms for
 operational estimation. AOS supplies LiFT physical forward prediction and the
 analytic Jacobian callback. Use the registered
 `AdaptiveOpticsCalibration.PhaseRetrieval` direct API for inverse policies,
@@ -228,7 +228,7 @@ acquisition, and application of a complete PDM command. It does not own the
 in-process RTC. For the maintained Shack–Hartmann closed-loop composition and
 Pyramid plant-to-command composition, start from the
 [AOS plant/FGA RTC fixture](../examples/integrations/filter_graph_algorithms/).
-FilterGraphAlgorithms/JuliaFilterGraph owns reconstruction, controller state,
+FilterGraphAlgorithms and FilterGraphs own reconstruction, controller state,
 frame delay, and VDM/PDM routing; AdaptiveOpticsCalibration owns reusable
 inverse products.
 

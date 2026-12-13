@@ -1,7 +1,6 @@
 using Test
 using AdaptiveOpticsSim.WavefrontSensors: observation_storage
 using FilterGraphAlgorithms
-using JuliaFilterGraph
 
 function perturb_s4_curvature_pupil!(pupil)
     opd = pupil.opd
@@ -69,14 +68,8 @@ function verify_s4_curvature_frame_rejection!(prepared, transform, expected)
     return nothing
 end
 
-@testset "AOS Curvature plant and FGA 0.5 paired-signal boundary" begin
+@testset "AOS Curvature plant and FGA paired-signal boundary" begin
     prepared = prepare_s4_curvature()
-    @test Base.pkgversion(FilterGraphAlgorithms) == v"0.5.2"
-    @test Base.pkgversion(JuliaFilterGraph) == v"0.2.3"
-    @test prepared.fga_tree_claim ==
-        "922a65f3ac9486abeb7baa3e29f08794133b5bc6"
-    @test prepared.jfg_tree_claim ==
-        "1893cea2d29f0cd89303939308e23ce7546bc240"
 
     frozen_frame = frozen_aos_curvature_frame()
     frozen_channels = frozen_aos_curvature_channels()

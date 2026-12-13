@@ -55,17 +55,17 @@ function prepare_rtc_projection_fixture()
     controller = prepare_algorithm(
         ControllerToVdmF32,
         ControllerToVdmF32Configuration(
-            controller_command_extent=2,
-            vdm_size=3,
+            controller_command_count=2,
+            active_vdm_count=3,
         ),
     )
     replace_parameter!(controller, "controller-to-vdm", controller_to_vdm)
     vdm_to_pdm_prepared = prepare_algorithm(
         VdmToPdmF32,
         VdmToPdmF32Configuration(
-            active_vdm_size=3,
-            full_vdm_size=4,
-            physical_actuator_extent=5,
+            active_vdm_count=3,
+            full_vdm_count=4,
+            physical_actuator_count=5,
         ),
     )
     replace_parameter!(vdm_to_pdm_prepared, "active-to-full", active_to_full)
@@ -74,10 +74,8 @@ function prepare_rtc_projection_fixture()
         PdmCommandF32,
         PdmCommandF32Configuration(
             actuator_count=5,
-            lower_limit=Float32[-1, -2, -3, 0, -4],
-            upper_limit=Float32[1, 2, 2, 1, 2],
+            command_limits=(Float32[-1, -2, -3, 0, -4], Float32[1, 2, 2, 1, 2]),
             slew_limit=nothing,
-            slew_mode="independent",
             initial_current=zeros(Float32, 5),
             quantization_origin=nothing,
             quantization_step=nothing,
@@ -87,9 +85,9 @@ function prepare_rtc_projection_fixture()
     pdm_to_vdm_prepared = prepare_algorithm(
         PdmFeedbackToVdmF32,
         PdmFeedbackToVdmF32Configuration(
-            active_vdm_size=3,
-            full_vdm_size=4,
-            physical_actuator_extent=5,
+            active_vdm_count=3,
+            full_vdm_count=4,
+            physical_actuator_count=5,
         ),
     )
     replace_parameter!(pdm_to_vdm_prepared, "full-to-active", full_to_active)
@@ -97,8 +95,8 @@ function prepare_rtc_projection_fixture()
     vdm_to_controller_prepared = prepare_algorithm(
         VdmFeedbackToControllerF32,
         VdmFeedbackToControllerF32Configuration(
-            controller_command_extent=2,
-            vdm_size=3,
+            controller_command_count=2,
+            active_vdm_count=3,
         ),
     )
     replace_parameter!(

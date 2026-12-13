@@ -4,7 +4,6 @@ using AdaptiveOpticsSim.Detectors
 using AdaptiveOpticsSim.Optics
 using AdaptiveOpticsSim.WavefrontSensors
 using FilterGraphAlgorithms
-using JuliaFilterGraph
 using Random
 
 import FilterGraphAlgorithms: process!
@@ -12,8 +11,6 @@ import FilterGraphAlgorithms: process!
 export prepare_s4_bi_o_edge, produce_s4_bi_o_edge_frame!, process_s4_bi_o_edge!
 export transpose_aos_bi_o_edge_frame!, frozen_aos_bi_o_edge_frame
 
-const _FGA_VERSION_CLAIM = v"0.5.2"
-const _JFG_VERSION_CLAIM = v"0.2.3"
 const _ORIGINS = ((0, 0), (2, 0), (2, 2), (0, 2))
 const _SUPPORT = Bool[true true; false true]
 const _CALIBRATION_SIGNATURE = UInt64(7177611906121727310)
@@ -73,8 +70,7 @@ function _prepare_plant()
     pupil = PupilFunction(telescope; T=T)
     source = Source(;
         band=:custom, magnitude=zero(T),
-        Main.source_direction_keywords(Main.AOS_FGA_SOURCE_DIRECTION_STYLE,
-            zero(T), zero(T))...,
+        separation_arcsec=zero(T), position_angle_deg=zero(T),
         wavelength=750.0f-9, photon_irradiance=2.0f8,
         radiometry=PhysicalPhotonIrradianceSource(), T=T,
     )
@@ -96,17 +92,11 @@ function _prepare_plant()
 end
 
 """
-Prepare a physical AOS Bi-O-edge plant and the independent FGA 0.5.2 image
+Prepare a physical AOS Bi-O-edge plant and the independent FGA image
 estimator. AOS owns detector formation/acquisition; FGA owns differential
 signal calibration and normalization.
 """
 function prepare_s4_bi_o_edge()
-    Base.pkgversion(FilterGraphAlgorithms) == _FGA_VERSION_CLAIM || error(
-        "S4 Bi-O-edge requires FilterGraphAlgorithms $_FGA_VERSION_CLAIM",
-    )
-    Base.pkgversion(JuliaFilterGraph) == _JFG_VERSION_CLAIM || error(
-        "S4 Bi-O-edge requires JuliaFilterGraph $_JFG_VERSION_CLAIM",
-    )
     plant = _prepare_plant()
     mean = _image_owner("mean-valid-flux")
     incidence = _image_owner("incidence-flux"; incidence_flux=50.0f0)

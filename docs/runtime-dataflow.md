@@ -66,7 +66,7 @@ The final stage is necessary for AOS operations whose prepared execution owner
 must bind exact plan, state, workspace, product, backend, device, and execution-
 context identities. Domain algorithms keep their canonical APIs, such as
 `Calibration.combine_basis!`; only the small graph-node adapter knows about
-graph ports. RTC algorithms are owned by FilterGraphAlgorithms/JuliaFilterGraph
+graph ports. RTC algorithms are owned by FilterGraphAlgorithms and FilterGraphs
 and are composed in the maintained
 [`filter_graph_algorithms` fixture](../examples/integrations/filter_graph_algorithms/).
 No binding or allocation occurs in `step_graph!`.
@@ -298,7 +298,7 @@ publishes a noiseless 64-by-64 CCD frame. [`pyramid_hil_reference.yaml`](../exam
 publishes a noiseless 36-by-36 four-pupil EMCCD frame. AOS built-in graph
 execution stops at these detector frames; use the maintained
 [`filter_graph_algorithms` fixture](../examples/integrations/filter_graph_algorithms/)
-for the Shack–Hartmann and Pyramid FGA/JFG estimator and RTC compositions. The helper in
+for the Shack–Hartmann and Pyramid FGA estimator and RTC compositions. The helper in
 [`hil_reference_systems.jl`](../examples/support/hil_reference_systems.jl)
 owns the exact analytic actuator coordinates, SHWFS valid-lenslet rule, graph
 selection, and preparation recipe.
@@ -307,8 +307,8 @@ The current integration matrix is deliberately small:
 
 | WFS | Detector response | Controller boundary | Evidence | Status |
 |---|---|---|---|---|
-| Shack–Hartmann | Deterministic, noiseless CCD | FGA/JFG lockstep reference controller | [`filter_graph_algorithms`](../examples/integrations/filter_graph_algorithms/) interaction-matrix and convergence tests | covered |
-| Pyramid | Deterministic, noiseless EMCCD | FGA/JFG complete-frame S4 plant-to-command path | `algorithm-graphs` complete-frame tests plus the [`filter_graph_algorithms`](../examples/integrations/filter_graph_algorithms/) S4 boundary tests | covered |
+| Shack–Hartmann | Deterministic, noiseless CCD | FGA lockstep reference controller | [`filter_graph_algorithms`](../examples/integrations/filter_graph_algorithms/) interaction-matrix and convergence tests | covered |
+| Pyramid | Deterministic, noiseless EMCCD | FGA complete-frame S4 plant-to-command path | `algorithm-graphs` complete-frame tests plus the [`filter_graph_algorithms`](../examples/integrations/filter_graph_algorithms/) S4 boundary tests | covered |
 | Shack–Hartmann | Deterministic, noiseless CCD | In-process pyRTC oracle | Measured interaction and closed-loop convergence | covered |
 | Pyramid | Deterministic, noiseless EMCCD | In-process pyRTC oracle | Measured interaction and closed-loop convergence | covered |
 | Shack–Hartmann | Deterministic, noiseless CCD | Native Julia SHM to a pyRTC process | Bidirectional protocol checks, measured interaction, static convergence, evolving-atmosphere PSFs, and on-axis Strehl improvement | covered in lockstep |
@@ -469,14 +469,14 @@ The version 1 mappings and sequences are:
 For example, an AOS YAML graph may describe the optical plant and detector
 sequence. Reconstruction, controller recurrence, and VDM/PDM RTC routing are
 maintained by
-FilterGraphAlgorithms/JuliaFilterGraph. Use the
+FilterGraphAlgorithms and FilterGraphs. Use the
 [`filter_graph_algorithms` fixture](../examples/integrations/filter_graph_algorithms/)
 for the complete AOS-plant/FGA-RTC composition.
 
 Use the maintained plant graph files under `examples/graphs/` for AOS-native
 optical and detector composition. The application supplies graph bindings and
 prepares that plant graph with `load_algorithm_graph`; the RTC graph and its
-calibration products are prepared by FGA/JFG in the maintained
+calibration products are prepared by FGA and FilterGraphs in the maintained
 [`filter_graph_algorithms` fixture](../examples/integrations/filter_graph_algorithms/).
 
 The built-in type map currently contains `detector`, `pixel_mtf`,

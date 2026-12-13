@@ -251,7 +251,7 @@ Their complete detector observations are package boundaries; maintained
 operational estimation is provided by FilterGraphAlgorithms. Registered
 FilterGraphAlgorithms provides the Zernike complete-frame normalized
 pupil-signal estimator and the Curvature paired-image and paired-channel
-estimators; JuliaFilterGraph provides their graph runtime. AOS Curvature
+estimators; FilterGraphs provides their graph runtime. AOS Curvature
 ends at complete detector acquisition. AOS LiFT provides physical forward
 prediction and an analytic Jacobian callback; registered
 `AdaptiveOpticsCalibration.PhaseRetrieval` owns inverse policies, solves,
@@ -333,7 +333,7 @@ the composing workflow owns those choices. See
 
 The maintained cross-package reference is
 [`examples/integrations/filter_graph_algorithms/`](../examples/integrations/filter_graph_algorithms/),
-where AOS supplies the plant and FilterGraphAlgorithms/JuliaFilterGraph supplies
+where AOS supplies the plant and FilterGraphAlgorithms and FilterGraphs supply
 the RTC chain. The composing fixture is CPU-resident and retains concrete
 floating-point element types and caller-owned arrays for allocation-free
 execution. AOS and FGA qualify their accelerator paths independently; the
@@ -361,7 +361,7 @@ Tomography owns guide-star and layer geometry, model-based or
 interaction-matrix reconstruction, fitting, and cold DM command-matrix
 projection. Use `build_reconstructor` and
 `assemble_reconstructor_and_fitting` to prepare matrices for an external RTC.
-FilterGraphAlgorithms/JuliaFilterGraph applies these matrices to incoming
+FilterGraphAlgorithms applies these matrices to incoming
 measurements and produces per-frame commands. CPU covariance reconstruction
 uses AdaptiveOpticsCalibration's explicit-array numerical solve; AOS retains
 the physical covariance construction, wavelength conversion, slope ordering,

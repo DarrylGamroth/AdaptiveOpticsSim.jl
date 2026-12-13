@@ -151,7 +151,7 @@ AOS is the plant owner, not the in-process RTC owner. For the maintained
 Shack–Hartmann closed-loop composition or Pyramid plant-to-command composition,
 use the [AOS plant/FGA RTC fixture](../examples/integrations/filter_graph_algorithms/).
 It keeps physical response and complete PDM-command application in AOS, while
-FilterGraphAlgorithms/JuliaFilterGraph owns reconstruction, controller state,
+FilterGraphAlgorithms and FilterGraphs own reconstruction, controller state,
 frame delay, and VDM/PDM routing. The Pyramid S4 fixture qualifies the
 complete-frame estimator and command boundary; it does not feed that command
 back into the plant.
@@ -160,7 +160,7 @@ The former AOS RTC examples and tutorials are retired. Bi-O-edge, Zernike, and
 Curvature RTC composition, and the combined Subaru AO188/AO3k model, belong to
 downstream packages that also own their composition and acceptance evidence.
 Bi-O-edge, Zernike, and Curvature physical optics and complete acquisition are
-maintained in AOS, while registered FilterGraphAlgorithms and JuliaFilterGraph
+maintained in AOS, while FilterGraphAlgorithms and FilterGraphs
 provide their calibrated estimation and RTC processing.
 AOS supplies LiFT physical forward prediction and its analytic Jacobian
 callback. Use the registered `AdaptiveOpticsCalibration.PhaseRetrieval` direct
@@ -212,7 +212,7 @@ external measurement estimation separate:
 For Shack–Hartmann and Pyramid operation, step 3 belongs to
 FilterGraphAlgorithms. AOS retains no detector-frame-to-slope convenience
 path for either family. For Bi-O-edge, Zernike, and Curvature, step 3 belongs to
-registered FilterGraphAlgorithms. LiFT uses its physical forward model and
+FilterGraphAlgorithms. LiFT uses its physical forward model and
 analytic Jacobian callback with the `AdaptiveOpticsCalibration.PhaseRetrieval`
 direct inverse API; it is not a detector-slope convention.
 
@@ -252,7 +252,7 @@ same-frame links, explicit delayed links, and startup ndarray parameters.
 Preparation validates every port and binds exact storage.
 
 The maintained AOS graph surface composes optical and detector plant nodes.
-The complete in-process RTC graph is maintained by FGA/JFG; see the
+The complete in-process RTC graph is maintained by FGA and FilterGraphs; see the
 [AOS plant/FGA RTC fixture](../examples/integrations/filter_graph_algorithms/)
 for calibration, reconstruction, control, controller-to-VDM, VDM-to-PDM, and
 PDM conditioning.
@@ -260,7 +260,7 @@ PDM conditioning.
 Use a delayed link when a plant graph needs an explicit previous-frame value.
 Preparation orders nodes by their direct dependencies, choosing the earliest
 declared ready node at each step. Direct links cannot form a cycle. RTC feedback
-composition is maintained by FGA/JFG in the linked integration fixture.
+composition is maintained by FGA and FilterGraphs in the linked integration fixture.
 
 For a GPU-resident application that has independent CPU work before it needs
 the frame, split submission from completion:

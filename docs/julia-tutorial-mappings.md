@@ -32,9 +32,9 @@ Each script exposes a `main()` function and logs a short completion summary with
 | `tutorials/how_to_LIFT.ipynb` | `examples/tutorials/lift.jl` | AOS LiFT physical forward modeling and analytic Jacobian callback; inverse recovery uses `AdaptiveOpticsCalibration.PhaseRetrieval` directly |
 | `tutorials/how_to_SPRINT.py` | `examples/tutorials/misregistration.jl` | AOS physical misregistration sensitivity with direct `AdaptiveOpticsCalibration.Misregistration` estimation |
 | `tutorials/AO_transfer_function.py` | `examples/tutorials/transfer_function.jl` | Closed-loop rejection and closed-loop transfer functions |
-| `tutorials/AO_closed_loop_ShackHartmannWFS_WFS.py` | [`examples/integrations/filter_graph_algorithms/`](../examples/integrations/filter_graph_algorithms/) | Maintained Shack–Hartmann plant/RTC fixture; AOS owns the plant and FGA/JFG owns the RTC |
+| `tutorials/AO_closed_loop_ShackHartmannWFS_WFS.py` | [`examples/integrations/filter_graph_algorithms/`](../examples/integrations/filter_graph_algorithms/) | Maintained Shack–Hartmann plant/RTC fixture; AOS owns the plant and FGA and FilterGraphs own the RTC |
 | `tutorials/AO_closed_loop_Pyramid_WFS.py` | [`examples/integrations/filter_graph_algorithms/`](../examples/integrations/filter_graph_algorithms/) | Maintained complete-frame Pyramid plant/RTC fixture; AOS owns optical formation and detector acquisition, and FGA owns I4Q estimation and control |
-| `tutorials/AO_closed_loop_BioEdge_WFS.py` | Downstream package | AOS Bi-O-edge optics and complete detector acquisition compose with registered FilterGraphAlgorithms / JuliaFilterGraph for estimation and RTC processing; acceptance is owned by the downstream integration |
+| `tutorials/AO_closed_loop_BioEdge_WFS.py` | Downstream package | AOS Bi-O-edge optics and complete detector acquisition compose with FilterGraphAlgorithms and FilterGraphs for estimation and RTC processing; acceptance is owned by the downstream integration |
 | `tutorials/AO_closed_loop_Pyramid_WFS_GSC.py` | `examples/tutorials/gain_sensing_camera.jl` | AOS Pyramid modulation-frame formation composed with `AdaptiveOpticsCalibration.OpticalGains` complete-image modal optical-gain estimation; no maintained AOS RTC composition |
 | `tutorials/how_to_tomography.py` | `examples/tutorials/tomography.jl` | Compact model-based tomography workflow plus committed pyTomoAO KAPA regression for wavefront and DM-command reconstruction |
 
@@ -59,7 +59,7 @@ Each script exposes a `main()` function and logs a short completion summary with
   calibration and estimation state do not belong to AOS.
 - Detector noise is encoded by the detector’s `noise` type, for example
   `Detector(noise=(NoisePhoton(), NoiseReadout(0.5)))`.
-- The maintained closed-loop fixtures keep the AOS plant and the FGA/JFG RTC
+- The maintained closed-loop fixtures keep the AOS plant and the FGA RTC
   in separate packages with explicit cross-package products.
 - `extended_source_sensing.jl` models a WFS tracking the source center. Each
   incoherent angular sample gets a separate pupil containing the common

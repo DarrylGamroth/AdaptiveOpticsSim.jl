@@ -55,9 +55,7 @@ end
     @test identity.detector_units === :electron_count
     @test identity.signal_units === :normalized_pyramid_i4q
     @test identity.command_units === :metre
-    @test identity.fga_version == v"0.5.2"
-    @test identity.fga_tree_claim ==
-          "922a65f3ac9486abeb7baa3e29f08794133b5bc6"
+    @test identity.fga_version == Base.pkgversion(FilterGraphAlgorithms)
     @test !iszero(identity.signature)
     @test !iszero(identity.calibration_signature)
     @test !iszero(identity.order_signature)
@@ -88,7 +86,8 @@ end
     @test prepared.residual ≈ Float32[oracle_residual] rtol=2f-6
     @test prepared.candidate_command ≈ Float32[-oracle_residual] rtol=2f-6
     @test prepared.adopted_command == prepared.candidate_command
-    @test !all(iszero, prepared.adopted_command)
+    # A tilt along the orthogonal axis would leave only rounding noise.
+    @test prepared.adopted_command[1] > 0.09f0
 
     reset_s4_pyramid!(prepared)
     @test @inferred(step_s4_pyramid!(prepared)) == UInt64(1)

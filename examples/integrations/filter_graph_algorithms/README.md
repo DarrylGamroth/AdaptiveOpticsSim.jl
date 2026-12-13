@@ -29,38 +29,21 @@ The contract is deliberately narrow:
 - the warmed composed CPU step is inferred and allocates zero Julia heap
   bytes.
 
-The integration tests also retain the pre-split controller-command routing,
-constraint-feedback, fixed-frame-delay, and deterministic S1 boundary
-trajectory as numerical migration oracles. They run the public FGA/JFG and
-AOC interfaces only; AOS remains the plant owner.
-
-The `current/` environment targets the same deterministic S1 trajectory and
-warmed zero-allocation CPU step. Its pinned FGA 0.5.5 requires AOC 0.17 or
-earlier. This fixture needs an FGA update before it can resolve with AOS
-0.4.2 and AOC 0.18.1. The original environment below remains pinned to
-its frozen S1/S4 release identities. The fixture entry points select the source
-direction constructor keywords for their pinned AOS revision; this does not
-restore the retired keyword in AOS itself. Once the dependency ranges agree,
-run the current gate with
-
-```sh
-JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 julia --startup-file=no \
-  --project=examples/integrations/filter_graph_algorithms/current \
-  -e 'using Pkg; Pkg.instantiate()'
-JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 julia --startup-file=no \
-  --project=examples/integrations/filter_graph_algorithms/current \
-  examples/integrations/filter_graph_algorithms/current/runtests.jl
-```
+The integration tests check controller-command routing, constraint feedback,
+fixed-frame delay and a nine-frame S1 trajectory. They compare the slopes with
+Float64 centroids measured independently from the acquired frames and an
+undisturbed reference. The fixture uses FilterGraphs for the runtime and
+FilterGraphAlgorithms (FGA) for the RTC algorithms.
 
 S4 is a separate complete-frame Pyramid fixture. AOS forms a diffractive
 four-pupil photon-rate frame and performs one explicit noiseless detector
 acquisition. The composing layer transposes the acquired `(x, y)` detector
-storage into a preallocated `(row=y, column=x)` FGA image, then uses FGA 0.5.2's
+storage into a preallocated `(row=y, column=x)` FGA image, then uses FGA's
 `PyramidImageF32`, `PyramidReconstructorF32`, and leaky integrator to produce
 one adopted command. Its flat acquired frame defines the explicit reference
 I4Q signal; the support, unity optical gain, pupil order `q1, q2, q3, q4`,
-component order `(X, Y)`, units, type, model timestamps, and FGA release/tree
-claim are held in one immutable identity. An independent direct I4Q equation
+component order `(X, Y)`, units, type, model timestamps, and loaded FGA
+version are held in one immutable identity. An independent direct I4Q equation
 checks the FGA result.
 
 S4 is intentionally a package boundary, not a shared estimator. It does not
@@ -80,7 +63,7 @@ both packages.
 
 S4 also contains a Bi-O-edge detector-frame fixture. AOS owns only the
 diffractive four-pupil photon-rate formation and noiseless detector acquisition;
-FGA 0.5.2 owns the calibrated Bi-O-edge differential signal. The boundary uses
+FGA owns the calibrated Bi-O-edge differential signal. The boundary uses
 the same explicit `(x, y)` AOS to `(row=y, column=x)` FGA transpose. Its frozen
 asymmetric oracle binds q1/q2/q3/q4 as top-left, bottom-left, bottom-right,
 top-right, respectively; origins `((0,0), (2,0), (2,2), (0,2))`; and the
@@ -90,7 +73,7 @@ normalization policies with nonzero reference signal and unequal optical gain.
 The Zernike S4 fixture keeps the same package boundary. AOS forms the
 phase-spot pupil-plane photon-rate image and performs detector acquisition.
 The composing layer transposes AOS `(x, y)` storage into a preallocated FGA
-`(row=y, column=x)` image. Registered FGA 0.5.2 then applies the selected pupil
+`(row=y, column=x)` image. FGA then applies the selected pupil
 support, reference pupil image, calibration signature, and either mean-valid-
 flux or incidence-flux normalization. The asymmetric frozen oracle fixes the
 pixel and support order independently of the physical plant, while the plant
@@ -102,7 +85,7 @@ packed detector image, the composing layer transposes AOS `(x, y)` storage to
 FGA `(row=y, column=x)` storage while preserving positive- then
 negative-defocus branch order. For a branch-by-channel detector, the complete
 `2 × N²` AOS observation already matches FGA's column-major signal order and
-passes directly without a copy or transpose. Registered FGA 0.5.2 owns the
+passes directly without a copy or transpose. FGA owns the
 support, reference signal, branch scales, calibration signature, and
 differential Curvature estimate. Frozen asymmetric image and channel oracles
 use independent positive- and negative-branch patterns, reject reordered
@@ -114,16 +97,19 @@ before the retained signal or published association changes. Actual AOS
 acquisitions prove the package composition without restoring an estimator to
 AOS core.
 
-The frozen nested environment resolves AdaptiveOpticsCalibration,
-FilterGraphAlgorithms, and JuliaFilterGraph from the configured registry and
-pins AOS to source revision `21ebf111d9b9b3ff37531cf67a7c8deaf19d62a5`,
-whose AOC 0.14 compatibility matches this fixture. The separate `current/`
-environment uses this AOS checkout. Run the frozen gate with:
+## Running the fixture
+
+This optional project uses the local AOS checkout, AOC 0.18.1 or later in
+0.18.x and FilterGraphs 0.11.7 or later in 0.11.x. The registered FGA 0.13.12
+project limits AOC to 0.17.x. Until a compatible release is registered,
+set `FGA_PATH` to a local checkout of `julia/FilterGraphAlgorithms` with AOC
+0.18 compatibility. The integration checks used FGA 0.13.12 with just that
+compatibility change.
 
 ```sh
 JULIA_NUM_THREADS=1 julia --startup-file=no \
   --project=examples/integrations/filter_graph_algorithms \
-  -e 'using Pkg; Pkg.instantiate()'
+  -e 'using Pkg; Pkg.develop(path=ENV["FGA_PATH"]); Pkg.instantiate()'
 
 JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
   julia --startup-file=no \
@@ -142,5 +128,4 @@ AOS_FGA_PROFILE_STEPS=500000 JULIA_NUM_THREADS=1 \
     examples/integrations/filter_graph_algorithms/profile_cpu.jl
 ```
 
-Develop a sibling package into this environment only when testing an
-unpublished change to that package; do not commit the generated manifest.
+Keep the generated manifest local.

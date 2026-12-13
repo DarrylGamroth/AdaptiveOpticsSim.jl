@@ -4,7 +4,6 @@ using AdaptiveOpticsSim.Detectors
 using AdaptiveOpticsSim.Optics
 using AdaptiveOpticsSim.WavefrontSensors
 using FilterGraphAlgorithms
-using JuliaFilterGraph
 using Random
 
 import FilterGraphAlgorithms: process!
@@ -12,10 +11,6 @@ import FilterGraphAlgorithms: process!
 export prepare_s4_zernike, produce_s4_zernike_frame!, process_s4_zernike!
 export transpose_aos_zernike_frame!, frozen_aos_zernike_frame
 
-const _FGA_VERSION_CLAIM = v"0.5.2"
-const _JFG_VERSION_CLAIM = v"0.2.3"
-const _FGA_TREE_CLAIM = "922a65f3ac9486abeb7baa3e29f08794133b5bc6"
-const _JFG_TREE_CLAIM = "1893cea2d29f0cd89303939308e23ce7546bc240"
 const _CALIBRATION_SIGNATURE = UInt64(781)
 
 const _FGA_SUPPORT = Bool[
@@ -70,8 +65,7 @@ function _prepare_plant()
     pupil = PupilFunction(telescope; T=T)
     source = Source(;
         band=:custom, magnitude=zero(T),
-        Main.source_direction_keywords(Main.AOS_FGA_SOURCE_DIRECTION_STYLE,
-            zero(T), zero(T))...,
+        separation_arcsec=zero(T), position_angle_deg=zero(T),
         wavelength=750.0f-9, photon_irradiance=12.0f0,
         radiometry=PhysicalPhotonIrradianceSource(), T=T,
     )
@@ -102,12 +96,6 @@ estimators. AOS owns phase-spot optics and detector acquisition; FGA owns
 reference subtraction and normalization.
 """
 function prepare_s4_zernike()
-    Base.pkgversion(FilterGraphAlgorithms) == _FGA_VERSION_CLAIM || error(
-        "S4 Zernike requires FilterGraphAlgorithms $_FGA_VERSION_CLAIM",
-    )
-    Base.pkgversion(JuliaFilterGraph) == _JFG_VERSION_CLAIM || error(
-        "S4 Zernike requires JuliaFilterGraph $_JFG_VERSION_CLAIM",
-    )
     plant = _prepare_plant()
     mean = _signal_owner(ZernikePupilSignalMeanValidFlux)
     incidence = _signal_owner(
@@ -119,8 +107,7 @@ function prepare_s4_zernike()
     )
     return (; plant..., frozen_fga_frame=zeros(Float32, 3, 3),
         plant_fga_frame=zeros(Float32, 3, 3), mean, incidence,
-        plant_signal, fga_tree_claim=_FGA_TREE_CLAIM,
-        jfg_tree_claim=_JFG_TREE_CLAIM)
+        plant_signal)
 end
 
 """Form one actual AOS acquired Zernike pupil frame without estimation."""
