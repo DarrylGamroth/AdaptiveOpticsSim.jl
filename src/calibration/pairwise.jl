@@ -7,6 +7,7 @@ in the actuator basis and units used by the simulation.
 """
 struct PairwiseObservations{T<:AbstractFloat}
     baseline::Vector{T}
+    restored_command::Vector{T}
     positive_command::Matrix{T}
     negative_command::Matrix{T}
     positive_intensity::Matrix{T}
@@ -24,7 +25,9 @@ calibrated exposure at that setting. The caller controls acquisition timing,
 pixel selection, spectral ordering and noise. Keep the scene fixed over a pair.
 
 The original baseline request is reapplied on exit, including after an error.
-This restores the command, without rewinding detector or mirror dynamics.
+The returned `restored_command` records the actual setting after that request.
+It may differ from `baseline` when the mirror is still settling. Detector and
+mirror dynamics are never rewound.
 Estimate the complex offsets from each realized command minus the returned
 baseline. Use AOC for estimation and control.
 """
@@ -37,7 +40,8 @@ function pairwise_observations(expose!, apply!, baseline::Vector{T},
     all(isfinite, baseline) && all(isfinite, positive) && all(isfinite, negative) ||
         throw(InvalidConfiguration("focal probe commands must be finite"))
     n = size(positive, 2)
-    result = PairwiseObservations(similar(baseline), similar(positive), similar(negative),
+    result = PairwiseObservations(similar(baseline), similar(baseline),
+        similar(positive), similar(negative),
         Matrix{T}(undef, samples, n), Matrix{T}(undef, samples, n))
     # Applying a probe can change a caller-supplied live command buffer.
     operating = copy(baseline)
@@ -58,7 +62,7 @@ function pairwise_observations(expose!, apply!, baseline::Vector{T},
             end
         end
     finally
-        apply!(copyto!(request, operating))
+        _apply_probe!(result.restored_command, apply!, copyto!(request, operating))
     end
     return result
 end

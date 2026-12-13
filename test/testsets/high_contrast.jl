@@ -1,4 +1,5 @@
 test_sampled_fourier(Array)
+test_fourier_sampling(Array)
 test_field_response(Array)
 test_nonlinear_response()
 
@@ -70,7 +71,7 @@ end
     positive = [0.25 1.0; 0.5 0.25]
     obs = Calibration.pairwise_observations(expose!, apply!, command, positive, -positive;
         samples=2)
-    @test obs.baseline == base
+    @test obs.restored_command == obs.baseline == base
     @test obs.positive_command == [0.5 1.0; 0.0 -0.25]
     @test obs.negative_command == [0.0 -0.75; -1.0 -0.75]
     @test obs.positive_intensity == abs2.(obs.positive_command)
@@ -79,6 +80,13 @@ end
     @test_throws ErrorException Calibration.pairwise_observations(
         _ -> error("detector failed"), apply!, base, positive, -positive; samples=2)
     @test command == base
+
+    # First-order settling does not rewind to baseline on a single request.
+    settle!(request) = (command .= (command .+ request) ./ 2)
+    lag = Calibration.pairwise_observations(expose!, settle!, base, positive, -positive;
+        samples=2)
+    @test lag.restored_command == command == (lag.negative_command[:,end] + base)/2
+    @test lag.restored_command != lag.baseline
 end
 
 @testset "Registered actuator derivatives and independent products" begin

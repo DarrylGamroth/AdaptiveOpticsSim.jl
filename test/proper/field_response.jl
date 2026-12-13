@@ -16,6 +16,14 @@ function test_proper_response(storage)
         ctx = Proper.RunContext(Proper.WaveFront(copy(values), λ, dx, zero(T), one(T)))
         native = O.prepare_field_response(f, O.FresnelPropagation(f; distance_m=z), O.OPDPerturbation)
         proper = O.prepare_field_response(f, ctx, O.OPDPerturbation; distance_m=z)
+        scratch = Proper.fft_workspace(ctx).scratch
+        @test_throws AdaptiveOpticsSim.InvalidConfiguration O.prepare_field_response(
+            O.ElectricField(md, scratch), ctx, O.OPDPerturbation; distance_m=z)
+        if !(values isa Array)
+            host = Proper.RunContext(Proper.WaveFront(Array(values), λ, dx, zero(T), one(T)))
+            @test_throws AdaptiveOpticsSim.InvalidConfiguration O.prepare_field_response(
+                f, host, O.OPDPerturbation; distance_m=z)
+        end
         m = storage(T[cospi(i/n) - j/n for i in 1:n*n, j in 1:2])
         a, b = O.linearize(native, m), O.linearize(proper, m)
         out = O.ElectricField(proper)

@@ -24,6 +24,12 @@ function Optics.prepare_field_response(field::Optics.ElectricField,
         distance_m::Real)
     input = field.metadata
     Optics._require_propagation_grid(input, "Proper field response")
+    # Preparation may resize the FFT scratch or overwrite it while planning.
+    scratch = Proper.fft_workspace(context).scratch
+    Backends.compute_device(scratch) == input.device || throw(
+        AdaptiveOpticsSim.InvalidConfiguration("Proper context and field devices differ"))
+    Base.mightalias(scratch, field.values) && throw(
+        AdaptiveOpticsSim.InvalidConfiguration("Proper FFT scratch aliases the incident field"))
     T = real(input.numeric_type)
     λ = T(Optics.electric_field_wavelength(input.spectral))
     model = Backends._with_compute_device(input.device) do
