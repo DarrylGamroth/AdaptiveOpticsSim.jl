@@ -417,3 +417,11 @@ forced into an area-frame API.
 | Dark hole | A declared focal region over which the stellar residual is assessed or controlled. The mean and the integrated energy are different observables. |
 | Core throughput | Fraction of incident off-axis power reaching a declared aperture around the companion location. |
 | Working angles | Angular boundaries of a declared connected interval meeting a stated throughput criterion, usually reported in units of a fixed reference wavelength divided by entrance diameter. |
+
+### Pairwise focal-plane probing
+
+A pair is two exposures of the same scene with signed perturbations about one
+operating command. The applied command can differ from the request. A field
+offset is the predicted complex change from the *applied* operating point.
+A pair need not be symmetric. A difference of calibrated intensities cancels
+a background only when it is unchanged between the two exposures.

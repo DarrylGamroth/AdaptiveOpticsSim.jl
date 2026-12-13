@@ -201,3 +201,21 @@ then call test_sampled_fourier, test_field_response and test_proper_response
 with CuArray or ROCArray and scalar indexing disabled. M2 CPU passed 20
 synthetic geometry, band, bounds and invalid-data checks plus four HCIPy
 photometry checks. These reductions are explicitly offline host analysis.
+
+M4 integrated from science/coronagraphs b94b639f. Its CPU selector passed 135
+checks (local operators, independent HCIPy complex samples, finite source
+and multiscale convergence). M5 acquisition reproduced 2/8 failures when
+a live baseline was modified by the apply callback. A private baseline copy
+made all eight checks pass, including restoration after failed exposure.
+
+M9 predeclared comparison for the two-DM case. Use the AOC reference generated
+by HCIPy at 650 nm and D=1.6 mm with z=D²/(16λ), inside the transfer-function
+sampling limit for n=12. A 0.003 nm normal-incidence poke gives phase
+5.8e-5 rad, so allow 2e-9 relative error for second-order finite differences
+against analytic tangents. Use 2e-12 absolute normalized complex-field tolerance
+at fixed commands and 2e-11 absolute contrast tolerance through four feedback
+iterations, allowing a 1e-7 nm command difference from the analytic model.
+Require a factor 1e4 nonlinear reduction in the monochromatic estimated-field
+experiment, and at least 10× in three resolved wavelengths. Require the
+two-mirror improvement to exceed the one-mirror case. Disallow saturated
+solutions in the nominal case. These are numerical demonstration thresholds.

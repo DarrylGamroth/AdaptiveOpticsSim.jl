@@ -61,3 +61,22 @@ end
         @test phot.throughput ≈ c["crop_throughput"] rtol=2e-12
     end
 end
+
+@testset "Physical probes retain applied settings and restore the operating point" begin
+    command = [0.25, -0.5]
+    base = copy(command)
+    apply!(request) = (command .= clamp.(request, -1, 1))
+    expose!(out) = (out .= abs2.(command))
+    positive = [0.25 1.0; 0.5 0.25]
+    obs = Calibration.pairwise_observations(expose!, apply!, command, positive, -positive;
+        samples=2)
+    @test obs.baseline == base
+    @test obs.positive_command == [0.5 1.0; 0.0 -0.25]
+    @test obs.negative_command == [0.0 -0.75; -1.0 -0.75]
+    @test obs.positive_intensity == abs2.(obs.positive_command)
+    @test obs.negative_intensity == abs2.(obs.negative_command)
+    @test command == base
+    @test_throws ErrorException Calibration.pairwise_observations(
+        _ -> error("detector failed"), apply!, base, positive, -positive; samples=2)
+    @test command == base
+end
