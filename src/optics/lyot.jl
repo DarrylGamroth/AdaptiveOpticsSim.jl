@@ -23,8 +23,8 @@ end
 
 A scalar phase mask of signed integer charge. The ideal model transmits
 `exp(i charge θ)`, where θ increases from physical x toward physical y.
-`rotation_rad` rotates the mask anticlockwise. At a sample exactly on the
-singularity the transmission is zero for nonzero charge.
+`rotation_rad` rotates the mask anticlockwise. For nonzero charge, samples
+within coordinate roundoff of the singularity have zero transmission.
 
 Supply the design wavelength in metres to model a phase-wrapped scalar
 relief with wavelength-independent OPD. This model scales the optical phase
@@ -53,8 +53,9 @@ end
 A focal-plane phase step between alternating quadrants. Quadrants with equal
 signs of the local x and y coordinates have transmission one. The other
 quadrants have transmission −1 by default, or `exp(2πi step_opd_m / λ)` for a
-physical OPD step in metres. An exact boundary sample averages the two
-complex transmissions. Positive rotation is from physical x toward y.
+physical OPD step in metres. A boundary sample averages the two complex
+transmissions, with allowance for coordinate and rotation roundoff.
+Positive rotation is from physical x toward y.
 """
 struct FourQuadrantPhaseMask
     center_xy_rad::NTuple{2,Float64}
@@ -84,16 +85,16 @@ _mask_exterior(::Union{ScalarVortexMask,FourQuadrantPhaseMask}) = 0
 
 function _mask_sampler(mask::CircularOcculter, wavelength)
     radius = mask.radius_rad
-    return (x, y) -> iszero(radius) || hypot(x, y) > radius ? 1.0 : 0.0
+    return (x, y, x_roundoff, y_roundoff) -> iszero(radius) || hypot(x, y) > radius ? 1.0 : 0.0
 end
 
 function _mask_sampler(mask::ScalarVortexMask, wavelength)
     charge = mask.charge
-    iszero(charge) && return (x, y) -> 1.0
+    iszero(charge) && return (x, y, x_roundoff, y_roundoff) -> 1.0
     angle = mask.rotation_rad
     λ₀ = mask.design_wavelength_m
-    return function (x, y)
-        iszero(x) && iszero(y) && return 0.0 + 0.0im
+    return function (x, y, x_roundoff, y_roundoff)
+        abs(x) <= x_roundoff && abs(y) <= y_roundoff && return 0.0 + 0.0im
         phase = charge * (atan(y, x) - angle)
         isnothing(λ₀) && return cis(phase)
         return cispi(2 * mod(phase / (2π), 1) * (λ₀ / wavelength))
@@ -104,11 +105,20 @@ function _mask_sampler(mask::FourQuadrantPhaseMask, wavelength)
     s, c = sincos(mask.rotation_rad)
     step = isnothing(mask.step_opd_m) ? -1.0 + 0.0im :
         cispi(2 * mask.step_opd_m / wavelength)
-    return function (x, y)
-        quadrant = sign(c * x + s * y) * sign(-s * x + c * y)
+    return function (x, y, x_roundoff, y_roundoff)
+        # The angular uncertainty follows the rotated coordinates. Allow for
+        # rounding of sincos and of the two products and their sum.
+        rotation_roundoff = 4eps(max(abs(x), abs(y)))
+        x_error = abs(c) * x_roundoff + abs(s) * y_roundoff + rotation_roundoff
+        y_error = abs(s) * x_roundoff + abs(c) * y_roundoff + rotation_roundoff
+        x_sign = _boundary_sign(c * x + s * y, x_error)
+        y_sign = _boundary_sign(-s * x + c * y, y_error)
+        quadrant = x_sign * y_sign
         return (1 + step + quadrant * (1 - step)) / 2
     end
 end
+
+_boundary_sign(value, roundoff) = abs(value) <= roundoff ? zero(value) : sign(value)
 
 function _require_lyot_relay(input, relay)
     _require_transmission_plane(input)
@@ -143,7 +153,9 @@ storage orientation.
 The output is the post-stop Lyot pupil, with the input pupil grid and
 normalization. Supply pupil-grid matrices or `SampledTransmissionPlan` stages
 as the optional apodizer and Lyot stop. For a finite occulting mask the
-default exterior field transmission is one. An opaque exterior uses zero.
+default exterior field transmission is one. The coarse relay's focal cells
+must cover the entire circular occulter in this case. An opaque exterior
+uses zero.
 The analytical phase masks default to zero exterior, so their modeled
 angular extent is the complete relay Fourier quadrature. Propagation does
 not extrapolate phase masks outside that sampled extent.
@@ -216,6 +228,7 @@ function LyotCoronagraphPlan(relays::Tuple{Vararg{MatrixFourierPlan}}, mask::_An
     input = propagation_input_metadata(first(relays))
     outside = _passive_transmission(real(input.numeric_type), exterior)
     focals = map(relay -> _require_lyot_relay(input, relay), relays)
+    _require_compact_mask_support(first(focals), mask, outside)
     windows = _lyot_windows(focals, mask.center_xy_rad, transitions_rad)
     sampler = _mask_sampler(mask, electric_field_wavelength(input.spectral))
     terms = map(relays, focals, windows) do relay, focal, window
@@ -247,6 +260,34 @@ function _oriented_sample(focal, index, axis, center)
     return sign * (offset + (index - 1) * pitch)
 end
 
+function _angular_roundoff(focal, index, axis, center)
+    pitch = focal.sampling[axis]
+    # The origin, sample displacement, and mask offset can nearly cancel.
+    # Bound rounding at their scale rather than that of the residual. The
+    # pitch also bounds rounding from the subcell displacement.
+    return 4eps(max(abs(focal.origin[axis]), abs(center), (index - 1) * pitch, pitch))
+end
+
+function _require_focal_disk(focal, center, radius, label)
+    for (coordinate, axis) in zip(center, _mask_coordinate_map(focal))
+        pitch = focal.sampling[axis]
+        a = _oriented_sample(focal, 1, axis, coordinate)
+        b = _oriented_sample(focal, focal.dimensions[axis], axis, coordinate)
+        min(a, b) - pitch / 2 <= -radius &&
+            max(a, b) + pitch / 2 >= radius || throw(
+            InvalidConfiguration("focal grid must cover the full $label"))
+    end
+    return nothing
+end
+
+_require_compact_mask_support(focal, mask, outside) = nothing
+function _require_compact_mask_support(focal, mask::CircularOcculter, outside)
+    if isone(outside) && !iszero(mask.radius_rad)
+        _require_focal_disk(focal, mask.center_xy_rad, mask.radius_rad, "circular occulter")
+    end
+    return nothing
+end
+
 _inside_window(r, ::Nothing) = 0.0
 function _inside_window(r, transition::Tuple)
     inner, outer = transition
@@ -269,14 +310,8 @@ function _lyot_windows(focals, center, transitions)
         i > 1 && valid[i][2] > valid[i-1][1] && throw(
             InvalidConfiguration("multiscale windows must nest"))
         coarse, fine = focals[i], focals[i+1]
-        for focal in (coarse, fine), (coordinate, axis) in
-                zip(center, _mask_coordinate_map(focal))
-            pitch = focal.sampling[axis]
-            a = _oriented_sample(focal, 1, axis, coordinate)
-            b = _oriented_sample(focal, focal.dimensions[axis], axis, coordinate)
-            min(a, b) - pitch / 2 <= -valid[i][2] &&
-                max(a, b) + pitch / 2 >= valid[i][2] || throw(
-                InvalidConfiguration("focal grid must cover the full multiscale window"))
+        for focal in (coarse, fine)
+            _require_focal_disk(focal, center, valid[i][2], "multiscale window")
         end
         all(fine.sampling .< coarse.sampling) || throw(
             InvalidConfiguration("each multiscale relay must have finer angular sampling"))
@@ -297,12 +332,14 @@ function _sample_focal_correction(focal, center, sample, supersampling, window, 
     for index in CartesianIndices(values)
         u = _oriented_sample(focal, index[x_axis], x_axis, center[1])
         v = _oriented_sample(focal, index[y_axis], y_axis, center[2])
+        x_roundoff = _angular_roundoff(focal, index[x_axis], x_axis, center[1])
+        y_roundoff = _angular_roundoff(focal, index[y_axis], y_axis, center[2])
         total = 0.0 + 0.0im
         for dv_cell in shifts, du_cell in shifts
             x, y = u + du_cell * du, v + dv_cell * dv
             r = hypot(x, y)
             weight = _window_exterior(r, previous) - _inside_window(r, next)
-            total += weight * (sample(x, y) - outside)
+            total += weight * (sample(x, y, x_roundoff, y_roundoff) - outside)
         end
         values[index] = total / supersampling^2
     end
