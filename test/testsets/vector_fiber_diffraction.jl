@@ -38,6 +38,9 @@ end
 
     replay = VectorVortexAndFiber.atmospheric_fiber_replay()
     @test replay.residual == replay.replay
+    @test replay.contrast == replay.replay_contrast
+    @test all(isfinite, replay.contrast)
+    @test 0 < sum(replay.contrast) < sum(replay.raw_contrast)
     @test sum(first, replay.residual) > sum(first, replay.raw)
     @test all(value -> 0 <= value <= 1,
         (coupling for result in (replay.raw, replay.residual) for frame in result for coupling in frame))
