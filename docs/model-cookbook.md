@@ -442,6 +442,78 @@ and [`proper-integration-guide.md`](proper-integration-guide.md). NCPA and
 path-specific static surfaces are applied on the branch where they physically
 occur.
 
+## Polarized imaging and fiber coupling
+
+Use a `JonesField` when a coherent field has separate transverse x/y
+amplitudes. Allocate it from a scalar `ElectricField` prototype, then set the
+illumination with `polarize!(vector, scalar, JonesVector(ex, ey))`. Use
+`JonesEnsemble(scalar)` and a `StokesVector` or `CoherencyMatrix` for
+partially polarized illumination with a shared spatial field. Their two
+coherent modes can propagate through the same prepared train. Detector
+intensity and the measured Stokes components add across modes in power.
+
+`prepare_vector_propagation(input, stages...)` accepts scalar propagation
+stages, constant Jones matrices and sampled `JonesMap` stages. A function of
+the preceding scalar prototype can build a sampled stage on its correct
+plane. Use `vector_vortex` on a focal grid and
+`vector_apodizing_phase_plate` on a pupil grid. The latter takes the desired
+geometric phase in radians and assigns opposite phase signs to the two
+converted circular components. Rebuild the wavelength-specific maps using
+the actual retardance for each wavelength before taking a weighted sum of
+detected intensities. A supplied `JonesMap` can also describe measured pupil
+transmission. See the published [vector vortex](https://arxiv.org/abs/0912.0311)
+and [vector apodizing phase plate](https://arxiv.org/abs/2104.11211)
+formulations.
+
+```julia
+input = polarize!(JonesEnsemble(pupil_field), pupil_field, StokesVector(1, 0, 0, 0))
+plate = x -> vector_apodizing_phase_plate(x, phase_rad; retardance_rad=pi)
+train = prepare_vector_propagation(input, plate, focal_propagation)
+result = propagate!(train)
+image = Optics.intensity!(IntensityMap(result), result)
+```
+
+For a fiber face, prepare the overlap from a monochromatic focal-plane field
+with `prepare_fiber_coupling`. `GaussianFiberMode` specifies the 1/e
+amplitude radius and a center in metres. Supply `focal_length_m` when the
+focal coordinates are angular. `StepIndexFiber` builds a weak-guidance LP
+basis from a circular core radius and the refractive indices at the modeled
+wavelength. The radial LP solutions are in ascending azimuthal and radial
+order. Cosine then sine are the channels for each positive azimuthal order.
+
+```julia
+receiver = GaussianFiberMode(4.2e-6; center_m=(0.0, 0.0))
+injection = prepare_fiber_coupling(result, receiver; focal_length_m=0.4)
+coherent_modes = couple!(injection)
+port_power = modal_power!(zeros(Float64, 1), coherent_modes)
+```
+
+`couple!` retains complex amplitudes by port and Cartesian polarization.
+An incoherent field ensemble returns separate complex products for
+each mode. `modal_power!` adds their powers. Use per-port results for a
+`FiberArray` whose face modes overlap. A `PhotonicLantern` takes an
+orthogonal entrance basis and a passive complex port transfer. Supply
+wavelength-specific measured transfers where available.
+
+Mode normalization uses the represented quadrature. Increase the grid
+extent and resolution to capture the cladding field and confirm orthogonality
+before interpreting absolute throughput. Point samples require explicit
+weights. Cell amplitudes must already include the square root of the same
+weights. At high numerical aperture, longitudinal fields and coupling
+between guided vector modes require a different physical model. See the
+[weak-guidance LP eigenproblem](https://doi.org/10.1364/AO.10.002252),
+[lantern mode conversion](https://arxiv.org/abs/1503.02837), and
+[vortex fiber nulling](https://arxiv.org/abs/1809.06483).
+
+The [vector vortex and fiber example](../examples/integrations/vector_vortex_and_fiber.jl)
+runs a three-wavelength charge-2 Lyot experiment and a two-layer seeded AO
+residual replay feeding Gaussian and vortex-nulling receivers. Its
+coronagraph uses finite focal Fourier quadrature with a sampled Lyot stop.
+The `vector-optics` CPU selector compares complex samples and power with
+matched HCIPy fields and independently checks Malus's law, retardance
+leakage, Gaussian overlaps and LP core boundary matching. The example
+reports optical throughputs in dimensionless units.
+
 ## Choosing The Entry Surface
 
 Use:
