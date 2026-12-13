@@ -68,6 +68,54 @@ function test_coronagraphy_core(device)
         @test_throws InvalidConfiguration Optics.SampledTransmissionPlan(field, amplitudes; opd_m=fill(Inf, 3, 4))
         @test_throws InvalidConfiguration Optics.PerfectCoronagraphPlan(field, zeros(3, 4))
     end
+    @testset "Analytical focal mask boundaries" begin
+        pitch = 3.8e-7
+        field = coronagraph_test_field(device, ComplexF64[1 + i/8 + im*j/4
+            for i in 1:5, j in 1:5])
+        relay(center=(0, 0)) = Optics.MatrixFourierPlan(field; dimensions=(5, 5),
+            sampling=(pitch, pitch), center)
+        centered = relay()
+        @test Optics.LyotCoronagraphPlan(centered, CircularOcculter(2.5pitch)) isa
+            Optics.LyotCoronagraphPlan
+        @test_throws InvalidConfiguration Optics.LyotCoronagraphPlan(
+            centered, CircularOcculter(2.51pitch))
+        truncated = CircularOcculter(2pitch; center_xy_rad=(0.75pitch, 0))
+        @test_throws InvalidConfiguration Optics.LyotCoronagraphPlan(centered, truncated)
+        @test Optics.LyotCoronagraphPlan(centered, truncated; exterior=0) isa
+            Optics.LyotCoronagraphPlan
+
+        function result(propagation, mask)
+            plan = Optics.LyotCoronagraphPlan(propagation, mask; exterior=0)
+            train = prepare_optical_train(field, plan)
+            output = ElectricField(field, train)
+            propagate!(output, field, train)
+            return Array(field_values(output))
+        end
+
+        # This on-sample displacement winds up nonzero if one first builds the
+        # absolute origin and then subtracts the mask center in floating point.
+        center = (-2.89pitch, 0.0)
+        displaced = relay(center)
+        offsets = (-2:2) .* pitch
+        for shift in (0.0, 1e-9pitch)
+            expected = [x == shift && iszero(y) ? 0im : cis(2atan(y, x - shift))
+                        for x in offsets, y in offsets]
+            positioned = ScalarVortexMask(2; center_xy_rad=(center[1] + shift, 0.0))
+            @test result(displaced, positioned) ≈ result(displaced, expected) rtol=2e-12
+        end
+
+        rotated = FourQuadrantPhaseMask(; rotation_rad=π/2)
+        quadrant = ComplexF64[-sign(y) * sign(x) for x in offsets, y in offsets]
+        @test result(centered, rotated) ≈ result(centered, quadrant) rtol=2e-12
+        # A true rotation off the axes moves the noncentral axis samples into
+        # a quadrant. Only the center still averages the two transmissions.
+        near_rotation = π/2 - 1e-9
+        c, s = cos(near_rotation), sin(near_rotation)
+        near_quadrant = ComplexF64[sign(c*x + s*y) * sign(-s*x + c*y)
+                         for x in offsets, y in offsets]
+        @test result(centered, FourQuadrantPhaseMask(; rotation_rad=near_rotation)) ≈
+            result(centered, near_quadrant) rtol=2e-12
+    end
     return nothing
 end
 
