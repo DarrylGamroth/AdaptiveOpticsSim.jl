@@ -1,0 +1,5 @@
+route,execution,frames,median_ns,p95_ns,mean_ns,host_allocated_bytes,device_allocated_bytes,graph_launches_per_frame,kernels_per_frame,event_synchronizations_per_frame,host_to_device_bytes_per_frame,device_to_host_bytes_per_frame
+matched,ordinary,2000,3978832.0,4000048.0,3980117.73,0,0,14,161,12,249696,842
+matched,composed,2000,3904462.5,3923134.0,3904678.35,0,0,1,166,1,249696,3
+independent,ordinary,2000,3939903.5,3953081.05,3940355.93,0,0,15,149,13,249696,1158
+independent,composed,2000,3844835.5,3859257.05,3841846.65,0,0,1,152,1,249696,3

@@ -118,11 +118,11 @@ function execution_snapshot(owner)
     s = owner.state
     return (exposures,(s.last_end_ns,s.generation,s.sequence,s.domain,s.lost_samples,s.discontinuities,s.rejected))
 end
-function execution_feed!(emit,owner,start,span,sequence;generation=UInt64(1),
-        opd=zeros(Float32,4,4),amplitude=ones(Float32,4,4))
-    step_external_pupil!(emit,owner,opd,amplitude,
-        ModelTimestamp(start),ModelDuration(span);domain=ntuple(_ -> UInt8(1),16),
-        generation,sequence=UInt64(sequence))
+function execution_feed!(emit, owner, start, span, sequence; generation=UInt64(1),
+        opd=zeros(Float32, 4, 4), amplitude=ones(Float32, 4, 4), kwargs...)
+    return step_external_pupil!(emit, owner, opd, amplitude,
+        ModelTimestamp(start), ModelDuration(span); domain=ntuple(_ -> UInt8(1), 16),
+        generation, sequence=UInt64(sequence), kwargs...)
 end
 
 function test_external_pupil_validation(target)
@@ -270,12 +270,14 @@ function test_external_exposure_pipeline(target)
 end
 
 function test_external_exposure_callback_failure(target)
-    @testset "external callback throw preserves original partial commit and reset" begin
+    @testset "Interleaved callback failure preserves partial commit and reset" begin
         snapshots = map((false,true)) do captured
             owner,_ = exposure_execution_owner(target;captured)
             @test execution_feed!((args...) -> nothing,owner,0,2,1)
             before_later = execution_snapshot(owner)[1].second
-            @test_throws ErrorException execution_feed!((args...) -> error("consumer rejected frame"),owner,2,2,2)
+            reject = (args...) -> error("consumer rejected frame")
+            @test_throws "consumer rejected frame" execution_feed!(reject, owner, 2, 2, 2;
+                interleave_callbacks=true)
             after = execution_snapshot(owner)
             @test after[1].second == before_later
             @test owner.exposures.first.covered_ns == 4 && owner.exposures.first.start_ns == 0
@@ -317,7 +319,8 @@ function test_external_exposure_callback_mutation(target,mutate!,finish!;
                 message = response_on_second ? "scaled photon rate" : "intensity must be"
                 try
                     span = mutation === :later_observation ? 2 : 4
-                    @test_throws message execution_feed!(callback,owner,2,span,2)
+                    @test_throws message execution_feed!(callback, owner, 2, span, 2;
+                        interleave_callbacks=true)
                 finally
                     finish!()
                 end

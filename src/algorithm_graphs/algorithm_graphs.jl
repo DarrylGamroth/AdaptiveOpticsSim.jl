@@ -191,6 +191,7 @@ include("boundaries/hil_boundary.jl")
 include("boundaries/calibration_boundary.jl")
 include("boundaries/output_snapshot.jl")
 include("boundaries/external_pupil.jl")
+include("boundaries/external_frame.jl")
 
 include("api.jl")
 

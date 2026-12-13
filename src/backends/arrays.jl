@@ -430,6 +430,11 @@ end
 # recording are cold work and may allocate host bookkeeping. Backend extensions
 # retain both the native graph and executable handles in one concrete owner.
 #
+# Compose fixed-storage captures. Each stage runs its checks, then selects
+# one of two child sequences from the bitwise OR of the device flags.
+_supports_conditional_graphs(context) = false
+function _capture_conditional_graph end
+
 function _capture_prepared_device_graph(
     ::F,
     context::_AbstractPreparedDeviceExecutionContext,

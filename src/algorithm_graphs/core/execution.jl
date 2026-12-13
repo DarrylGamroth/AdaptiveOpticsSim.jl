@@ -149,11 +149,7 @@ end
 _submit_graph_step!(graph::PreparedAlgorithmGraph) =
     _submit_graph_step!(graph, graph.nodes, Returns(nothing))
 
-# A composed caller may supply an already-validated first node's enqueue
-# operation and leave the remaining nodes on the ordinary submission path.
-function _submit_graph_step!(graph::PreparedAlgorithmGraph, nodes::NamedTuple,
-        enqueue_first!::F) where {F}
-    state = graph.state
+function _check_graph_submission(state)
     state.failed && throw(AlgorithmGraphError(
         "the algorithm graph is stopped after a failed step; reset it before reuse",
     ))
@@ -161,8 +157,22 @@ function _submit_graph_step!(graph::PreparedAlgorithmGraph, nodes::NamedTuple,
     state.submission_id == typemax(UInt64) && throw(AlgorithmGraphError(
         "algorithm graph submission identifier is exhausted",
     ))
+    return nothing
+end
+
+function _reserve_graph_step!(state)
     state.submission_id += UInt64(1)
     state.pending = true
+    return nothing
+end
+
+# A composed caller may supply an already-validated first node's enqueue
+# operation and leave the remaining nodes on the ordinary submission path.
+function _submit_graph_step!(graph::PreparedAlgorithmGraph, nodes::NamedTuple,
+        enqueue_first!::F) where {F}
+    state = graph.state
+    _check_graph_submission(state)
+    _reserve_graph_step!(state)
     try
         _preflight_prepared_graph_execution!(graph.execution, nodes)
         _with_prepared_device_execution_context(graph.context) do
@@ -231,6 +241,11 @@ function _finish_pending_graph_step!(graph::PreparedAlgorithmGraph, complete,
         state.pending = false
         rethrow()
     end
+    _commit_graph_step!(state)
+    return nothing
+end
+
+function _commit_graph_step!(state)
     state.step_sequence += UInt64(1)
     state.pending = false
     return nothing

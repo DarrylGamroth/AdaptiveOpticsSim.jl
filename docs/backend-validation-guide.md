@@ -646,7 +646,8 @@ python3 benchmarks/check_cuda_capture.py "$trace"/*.sqlite
 ~~~
 
 The [checker](../benchmarks/check_cuda_capture.py) associates work with
-the host submission range by correlation ID. It requires four warmed
+the host submission range by correlation ID. Each range must contain exactly
+one graph launch and every recorded kernel must belong to it. It requires four warmed
 steps per instrument graph and CAL2 branch. For SPIDERS it requires four
 shared submissions and two independent submissions, one per chopping
 phase. The SPIDERS ranges include external input handling, optical
@@ -657,8 +658,64 @@ The [0.4.0 capture counts](../benchmarks/results/platform/2026-12-12-optical-val
 from Nsight Systems 2026.3.2 on the RTX 3080 cover 34 submissions. All
 4,878 kernels had graph and node IDs and correlated to `cuGraphLaunch`.
 Each REVOLT, GPI2 and CAL2 step issued one graph launch. SPIDERS issued
-14 per shared submission and 15 per independent submission. Its validation,
-propagation and camera operations use separately prepared graphs.
+14 per shared submission and 15 per independent submission.
+
+### SPIDERS complete exposure replay
+
+The SPIDERS replay uses [automatic CUDA frame capture](proper-integration-guide.md#capturing-a-complete-exposure-on-cuda)
+through ordinary instrument preparation. It checks that both detectors have
+committed by the first CUDA callback. Only the timing benchmark reads
+`AOS_CAPTURE_FRAME=0` to request `interleave_callbacks=true` for the control
+measurements. The reference comparisons, coronagraph and trace always use
+default delivery. Run timing separately from the profiler.
+
+~~~bash
+AOS_CAPTURE_FRAME=0 julia --startup-file=no --threads=1 --project=test/instruments \
+    test/spiders_external_pupil.jl cuda ../adaptive-optics-simulations timing 2000 \
+    > spiders-interleaved.toml
+julia --startup-file=no --threads=1 --project=test/instruments \
+    test/spiders_external_pupil.jl cuda ../adaptive-optics-simulations timing 2000 \
+    > spiders-default.toml
+~~~
+
+The [timings](../benchmarks/results/platform/2026-12-12-optical-validation/spiders-frame-times.csv)
+and [summary](../benchmarks/results/platform/2026-12-12-optical-validation/spiders-frame-summary.csv)
+use the RTX 3080 and instrument versions above. The comparison ran ordinary
+delivery first, then complete frames in the same Julia process. Each block
+includes 2,000 timed submissions after 64 warmups. Both cameras and both
+chopping phases are active. Each submission includes host pupil staging,
+optical propagation, validation, detector readout, completion and two
+callbacks. Test-only image copies and CPU comparisons run outside timing.
+
+| Live inputs | Graph launches | Median before → after | p95 before → after |
+|---|---:|---:|---:|
+| Matched | 14 → 1 | 3.979 → 3.904 ms | 4.000 → 3.923 ms |
+| Independent | 15 → 1 | 3.940 → 3.845 ms | 3.953 → 3.859 ms |
+
+Nsight Systems recorded six launches for six warmed submissions. All 968
+kernel executions belonged to those launches. The parent graph trades a
+few extra device operations for fewer host decisions. Kernel counts rose
+from 161 to 166 per matched frame and from 149 to 152 per independent
+frame. Host event synchronizations fell from 12 and 13 respectively to
+one. Each frame copied three status bytes back to the host. Pupil input
+traffic stayed at 249,696 bytes per frame.
+
+All four blocks allocated zero host and device bytes. All 19 comparisons
+against independent CPU propagation produced identical error values before
+and after capture. The maximum relative image error was 3.42 × 10⁻⁶ and
+the maximum relative flux error was 2.69 × 10⁻⁶.
+
+A separate run through the default `prepare_external_pupil` and
+`step_external_pupil!` calls reproduced all 19 comparisons. Over 2,000 frames
+per route, the medians were 3.915 ms matched and 3.852 ms independent.
+Neither route allocated host or device memory during warmed replay.
+
+The host allocation check covers the entire Julia process. During a later
+interleaved control run, a 12,000-frame allocation profile traced intermittent
+allocations to Julia timer callbacks and CUDA.jl resource cleanup while the
+caller yielded. Both routes subsequently passed the zero-byte check. If a
+block reports nonzero bytes, inspect the allocation stacks before attributing
+them to frame submission.
 
 ## Performance Evidence
 

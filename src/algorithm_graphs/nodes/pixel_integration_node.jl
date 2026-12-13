@@ -257,8 +257,11 @@ function _enqueue_pixel_integration!(style::AcceleratorStyle, owner)
     return nothing
 end
 
-function _check_pixel_integration(validation::_PixelIntegrationValidation)
-    iszero(only(validation.host)) || throw(AlgorithmGraphError(
+_check_pixel_integration(validation::_PixelIntegrationValidation) =
+    _check_pixel_flux(iszero(only(validation.host)))
+
+function _check_pixel_flux(valid)
+    valid || throw(AlgorithmGraphError(
         "pixel integration requires finite nonnegative cell-integrated flux"))
     return nothing
 end

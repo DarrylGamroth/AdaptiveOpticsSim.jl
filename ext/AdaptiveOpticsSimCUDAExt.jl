@@ -746,6 +746,8 @@ function Backends._launch_prepared_device_graph!(captured::CUDAPreparedDeviceGra
     return nothing
 end
 
+include("cuda_conditional_graph.jl")
+
 struct CUDAOutputSnapshot{D,H,V,C,S,T}
     device_values::D
     host_owner::H
