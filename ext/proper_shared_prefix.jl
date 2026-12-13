@@ -320,6 +320,11 @@ function _prepare_shared_train_validation(
     end
 end
 
+function AOG._prepare_coordinated_frames(
+        owner::SharedOpticalTrainOwner{P,B,G,I,<:SharedTrainValidation}, plant) where {P,B,G,I}
+    return AOG._capture_external_frames(plant, owner.validation.runtime)
+end
+
 function AOG._shared_prefix_inputs_match(owner::SharedOpticalTrainOwner, include_pupil::Bool=true)
     return _shared_prefix_inputs_match(owner.validation, owner.inputs, include_pupil)
 end

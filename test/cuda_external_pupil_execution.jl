@@ -56,6 +56,9 @@ end
         name === :first && (completed_at_callback[] = CUDA.isdone(stream))
         return nothing
     end
+    # The cooperative CUDA wait also services Julia timers. Warm libuv's
+    # callback before a background timer first fires inside @allocated.
+    wait(Timer(0))
     for sequence in 1:2:9
         external_pupil_step_host_bytes(emit, owner, opd, amplitude, sequence)
         completed_at_callback[] = false

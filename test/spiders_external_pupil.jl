@@ -65,7 +65,14 @@ function compare(actual, expected; image_rtol, flux_rtol)
     return (; image_error, flux_error, total, reference)
 end
 
-function matched_submission(plant, pupil, amplitude, period)
+function submit_pupil!(emit::F, plant, pupil, amplitude, period, sequence; kwargs...) where {F}
+    @assert step_external_pupil!(emit, plant, pupil, amplitude,
+        ModelTimestamp((sequence - 1) * period), ModelDuration(period);
+        domain=DOMAIN, generation=UInt64(1), sequence=UInt64(sequence), kwargs...)
+    return nothing
+end
+
+function matched_submission(plant, pupil, amplitude, period; kwargs...)
     counts = Ref((llowfs=0, fringed=0, unfringed=0))
     function emit(name, image, metadata)
         (; llowfs, fringed, unfringed) = counts[]
@@ -74,12 +81,7 @@ function matched_submission(plant, pupil, amplitude, period)
             fringed=fringed + (phase === :fringed), unfringed=unfringed + (phase === :unfringed))
         return nothing
     end
-    function submit(sequence)
-        @assert step_external_pupil!(emit, plant, pupil, amplitude,
-            ModelTimestamp((sequence - 1) * period), ModelDuration(period);
-            domain=DOMAIN, generation=UInt64(1), sequence=UInt64(sequence))
-        return nothing
-    end
+    submit(sequence) = submit_pupil!(emit, plant, pupil, amplitude, period, sequence; kwargs...)
     return submit, counts
 end
 
@@ -134,8 +136,50 @@ function time_matched_frames!(submit, counts, plant, coordinated, first_sequence
     return elapsed_ns
 end
 
+function measure_cuda_frames!(submit, counts, start, frames)
+    for sequence in start:start+WARMUP_FRAMES-1
+        submit(sequence)
+    end
+    check_matched_frames!(counts, WARMUP_FRAMES)
+    elapsed_ns = Vector{Int}(undef, frames)
+    first_sequence = start + WARMUP_FRAMES
+    CUDA.synchronize()
+    before = AllocStats.alloc_bytes
+    host = @allocated for index in eachindex(elapsed_ns)
+        start_ns = time_ns()
+        submit(first_sequence + index - 1)
+        elapsed_ns[index] = Int(time_ns() - start_ns)
+    end
+    device = AllocStats.alloc_bytes - before
+    CUDA.synchronize()
+    check_matched_frames!(counts, frames)
+    return (; elapsed_ns, host, device)
+end
+
 function timing_replay!(plant, pupil, amplitude, period, coordinated, frames)
-    submit, counts = matched_submission(plant, pupil, amplitude, period)
+    # Only the timing control requests interleaved camera delivery.
+    control = BACKEND == "cuda" && get(ENV, "AOS_CAPTURE_FRAME", "1") == "0"
+    options = control ? (; interleave_callbacks=true) : (;)
+    submit, counts = matched_submission(plant, pupil, amplitude, period; options...)
+    if BACKEND == "cuda"
+        # Warm the measurement loop separately from the measured blocks.
+        measure_cuda_frames!(submit, counts, 5, 2)
+        first_sequence = 5 + WARMUP_FRAMES + 2
+        matched = measure_cuda_frames!(submit, counts, first_sequence, frames)
+        first_sequence += WARMUP_FRAMES + frames
+        check_matched_step(plant, coordinated, first_sequence - 1)
+        llowfs = plant.graphs.llowfs
+        AG.copyto_graph_input!(llowfs, :dm_opd, zeros(Float32, size(graph_input(llowfs, :dm_opd))))
+        independent = measure_cuda_frames!(submit, counts, first_sequence, frames)
+        @assert AG.optical_execution_graph(plant, :llowfs) === llowfs
+        for block in (matched, independent)
+            @assert block.host == block.device == 0 (block.host, block.device)
+        end
+        return (; capture_frame=!control, warmup_frames=WARMUP_FRAMES, matched.elapsed_ns,
+            independent_ns=independent.elapsed_ns, host_bytes=matched.host,
+            device_bytes=matched.device, independent_host_bytes=independent.host,
+            independent_device_bytes=independent.device)
+    end
     time_matched_frames!(submit, counts, plant, coordinated, 5, WARMUP_FRAMES)
     elapsed_ns = time_matched_frames!(
         submit, counts, plant, coordinated, 5 + WARMUP_FRAMES, frames)
@@ -234,16 +278,10 @@ function coronagraph_control(source, name, plant, reference, amplitude, period, 
                 channel === :scc || return nothing
                 @assert metadata.chopped_image_kind === phase
                 @assert metadata.sequence == sequence
-                pixels = AG._with_prepared_device_execution_context(
-                    plant.observations.scc.response.graph.context) do
-                    Array(image)
-                end
-                push!(frames, pixels)
+                push!(frames, Array(image))
                 return nothing
             end
-            @assert step_external_pupil!(emit, plant, pupil, amplitude,
-                ModelTimestamp((sequence - 1) * period), ModelDuration(period);
-                domain=DOMAIN, generation=UInt64(1), sequence=UInt64(sequence))
+            submit_pupil!(emit, plant, pupil, amplitude, period, sequence)
         end
         @assert length(frames) == 2 && frames[1] != frames[2]
         return frames
@@ -354,13 +392,15 @@ function replay(instrument, target, additional_replay, observe_fields!)
         events = Symbol[]
         function emit(name, image, metadata)
             push!(events, name)
-            observation = plant.observations[name]
+            # The first CUDA callback sees both detectors committed. On other
+            # backends the SCC observation follows the LLOWFS callback.
+            scc = plant.observations.scc.response.graph
+            pending = name === :llowfs && BACKEND != "cuda"
+            @assert graph_step_sequence(scc) == (pending ? sequence - 1 : sequence)
             index = name === :llowfs ? 1 : active
             @assert Accelerator === nothing || Accelerator.stream() == graphs[index].context.stream
             cpu_intensity = graph_output(reference[index], :intensity)
-            pixels = AG._with_prepared_device_execution_context(observation.response.graph.context) do
-                Array(image)
-            end
+            pixels = Array(image)
             @assert metadata.pts == (sequence - 1) * period && metadata.duration == period
             @assert metadata.sequence == sequence && metadata.generation == 1
             @assert metadata.quantity === :detector_frame
@@ -375,9 +415,7 @@ function replay(instrument, target, additional_replay, observe_fields!)
             return nothing
         end
 
-        @assert step_external_pupil!(emit, plant, pupil, amplitude,
-            ModelTimestamp((sequence - 1) * period), ModelDuration(period);
-            domain=DOMAIN, generation=UInt64(1), sequence=UInt64(sequence))
+        submit_pupil!(emit, plant, pupil, amplitude, period, sequence)
         @assert events == [:llowfs, :scc]
         if shared
             shared_steps += 1

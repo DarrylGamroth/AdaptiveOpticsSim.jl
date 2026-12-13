@@ -533,9 +533,9 @@ idealized masks require instrument-specific optical validation.
 ## External pupil observations
 
 `AlgorithmGraphs.prepare_external_pupil` binds a named tuple of ordinary prepared
-optical graphs on one compute device to independent `IntensityExposure` products. This is a
-transport-neutral scientific owner, not another graph executor. It uses the
-same `step_graph!` and `reset_graph!` methods as other AOS callers.
+optical graphs on one compute device to independent `IntensityExposure` products.
+Ordinary observation delivery uses the same `step_graph!` and `reset_graph!`
+methods as other AOS callers.
 `step_external_pupil!` accepts coherent host OPD/amplitude arrays, `ModelTimestamp`
 and `ModelDuration`, with an explicit source domain, generation and sequence.
 Adapters own packet formats and convert their receipts to these values.
@@ -602,6 +602,38 @@ its selected execution. Original branch graph sequences describe standalone
 execution. Failed or pending steps in either retained execution choice block
 further propagation until completion or reset, and product copies finish before
 the shared graph publishes its sequence.
+
+### Capturing a complete exposure on CUDA
+
+`prepare_external_pupil` automatically composes a CUDA graph for each chopping
+phase on eligible plants. A sample covering one aligned exposure for every
+observation uses a single graph launch.
+
+```julia
+plant = prepare_external_pupil(graphs; exposure_durations, observations)
+step_external_pupil!(emit, plant, opd, amplitude, timestamp, duration;
+    domain, generation, sequence)
+```
+
+This mode requires equal exposure periods, coordinated scalar optics with
+read-only sampling, captured CUDA graphs, a CUDA 12.3 or newer compiler and
+a driver supporting CUDA 12.8 or newer. Each optional response must be a
+single captured whole-frame detector. Each replay checks live prefix inputs on the GPU,
+selects coordinated or independent propagation, then validates all active
+intensities and photon rates before any exposure or detector can advance.
+Only the three decision bytes return to the host for bookkeeping. Image arrays
+remain on the device.
+
+Callbacks borrow read-only images on their original branch streams in
+observation order. The frame has already committed when the first callback
+runs. An exception stops subsequent callbacks and leaves the frame committed.
+Pass `interleave_callbacks=true` to `step_external_pupil!` when an earlier
+callback must run before a later observation is integrated. Partial and
+unaligned samples automatically use this order. Single-launch replay resumes
+on the next complete aligned exposure. Plants with unequal periods or
+unsupported graph configurations retain their usual per-observation delivery.
+
+### Detector responses
 
 An observation can additionally bind a prepared response graph, with explicit
 input/output names, `normalized_to_photon_rate`, metric `pixel_sampling_m`,

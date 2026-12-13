@@ -166,3 +166,157 @@ end
             bindings=(;calibration))
     end
 end
+
+# A generic two-path plant with an optional live phase screen and one noisy camera.
+# The second path can invalidate the frame after the first intensity is valid.
+function cuda_frame_plant(; second_period=ModelDuration(1_000_000), live_screen=true)
+    screen = (op="add_opd", name="correction", input="correction", size=(17,17),
+        axes=(1,2), sampling_m=(0.00025,0.00025), center_pixel=(9.0,9.0),
+        schema="test.opd-metres/1", outside_opd_m=0.0)
+    relay = ((op="lens", focal_length_m=0.12), (op="propagate", distance_m=0.12))
+    prefix = live_screen ? (screen, relay...) : relay
+    function path(scale; integrate=false)
+        config = (resolution=32, pupil_resolution=16, diameter_m=0.008, wavelength_um=1.55,
+            steps=(prefix..., (op="multiply", amplitude=scale)))
+        opd = CUDA.zeros(Float32, 16, 16)
+        screens = live_screen ? (; correction=CUDA.zeros(Float32, 17, 17)) : (;)
+        definition = cuda_opd_definition(config, opd, CUDA.ones(Float32, 16, 16), screens)
+        if integrate
+            optics = only(definition.nodes)
+            pitch = optical_sampling_m(optics.config)
+            pixels = pixel_integration_node(:pixels; input_shape=(32,32), output_shape=(32,32),
+                input_sampling_m=(pitch,pitch), output_sampling_m=(pitch,pitch),
+                input_center_pixel=(17,17), output_center_pixel=(17,17),
+                input_schema="org.adaptiveopticssim.optical-intensity/1",
+                output_schema="test.relative-pixel-flux/1", T=Float32)
+            definition = algorithm_graph((optics, pixels); inputs=definition.inputs,
+                links=(link(:optics => :output, :pixels => :input),),
+                outputs=(graph_output(:intensity, :pixels => :output),))
+        end
+        return prepare_algorithm_graph(definition; target=compute_device(opd),
+            execution=CapturedGraphExecution())
+    end
+    a, b = path(1.0; integrate=true), path(0.5)
+    pitch = optical_sampling_m(AlgorithmGraphs.prepared_graph_node(a, :optics))
+    sampling = (pitch, pitch)
+    rate = CUDA.zeros(Float32, 32, 32)
+    camera = ingaas_acquisition_node(:camera; rows=32, columns=32, pixel_sampling_m=sampling,
+        spectral_channel=:band, exposure_duration_s=0.001, quantum_efficiency=0.6,
+        rng_seed=42, photon_rate_schema="test.rate/1", frame_schema="test.frame/1")
+    graph = prepare_algorithm_graph(algorithm_graph((camera,);
+        inputs=(graph_input(:rate, :camera => :photon_rate, rate),),
+        outputs=(graph_output(:frame, :camera => :frame),)); target=compute_device(rate),
+        execution=CapturedGraphExecution())
+    response = (; graph, input=:rate, output=:frame, normalized_to_photon_rate=1e4,
+        pixel_sampling_m=sampling, exposure_duration_s=0.001, frame_schema="test.frame/1")
+    observation = (output=:intensity, sampling_node=:optics)
+    period = ModelDuration(1_000_000)
+    return prepare_external_pupil((; a, b); input_names=(opd=:opd, amplitude=:amplitude),
+        observations=(a=merge(observation, (; sampling_node=:pixels, response)), b=observation),
+        exposure_durations=(a=period, b=second_period))
+end
+
+function test_cuda_delivery(plant, opd, amplitude, domain)
+    # Observe the second camera's sequence when the first callback runs.
+    completed = UInt64[]
+    function record(name, image, metadata)
+        name === :a && push!(completed, plant.exposures.b.sequence)
+        return nothing
+    end
+    function feed(sequence, start, duration; kwargs...)
+        return step_external_pupil!(record, plant, opd, amplitude,
+            ModelTimestamp(start), ModelDuration(duration);
+            domain, generation=UInt64(1), sequence=UInt64(sequence), kwargs...)
+    end
+    @test feed(1, 0, 500_000)
+    @test isempty(completed)
+    @test feed(2, 500_000, 1_000_000)
+    @test plant.exposures.b.covered_ns == 500_000
+    @test feed(3, 1_500_000, 500_000)
+    @test feed(4, 2_000_000, 1_000_000)
+    @test feed(5, 3_000_000, 1_000_000; interleave_callbacks=true)
+    @test feed(6, 4_000_000, 1_000_000)
+    @test completed == [0, 1, 3, 3, 5]
+    @test all(e -> e.covered_ns == 0 && e.sequence == 5, values(plant.exposures))
+    reset_external_pupil!(plant)
+end
+
+function test_cuda_frame(plant)
+    @test plant.frames !== nothing
+    opd, amplitude = zeros(Float32, 16, 16), ones(Float32, 16, 16)
+    domain = ntuple(_ -> UInt8(1), 16)
+    test_cuda_delivery(plant, opd, amplitude, domain)
+    function submit(sequence, emit::F=Returns(nothing)) where {F}
+        return step_external_pupil!(emit, plant, opd, amplitude,
+            ModelTimestamp((sequence - 1) * 1_000_000), ModelDuration(1_000_000);
+            domain, generation=UInt64(1), sequence=UInt64(sequence))
+    end
+    camera = plant.observations.a.response.graph
+    draw = AlgorithmGraphs.prepared_graph_node(camera, :camera).rng.state.draw_sequence
+    screen = graph_input(plant.graphs.b, :correction)
+    @test submit(1)
+    initial = Array(graph_output(camera, :frame))
+    @test any(!iszero, initial)
+    @test !submit(1)
+    @test submit(2)
+    @test (@allocated submit(3)) == 0
+    @test graph_step_sequence(plant.propagation.graph) == 3
+    @test Array(plant.exposures.b.image) ≈ 0.25 .* Array(plant.exposures.a.image)
+    previous = (Array(draw), Array(graph_output(camera, :frame)), Array(plant.exposures.b.image))
+    CUDA.stream!(CUDA.CuStream()) do
+        fill!(screen, Float32(NaN))
+    end
+    @test_throws "intensity must be" submit(4)
+    @test previous == (Array(draw), Array(graph_output(camera, :frame)), Array(plant.exposures.b.image))
+    @test graph_step_sequence(camera) == plant.state.sequence == 3
+    @test all(exposure -> exposure.sequence == 3, values(plant.exposures))
+    fill!(screen, 2f-7)
+    @test submit(4)
+    @test (@allocated submit(5)) == 0
+    @test AlgorithmGraphs.optical_execution_graph(plant, :b) === plant.graphs.b
+    @test graph_step_sequence(camera) == 5
+    fill!(screen, 0)
+    @test_throws "callback" submit(6, (args...) -> error("callback"))
+    @test plant.state.sequence == graph_step_sequence(camera) == plant.exposures.b.sequence == 6
+    @test !submit(6)
+    # A raw-plane validation failure stops the graph and suppresses the camera.
+    first_screen = graph_input(plant.graphs.a, :correction)
+    fill!(first_screen, Float32(NaN))
+    last_draw = Array(draw)
+    @test_throws "pixel integration requires" submit(7)
+    @test graph_failed(plant.graphs.a)
+    @test Array(draw) == last_draw
+    fill!(first_screen, 0)
+    @test_throws AlgorithmGraphError submit(7)
+    reset_external_pupil!(plant)
+    @test iszero(only(Array(draw)))
+    @test submit(1)
+    @test Array(graph_output(camera, :frame)) == initial
+    # Overflow on the shared path must not replace the last good branch products.
+    previous_images = map(g -> Array(graph_output(g, :intensity)), plant.graphs)
+    previous_draw = Array(draw)
+    fill!(amplitude, 1f20)
+    @test_throws "pixel integration requires" submit(2)
+    @test graph_failed(plant.propagation.graph)
+    @test map(g -> Array(graph_output(g, :intensity)), plant.graphs) == previous_images
+    @test Array(draw) == previous_draw
+    @test Array(graph_output(camera, :frame)) == initial
+end
+
+@testset "Conditional CUDA exposure and detector commit" begin
+    @test cuda_frame_plant(; second_period=ModelDuration(2_000_000)).frames === nothing
+    plant = cuda_frame_plant()
+    if CUDA.driver_version() >= v"12.8" && CUDA.compiler_version() >= v"12.3"
+        test_cuda_frame(plant)
+        # Pupil-only trains have no runtime comparison graph before propagation.
+        fixed = cuda_frame_plant(; live_screen=false)
+        @test fixed.frames !== nothing
+        @test step_external_pupil!(Returns(nothing), fixed, zeros(Float32, 16, 16),
+            ones(Float32, 16, 16), ModelTimestamp(0), ModelDuration(1_000_000);
+            domain=ntuple(_ -> UInt8(1), 16), generation=UInt64(1), sequence=UInt64(1))
+        @test graph_step_sequence(fixed.propagation.graph) == 1
+        @test Array(fixed.exposures.b.image) ≈ 0.25 .* Array(fixed.exposures.a.image)
+    else
+        @test plant.frames === nothing
+    end
+end

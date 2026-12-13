@@ -236,10 +236,14 @@ function _validate_external_intensity!(execution::_ExternalExposureExecution, in
             execution.context, parent(execution.host_validation), execution.validation)
         Backends._synchronize_context_blocking!(execution.context)
     end
-    # Validation is complete before admission or exposure mutation.
-    all(flag -> iszero(flag & UInt8(1)),execution.host_validation) ||
+    _check_intensity_flags(reduce(|, execution.host_validation; init=UInt8(0)))
+    return nothing
+end
+
+function _check_intensity_flags(flags)
+    iszero(flags & UInt8(1)) ||
         throw(AlgorithmGraphError("intensity must be real, finite, nonnegative and representable as Float64"))
-    response === nothing || all(flag -> iszero(flag & UInt8(2)),execution.host_validation) ||
+    iszero(flags & UInt8(2)) ||
         throw(AlgorithmGraphError("scaled photon rate exceeds response input precision"))
     return nothing
 end
@@ -378,7 +382,7 @@ one intensity output and sampling node per graph; input names bind the two
 pupil quantities explicitly. Transport adapters retain ownership of packet
 formats and convert their metadata to model timestamps/durations.
 """
-struct PreparedExternalPupil{G,E,A,O,I,P,X,S}
+struct PreparedExternalPupil{G,E,A,O,I,P,X,S,F}
     graphs::G
     exposures::E
     pupil_opd::A
@@ -389,6 +393,7 @@ struct PreparedExternalPupil{G,E,A,O,I,P,X,S}
     exposure_execution::X
     sampling_nodes::S
     readonly_sampling::Bool
+    frames::F
     state::_ExternalPupilState
 end
 
@@ -406,8 +411,11 @@ function PreparedExternalPupil(graphs, exposures, pupil_opd, pupil_amplitude,
             _readonly_optical_sampling(prepared_graph_node(graph, observation.sampling_node))
         end
     end
+    frames = readonly_sampling ? _prepare_external_frames(propagation,
+        (; graphs, exposures, observations, propagation, exposure_execution)) : nothing
     return PreparedExternalPupil(graphs, exposures, pupil_opd, pupil_amplitude,
-        observations, input_names, propagation, exposure_execution, sampling_nodes, readonly_sampling, state)
+        observations, input_names, propagation, exposure_execution, sampling_nodes,
+        readonly_sampling, frames, state)
 end
 
 # Optional numerical extensions may prepare coordinated propagation for a
@@ -625,6 +633,12 @@ graphs for that sample. Inputs used only by suffixes remain branch-specific.
 Unsupported topologies retain independent execution. Query
 [`optical_execution_graph`](@ref) for the graph that actually propagates a path;
 original branch graph sequences describe only their standalone use.
+
+Coordinated CUDA graphs with equal exposure periods, read-only sampling and
+optional single-node captured frame detectors automatically compose complete
+exposures into one graph per chopping phase when the driver and compiler support
+conditional graphs. Other configurations keep their usual execution policy.
+See [`step_external_pupil!`](@ref) for the callback and partial-exposure rules.
 """
 function prepare_external_pupil(graphs::NamedTuple;exposure_durations::NamedTuple,
         observations::NamedTuple,input_names=(opd=:pupil_opd,amplitude=:pupil_amplitude))
@@ -756,7 +770,20 @@ _propagate_external_pupil!(::Nothing, prepared, start, finish) = false
 function _propagate_external_pupil!(propagation, prepared, start, finish)
     # A sample may use either execution mode. Neither mode may bypass a
     # failure or an outstanding standalone step in the other retained owner.
-    _require_external_pupil_graph_ready(propagation.graph)
+    _stage_external_branches!(prepared)
+    owner = prepared_graph_node(propagation.graph, Val(:propagation))
+    # Pupil quantities were just staged identically by this sole owner. The
+    # exposed joint graph still checks every prefix input on direct submission.
+    propagation.state.shared = _shared_prefix_inputs_match(owner, false)
+    propagation.state.shared || return false
+    graph = propagation.graph
+    _submit_graph_step!(graph, Base.tail(graph.nodes), _enqueue_matched_prefix!)
+    _finish_pending_graph_step!(graph, () -> _publish_external_pupil_propagation!(propagation))
+    return true
+end
+
+function _stage_external_branches!(prepared)
+    _require_external_pupil_graph_ready(prepared.propagation.graph)
     # Tuple mapping keeps each heterogeneous graph and observation concrete.
     map(values(prepared.graphs), values(prepared.observations)) do graph, observation
         foreach(_require_external_pupil_graph_ready, _observation_graphs(graph, observation))
@@ -766,17 +793,7 @@ function _propagate_external_pupil!(propagation, prepared, start, finish)
             _stage_external_pupil!(graph, prepared)
         end
     end
-    owner = prepared_graph_node(propagation.graph, Val(:propagation))
-    # Pupil quantities were just staged identically by this sole owner. The
-    # exposed joint graph still checks every prefix input on direct submission.
-    propagation.state.shared = _shared_prefix_inputs_match(owner, false)
-    propagation.state.shared || return false
-    # Only the propagation node has been checked. Submit its downstream
-    # pixel nodes normally, using this match for this submission alone.
-    graph = propagation.graph
-    _submit_graph_step!(graph, Base.tail(graph.nodes), _enqueue_matched_prefix!)
-    _finish_pending_graph_step!(propagation.graph, () -> _publish_external_pupil_propagation!(propagation))
-    return true
+    return nothing
 end
 
 function _prepare_external_pupil_publication(graph, bindings)
@@ -901,6 +918,12 @@ function _emit_observation!(emit::F, execution::_ExternalExposureExecution, cont
     end
 end
 
+function _exposure_metadata(pts, duration, generation, sequence, sampling, kind)
+    metadata = (; pts=model_nanoseconds(pts), duration=UInt64(model_nanoseconds(duration)),
+        generation, sequence, sampling_m=sampling)
+    return kind === nothing ? metadata : merge(metadata, (; chopped_image_kind=kind))
+end
+
 function _integrate_observation!(emit::F, name, graph, observation, exposure, execution,
         sampling_node, timestamp, duration, generation, validated, kind=nothing) where {F}
     sampling = optical_sampling_m(prepared_graph_node(graph, sampling_node))
@@ -908,9 +931,7 @@ function _integrate_observation!(emit::F, name, graph, observation, exposure, ex
     response = _observation_response(observation)
     callback_context = graph.context
     receive = function (image,pts,exposure,output_sequence)
-        metadata = (;pts=model_nanoseconds(pts),duration=UInt64(model_nanoseconds(exposure)),
-            generation,sequence=output_sequence,sampling_m=sampling)
-        kind === nothing || (metadata = merge(metadata,(;chopped_image_kind=kind)))
+        metadata = _exposure_metadata(pts, exposure, generation, output_sequence, sampling, kind)
         if response === nothing
             _emit_observation!(emit,execution,callback_context,name,image,metadata)
         else
@@ -1014,7 +1035,7 @@ end
 
 """
     step_external_pupil!(emit, prepared, opd, amplitude, timestamp, duration;
-        domain, generation, sequence, lost_samples=0)
+        domain, generation, sequence, lost_samples=0, interleave_callbacks=false)
 
 Validate/copy a coherent external host pupil, propagate every ordinary AOS graph,
 then integrate intensity. Validate that host values convert to finite values at
@@ -1026,20 +1047,26 @@ older-generation samples are rejected with `false`. Different domains require
 repreparation. `emit(name,image,metadata)` runs synchronously with a completed
 borrowed image. Copy the image before retaining it. A callback that queues
 asynchronous GPU work on its own buffers manages that work's completion.
+For a complete aligned sample on an eligible CUDA plant, all observations
+commit before the first callback. Borrow the images read-only. A callback
+exception stops delivery and leaves the frame committed. Pass
+`interleave_callbacks=true` when a callback must run before the next observation
+is integrated. Partial or unaligned samples always use that observation order.
 No transport or controller runs in this API.
 Chopped observations classify the actual model-time exposure, not receive or
 emission parity. A gap discards partial coverage without moving the phase origin.
 """
 function step_external_pupil!(emit::F,prepared::PreparedExternalPupil,opd::AbstractMatrix,
         amplitude::AbstractMatrix,timestamp::ModelTimestamp,duration::ModelDuration;
-        domain::NTuple{16,UInt8},generation::UInt64,sequence::UInt64,lost_samples::UInt64=UInt64(0)) where {F}
+        domain::NTuple{16,UInt8}, generation::UInt64, sequence::UInt64,
+        lost_samples::UInt64=UInt64(0), interleave_callbacks::Bool=false) where {F}
     return _step_external_pupil!(
         emit, prepared, opd, amplitude, timestamp, duration, domain, generation, sequence,
-        lost_samples, Val(false))
+        lost_samples, Val(false), interleave_callbacks)
 end
 
 function _step_external_pupil!(emit::F, prepared, opd, amplitude, timestamp, duration,
-        domain, generation, sequence, lost_samples, reuse) where {F}
+        domain, generation, sequence, lost_samples, reuse, interleave_callbacks=false) where {F}
     size(opd)==size(amplitude)==size(prepared.pupil_opd) || throw(DimensionMismatch("pupil sample shape"))
     Base.require_one_based_indexing(opd,amplitude)
     compute_device(opd)==compute_device(amplitude)==HostComputeDevice() ||
@@ -1080,18 +1107,35 @@ function _step_external_pupil!(emit::F, prepared, opd, amplitude, timestamp, dur
         prepared.pupil_amplitude[index]=a
         prepared.pupil_opd[index]=a==0 ? 0 : opd[index]
     end
+    sample = (; timestamp, duration, generation, start, finish)
+    # A partial or offset sample needs the ordinary overlap integrator. It
+    # can rejoin frame replay at the next complete exposure boundary.
+    frame = prepared.frames !== nothing && !interleave_callbacks &&
+        span == first(prepared.exposures).duration_ns && iszero(rem(start, span)) &&
+        all(e -> e.start_ns == e.next_ns == start && iszero(e.covered_ns),
+            values(prepared.exposures))
+    if frame
+        _step_external_frame!(prepared, sample)
+    else
+        _step_external_observations!(emit, prepared, sample, reuse)
+    end
+    state.domain=domain;state.generation=generation;state.sequence=sequence
+    state.last_end_ns=finish;state.lost_samples=lost_samples
+    frame && _publish_external_frame!(emit, prepared, sample)
+    return true
+end
+
+function _step_external_observations!(emit::F, prepared, sample, reuse) where {F}
+    (; start, finish) = sample
     shared = _propagate_external_pupil!(prepared.propagation, prepared, start, finish)
     map(values(prepared.graphs), values(prepared.observations), values(prepared.exposures),
             values(prepared.exposure_execution)) do graph, observation, exposure, executions
         _validate_observation_variants!(
             prepared, graph, observation, exposure, executions, start, finish, shared, reuse)
     end
-    sample = (; timestamp, duration, generation, start, finish)
     _integrate_observations!(emit, prepared, prepared.sampling_nodes, sample, shared,
         prepared.readonly_sampling)
-    state.domain=domain;state.generation=generation;state.sequence=sequence
-    state.last_end_ns=finish;state.lost_samples=lost_samples
-    return true
+    return nothing
 end
 
 _is_stateless_optical_node(owner) = false

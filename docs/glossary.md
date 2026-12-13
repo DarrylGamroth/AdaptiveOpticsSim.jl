@@ -35,6 +35,10 @@ use `[x,y]`; publication transposes the spatial axes. A grey pupil supplies the
 same OPD and amplitude to every wavelength. Provisional registration describes
 an assumed normalized pupil correspondence, not a measured relay transform.
 
+An **external pupil frame** covers one complete, aligned exposure across the
+plant's observations. On eligible CUDA plants, `step_external_pupil!` completes
+all selected optical and detector products before the first callback by default.
+
 **Fixed-pupil warmup** (`AlgorithmGraphs.warmup_external_pupil!`) exercises an
 external-pupil model over a synthetic exposure sequence and then resets its
 optical, exposure and detector state. An eligible optical graph can reuse the

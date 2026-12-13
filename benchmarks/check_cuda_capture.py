@@ -37,6 +37,11 @@ def check_trace(database):
     """).fetchall()
     if not kernels:
         raise ValueError("No kernels recorded. Enable --cuda-graph-trace=node")
+    submissions = database.execute("""
+        SELECT r.correlationId, r.start
+        FROM CUPTI_ACTIVITY_KIND_RUNTIME r JOIN StringIds s ON s.id = r.nameId
+        WHERE s.value LIKE 'cuGraphLaunch%' OR s.value LIKE 'cudaGraphLaunch%'
+    """).fetchall()
     for graph, node, correlation, api, _, name in kernels:
         if not graph or not node or not (api or "").startswith(("cuGraphLaunch", "cudaGraphLaunch")):
             raise ValueError(f"{name} was not traced to a graph launch ({api}, {correlation=})")
@@ -45,11 +50,14 @@ def check_trace(database):
     for label, start, end in ranges:
         if label not in FRAMES:
             continue
-        launches = [k[2] for k in kernels if start <= k[4] < end]
-        if not launches:
-            raise ValueError(f"No kernels submitted in {label} at {start}")
-        assigned += len(launches)
-        yield label, len(set(launches)), len(launches)
+        launches = [call for call, time in submissions if start <= time < end]
+        if len(launches) != 1:
+            raise ValueError(f"Expected one graph launch in {label} at {start}, got {len(launches)}")
+        frame = [k for k in kernels if start <= k[4] < end]
+        if not frame or any(k[2] != launches[0] for k in frame):
+            raise ValueError(f"Incomplete graph coverage in {label} at {start}")
+        assigned += len(frame)
+        yield label, len(launches), len(frame)
     if assigned != len(kernels):
         raise ValueError(f"Assigned {assigned} of {len(kernels)} kernels to replay ranges")
 
