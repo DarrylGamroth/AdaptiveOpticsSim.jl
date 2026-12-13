@@ -381,3 +381,47 @@ Use:
 
 See [`runtime-dataflow.md`](runtime-dataflow.md) for graph ownership and
 execution order.
+
+## Complex-field derivatives at a selected plane
+
+Start with a monochromatic `ElectricField` whose incident samples include
+the operating aberration. For a disturbance after a relay, propagate the
+prefix first. Use the resulting field and the remaining complex-linear
+train. Keep coefficient units and column order unchanged across wavelengths.
+
+```julia
+using AdaptiveOpticsSim.Optics
+plan = Optics.MatrixFourierPlan(field; dimensions=(41, 37),
+    sampling=(1e-7, 1e-7), center=(2e-6, 0.0))
+suffix = Optics.MatrixFourierPropagation(field, plan)
+owner = Optics.prepare_field_response(field, suffix, Optics.OPDPerturbation)
+direction = ElectricField(field, suffix)
+Optics.field_response!(direction, owner, opd_change_m)
+result = Optics.linearize(owner, modes; max_bytes=64 * 1024^2)
+J = similar(result.response, real(eltype(result.response)))
+Optics.intensity_jacobian!(J, result)
+```
+
+Each column in `modes` is one vectorized sampled shape in the incident
+grid. Use one owner for each wavelength and re-prepare after changing the
+operating point. For real coefficients c, E ≈ E₀ + Gc and the intensity
+derivative is 2 Re(conj(E₀)G). At a null retain |Gc|². This is the
+quadratic part of a *linearized field* model. Away from a null, the field's
+second derivative can contribute at the same order. Never differentiate a
+power renormalization or detector by treating it as a linear field operator.
+
+Use `PhasePerturbation` for radians, `FractionalAmplitude` for ΔA/A and
+`AdditiveField` for a complex perturbation including its support. A mirror
+displacement at normal incidence gives twice the optical path change per
+metre compared with an OPD coefficient. `Optics.linearize(owner, dm)` uses
+the calibrated OPD per applied command directly. Include clipping and
+actuator health when calculating those applied commands.
+
+Use the native FFT for its full dual grid. Matrix quadrature supports arbitrary
+uniform angular crops, including subpixel offsets, with an axis factor
+√(Δx Δθ/λ) exp(−2πixθ/λ). It integrates cell amplitudes by midpoint
+quadrature, with no lens or carrier phase. `suffix'` is the weighted adjoint.
+Its scratch is shared with `suffix`. Only a complete orthonormal grid gives a
+unitary pair. With Proper loaded, `Optics.prepare_field_response(field, ctx,
+Optics.PhasePerturbation; distance_m=z)` uses the same field contract for
+Proper's fixed-sampling plane-to-plane drift with a compatible run context.

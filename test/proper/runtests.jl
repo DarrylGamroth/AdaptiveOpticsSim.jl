@@ -17,3 +17,6 @@ include("camera_graph.jl")
 include("external_pupil_warmup.jl")
 include("external_pupil_precision.jl")
 include("compiled_paths.jl")
+
+include("field_response.jl")
+test_proper_response(Array)

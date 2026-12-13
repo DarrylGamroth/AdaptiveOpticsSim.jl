@@ -239,6 +239,7 @@ include("controllable_optics.jl")
 include("second_order_response.jl")
 include("deformable_mirror.jl")
 include("measured_influences.jl")
+include("field_response.jl")
 
 include("spatial_filter.jl")
 include("focal_plane_modulation.jl")

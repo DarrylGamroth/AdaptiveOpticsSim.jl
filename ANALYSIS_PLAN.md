@@ -180,3 +180,17 @@ coronagraph from those inputs. Publish a comparative evidence table locally.
 - Each numerical change requires a separate technical reading and adjudication.
   Keep verification logs out of the package. Preserve seeds, commands,
   limitations and quantitative observations below.
+
+### Reproduction and first field checks
+
+The focused baseline passed 528/528 with test/runtests_head.jl and all five
+algorithm-graphs fixtures in test/test_selection.jl, calling
+test_optical_train_graph(Backends.CPUBackend()) and test_physical_replay(Array).
+Two incomplete exploratory include lists omitted shared oracle/allocation
+helpers. Both were corrected in the invocation without changing the baseline.
+M3/M1 CPU passed 40 matrix-Fourier, 120 independent response, 7 nonlinear,
+null and DM and 12 Proper checks. Reproduce with the high-contrast selector
+and test/proper/field_response.jl. HCIPy reference generated at 650/820 nm
+with scripts/field_response_reference.py. CUDA passed 172/172 field and Proper
+checks. Proper support here is fixed-pitch planar propagation. No implicit
+spherical phase conversion. No automatic Fourier crossover policy.

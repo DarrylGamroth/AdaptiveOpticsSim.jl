@@ -95,6 +95,9 @@ public validate_telescope_target
 public AbstractPropagationModel, AbstractPropagationPlan
 public FraunhoferPropagationPlan
 public MatrixFourierPlan, MatrixFourierPropagation
+public FieldPerturbation, OPDPerturbation, SurfaceDisplacement, PhasePerturbation
+public FractionalAmplitude, AdditiveField, FieldResponse, prepare_field_response
+public field_response!, linearize, intensity_jacobian!
 public FresnelPropagationPlan, OpticalTrainPlan
 public propagation_plan
 public MicrolensPropagationPlan

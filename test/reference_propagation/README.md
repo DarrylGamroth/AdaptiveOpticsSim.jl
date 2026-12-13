@@ -163,3 +163,14 @@ candidate=$(mktemp)
 OPENBLAS_NUM_THREADS=1 python3 scripts/spiders_contrast.py ../adaptive-optics-simulations "$candidate"
 diff -u test/reference_propagation/spiders.toml "$candidate"
 ```
+
+## Complex-field response
+
+[The generator](../../scripts/field_response_reference.py) uses the MIT-licensed
+[HCIPy source at 69ec95b](https://github.com/ehpor/hcipy/tree/69ec95b372e3dc6fc16b34cde8291feeffb13cc9)
+by Emiel H. Por and contributors. Regenerate with that checkout on PYTHONPATH.
+The input uses x as the fast index. Divide by √(Δx Δy) on entry and multiply
+by i√(Δu Δv) at the 1 m focus. Only additive field modes need the input area
+conversion. The clear peak is the brightest *sample in the declared crop* at
+unit cell amplitude. The throughput denominator is total power in the tilted
+input. Neither measurement extrapolates beyond the 3 × 6 grid.

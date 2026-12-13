@@ -547,6 +547,8 @@ function AOG.reset_graph_node!(owner::OpticalTrainOwner)
     return nothing
 end
 
+import AdaptiveOpticsSim.Optics
+include("proper_field_response.jl")
 include("proper_opd.jl")
 include("proper_spectrum.jl")
 include("proper_shared_prefix.jl")

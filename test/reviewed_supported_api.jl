@@ -98,6 +98,9 @@ const REVIEWED_SUPPORTED_API = (
         (
             :DirectImagingPlan, :FraunhoferPropagationPlan, :FresnelPropagationPlan, :OpticalTrainPlan,
             :MatrixFourierPlan, :MatrixFourierPropagation,
+            :FieldPerturbation, :OPDPerturbation, :SurfaceDisplacement, :PhasePerturbation,
+            :FractionalAmplitude, :AdditiveField, :FieldResponse, :prepare_field_response,
+            :field_response!, :linearize, :intensity_jacobian!,
             :MicrolensPropagationPlan, :PreparedBundledDirectImaging, :PreparedDirectImaging,
             :PreparedDirectImagingBatch, :PreparedIncoherentDirectImaging,
             :PreparedMicrolensPropagation, :PreparedSpatialFilter, :PreparedSecondOrderResponse,
