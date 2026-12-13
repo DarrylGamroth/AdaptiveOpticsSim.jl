@@ -9,6 +9,27 @@ defined here before they become public API.
 
 ## Naming Rules
 
+A **Jones field** pairs coherent transverse electric-field components along the
+physical x and y axes of a common plane. A **Jones map** samples a 2 × 2 complex
+polarization transformation on that plane. A **coherency matrix** is
+C = ⟨E Eᴴ⟩. Its **Stokes vector** is (I, Q, U, V) = (Cxx + Cyy, Cxx − Cyy,
+2 Re Cxy, −2 Im Cxy) in the declared Cartesian basis. An incoherent Jones
+ensemble propagates separate coherent modes of the illumination and sums their
+polarization-resolved intensities.
+
+A **geometric-phase retarder** applies opposite phases to the converted
+circular-polarization components. A **vector vortex** winds that phase around
+a focal-plane center and a **vector apodizing phase plate** patterns it at a
+pupil plane. The unconverted polarization is the **retardance leakage**.
+
+A **fiber modal amplitude** is the complex overlap of an electric field with a
+unit-power transverse mode, including the declared spatial quadrature. Fiber
+modal powers are squared magnitudes. A **fiber array** supplies overlaps at
+individual fiber faces. A **photonic lantern** maps orthonormal multimode
+amplitudes to individual ports using a passive complex transfer. **Vortex fiber
+nulling** uses a vortex in the optical path to make the on-axis stellar field
+orthogonal to the centered fiber mode.
+
 **Push–pull observations** (`Calibration.PushPullObservations`) record the
 unscaled WFS measurements for one signed zonal or balanced Hadamard probe
 cycle. Rows are consecutive positive and negative exposures and columns

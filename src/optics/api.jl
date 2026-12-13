@@ -115,3 +115,15 @@ public direct_imaging_batch_count
 public validate_direct_imaging_batch
 
 public with_propagation_checkpoint
+
+export JonesVector, JonesMatrix, JonesField, JonesMap, JonesEnsemble
+export StokesVector, CoherencyMatrix, StokesMap
+export polarizer, retarder, quarter_wave_plate, half_wave_plate
+export jones_components, jones_modes, stokes_values, stokes!, polarize!, apply_jones!
+export prepare_vector_propagation, vector_propagation_output
+export vector_vortex, vector_apodizing_phase_plate
+
+export GaussianFiberMode, StepIndexFiber, SampledFiberModes, FiberArray, PhotonicLantern
+export FiberAmplitudes, prepare_fiber_coupling, fiber_output, couple!, modal_amplitudes, modal_power!
+export prepare_vortex_fiber_nulling
+public LPMode, lp_modes

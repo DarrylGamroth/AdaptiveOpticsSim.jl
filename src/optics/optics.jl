@@ -146,12 +146,14 @@ using FixedSizeArrays: FixedSizeVector, FixedSizeVectorDefault, FixedSizeMatrixD
 using KernelAbstractions
 using LinearAlgebra
 using Statistics
+using SpecialFunctions: besselj, besselkx
 import Interpolations
 using Base.ScopedValues: ScopedValue, with
 
 import ..AdaptiveOpticsSim:
     DimensionMismatchError,
     InvalidConfiguration,
+    NumericalConditionError,
     UnsupportedAlgorithm,
     _fixed_size_union_vector,
     _union_members_are_concrete,
@@ -226,6 +228,8 @@ include("propagation.jl")
 include("fraunhofer.jl")
 include("fresnel.jl")
 include("optical_train.jl")
+include("polarization.jl")
+include("fibers.jl")
 include("asterism.jl")
 include("extended_source.jl")
 include("direct_imaging.jl")

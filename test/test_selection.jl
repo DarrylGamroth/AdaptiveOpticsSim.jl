@@ -75,6 +75,7 @@ const TEST_SUITE_SPECS = (
         "testsets/prepared_optics_ownership.jl"),
     TestSuiteSpec("core-optics", "testsets/core_optics.jl", "test_measured_influences.jl";
         fixtures=("reviewed_supported_api.jl",)),
+    TestSuiteSpec("vector-optics", "testsets/vector_optics.jl", "testsets/fiber_optics.jl"),
     TestSuiteSpec("direct-science", "testsets/direct_science.jl";
         fixtures=("fraunhofer_intensity.jl",)),
     TestSuiteSpec(
@@ -237,6 +238,7 @@ const TEST_GROUP_SPECS = (
         "core-optics",
         "second-order-response",
         "spectral-synthesis",
+        "vector-optics",
         "direct-science",
         "direct-imaging-batch",
         "atmosphere",
@@ -277,6 +279,7 @@ const TEST_CI_SHARD_SPECS = (
         "spectral-synthesis",
         "prepared-optics-ownership",
         "core-optics",
+        "vector-optics",
         "direct-science",
         "direct-imaging-batch",
         "atmosphere",
