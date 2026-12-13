@@ -898,4 +898,4 @@ outside timing. The projection calls include completion. Keep standalone
 operator results separate from captured graph timings. See the
 [qualification record](../ANALYSIS_PLAN.md) for the grids and versions
 tested. The [application examples](../examples/integrations/high_contrast/README.md)
-need a development checkout of AOC.
+use registered AOC 0.18.1 or a later 0.18.x release.

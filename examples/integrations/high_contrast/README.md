@@ -1,20 +1,19 @@
 # Focal-plane control and contrast budgets
 
-These examples use the **public AOC development branch** `science/focal-control`
-at `3d1d1b8` and this AOS branch. Registered AOC 0.18.0 lacks the new
-modules despite the identical project version. Develop the local checkout
-before running the examples. From the AOS root on Julia 1.13 use
+These examples use the local AOS checkout and registered
+[AdaptiveOpticsCalibration 0.18.1](https://github.com/DarrylGamroth/AdaptiveOpticsCalibration/releases/tag/v0.18.1)
+or a later 0.18.x release. Add the [project registry](../../../README.md#installation)
+once. From the AOS root on Julia 1.13 run
 
 ```sh
 project=examples/integrations/high_contrast
-aoc=/path/to/public/AdaptiveOpticsCalibration
-julia --project="$project" -e 'using Pkg; Pkg.develop(path=ARGS[1]); Pkg.instantiate()' "$aoc"
+julia --project="$project" -e 'using Pkg; Pkg.instantiate()'
 julia --threads=1 --project="$project" "$project/dark_hole.jl"
 julia --threads=1 --project="$project" "$project/contrast_budget.jl"
 ```
 
-The AOC checkout must include `test/reference_high_contrast/hcipy.toml`.
-The Julia tests read that data directly. Its independent generator uses
+The examples read `test/reference_high_contrast/hcipy.toml` from the
+installed AOC package. Its independent generator uses
 [HCIPy](https://github.com/ehpor/hcipy/tree/69ec95b372e3dc6fc16b34cde8291feeffb13cc9)
 under the MIT license. The Python generator and the Julia examples agree
 on array axes, lens phase, wavelength, reference power and coefficient units.

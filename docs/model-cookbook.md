@@ -615,7 +615,7 @@ the same pointing. Neither ratio accounts for noise or post-processing.
 ## Pairwise acquisition, control and error budgets
 
 Use [the two-mirror and covariance examples](../examples/integrations/high_contrast/README.md)
-with the indicated AOC development revision. AOS propagates the optics,
+with registered AOC 0.18.1. AOS propagates the optics,
 adopts each physical probe through the application callback and records
 calibrated detector samples. AOC estimates the field and computes a
 correction. The application applies the loop gain, enforces operational

@@ -37,7 +37,7 @@ AOC interfaces only; AOS remains the plant owner.
 The `current/` environment targets the same deterministic S1 trajectory and
 warmed zero-allocation CPU step. Its pinned FGA 0.5.5 requires AOC 0.17 or
 earlier. This fixture needs an FGA update before it can resolve with AOS
-0.4.1 and AOC 0.18. The original environment below remains pinned to
+0.4.2 and AOC 0.18.1. The original environment below remains pinned to
 its frozen S1/S4 release identities. The fixture entry points select the source
 direction constructor keywords for their pinned AOS revision; this does not
 restore the retired keyword in AOS itself. Once the dependency ranges agree,

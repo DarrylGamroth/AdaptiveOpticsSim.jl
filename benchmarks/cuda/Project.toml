@@ -10,7 +10,7 @@ KernelAbstractions = "63c18a36-062a-441e-b654-da1e3ab1ce7c"
 AdaptiveOpticsSim = {path = "../.."}
 
 [compat]
-AdaptiveOpticsCalibration = "0.18"
+AdaptiveOpticsCalibration = "0.18.1"
 AdaptiveOpticsSim = "0.4"
 BenchmarkTools = "1"
 CUDA = "6.6"

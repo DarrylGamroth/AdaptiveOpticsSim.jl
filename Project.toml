@@ -1,6 +1,6 @@
 name = "AdaptiveOpticsSim"
 uuid = "002fb5eb-ad68-44a0-adbe-b299bfc2febc"
-version = "0.4.1"
+version = "0.4.2"
 authors = ["AdaptiveOpticsSim.jl Contributors"]
 
 [deps]
@@ -46,7 +46,7 @@ AdaptiveOpticsSimYAMLExt = "YAML"
 [compat]
 AMDGPU = "2.9.2"
 AbstractFFTs = "1.5"
-AdaptiveOpticsCalibration = "0.18"
+AdaptiveOpticsCalibration = "0.18.1"
 AppleAccelerate = "0.7"
 Aqua = "0.8"
 CUDA = "6.6"
