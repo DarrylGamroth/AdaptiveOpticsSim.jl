@@ -88,6 +88,45 @@ def fiber_optics():
     return result
 
 
+def diffraction_workflows():
+    result = ""
+    for n in (40, 80):
+        pupil = hp.make_pupil_grid(n, 1.5)
+        aperture = hp.evaluate_supersampled(hp.make_circular_aperture(1), pupil, 8)
+        stop = hp.make_circular_aperture(0.88)(pupil)
+        plus = np.array([1, 1j]) / np.sqrt(2)
+        for wavelength_nm in (600, 700, 830):
+            wavelength = wavelength_nm * 1e-9
+            wf = hp.Wavefront(hp.Field(plus[:, None] * np.asarray(aperture), pupil), wavelength)
+            wf.total_power = 1
+            focal = hp.make_pupil_grid(3 * n, wavelength / pupil.delta[0])
+            prop = hp.FraunhoferPropagator(pupil, focal)
+            mask_angle = hp.Field(np.arctan2(focal.y, focal.x), focal)
+            mask = hp.LinearRetarder(-np.pi * 700 / wavelength_nm, mask_angle)
+            after = np.asarray(prop.backward(mask(prop(wf))).electric_field * stop)
+            before = np.asarray(wf.electric_field * stop)
+            p0 = np.sum(abs(before) ** 2) * pupil.weights
+            same = np.sum(abs(plus.conj() @ after) ** 2) * pupil.weights / p0
+            converted = np.sum(abs(plus @ after) ** 2) * pupil.weights / p0
+            result += f"\n[vortex_{n}_{wavelength_nm}]\nsame = {same:.17g}\nconverted = {converted:.17g}\n"
+            indices = [(n // 4) * (n + 2), n * (n // 2) + n // 2, n * (n // 2) + n // 3]
+            result += complex_rows("x", after[0, indices] * np.sqrt(pupil.weights))
+            result += complex_rows("y", after[1, indices] * np.sqrt(pupil.weights))
+
+    wavelength = 700e-9
+    pupil = hp.make_pupil_grid(96, 1.5)
+    aperture = hp.evaluate_supersampled(hp.make_circular_aperture(1), pupil, 8)
+    focal = hp.make_pupil_grid(96, 12 * wavelength)
+    fiber = hp.SingleModeFiberInjection(focal, hp.make_gaussian_fiber_mode(1.44 * wavelength))
+    nullers = [hp.VortexFiberNuller(pupil, fiber, charge) for charge in (0, 1, 2)]
+    result += "\n[vfn]\n"
+    for index, direction in enumerate((0, 0.6, 1, 1.4)):
+        field = hp.Wavefront(aperture * np.exp(2j * np.pi * direction * pupil.x), wavelength)
+        field.total_power = 1
+        result += row(f"power_{index}", [float(nuller(field).total_power) for nuller in nullers])
+    return result
+
+
 def main():
     root = Path(hp.__file__).resolve().parents[1]
     revision = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
@@ -100,6 +139,7 @@ def main():
         f'scipy_version = "{version("scipy")}"\n\n'
         + vector_optics()
         + fiber_optics()
+        + diffraction_workflows()
     )
     target = PROJECT_ROOT / "test" / "reference_propagation" / "vector_fiber_hcipy.toml"
     target.write_text(result)

@@ -131,8 +131,9 @@ struct JonesField{X<:ElectricField,Y<:ElectricField} <: AbstractOpticalProduct
 
     function JonesField(x::ElectricField, y::ElectricField)
         _require_jones_grid(x.metadata, y.metadata)
-        x.metadata.coherence isa CoherentFieldCombination ||
-            throw(InvalidConfiguration("Jones components require coherent field metadata"))
+        _require_coherent_field(x.metadata.coherence)
+        _require_coherent_field(y.metadata.coherence)
+        Base.require_one_based_indexing(x.values, y.values)
         Base.mightalias(x.values, y.values) &&
             throw(InvalidConfiguration("Jones components must use disjoint storage"))
         return new{typeof(x),typeof(y)}(x, y)
@@ -177,6 +178,7 @@ struct JonesMap{M<:OpticalPlaneMetadata,A<:Tuple} <: AbstractOpticalProduct
         xx::AbstractMatrix{<:Complex}, xy::AbstractMatrix{<:Complex},
         yx::AbstractMatrix{<:Complex}, yy::AbstractMatrix{<:Complex})
         coefficients = (xx, xy, yx, yy)
+        Base.require_one_based_indexing(coefficients...)
         for array in coefficients
             validate_plane_storage(metadata, array; label="Jones map")
             _with_compute_device(metadata.device) do
@@ -196,6 +198,7 @@ end
 """Fill the coherent x and y components from one scalar field and Jones vector."""
 function polarize!(out::JonesField, input::ElectricField, jones::JonesVector)
     _require_jones_grid(plane_metadata(out), input.metadata)
+    _require_coherent_field(input.metadata.coherence)
     x, y = field_values(out)
     _reject_jones_overlap((x, y), (input.values,))
     T = eltype(x)

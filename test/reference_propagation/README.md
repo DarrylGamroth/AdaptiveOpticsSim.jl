@@ -163,3 +163,22 @@ candidate=$(mktemp)
 OPENBLAS_NUM_THREADS=1 python3 scripts/spiders_contrast.py ../adaptive-optics-simulations "$candidate"
 diff -u test/reference_propagation/spiders.toml "$candidate"
 ```
+
+## Vector optics and fiber coupling
+
+[`vector_fiber_hcipy.toml`](vector_fiber_hcipy.toml) contains independent
+synthetic cases from HCIPy commit
+[`69ec95b`](https://github.com/ehpor/hcipy/commit/69ec95b372e3dc6fc16b34cde8291feeffb13cc9)
+under the [MIT license](https://github.com/ehpor/hcipy/blob/69ec95b372e3dc6fc16b34cde8291feeffb13cc9/LICENSE).
+[`vector_fiber_references.py`](../../scripts/vector_fiber_references.py)
+regenerates the data using that checkout, Python 3.13.5, NumPy 2.4.4 and
+SciPy 1.17.1. The generator checks the source revision. HCIPy uses the
+opposite retarder angle-phase sign for the declared retardance, so the
+generator supplies minus the AOS retardance while retaining the same
+principal-axis angle and Stokes convention. Its Cartesian flattened arrays
+vary x fastest. The LP reference's transverse cladding rates are converted to
+dimensionless w by taking the reference core radius as unity. The axial
+propagation constant is checked against the weak-guidance interval in Julia.
+The finite-grid vector-vortex fixture compares matched Fourier quadratures and
+sampled Lyot stops. It uses separate absolute checks on the same-hand leakage
+and the converted numerical residual at the matched optical null.
