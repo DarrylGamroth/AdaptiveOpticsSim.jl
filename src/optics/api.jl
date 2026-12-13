@@ -98,6 +98,7 @@ public MatrixFourierPlan, MatrixFourierPropagation
 public FieldPerturbation, OPDPerturbation, SurfaceDisplacement, PhasePerturbation
 public FractionalAmplitude, AdditiveField, FieldResponse, prepare_field_response
 public field_response!, linearize, intensity_jacobian!
+public ContrastImage, AperturePhotometry, raw_contrast, photometry, contrast_profile, working_angles
 public FresnelPropagationPlan, OpticalTrainPlan
 public propagation_plan
 public MicrolensPropagationPlan

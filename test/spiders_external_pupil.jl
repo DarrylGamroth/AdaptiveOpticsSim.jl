@@ -4,6 +4,7 @@ using AdaptiveOpticsSim, AdaptiveOpticsSim.AlgorithmGraphs
 using PipeWireAORTC, Proper, YAML
 using LinearAlgebra, TOML
 import AdaptiveOpticsSim.Backends
+import AdaptiveOpticsSim.Optics
 
 const AG = AdaptiveOpticsSim.AlgorithmGraphs
 const IC = PipeWireAORTC.InstrumentConfiguration
@@ -222,7 +223,7 @@ function unmasked_scc(source, name, target)
     end
     system = IC.prepare_system((; declaration, configured, document); target, execution=nothing)
     @assert captured_graph_node_count(system.graph) == (target == CPU ? 0 : 2)
-    return system.graph
+    return system.graph, node["config"]["diameter_m"]
 end
 
 function scc_image(graph)
@@ -240,17 +241,24 @@ end
 
 # Raw contrast is the mean masked intensity in a one-λ/D annulus divided
 # by the peak of the on-axis clear PSF. Throughput uses the entire crop.
-function check_scc_curve(masked, clear, expected)
-    peak = maximum(clear[1])
-    @assert isapprox(peak, expected["clear_peak"]; rtol=1e-3)
-    scale = expected["pixels_per_lambda_d"]
-    center = (size(masked[1], 1) + 1) ÷ 2
-    r = (axes(masked[1], 1) .- center) ./ scale
-    radius = hypot.(r, transpose(r))
-    contrast = map(expected["radii"]) do i
-        annulus = (i - 0.5 .<= radius) .& (radius .< i + 0.5)
-        sum(Float64, masked[1][annulus]) / (count(annulus) * peak)
+function check_scc_curve(masked, clear, expected, wavelength_m, diameter_m)
+    step = wavelength_m / diameter_m / expected["pixels_per_lambda_d"]
+    function image(samples)
+        metadata = Optics.OpticalPlaneMetadata(Optics.FocalPlane(), samples;
+            coordinate_domain=Optics.AngularCoordinates(), sampling=(step, step),
+            spectral=Optics.MonochromaticChannel(wavelength_m),
+            normalization=Optics.DimensionlessNormalization(),
+            spatial_measure=Optics.CellIntegratedMeasure(),
+            coherence=Optics.IncoherentIntensityAddition())
+        return Optics.IntensityMap(metadata, samples)
     end
+    phot = Optics.ContrastImage(image(first(masked)), image(first(clear));
+        wavelength_m, diameter_m, incident_power=sum(Float64, first(clear)))
+    @assert isapprox(phot.reference_peak, expected["clear_peak"]; rtol=1e-3)
+    radii = expected["radii"]
+    contrast = Optics.contrast_profile(phot, (first(radii)-0.5):(last(radii)+0.5))
+    # This experiment compares two *cropped* images at each separation,
+    # so retain the off-axis clear denominator for relative throughput.
     throughput = map(masked, clear) do image, baseline
         sum(Float64, image) / sum(Float64, baseline)
     end
@@ -310,11 +318,11 @@ function coronagraph_control(source, name, plant, reference, amplitude, period, 
     for (branch, key) in enumerate(("scc", name))
         for (label, device) in ((:cpu, CPU), (:live, target))
             label === :live && target == CPU && continue
-            control = unmasked_scc(source, key, device)
+            control, diameter = unmasked_scc(source, key, device)
             AG.copyto_graph_input!(control, :dm_opd, dm)
             clear = map(pupil -> scc_frame!(control, pupil, amplitude), pupils)
             masked = [getproperty(pair[branch], label) for pair in measurements]
-            curve = check_scc_curve(masked, clear, refs[key])
+            curve = check_scc_curve(masked, clear, refs[key], λ, diameter)
             platform = label === :cpu ? "cpu" : BACKEND
             results["$(key)_$(platform)"] = Dict{String,metric}(string(k) => v for (k, v) in pairs(curve))
         end

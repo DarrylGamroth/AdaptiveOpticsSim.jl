@@ -138,3 +138,11 @@ function test_nonlinear_response()
             Optics.prepare_field_response(pupil, stage, Optics.SurfaceDisplacement), dm)
     end
 end
+
+function contrast_map(a, λ=650e-9; pitch=(1.,1.), sign=1)
+    md = OpticalPlaneMetadata(FocalPlane(), a; coordinate_domain=AngularCoordinates(),
+        sampling=pitch, spectral=MonochromaticChannel(λ), normalization=DimensionlessNormalization(),
+        orientation=Optics.PlaneAxisOrientation((:x,:y), (sign,1)),
+        spatial_measure=CellIntegratedMeasure(), coherence=IncoherentIntensityAddition())
+    return IntensityMap(md, a)
+end

@@ -101,6 +101,7 @@ const REVIEWED_SUPPORTED_API = (
             :FieldPerturbation, :OPDPerturbation, :SurfaceDisplacement, :PhasePerturbation,
             :FractionalAmplitude, :AdditiveField, :FieldResponse, :prepare_field_response,
             :field_response!, :linearize, :intensity_jacobian!,
+            :ContrastImage, :AperturePhotometry, :raw_contrast, :photometry, :contrast_profile, :working_angles,
             :MicrolensPropagationPlan, :PreparedBundledDirectImaging, :PreparedDirectImaging,
             :PreparedDirectImagingBatch, :PreparedIncoherentDirectImaging,
             :PreparedMicrolensPropagation, :PreparedSpatialFilter, :PreparedSecondOrderResponse,

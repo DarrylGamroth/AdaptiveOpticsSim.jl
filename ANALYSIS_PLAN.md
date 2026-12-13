@@ -194,3 +194,10 @@ and test/proper/field_response.jl. HCIPy reference generated at 650/820 nm
 with scripts/field_response_reference.py. CUDA passed 172/172 field and Proper
 checks. Proper support here is fixed-pitch planar propagation. No implicit
 spherical phase conversion. No automatic Fourier crossover policy.
+
+AMDGPU gfx1030 passed the same 172 field checks as CUDA. On either
+accelerator load test/high_contrast.jl and test/proper/field_response.jl,
+then call test_sampled_fourier, test_field_response and test_proper_response
+with CuArray or ROCArray and scalar indexing disabled. M2 CPU passed 20
+synthetic geometry, band, bounds and invalid-data checks plus four HCIPy
+photometry checks. These reductions are explicitly offline host analysis.

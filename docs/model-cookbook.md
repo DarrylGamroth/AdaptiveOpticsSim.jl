@@ -425,3 +425,32 @@ Its scratch is shared with `suffix`. Only a complete orthonormal grid gives a
 unitary pair. With Proper loaded, `Optics.prepare_field_response(field, ctx,
 Optics.PhasePerturbation; distance_m=z)` uses the same field contract for
 Proper's fixed-sampling plane-to-plane drift with a compatible run context.
+
+## Contrast and aperture throughput
+
+For calibrated angular intensity maps on matching grids, retain absolute cell
+power and the clear on-axis PSF. Select a fixed angular unit, even when
+combining wavelengths. The host analysis accepts integrated pixels.
+Explicitly export accelerator results first.
+
+```julia
+star = Optics.ContrastImage(stellar_image, clear_psf;
+    incident_power=incident, diameter_m=D, wavelength_m=λ0)
+curve = Optics.contrast_profile(star, 0.5:1:15.5)
+hole = Optics.photometry(star; inner=3, outer=8, mask=dark_hole)
+planet = Optics.ContrastImage(companion_image, clear_psf;
+    incident_power=incident, diameter_m=D, wavelength_m=λ0)
+core = Optics.photometry(planet; center=(5,0), outer=0.7, subsamples=16)
+```
+
+The examples assume equal illumination for the stellar, companion and clear
+images. `hole.energy` is the sum over retained cells, `hole.contrast` is the
+area-weighted mean divided by the sampled clear peak, and `core.throughput`
+is the encircled power divided by incident power. A threshold on that last
+quantity defines working angles via `Optics.working_angles`. Report the
+aperture and threshold. A missing end means the sampling did not bracket it.
+For a band, pass tuples of registered image maps, reference maps, incident
+powers and spectral weights. Their weighted sums precede the peak and ratio.
+Use the single-channel operation per wavelength for resolved results.
+The SPIDERS experiment additionally reports masked to clear *crop* power at
+the same pointing. Neither ratio accounts for noise or post-processing.
