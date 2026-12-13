@@ -459,8 +459,9 @@ end
 
 Prepare an ideal scalar vortex phase at a metric pupil, propagation to the
 fiber-face plane, and coupling there. The phase is exp(i charge θ), with θ
-measured around center_m; an exactly centered sample is zeroed. The supplied
-scalar model and its workspace are used serially. Forward coupling preserves
+measured around center_m. Samples within coordinate roundoff of the center
+are zeroed. The supplied scalar model and its workspace are used serially.
+Forward coupling preserves
 the complex phase. There is no Lyot stop in this pupil-plane VFN geometry.
 """
 function prepare_vortex_fiber_nulling(pupil::ElectricField,
@@ -475,9 +476,9 @@ function prepare_vortex_fiber_nulling(pupil::ElectricField,
     apodized = _allocate_propagation_output(pupil, m)
     propagation = _prepare_optical_stage(apodized, propagation)
     focal = ElectricField(apodized, propagation)
+    axes = _mask_coordinate_map(m)
     phase_samples = map(CartesianIndices(m.dimensions)) do index
-        x, y = _optical_xy(m, Tuple(index)...)
-        dx, dy = x - center_m[1], y - center_m[2]
+        dx, dy = _vortex_offset(m, index, axes, center_m)
         return iszero(dx) && iszero(dy) ? zero(m.numeric_type) :
             m.numeric_type(cis(charge * atan(dy, dx)))
     end

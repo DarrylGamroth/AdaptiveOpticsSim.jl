@@ -381,28 +381,13 @@ function intensity!(out::IntensityMap, field::_JonesProduct)
     return out
 end
 
-# Storage coordinates are expressed in the increasing array axes. The sign
-# and permutation map them to the physical +x and +y coordinates.
-function _require_cartesian_axes(metadata)
-    axes = metadata.orientation.axes
-    axes in ((:x, :y), (:y, :x)) ||
-        throw(InvalidConfiguration("optical map requires physical x and y axes"))
-    return metadata
-end
-
-@inline function _optical_xy(metadata, i, j)
-    a = metadata.orientation.signs[1] * (metadata.origin[1] + (i - 1) * metadata.sampling[1])
-    b = metadata.orientation.signs[2] * (metadata.origin[2] + (j - 1) * metadata.sampling[2])
-    return metadata.orientation.axes[1] === :x ? (a, b) : (b, a)
-end
-
 """
     vector_vortex(field, charge; retardance_rad, center_xy=(0,0), opaque_core_radius=0)
 
 Sample the focal-plane geometric-phase retarder. Center and opaque-core
-radius use the declared plane coordinate units. When a sample lands on the
-singularity its converted amplitude is zero and its unconverted amplitude is
-retained. Compose the map with pupil relay and Lyot stop stages for a
+radius use the declared plane coordinate units. When a sample lies within
+coordinate roundoff of the singularity, its converted amplitude is zero.
+The unconverted amplitude is retained. Compose the map with pupil relay and Lyot stop stages for a
 coronagraph. Finite-grid leakage depends on the upstream and downstream
 sampling and the treatment of the vortex core.
 """
@@ -416,11 +401,10 @@ function vector_vortex(field::ElectricField, charge::Integer;
     charge != 0 || throw(InvalidConfiguration("vector vortex charge must be nonzero"))
     T = real(m.numeric_type)
     s, c = sincos(T(retardance_rad) / 2)
-    cx, cy = center_xy
+    axes = _mask_coordinate_map(m)
     arrays = ntuple(_ -> Matrix{Complex{T}}(undef, m.dimensions), 4)
     for j in 1:m.dimensions[2], i in 1:m.dimensions[1]
-        x, y = _optical_xy(m, i, j)
-        dx, dy = x - cx, y - cy
+        dx, dy = _vortex_offset(m, (i,j), axes, center_xy)
         r = hypot(dx, dy)
         if r < opaque_core_radius
             jones = JonesMatrix(zero(T), zero(T), zero(T), zero(T))

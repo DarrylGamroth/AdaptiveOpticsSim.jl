@@ -25,6 +25,7 @@ using AdaptiveOpticsSim.Optics
 include("vector_fiber_reference.jl")
 
 @testset "Jones and fiber kernels ($selected_backend)" begin
+    check_vortex_centers(to_device)
     for T in (Float32, Float64)
         check_vector_reference(T, to_device)
         check_fiber_reference(T, to_device)

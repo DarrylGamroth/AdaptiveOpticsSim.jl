@@ -161,6 +161,53 @@ end
     end
 end
 
+# Storage coordinates are expressed in the increasing array axes. The sign
+# and permutation map them to the physical +x and +y coordinates.
+function _require_cartesian_axes(metadata)
+    axes = metadata.orientation.axes
+    axes in ((:x, :y), (:y, :x)) ||
+        throw(InvalidConfiguration("optical map requires physical x and y axes"))
+    return metadata
+end
+
+@inline function _optical_xy(metadata, i, j)
+    a = metadata.orientation.signs[1] * (metadata.origin[1] + (i - 1) * metadata.sampling[1])
+    b = metadata.orientation.signs[2] * (metadata.origin[2] + (j - 1) * metadata.sampling[2])
+    return metadata.orientation.axes[1] === :x ? (a, b) : (b, a)
+end
+
+function _mask_coordinate_map(metadata)
+    _require_cartesian_axes(metadata)
+    return metadata.orientation.axes[1] === :x ? (1, 2) : (2, 1)
+end
+
+function _oriented_sample(metadata, index, axis, center)
+    sign = metadata.orientation.signs[axis]
+    pitch = metadata.sampling[axis]
+    offset = metadata.origin[axis] - sign * center
+    return sign * (offset + (index - 1) * pitch)
+end
+
+function _coordinate_roundoff(metadata, index, axis, center)
+    pitch = metadata.sampling[axis]
+    # The origin, sample displacement, and mask offset can nearly cancel.
+    # Bound rounding at their scale rather than that of the residual. The
+    # pitch also bounds rounding from the subcell displacement.
+    return 4 * max(eps(metadata.origin[axis]), eps(float(center)),
+        eps((index - 1) * pitch), eps(pitch))
+end
+
+function _vortex_offset(metadata, index, axes, center)
+    a, b = axes
+    dx = _oriented_sample(metadata, index[a], a, center[1])
+    dy = _oriented_sample(metadata, index[b], b, center[2])
+    if abs(dx) <= _coordinate_roundoff(metadata, index[a], a, center[1]) &&
+            abs(dy) <= _coordinate_roundoff(metadata, index[b], b, center[2])
+        return zero(dx), zero(dy)
+    end
+    return dx, dy
+end
+
 function OpticalPlaneMetadata(kind::AbstractOpticalPlaneKind,
     storage::AbstractMatrix; device::AbstractComputeDevice=compute_device(storage), kwargs...)
     return _plane_metadata(kind, size(storage), eltype(storage), backend(storage), device; kwargs...)

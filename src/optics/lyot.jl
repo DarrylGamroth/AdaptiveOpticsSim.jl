@@ -244,30 +244,6 @@ function _lyot_plan(input, apodizer, terms, lyot_stop, exterior)
         _lyot_pupil_mask(input, lyot_stop), exterior)
 end
 
-function _mask_coordinate_map(focal)
-    orientation = focal.orientation
-    x_axis = findfirst(==(:x), orientation.axes)
-    y_axis = findfirst(==(:y), orientation.axes)
-    (isnothing(x_axis) || isnothing(y_axis)) && throw(
-        InvalidConfiguration("analytical masks require named x/y axes"))
-    return (x_axis, y_axis)
-end
-
-function _oriented_sample(focal, index, axis, center)
-    sign = focal.orientation.signs[axis]
-    pitch = focal.sampling[axis]
-    offset = focal.origin[axis] - sign * center
-    return sign * (offset + (index - 1) * pitch)
-end
-
-function _angular_roundoff(focal, index, axis, center)
-    pitch = focal.sampling[axis]
-    # The origin, sample displacement, and mask offset can nearly cancel.
-    # Bound rounding at their scale rather than that of the residual. The
-    # pitch also bounds rounding from the subcell displacement.
-    return 4eps(max(abs(focal.origin[axis]), abs(center), (index - 1) * pitch, pitch))
-end
-
 function _require_focal_disk(focal, center, radius, label)
     for (coordinate, axis) in zip(center, _mask_coordinate_map(focal))
         pitch = focal.sampling[axis]
@@ -332,8 +308,8 @@ function _sample_focal_correction(focal, center, sample, supersampling, window, 
     for index in CartesianIndices(values)
         u = _oriented_sample(focal, index[x_axis], x_axis, center[1])
         v = _oriented_sample(focal, index[y_axis], y_axis, center[2])
-        x_roundoff = _angular_roundoff(focal, index[x_axis], x_axis, center[1])
-        y_roundoff = _angular_roundoff(focal, index[y_axis], y_axis, center[2])
+        x_roundoff = _coordinate_roundoff(focal, index[x_axis], x_axis, center[1])
+        y_roundoff = _coordinate_roundoff(focal, index[y_axis], y_axis, center[2])
         total = 0.0 + 0.0im
         for dv_cell in shifts, du_cell in shifts
             x, y = u + du_cell * du, v + dv_cell * dv

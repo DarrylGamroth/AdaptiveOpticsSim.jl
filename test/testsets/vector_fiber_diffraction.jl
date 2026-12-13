@@ -20,6 +20,7 @@ include(joinpath(@__DIR__, "..", "..", "examples", "integrations", "vector_vorte
 end
 
 @testset "Vortex fiber nulling and residual replay" begin
+    check_vortex_centers(Array)
     λ = 700e-9
     instrument = VectorVortexAndFiber.fiber_characterization(λ)
     quiet = copy(field_values(instrument.pupil))

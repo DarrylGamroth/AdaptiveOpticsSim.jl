@@ -111,3 +111,38 @@ function check_fiber_reference(::Type{T}, to_device=identity) where {T}
     @test couple!(prepared_lantern) === ports
     @test all(isfinite, Array(modal_amplitudes(ports)))
 end
+
+# A displaced singularity is still on a grid point even if the subtraction
+# of two absolute coordinates leaves a one-ulp residual.
+function check_vortex_centers(storage)
+    dx, λ = 3.8e-7, 700e-9
+    center = -2.89dx
+    values = zeros(ComplexF64,5,5)
+    values[3,3] = 1
+    function plane(kind)
+        samples = storage(values)
+        md = OpticalPlaneMetadata(kind,samples; coordinate_domain=MetricCoordinates(),
+            sampling=(dx,dx), origin=(center-2dx,-2dx), spectral=MonochromaticChannel(λ),
+            normalization=DimensionlessNormalization(), spatial_measure=CellIntegratedMeasure(),
+            coherence=CoherentFieldCombination())
+        return ElectricField(md,samples)
+    end
+    focal = plane(FocalPlane())
+    pupil = plane(PupilPlane())
+    pitch = λ/(5dx)
+    plan = Optics.MatrixFourierPlan(pupil; dimensions=(1,1), sampling=(pitch,pitch))
+    for (offset,expected) in ((0.,0.),(1e-9dx,1.))
+        location = (center+offset,0.)
+        vortex = vector_vortex(focal,2; retardance_rad=π,center_xy=location)
+        output = polarize!(JonesField(focal),focal,JonesVector(1.,0.))
+        apply_jones!(output,output,vortex)
+        x, y = Array.(field_values(output))
+        @test sum(abs2,x)+sum(abs2,y) ≈ expected atol=1e-14
+
+        nuller = prepare_vortex_fiber_nulling(pupil,plan,GaussianFiberMode(1.),2;
+            center_m=location,focal_length_m=1.)
+        # One normalized output mode samples the DC field of the single
+        # illuminated input cell. The complete dual grid would have 25 cells.
+        @test abs(only(Array(modal_amplitudes(couple!(nuller))))) ≈ expected/5 atol=1e-14
+    end
+end
