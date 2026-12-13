@@ -95,6 +95,7 @@ public validate_telescope_target
 public AbstractPropagationModel, AbstractPropagationPlan
 public FraunhoferPropagationPlan
 public SampledTransmissionPlan, PerfectCoronagraphPlan
+public MatrixFourierPlan, MatrixFourierPropagation
 public FresnelPropagationPlan, OpticalTrainPlan
 public propagation_plan
 public MicrolensPropagationPlan

@@ -98,6 +98,7 @@ const REVIEWED_SUPPORTED_API = (
         (
             :DirectImagingPlan, :FraunhoferPropagationPlan, :FresnelPropagationPlan, :OpticalTrainPlan,
             :SampledTransmissionPlan, :PerfectCoronagraphPlan,
+            :MatrixFourierPlan, :MatrixFourierPropagation,
             :MicrolensPropagationPlan, :PreparedBundledDirectImaging, :PreparedDirectImaging,
             :PreparedDirectImagingBatch, :PreparedIncoherentDirectImaging,
             :PreparedMicrolensPropagation, :PreparedSpatialFilter, :PreparedSecondOrderResponse,

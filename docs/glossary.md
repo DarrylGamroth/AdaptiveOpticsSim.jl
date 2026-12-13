@@ -402,3 +402,14 @@ forced into an area-frame API.
 | Intensity exposure | A mean optical intensity over a completely covered model-time interval: ∫ I(t) dt / T. `AlgorithmGraphs.IntensityExposure` integrates propagated samples before detector response; it does not assign photon-rate normalization or camera pixels. |
 | SCC chopping | An explicitly declared alternation between whole fringed and unfringed SCC exposures. The fringed optical graph transmits the coherent reference field; the unfringed graph blocks that field only in the SCC branch. `observation.chopping=(unfringed=graph, initial_phase=:fringed)` supplies the second static graph and the optical phase of exposure index zero at model time zero. Phase follows model-time exposure boundaries, including discarded incomplete exposures, rather than received or emitted frame parity. `chopped_image_kind` identifies the actual completed exposure as `:fringed` or `:unfringed`; it is neither electrical trigger polarity nor a completed frame-pair claim. |
 | External pupil sample | A coherent field-amplitude and residual-OPD pair at a declared pupil, with model-time coverage and source identity. `AlgorithmGraphs.PreparedExternalPupil` binds these samples to ordinary prepared optical graph observations without owning transport. |
+
+## High-contrast image formation
+
+| Term | Meaning |
+|---|---|
+| Matrix Fourier propagation | Separable Fraunhofer quadrature between a metric input grid and a specified angular grid. Cell amplitudes include the square root of cell area. The adjoint includes the same quadrature factors and need not undo cropping. |
+| Field response | Complex derivative of a propagated field with respect to ordered, real coefficients at a specified optical plane. A phase coefficient is in radians, OPD in metres and a fractional amplitude change is dimensionless. |
+| Raw contrast | Stellar intensity relative to the specified reference PSF peak in the same units. This ratio alone gives no detection significance. |
+| Dark hole | A declared focal region over which the stellar residual is assessed or controlled. The mean and the integrated energy are different observables. |
+| Core throughput | Fraction of incident off-axis power reaching a declared aperture around the companion location. |
+| Working angles | Angular boundaries of a declared connected interval meeting a stated throughput criterion, usually reported in units of a fixed reference wavelength divided by entrance diameter. |

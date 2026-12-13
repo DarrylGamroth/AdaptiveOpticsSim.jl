@@ -77,6 +77,7 @@ const TEST_SUITE_SPECS = (
         fixtures=("reviewed_supported_api.jl",)),
     TestSuiteSpec("coronagraphy", "testsets/coronagraphy.jl";
         fixtures=("coronagraphy.jl",)),
+    TestSuiteSpec("high-contrast", "testsets/high_contrast.jl"; fixtures=("high_contrast.jl",)),
     TestSuiteSpec("direct-science", "testsets/direct_science.jl";
         fixtures=("fraunhofer_intensity.jl",)),
     TestSuiteSpec(
@@ -280,6 +281,7 @@ const TEST_CI_SHARD_SPECS = (
         "prepared-optics-ownership",
         "core-optics",
         "coronagraphy",
+        "high-contrast",
         "direct-science",
         "direct-imaging-batch",
         "atmosphere",
