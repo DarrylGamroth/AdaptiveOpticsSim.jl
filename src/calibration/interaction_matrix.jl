@@ -12,6 +12,14 @@
 # This provides the linear operator used by control matrices, modal
 # reconstructors, and interaction-matrix tomography.
 #
+"""
+    InteractionMatrix(matrix, amplitude)
+
+Raw WFS responses in measurement rows and applied command columns. The
+amplitude is the multiplier applied to each command column. Acquisition
+does not divide by it or remove a reference. Use `push_pull_observations`
+for a signed cycle and `interaction_matrix(observations)` for its derivative.
+"""
 struct InteractionMatrix{T<:AbstractFloat,M<:AbstractMatrix{T}}
     matrix::M
     amplitude::T

@@ -9,6 +9,14 @@ defined here before they become public API.
 
 ## Naming Rules
 
+**Push–pull observations** (`Calibration.PushPullObservations`) record the
+unscaled WFS measurements for one signed zonal or balanced Hadamard probe
+cycle. Rows are consecutive positive and negative exposures and columns
+follow the declared measurement order. The paired estimator uses the same
+command amplitudes and returns measurement units per command coordinate.
+With a modal basis the coordinates are modal amplitudes, otherwise they are
+mirror coefficients.
+
 **Detector frame layout** is the built-in `detector_frame_layout_f32` graph
 node's placement of an input Float32 detector frame into a zero-padded output
 frame at an explicit zero-based `(row, column)` origin. It applies Float32

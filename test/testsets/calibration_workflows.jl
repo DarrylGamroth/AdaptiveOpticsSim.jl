@@ -1,3 +1,4 @@
+include("../push_pull.jl")
 include("../calibration_measurement.jl")
 test_calibration_measurement(CPUBackend())
 
