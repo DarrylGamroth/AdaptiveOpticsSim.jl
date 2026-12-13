@@ -75,6 +75,7 @@ const TEST_SUITE_SPECS = (
         "testsets/prepared_optics_ownership.jl"),
     TestSuiteSpec("core-optics", "testsets/core_optics.jl", "test_measured_influences.jl";
         fixtures=("reviewed_supported_api.jl",)),
+    TestSuiteSpec("high-contrast", "testsets/high_contrast.jl"; fixtures=("high_contrast.jl",)),
     TestSuiteSpec("direct-science", "testsets/direct_science.jl";
         fixtures=("fraunhofer_intensity.jl",)),
     TestSuiteSpec(

@@ -94,6 +94,7 @@ public AbstractTelescopeDefinition, TelescopeDefinition, prepare_telescope
 public validate_telescope_target
 public AbstractPropagationModel, AbstractPropagationPlan
 public FraunhoferPropagationPlan
+public MatrixFourierPlan, MatrixFourierPropagation
 public FresnelPropagationPlan, OpticalTrainPlan
 public propagation_plan
 public MicrolensPropagationPlan
