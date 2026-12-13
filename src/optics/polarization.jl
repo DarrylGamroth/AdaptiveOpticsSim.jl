@@ -112,8 +112,24 @@ function CoherencyMatrix(xx::Real, yy::Real, xy::Number)
 end
 
 CoherencyMatrix(e::JonesVector) = CoherencyMatrix(abs2(e.x), abs2(e.y), e.x * conj(e.y))
-CoherencyMatrix(s::StokesVector) = CoherencyMatrix(s.i / 2 + s.q / 2,
-    s.i / 2 - s.q / 2, complex(s.u, -s.v) / 2)
+
+function CoherencyMatrix(s::StokesVector{T}) where {T}
+    xy = complex(s.u, -s.v) / 2
+    weak = max(zero(T), (s.i - abs(s.q)) / 2)
+    strong = s.i - weak
+    if !iszero(xy)
+        # The coherent part survives in U and V when I − |Q| cancels.
+        # Each rounded input contributes at most half an ulp before the
+        # division by two. Keep any resolved incoherent excess above it.
+        coherent = abs2(xy / sqrt(strong))
+        uncertainty = (eps(s.i) + eps(s.q)) / 4
+        if weak - coherent <= uncertainty
+            weak = coherent
+        end
+    end
+    return s.q >= 0 ? CoherencyMatrix(strong, weak, xy) : CoherencyMatrix(weak, strong, xy)
+end
+
 StokesVector(c::CoherencyMatrix) = StokesVector(c.xx + c.yy, c.xx - c.yy,
     2real(c.xy), -2imag(c.xy))
 StokesVector(e::JonesVector) = StokesVector(CoherencyMatrix(e))

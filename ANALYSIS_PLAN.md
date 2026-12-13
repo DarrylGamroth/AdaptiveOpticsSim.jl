@@ -376,6 +376,31 @@ the full AOC suite, with no hosted workflow.
 | R5, numerics and ownership | Reject overflowed coherency, enforce exact optical devices, check Proper scratch before planning, distinguish point-valued fiber modes from cell amplitudes. Preserve the caller's stream on the actual coefficient device. |
 | R6, prepared products | Before the input alias guard, the CUDA square MFT accepted its own scratch as input, corrupting the subsequent inverse comparison. Reject overlapping scratch. Dense CUDA uses typed BLAS, stepped matrices retain ordinary array dispatch. Both precisions pass round trips, stepped-row sentinels and allocation tests. Review confirmed the final dense restriction and scalar ownership. |
 
+### Pre-merge numerical review
+
+Reviewed clean worktrees `/tmp/aos-hci-20261212/{aoc,aos}` on
+`science/focal-control` at `3d1d1b8` and `science/high-contrast` at
+`22a96f76`. Both branches started at their respective current main tips
+`5759cc9` and `d405e0ed`. The new tests reproduced all five findings.
+
+| Finding | Evidence and disposition |
+|---|---|
+| R7, modal covariance | With C = D R D and G = D⁻¹ the field covariance must equal R. For D = diag(1, 10⁻⁴, 1) the middle Float32 variance was 12.25 instead of 1. Factoring in correlation units limited the maximum unit-variance error across scales 10⁻³ through 10⁻⁹ to 2.39 × 10⁻⁷ in Float32 and 1.56 × 10⁻¹⁵ in Float64. Reject impossible correlations and negative variances. |
+| R8, EFC convergence | A rounded Float32 command left half the correctable intensity while reporting convergence. The solver now tests command errors projected into retained singular modes and accounts for higher-precision baselines. Both precisions used zero warmed host bytes in the two-command reproducer with caller-owned scratch. |
+| R9, actuator bounds | An upper limit of 0.1 admitted 0.10000000149011612. Round inward and verify against the original endpoints. Include reversed, empty and rational intervals. |
+| R10, polarization | Cancellation in (I ± Q)/2 rejected pure states and could overestimate weak power by 50%. Recover the coherent contribution from U and V within the rounding uncertainty. Over 1,001 amplitude ratios from 10⁻¹⁰ to 1, three phases and both axes, maximum relative weak-power errors were 1.19 × 10⁻⁷ and 2.22 × 10⁻¹⁶ respectively for Float32 and Float64. |
+| R11, plan ownership | Aliasing EFC result storage to a prepared weight changed a subsequent command from 0.5 to 0.25. Reject overlaps with plan and solver arrays before writing results or scratch. |
+
+The fixes at public AOC `16ea727` passed 4,077 package checks and the
+documentation build on Julia 1.13.5. AOS passed 1,566 checks across
+`core-optics`, `coronagraphy`, `vector-optics` and `high-contrast`.
+The separate `test/high_contrast_backend.jl` runs passed 434 CPU, 454 CUDA
+and 438 AMDGPU checks, including shared fixtures. The first sandboxed
+CPU run failed to link four Proper OpenCL tests. The same command passed
+outside the sandbox. Both cross-package science examples passed all 42
+checks. EFC and field statistics run on CPU. The accelerator suites cover
+optical propagation and polarization, including the CUDA allocation checks.
+
 ### Performance and storage
 
 [Benchmark](benchmarks/benchmark_high_contrast.jl) on a Ryzen 7 6800H,

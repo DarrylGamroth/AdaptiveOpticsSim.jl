@@ -52,6 +52,28 @@ function check_vector_reference(::Type{T}, to_device=identity) where {T}
         @test maximum(abs, Array(result) - expected) <= atol
     end
     @test Array(intensity_values(intensity)) ≈ Array(first(stokes_values(products)))
+
+    @testset "Nearly axial polarization ($T)" begin
+        # The weak component can disappear from I ± Q while U or V still
+        # encodes its amplitude. Check both choices of the dominant axis.
+        # Just above half an ulp, I − Q overestimates the weak power.
+        boundary = nextfloat(sqrt(eps(T) / 2))
+        for weak in (T(1e-3), complex(zero(T), T(1e-8)), boundary), swap in (false, true)
+            e = swap ? JonesVector(weak, one(T)) : JonesVector(one(T), weak)
+            s = StokesVector(e)
+            c = CoherencyMatrix(s)
+            @test c.xx ≈ abs2(e.x) rtol=16eps(T)
+            @test c.yy ≈ abs2(e.y) rtol=16eps(T)
+            @test c.xy ≈ e.x * conj(e.y) rtol=16eps(T)
+            polarize!(ensemble, pupil, s)
+            weak_axis = swap ? 1 : 2
+            power = sum(abs2.(Array(field_values(mode)[weak_axis]))
+                for mode in jones_modes(ensemble))
+            @test power ≈ abs2(weak) .* abs2.(input) rtol=32eps(T)
+        end
+        mixed = StokesVector(one(T), one(T) - 16eps(T), 2sqrt(eps(T)), zero(T))
+        @test CoherencyMatrix(mixed).yy == 8eps(T)
+    end
 end
 
 function fiber_test_field(values, sampling; origin=nothing, λ=700e-9,

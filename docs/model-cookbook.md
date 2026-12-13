@@ -452,6 +452,12 @@ partially polarized illumination with a shared spatial field. Their two
 coherent modes can propagate through the same prepared train. Detector
 intensity and the measured Stokes components add across modes in power.
 
+Near either polarization axis, rounding I and Q can obscure the weaker
+component in (I − |Q|)/2. For nonzero cross coherence the conversion uses
+U and V to recover the coherent power, retaining any incoherent excess
+resolved beyond the rounding uncertainty of I and Q. Supply a coherency
+matrix directly to specify a smaller incoherent component.
+
 `prepare_vector_propagation(input, stages...)` accepts scalar propagation
 stages, constant Jones matrices and sampled `JonesMap` stages. A function of
 the preceding scalar prototype can build a sampled stage on its correct
