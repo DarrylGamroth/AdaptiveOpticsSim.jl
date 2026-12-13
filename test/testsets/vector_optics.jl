@@ -9,6 +9,8 @@
     @test [roundtrip.i, roundtrip.q, roundtrip.u, roundtrip.v] ≈ [stokes.i, stokes.q, stokes.u, stokes.v]
     @test_throws InvalidConfiguration StokesVector(1, 0, 0, 1.01)
     @test_throws InvalidConfiguration CoherencyMatrix(0, 0, 0.01)
+    largest = floatmax(Float64)
+    @test_throws InvalidConfiguration CoherencyMatrix(1, 1, complex(largest, largest))
     @test_throws InvalidConfiguration StokesVector(1, floatmax(Float64), floatmax(Float64), 0)
 
     angle = 0.29

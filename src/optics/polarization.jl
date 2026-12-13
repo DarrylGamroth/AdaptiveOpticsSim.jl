@@ -99,7 +99,8 @@ struct CoherencyMatrix{T<:AbstractFloat}
             throw(InvalidConfiguration("coherency values must be finite with nonnegative diagonal"))
         limit = sqrt(xx) * sqrt(yy)
         magnitude = abs(xy)
-        magnitude - limit <= 8eps(T) * max(magnitude, limit) ||
+        isfinite(magnitude) &&
+            magnitude - limit <= 8eps(T) * max(magnitude, limit) ||
             throw(InvalidConfiguration("coherency matrix must be positive semidefinite"))
         return new{T}(xx, yy, xy)
     end
@@ -456,6 +457,8 @@ function vector_apodizing_phase_plate(field::ElectricField, phase_rad::AbstractM
     m = field.metadata
     m.kind isa PupilPlane || throw(InvalidConfiguration("vAPP requires a pupil plane"))
     require_same_backend(field.values, phase_rad)
+    compute_device(phase_rad) == m.device ||
+        throw(InvalidConfiguration("vAPP phase and field must share one compute device"))
     size(phase_rad) == m.dimensions ||
         throw(DimensionMismatchError("vAPP phase and field grids differ"))
     T === real(m.numeric_type) ||

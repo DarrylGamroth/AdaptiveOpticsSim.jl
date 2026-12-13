@@ -417,9 +417,12 @@ end
 function modal_power!(out::AbstractVector{T},
     amplitudes::Tuple{FiberAmplitudes,Vararg{FiberAmplitudes}}) where {T<:AbstractFloat}
     first_result = first(amplitudes)
+    device = compute_device(out)
     for result in amplitudes
         values = result.values
         require_same_backend(out, values)
+        compute_device(values) == device ||
+            throw(InvalidConfiguration("modal power and amplitudes must share one compute device"))
         Base.mightalias(out, values) &&
             throw(InvalidConfiguration("modal power and amplitude storage must be disjoint"))
         length(out) == size(values, 1) ||
@@ -429,7 +432,7 @@ function modal_power!(out::AbstractVector{T},
         result.spectral == first_result.spectral && result.normalization == first_result.normalization ||
             throw(InvalidConfiguration("modal power requires compatible spectral and radiometric scales"))
     end
-    _with_compute_device(compute_device(out)) do
+    _with_compute_device(device) do
         fill!(out, zero(T))
         for result in amplitudes
             for column in axes(result.values, 2)
