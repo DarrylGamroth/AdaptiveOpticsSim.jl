@@ -159,6 +159,9 @@ Package-architecture terms are used consistently as follows:
 
 | Term | Project meaning |
 |---|---|
+| Sampled field transmission | A dimensionless complex multiplier on one declared optical grid. A real, nonnegative sample is field amplitude rather than intensity transmission. An OPD map supplies phase at the field wavelength. |
+| Apodizer | A spatially varying transmission in a pupil plane used to shape diffraction. A shaped pupil uses a designed amplitude pattern, and an apodizing phase plate uses a designed phase pattern. |
+| Perfect coronagraph | An ideal analytical model that rejects the component of a pupil field in the direction of one declared complex reference field. |
 | Pupil plane | A transverse plane conjugate to the aperture stop. Represented by `PupilPlane()`. |
 | Focal plane | A physical focus or focal-mask plane. Represented by `FocalPlane()`. Its coordinates may be angular when that is the declared propagation output. |
 | Pupil-plane placement | The declared optical location of a component in a plane conjugate to the aperture stop, represented by `PupilPlane()` metadata or explicit application topology. It is optical placement, not CPU/GPU placement, command cadence, or controller grouping. |

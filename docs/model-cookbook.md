@@ -352,7 +352,38 @@ target. There is no implicit CPU fallback or mixed-device copy.
 For a CPU RTC, `PreparedGraphHILBoundary` performs explicit complete-frame and
 complete-command copies between the device graph and host exchange arrays.
 
-## Recipe 9: External Coronagraph Model With Proper.jl
+## Recipe 9: Coronagraph Propagation
+
+### Sampled optical elements and an ideal null
+
+Use a `SampledTransmissionPlan` to apply an apodizer, binary shaped pupil,
+or apodizing phase plate on the declared field grid. Supply the amplitude
+or complex transmission in array axis order. An amplitude plus an OPD map
+models a phase plate at each wavelength.
+
+```julia
+using AdaptiveOpticsSim.Optics
+
+# pupil_field, reference and design_opd_m share one sampled pupil grid.
+apodizer = Optics.SampledTransmissionPlan(pupil_field, design_amplitude;
+    opd_m=design_opd_m)
+camera = prepare_optical_train(pupil_field, apodizer, FraunhoferPropagation)
+image = IntensityMap(pupil_field, camera)
+propagate!(image, pupil_field, camera)
+
+# Ideal on-axis rejection for a declared complex reference pupil.
+ideal = Optics.PerfectCoronagraphPlan(pupil_field, reference)
+ideal_camera = prepare_optical_train(pupil_field, ideal, FraunhoferPropagation)
+ideal_image = IntensityMap(pupil_field, ideal_camera)
+propagate!(ideal_image, pupil_field, ideal_camera)
+```
+
+The ideal model subtracts the projection onto the reference pupil, including
+its complex amplitude and phase. This is a validation model for coherent
+fields. An extended source uses independent tilted pupil fields with their
+intensities combined by source weight.
+
+### Detailed prescriptions with Proper.jl
 
 Detailed coronagraph propagation belongs at an optional prepared external-
 optics seam. A typical composition:
