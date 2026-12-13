@@ -171,11 +171,11 @@ including capture and warmed allocation checks. CAL2 masks are idealized and
 the GPI2 optical relay ends before its masks. Never infer a measured end-to-end
 coronagraph from those inputs. Publish a comparative evidence table locally.
 
-## Open decisions and evidence
+## Decisions and evidence
 
-- Resolve applicable Proper reference-surface conversions and availability
-  of instrument inputs by reproducing existing fixtures first.
-- Measure MFT costs before any cost model. Bound dense memory by reporting
+- Bind Proper only for the tested planar convention. The independent
+  prescription harness covers evolving surfaces separately.
+- Keep MFT selection explicit. Bound dense memory by reporting
   pixels × modes × sizeof(complex sample) per channel and stream when needed.
 - Each numerical change requires a separate technical reading and adjudication.
   Keep verification logs out of the package. Preserve seeds, commands,
@@ -202,7 +202,7 @@ with CuArray or ROCArray and scalar indexing disabled. M2 CPU passed 20
 synthetic geometry, band, bounds and invalid-data checks plus four HCIPy
 photometry checks. These reductions are explicitly offline host analysis.
 
-M4 integrated from science/coronagraphs b94b639f. Its CPU selector passed 135
+M4 integrated from science/coronagraphs b94b639f. Its initial CPU selector passed 135
 checks (local operators, independent HCIPy complex samples, finite source
 and multiscale convergence). M5 acquisition reproduced 2/8 failures when
 a live baseline was modified by the apply callback. A private baseline copy
@@ -219,3 +219,219 @@ Require a factor 1e4 nonlinear reduction in the monochromatic estimated-field
 experiment, and at least 10× in three resolved wavelengths. Require the
 two-mirror improvement to exceed the one-mirror case. Disallow saturated
 solutions in the nominal case. These are numerical demonstration thresholds.
+
+## Integrated qualification, 2026-12-12
+
+The initial plan was recorded at AOS `e9f7b44d`. The integrated runtime and
+tests are at `f057ee01`. The public AOC development revision is
+`3d1d1b8c08b13d2426106d85e956bb3b4adcb29c`. AOC source and tests match
+the fully tested `821c19b`. The final AOC commit split two API sections
+between existing manual pages. Proper, the instrument repositories, graph
+packages and plots remain unchanged. See the [application examples](examples/integrations/high_contrast/README.md)
+and [hardware guide](docs/backend-validation-guide.md#high-contrast-optics).
+
+### Capability comparison
+
+| ID | Julia capability and demonstrated agreement | Boundary and further work |
+|---|---|---|
+| M1 | AOS field and intensity derivatives for five perturbation conventions, registered DM modes, two wavelengths and intermediate planes. Exact tangents match HCIPy complex fields, direct sums and measured central differences. Halving perturbations reduces Taylor residuals by about four. Dark-bin tests retain quadratic leakage. | Linear field suffix per channel with shared scratch, directional or streamed column evaluation. Proper support covers planar, fixed-pitch envelope propagation. No automatic differentiation across changing reference surfaces. LiFT retains its detector-specific derivative. |
+| M2 | Host photometry on registered angular images. HCIPy tilted crop, independent SPIDERS annuli, synthetic apertures, fractional pixels, threshold intervals, spectral sums and invalid data. Existing Strehl retained. | Core and encircled power use the specified center, weights and crop. No missing flux reconstruction or detection significance. |
+| M3 | Rectangular MFT, offsets and adjoint. Complex sums, dual-grid power and round trips, cell-weighted adjoint and padding origin tests. Unit-square midpoint error decreases by factors 3.95–4.05 on refinement. Deliberate half-cell error fails the field test. | Choose MFT explicitly. HCIPy also offers zoom transforms. A Bluestein implementation would require chirp coefficients, convolution padding and additional FFT storage. No tested workload requires it. No automatic cost policy. |
+| M4 | Sampled, shaped-pupil, phase plate, ideal projection, Lyot/APLC, signed vortex, quadrant and multiscale masks. HCIPy fields and throughput, obscuration, segmentation, shear, chromatic and incoherent finite-source tests. | AOS describes components and sampled relays. Proper owns detailed prescriptions. Sampling truncation and subcell assumptions limit depth. |
+| M5 | Applied probe settings, rank, noise and observability diagnostics, regularized bounded EFC and nonlinear one- and two-mirror control with the matched HCIPy sequence. | Host estimator and solver. Application owns iteration, exposure, clipping and settling. Two selected samples in a periodic pupil. |
+| M6 | Biased and correlated moments, optional field covariance, PASTIS, supplied Hessians, basis changes and tolerance allocation. Matched HCIPy response, direct NumPy sums, AOS nonlinear ensembles and projected AO residuals. | Aligned real coefficients on CPU. Revalidate for a new pupil, weighting, spectrum or disturbance range. |
+| M7 | Jones fields and spatial maps, Stokes and coherency, incoherent mixtures, polarizers, retarders, vAPP and vector vortex. HCIPy complex samples, helicity signs and leakage tests. | Paraxial transverse fields. No general depolarizing medium or measured polarimetric calibration. Scalar fields retain scalar storage. |
+| M8 | Complex Gaussian and sampled overlaps, weak-guidance LP modes, arrays, passive lanterns, vortex fiber nulling. Analytic overlaps, cutoff and orthogonality, HCIPy and AO comparisons. | LP tests span V = 1.5–6. Supplied transfer matrices describe lanterns. No vector eigenproblem or taper design. Independent overlapping ports need a splitter before summing powers. |
+| M9 | Scalar and vector coronagraphs, fiber injection, noisy control, projected residual moments and nonlinear ensemble. CPU/CUDA SPIDERS, CAL2 and GPI2 software replays. Separate Julia and Python PROPER parity. | No bench, on-sky, flight, live service or hard deadline qualification. |
+
+### Scientific results
+
+[Scalar vortex](examples/integrations/vortex_floor.jl). Increasing the pupil
+grid and outer focal extent together from 48 to 96 to 128 changes clear
+2–6 λ/D mean contrast from 3.07635e-5 to 2.28943e-7 to 9.65994e-8.
+With a 0.15 m radius obstruction in the 1 m aperture the corresponding
+values are 7.64534e-4, 4.27560e-4 and 4.24045e-4. The changing clear
+floor illustrates discretization error. Persistent excess leakage in the
+obscured aperture is physical within this model. The regression tests
+also vary mask quadrature separately.
+
+[Two-mirror control](examples/integrations/high_contrast/dark_hole.jl)
+passed 26 checks. Contrast excludes background. Throughput is the relative
+companion peak. Strokes are sampled surface motion over both faces.
+All bounded runs had zero candidate and realized modal saturations.
+Each case used four updates. The 2 nm bounds apply to modal coefficients.
+
+| Case | Initial | Final | Peak throughput | RMS nm | Max nm |
+|---|---:|---:|---:|---:|---:|
+| 650 nm true field | 5.92472e-5 | 1.54757e-11 | 0.999767 | 0.59228 | 0.90238 |
+| One DM, probes | 5.92472e-5 | 2.00000e-5 | 1.000000 | 0.32389 | 0.64760 |
+| Two DMs, probes | 5.92472e-5 | 1.54926e-11 | 0.999767 | 0.59228 | 0.90238 |
+| With CCD shot and read noise | 5.92472e-5 | 3.20617e-9 | 0.999764 | 0.59375 | 0.90260 |
+| True field, assumed separation 15% high | 5.92472e-5 | 4.06103e-10 | 0.999769 | 0.59095 | 0.90101 |
+| 620, 650, 680 nm at ±2λ/D | 5.94149e-5 | 1.88152e-8 | 0.999767 | 0.59229 | 0.90263 |
+| Same bands at fixed ±2λ₀/D | 5.84460e-5 | 1.83603e-8 | 0.996391 | 0.59243 | 0.90306 |
+
+[Contrast budget](examples/integrations/high_contrast/contrast_budget.jl).
+The HCIPy field response and PASTIS matrix match to 2e-12 relative norm.
+The independent-coordinate 10⁻⁶ budget gives OPD standard deviations of
+0.293786, 0.494530 and 0.655875 nm for each segment's piston and edge
+slopes. A separate 128-frame AO residual projection, including bias and
+cross-covariance and scaled to 0.003 rad RMS, predicts 3.69655e-7 versus
+3.69728e-7 nonlinear mean. Reset reproduces the time series exactly.
+This finite population carries no independent-frame standard error.
+
+| RMS rad at 625 nm | Prediction | AOS nonlinear mean | Standard error | Within 5 SE + 1% |
+|---:|---:|---:|---:|---|
+| 0.01 | 3.60205e-6 | 3.59516e-6 | 1.43013e-8 | yes |
+| 0.03 | 3.24184e-5 | 3.23458e-5 | 1.28656e-7 | yes |
+| 0.10 | 3.60205e-4 | 3.57923e-4 | 1.42158e-6 | yes |
+| 0.30 | 3.24184e-3 | 3.10465e-3 | 1.21646e-5 | no |
+| 0.60 | 1.29674e-2 | 1.09977e-2 | 4.12082e-5 | no |
+
+The independent NumPy mean at 0.03 rad was 3.23482e-5. All five nonlinear
+AOS ensembles agree with the direct sums within five combined standard
+errors. Each uses 32,768 draws. The tested amplitudes bracket a breakdown
+of the linearized prediction for these inputs. AOC's reconstruction guide
+derives the Hessian term at a nonzero reference and the higher moments
+needed to square a quadratic field.
+
+[Vector, scalar and fiber replay](examples/integrations/vector_vortex_and_fiber.jl)
+uses six frames of a seeded two-layer screen at 1 ms intervals with a
+changing signed OPD ramp. With the spatial rejection model, mean 3–5 λ/D
+scalar Lyot contrast changed from 0.00550754 to 9.90326e-5. Gaussian
+coupling changed from 0.00859–0.01315 to 0.78158–0.79908. Both histories
+repeat exactly on reset. Charge-1 and charge-2 vortex fiber powers are
+below 1e-28 on axis under matched symmetry. Off-axis samples at 1 and
+1.4 λ/D give 0.18304 and 0.10055. Vector vortex same-helicity leakage at
+600, 700 and 830 nm is 0.0669873, 3.43e-33 and 0.0593185. Converted
+700 nm residual falls from about 4.745e-4 to 1.21187e-4 on doubling the
+pupil grid from 40 to 80. Weighted post-stop residual power is 0.0283448.
+
+### Instrument and operational qualification
+
+Pinned instrument source `2424a667` was read from a detached worktree.
+The CPU/CUDA software tests used PipeWireAORTC 0.7.45 on a separate
+`JULIA_LOAD_PATH` entry behind the AOS/CUDA/Proper test environment.
+This exercises its instrument loader and external-pupil exchange. The
+package resolver cannot select the current AOS/AOC pair with that RTC
+release's weak dependency bounds. No compatibility override was published.
+Live RTC transport, service deployment and instrument measurements remain
+outside the evidence. FGA and JuliaFilterGraph retain operational state
+and adoption policy.
+
+- `test/spiders_external_pupil.jl cuda SIM_ROOT coronagraph` ran with
+  `-O1` for host compilation, a single thread and scalar indexing disabled.
+  Four captured nodes, 20 prefix operations, zero host and device bytes
+  over the 2,000-step allocation test. Maximum detector image and flux
+  errors were 3.419e-6 and 2.688e-6. Both SCC states passed the established
+  curve gates. Worst relative annular error was 9.665e-4 and worst
+  crop-throughput error 2.660e-4. The curve harness now retains the
+  actual diameter from the clear reference prescription. Node count
+  alone does not establish a kernel launch count.
+- `test/instrument_replay.jl SIM_ROOT cal2 gpi2 gpi2-optical` passed
+  33, 58 and 67 checks. CAL2's three cases include 0 and 400 nm probes.
+  GPI2's three-layer replay included detector conversion, commands, reset
+  and a science relay. ADC differences were at most one code. Science
+  image and flux errors stayed below 2.91e-6 and 1.59e-6. Each selected
+  warmed graph step passed both host and device allocation checks.
+  CAL2 masks are idealized. The GPI2 science relay stops before its masks.
+- Proper.jl at `7f95d51` and Python PROPER 3.3.4, models `a68306f9`,
+  compared three 128² ComplexF64 planes per case on CPU. Use
+  `bench/python/wfirst_phaseb_external.py` and
+  `bench/julia/wfirst_phaseb/run_case.jl` with `--case CASE --samples 0 --parity-only`
+  then `bench/python/compare_wfirst_phaseb_outputs.py --cases compact_spc_wide,full_hlc`.
+  Set `WFIRST_PHASEB_DATA_ROOT` to the same mapped Roman preflight 2.0.2
+  data, archive SHA-256 `0028dff5d0274e8a91b95f4c1b0805d2504f94b735d647074bbd253d171ca334`.
+  NumPy 2.4.2, SciPy 1.17.1 and Astropy 7.2.0 in the separate parity
+  environment. Compact SPC wide at 783.75/825/866.25 nm gave relative
+  complex L₂ 1.124e-15 and maximum absolute difference 1.354e-17.
+  Its zero pitch return supplies no sampling evidence. Full HLC at
+  546.25/575/603.75 nm gave 2.579e-15 and 1.266e-18 with identical
+  approximately 3.361 µm pitches. The harness limits are 1e-10 relative,
+  1e-12 absolute and 1e-15 sampling error. Matched nominal data including
+  substitutions validate implementation agreement. No timing comparison
+  with Python or sensitivity of the complete Roman prescription was made.
+
+### Tests and independent review
+
+Julia 1.13.5 under Linux x86-64 with `--startup-file=no --threads=1` and
+`--compiled-modules=existing`. FFTW.jl 1.10.0, FFTW 3.3.12, CUDA.jl and
+cuBLAS.jl 6.6.0, AMDGPU.jl 2.9.2, KernelAbstractions 0.10.9 on CPU/CUDA and
+0.10.1 on AMDGPU. The new CPU selectors plus core-optics passed 1,516
+checks including the API gate. The separate KA CPU inventory passed 1,322.
+The high-contrast backend driver passed 384 CPU, 404 CUDA and 388 AMDGPU
+checks, including overlapping reference fixtures and the Proper extension.
+One ordinal per accelerator family was exercised. Cross-backend rejection
+was tested. Multiple ordinals in one family were reviewed in source only.
+AOC passed 4,036 package checks including 163 focal-control and statistical
+tests, plus its Documenter 1.20 build. These are targeted AOS checks and
+the full AOC suite, with no hosted workflow.
+
+| Finding | Evidence and disposition |
+|---|---|
+| R1, reference ownership and registration | Two products could share reference storage. A DM could be accepted on the wrong grid. Reproduced, fixed and tested independent storage, metric registration, shape and orientation. Gaussian columns stream without dense actuator materialization. |
+| R2, masks | A clear exterior could hide a truncated disk. Offset singularities and rotated quadrant boundaries lost their zero sample. Four scalar regression failures then eight passes. The same displaced-center test in vector optics and VFN first gave power 1 and amplitude 0.2 instead of zero. Shared coordinate bounds now pass both center and nearby-offset controls. |
+| R3, acquisition | Live baseline aliasing failed twice. Snapshot requests and return both initial and restored realized commands. The new slew and detector failure checks pass. Probed single-mirror control now drives only the active basis. |
+| R4, AOC | Fixed or saturated high-gain axes could hide a nonzero free gradient. AOC now checks feasible projected optimality. Zero or tiny weights could cause premature Float32 overflow. Regression cases and independent comparisons pass at `821c19b`. |
+| R5, numerics and ownership | Reject overflowed coherency, enforce exact optical devices, check Proper scratch before planning, distinguish point-valued fiber modes from cell amplitudes. Preserve the caller's stream on the actual coefficient device. |
+| R6, prepared products | Before the input alias guard, the CUDA square MFT accepted its own scratch as input, corrupting the subsequent inverse comparison. Reject overlapping scratch. Dense CUDA uses typed BLAS, stepped matrices retain ordinary array dispatch. Both precisions pass round trips, stepped-row sentinels and allocation tests. Review confirmed the final dense restriction and scalar ownership. |
+
+### Performance and storage
+
+[Benchmark](benchmarks/benchmark_high_contrast.jl) on a Ryzen 7 6800H,
+GeForce RTX 3080 (driver 620.70.06) and Radeon gfx1030. Separate processes on an idle Julia
+host, one thread, ComplexF32, dual angular pitch. Preparation median over
+five repeats after initial setup. Warm execution median over 101 synchronous
+calls after ten warmups. Host allocations cover a separate 100 calls.
+The first 64² driver invocation measured Julia compilation of 2.166 s CPU,
+11.158 s CUDA and 10.450 s AMDGPU excluding package loading. Native library
+initialization and JIT are outside the warmed statistic. Every cropped
+field agrees with the retained FFT cells within 3e-5 of incident field norm.
+
+| Device | Pupil side | Full FFT µs | 16² MFT µs | Half-side MFT µs | Full MFT µs |
+|---|---:|---:|---:|---:|---:|
+| CPU | 64 | 12.56 | 9.17 | 18.71 | 44.56 |
+| CPU | 128 | 69.79 | 29.70 | 120.59 | 303.47 |
+| CPU | 256 | 1504.73 | 102.74 | 860.62 | 2251.53 |
+| CPU | 512 | 11220.62 | 395.38 | 6846.73 | 18089.32 |
+| CUDA | 64 | 16.08 | 27.85 | 25.24 | 25.13 |
+| CUDA | 128 | 17.67 | 33.76 | 35.23 | 30.50 |
+| CUDA | 256 | 17.81 | 32.35 | 32.09 | 41.55 |
+| CUDA | 512 | 29.86 | 34.68 | 86.17 | 147.98 |
+| AMDGPU | 64 | 24.84 | 23.53 | 23.42 | 24.14 |
+| AMDGPU | 128 | 27.86 | 42.89 | 43.17 | 64.77 |
+| AMDGPU | 256 | 57.90 | 66.38 | 138.63 | 329.72 |
+| AMDGPU | 512 | 307.94 | 124.33 | 867.86 | 2068.59 |
+
+For 512², preparation in ms in FFT, crop, full MFT order was
+0.803/0.266/10.754 CPU, 0.361/0.239/10.263 CUDA and
+1.203/0.297/12.640 AMDGPU. CUDA crop p95 was 35.08 µs. AMDGPU full MFT
+had a long 13.72 ms p95 and remains a portability target. The small CPU
+crop wins throughout. At 512² the measured CPU break-even lies between
+256 and 512 retained samples per axis and AMDGPU between 16 and 256.
+CUDA had no measured crossover on these native pitches. The MFT still
+provides angular offsets and pitches outside the native FFT contract.
+
+Original warmed CUDA MFT cost 1,680 host bytes per call. Ordinary complex
+BLAS also allocated 16 device bytes per multiply in isolation. Retaining
+the scalars removed the transient device storage. Profiling identified
+repeated context selection and library property queries in the remaining
+624 host bytes. Dense typed submission with active-context reuse reduced
+forward, adjoint and fiber projection to zero measured host and device
+bytes for both CUDA precisions. CUDA 512→16 improved from 48.03 to 34.68 µs,
+512→512 from 160.06 to 147.98 µs. CPU used zero measured host bytes.
+AMDGPU MFT used 64 host bytes, down from 80. Native AMDGPU FFT used 128.
+These setup-independent figures concern individual projections. No new
+whole-train capture or latency guarantee is inferred.
+
+MFT coefficients, scratch and output require (3nm + m²) complex elements
+for square input side n and output side m. At n = 512 this gives 198,656
+bytes for m = 16 or 8 MiB for m = 512 in ComplexF32, excluding the input
+and vendor workspace. Dense G costs pixels × modes × complex sample bytes
+per band. For 512² × 4096 at ComplexF64 this is 16 GiB per wavelength.
+A dense real modal covariance then costs 128 MiB. A full 512² complex
+field covariance would cost 1 TiB. Prefer selected output regions, one
+wavelength at a time, marginal variances and directional propagation.
+The actual segment example caps each response at 27,648 bytes before
+allocation, then retains 12 × 12 complex control coefficients across
+the two bands. AOC checks dimensions and leaves full covariance opt-in.

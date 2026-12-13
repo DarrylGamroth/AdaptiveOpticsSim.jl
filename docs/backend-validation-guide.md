@@ -865,3 +865,37 @@ Promote a backend claim only when the exact changed algorithm executes on the
 named hardware, scalar indexing is disabled where applicable, residency and
 completion are checked, and numerical/statistical comparison is within the
 declared policy.
+
+## High-contrast optics
+
+Run the CPU selectors from the project root on Julia 1.13. The optional
+hardware driver compares fields, powers, signed tangents, adjoints, actuator
+columns, polarization and coherent coupling with scalar and independent
+references. It also loads Proper for the planar tangent tests.
+
+```sh
+julia --threads=1 --project=. test/runtests.jl core-optics high-contrast coronagraphy vector-optics ka-cpu
+julia --threads=1 --project=test/proper test/proper/runtests.jl
+julia --threads=1 --project=. benchmarks/benchmark_high_contrast.jl cpu
+```
+
+Create a disposable hardware project per accelerator to keep Proper optional.
+For AMDGPU substitute `amdgpu` for `cuda` in the first command.
+
+```sh
+backend=cuda
+envdir=$(mktemp -d)
+sed "s|path = \"../..\"|path = \"$PWD\"|" test/$backend/Project.toml > "$envdir/Project.toml"
+julia --project="$envdir" -e 'using Pkg; Pkg.add(Pkg.PackageSpec(name="Proper", version="0.4.5"))'
+julia --threads=1 --project="$envdir" test/high_contrast_backend.jl "$backend"
+julia --threads=1 --project="$envdir" benchmarks/benchmark_high_contrast.jl "$backend"
+```
+
+Use a quiet device and a single BLAS thread. The benchmark compares the
+same angular samples in an even centered FFT and an explicit matrix
+quadrature. The FFT forms its whole grid. Cropping for comparison occurs
+outside timing. The projection calls include completion. Keep standalone
+operator results separate from captured graph timings. See the
+[qualification record](../ANALYSIS_PLAN.md) for the grids and versions
+tested. The [application examples](../examples/integrations/high_contrast/README.md)
+need a development checkout of AOC.

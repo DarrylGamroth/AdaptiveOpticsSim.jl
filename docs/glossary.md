@@ -446,3 +446,18 @@ operating command. The applied command can differ from the request. A field
 offset is the predicted complex change from the *applied* operating point.
 A pair need not be symmetric. A difference of calibrated intensities cancels
 a background only when it is unchanged between the two exposures.
+
+### Control and statistical tolerance
+
+**Electric-field conjugation (EFC)** computes real command increments to
+reduce weighted coherent residual power over selected focal samples. The
+field estimate, optical response, regularization, stroke limits and
+applied operating point determine the increment. The application owns the
+loop gain and adoption time.
+
+**PASTIS** denotes the pair-based analytical model for segmented telescope
+imaging from space. In the linearized field model its real symmetric matrix
+maps a vector of modal errors to weighted quadratic leakage. Record the
+mode normalization, reference peak and coefficient units with the matrix.
+The full intensity expansion at a nonzero reference can also include a
+field Hessian term.

@@ -507,7 +507,9 @@ between guided vector modes require a different physical model. See the
 
 The [vector vortex and fiber example](../examples/integrations/vector_vortex_and_fiber.jl)
 runs a three-wavelength charge-2 Lyot experiment and a two-layer seeded AO
-residual replay feeding Gaussian and vortex-nulling receivers. Its
+residual replay feeding a scalar Lyot camera, a Gaussian receiver and two
+vortex-nulling receivers. The scalar camera reports 3–5 λ/D mean contrast
+relative to the quiet on-axis PSF through the same stop. Its vector
 coronagraph uses finite focal Fourier quadrature with a sampled Lyot stop.
 The `vector-optics` CPU selector compares complex samples and power with
 matched HCIPy fields and independently checks Malus's law, retardance
@@ -540,7 +542,7 @@ plan = Optics.MatrixFourierPlan(field; dimensions=(41, 37),
     sampling=(1e-7, 1e-7), center=(2e-6, 0.0))
 suffix = Optics.MatrixFourierPropagation(field, plan)
 owner = Optics.prepare_field_response(field, suffix, Optics.OPDPerturbation)
-direction = ElectricField(field, suffix)
+direction = ElectricField(owner)
 Optics.field_response!(direction, owner, opd_change_m)
 result = Optics.linearize(owner, modes; max_bytes=64 * 1024^2)
 J = similar(result.response, real(eltype(result.response)))
@@ -560,7 +562,11 @@ Use `PhasePerturbation` for radians, `FractionalAmplitude` for ΔA/A and
 displacement at normal incidence gives twice the optical path change per
 metre compared with an OPD coefficient. `Optics.linearize(owner, dm)` uses
 the calibrated OPD per applied command directly. Include clipping and
-actuator health when calculating those applied commands.
+actuator health when calculating those applied commands. The pupil grid,
+orientation and physical origin must match the calibrated mirror. Each
+dense product owns its reference. The `max_bytes` limit applies to G only.
+Retain a single prepared owner and use `field_response!` on individual
+directions if a dense response would exceed the available memory.
 
 Use the native FFT for its full dual grid. Matrix quadrature supports arbitrary
 uniform angular crops, including subpixel offsets, with an axis factor
@@ -599,3 +605,35 @@ powers and spectral weights. Their weighted sums precede the peak and ratio.
 Use the single-channel operation per wavelength for resolved results.
 The SPIDERS experiment additionally reports masked to clear *crop* power at
 the same pointing. Neither ratio accounts for noise or post-processing.
+
+## Pairwise acquisition, control and error budgets
+
+Use [the two-mirror and covariance examples](../examples/integrations/high_contrast/README.md)
+with the indicated AOC development revision. AOS propagates the optics,
+adopts each physical probe through the application callback and records
+calibrated detector samples. AOC estimates the field and computes a
+correction. The application applies the loop gain, enforces operational
+constraints and owns the iteration schedule.
+
+```julia
+using AdaptiveOpticsSim.Calibration
+observations = Calibration.pairwise_observations(expose!, apply!, operating,
+    plus, minus; samples=size(G, 1))
+pplus = G * (observations.positive_command .- observations.baseline)
+pminus = G * (observations.negative_command .- observations.baseline)
+```
+
+Here each column of `plus` and `minus` is a requested signed increment.
+The callback `apply!` takes an absolute command and returns the realized
+setting. Allow the mirror to settle as needed. The function `expose!`
+fills the selected sample vector after integration. Match G's units to
+the commands and its row order to the measured spectral and spatial
+samples. Use the actual settings even if a probe clipped. Check
+`observations.restored_command` before resuming the experiment.
+
+For a contrast budget, preserve the coefficient basis when giving G and
+the residual covariance to AOC. A field with a nonzero mean needs both
+the coherent term and the variance. A first-order field model can miss
+a second-order contribution to intensity from a nonzero reference.
+Compare with independent nonlinear draws before applying a tolerance
+budget to a new pupil, spectral band or magnitude of disturbance.
