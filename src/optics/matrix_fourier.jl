@@ -64,9 +64,10 @@ function _fourier_storage(device, K)
 end
 
 """Prepared separable Fourier quadrature. Call `propagate!` with this stage or its adjoint."""
-struct MatrixFourierPropagation{P<:MatrixFourierPlan,W<:AbstractMatrix} <: AbstractPropagationModel
+struct MatrixFourierPropagation{P<:MatrixFourierPlan,W<:AbstractMatrix,C} <: AbstractPropagationModel
     plan::P
     workspace::W
+    coefficients::C
 end
 
 function MatrixFourierPropagation(field::ElectricField, plan::MatrixFourierPlan)
@@ -74,7 +75,7 @@ function MatrixFourierPropagation(field::ElectricField, plan::MatrixFourierPlan)
     work = _with_compute_device(field.metadata.device) do
         similar(field.values, size(plan.left, 1), size(plan.right, 1))
     end
-    return MatrixFourierPropagation(plan, work)
+    return MatrixFourierPropagation(plan, work, _prepare_optical_mul(work))
 end
 
 _prepare_optical_stage(field, plan::MatrixFourierPlan) = MatrixFourierPropagation(field, plan)
@@ -83,7 +84,7 @@ function Base.adjoint(model::MatrixFourierPropagation)
     p = model.plan
     # Materializing conj(K₂) during every reverse pass would add a full matrix copy.
     rev = MatrixFourierPlan(p.output_metadata, p.input_metadata, p.left', p.right')
-    return MatrixFourierPropagation(rev, transpose(model.workspace))
+    return MatrixFourierPropagation(rev, transpose(model.workspace), model.coefficients)
 end
 
 function propagate!(out::AbstractMatrix{Complex{T}}, field::ElectricField,
@@ -91,9 +92,11 @@ function propagate!(out::AbstractMatrix{Complex{T}}, field::ElectricField,
     p = _require_model_match(field, model).plan
     _require_propagation_array_contract(out, p.output_metadata, "matrix Fourier output")
     Base.require_one_based_indexing(field.values, out)
+    Base.mightalias(field.values, model.workspace) &&
+        throw(InvalidConfiguration("Fourier input must be separate from scratch"))
     any(a -> Base.mightalias(out, a), (p.left, p.right, model.workspace)) &&
         throw(InvalidConfiguration("Fourier output must not overwrite coefficients or scratch"))
-    return _with_compute_device(p.input_metadata.device) do
+    return _with_optical_device(p.left) do
         _enqueue_fourier!(out, field.values, model)
         synchronize_backend!(execution_style(out))
         out
@@ -103,17 +106,17 @@ end
 # Called only within an established execution context with validated bindings.
 function _enqueue_fourier!(out, input, model)
     p = model.plan
-    _fourier_product!(out, p.left, input, p.right, model.workspace)
+    _fourier_product!(out, p.left, input, p.right, model.workspace, model.coefficients)
 end
 
-function _fourier_product!(out, left, input, right, tmp)
-    mul!(tmp, left, input)
-    mul!(out, tmp, right)
+function _fourier_product!(out, left, input, right, tmp, coefficients)
+    _enqueue_mul!(tmp, left, input, coefficients)
+    _enqueue_mul!(out, tmp, right, coefficients)
 end
 
 # Reverse the order of the products to reuse the forward scratch and keep
 # the BLAS destination contiguous on every backend.
-function _fourier_product!(out, left, input, right, tmp::Transpose)
-    mul!(parent(tmp), input, right)
-    mul!(out, left, parent(tmp))
+function _fourier_product!(out, left, input, right, tmp::Transpose, coefficients)
+    _enqueue_mul!(parent(tmp), input, right, coefficients)
+    _enqueue_mul!(out, left, parent(tmp), coefficients)
 end

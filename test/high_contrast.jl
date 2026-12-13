@@ -32,6 +32,9 @@ function test_sampled_fourier(storage)
             @test norm(out - ref) ≤ tol*norm(a)
             if dims == size(a)
                 @test norm(out) ≈ norm(a) rtol=tol
+                alias = ElectricField(plane_metadata(f), model.workspace)
+                @test_throws InvalidConfiguration Optics.propagate!(y, alias, model)
+                @test_throws InvalidConfiguration Optics.propagate!(model.workspace, f, model)
                 back = ElectricField(y, model')
                 Optics.propagate!(back, y, model')
                 @test Array(back.values) ≈ a rtol=tol
@@ -145,4 +148,34 @@ function contrast_map(a, λ=650e-9; pitch=(1.,1.), sign=1)
         orientation=Optics.PlaneAxisOrientation((:x,:y), (sign,1)),
         spatial_measure=CellIntegratedMeasure(), coherence=IncoherentIntensityAddition())
     return IntensityMap(md, a)
+end
+
+function test_fourier_sampling(storage)
+    λ = 650e-9
+    function sample(a, dx, origin, dims, center)
+        f = sampled_pupil(storage(a); pitch=(dx,dx), origin, wavelength=λ)
+        p = Optics.MatrixFourierPlan(f; dimensions=dims, sampling=(λ,λ), center)
+        model = Optics.MatrixFourierPropagation(f,p)
+        return Array(Optics.propagate!(ElectricField(f,model), f, model).values)
+    end
+    @testset "Monochromatic square aperture and fixed padding origin" begin
+        # Unit square with unit density. Per-cell amplitudes scale as dx.
+        # Composite midpoint integration should converge quadratically.
+        center = (0.37λ, -0.2λ)
+        exact = sinc(0.37)*sinc(0.2)
+        errors = map((8,16,32)) do n
+            dx = 1/n
+            a = fill(ComplexF64(dx),n,n)
+            origin = (dx/2-0.5,dx/2-0.5)
+            abs(only(sample(a,dx,origin,(1,1),center))-exact)
+        end
+        @test all(3.95 .< errors[1:2]./errors[2:3] .< 4.05)
+        a = ComplexF64[cis(0.2i-0.4j) for i in 1:5, j in 1:5]
+        padded = zeros(ComplexF64,8,8)
+        padded[2:6,2:6] .= a
+        output(origin) = sample(padded,0.2,origin,(4,3),center)
+        original = sample(a,0.2,(-0.4,-0.4),(4,3),center)
+        @test output((-0.6,-0.6)) ≈ original rtol=2e-12
+        @test norm(output((-0.7,-0.7))-original) > 0.1norm(original)
+    end
 end

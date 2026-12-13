@@ -242,6 +242,7 @@ const TEST_GROUP_SPECS = (
         "core-optics",
         "second-order-response",
         "spectral-synthesis",
+        "coronagraphy",
         "vector-optics",
         "high-contrast",
         "direct-science",

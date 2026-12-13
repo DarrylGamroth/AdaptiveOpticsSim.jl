@@ -1,7 +1,7 @@
 module AdaptiveOpticsSimAMDGPUExt
 
 import AdaptiveOpticsSim
-import AdaptiveOpticsSim: Backends, Calibration, Tomography,
+import AdaptiveOpticsSim: Backends, Calibration, Optics, Tomography,
     WavefrontSensors
 using AMDGPU
 using AbstractFFTs
@@ -97,6 +97,12 @@ function Backends._with_compute_device(
     device::Backends.AcceleratorComputeDevice{Backends.AMDGPUBackend},
 ) where {F}
     return AMDGPU.device!(f, _require_amdgpu_device(device))
+end
+
+function Optics._with_optical_device(f::F, storage::AMDGPU.ROCArray) where {F}
+    target = AMDGPU.device(storage)
+    AMDGPU.device() == target && return f()
+    return AMDGPU.device!(f, target)
 end
 
 struct AMDGPUPreparedDeviceExecutionContext{

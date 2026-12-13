@@ -1,3 +1,9 @@
+# Prepared dense optical projections retain their device and unit scalars.
+# The public operation completes on the caller's stream.
+_with_optical_device(f, storage) = _with_compute_device(f, compute_device(storage))
+_with_optical_device(f, storage::Adjoint) = _with_optical_device(f, parent(storage))
+_prepare_optical_mul(storage) = _prepare_mul_coefficients(storage)
+
 """Nominal interface for a prepared propagation plan/workspace owner."""
 abstract type AbstractPropagationModel end
 

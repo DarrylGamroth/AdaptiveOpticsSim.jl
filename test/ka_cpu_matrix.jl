@@ -29,6 +29,26 @@ function ka_cpu_close(actual, expected; atol=1e-12, rtol=1e-12)
 end
 
 @testset "KA CPU Matrix" begin
+    @testset "Complex optical operators on rectangular fields" begin
+        x = ComplexF64[complex(i,j) for i in 1:3, j in 1:5]
+        y = reverse(x; dims=1)
+        a, b = similar(x), similar(y)
+        mask = cis.(imag.(y))
+        Backends.launch_kernel!(KA_CPU_STYLE, Optics._transmit_kernel!,
+            a, x, mask; ndrange=size(x))
+        @test a ≈ x .* mask
+        coefficient = reshape([dot(y, x) / sum(abs2, y)], 1, 1)
+        Backends.launch_kernel!(KA_CPU_STYLE, Optics._reject_reference_kernel!,
+            b, x, y, coefficient; ndrange=size(x))
+        @test b ≈ x .- y .* only(coefficient)
+        j = Optics.JonesMatrix(0im, 1.0im, -1.0im, 0im)
+        Backends.launch_kernel!(KA_CPU_STYLE, Optics._apply_jones_kernel!,
+            a, b, x, y, j; ndrange=length(x))
+        @test a == im .* y
+        @test b == -im .* x
+        mark_ka_cpu_kernel!(:_transmit_kernel!, :_reject_reference_kernel!, :_apply_jones_kernel!)
+    end
+
     @testset "Atmosphere physical axes" begin
         atmosphere_axis_checks(CPUBackend(), Array, KA_CPU_STYLE)
         mark_ka_cpu_kernel!(:gather_stencil_data_kernel!,

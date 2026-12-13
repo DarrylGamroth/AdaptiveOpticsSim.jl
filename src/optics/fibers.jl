@@ -307,9 +307,10 @@ function _fiber_overlap_matrix(lantern::PhotonicLantern, metadata, focal_length,
     return lantern.transfer * overlap
 end
 
-struct _FiberCouplingPlan{M<:OpticalPlaneMetadata,C<:AbstractMatrix}
+struct _FiberCouplingPlan{M<:OpticalPlaneMetadata,C<:AbstractMatrix,S}
     metadata::M
     projection::C
+    coefficients::S
 end
 
 struct _PreparedFiberCoupling{P<:_FiberCouplingPlan,I,O,X<:Tuple,Y<:Tuple}
@@ -380,7 +381,8 @@ function prepare_fiber_coupling(field::Union{ElectricField,JonesField,JonesEnsem
         return coefficients, output
     end
     output = _select_fiber_output(field, results)
-    return _PreparedFiberCoupling(_FiberCouplingPlan(metadata, coefficients), field, output,
+    plan = _FiberCouplingPlan(metadata, coefficients, _prepare_optical_mul(coefficients))
+    return _PreparedFiberCoupling(plan, field, output,
         field_vectors, _fiber_outputs(output))
 end
 
@@ -393,10 +395,10 @@ fiber_output(owner::_PreparedFiberCoupling) = owner.output
 """Write and return the bound modal amplitudes using the latest field samples."""
 function couple!(owner::_PreparedFiberCoupling)
     plan = owner.plan
-    _with_compute_device(plan.metadata.device) do
+    _with_optical_device(plan.projection) do
         for (outputs, fields) in zip(owner.amplitude_vectors, owner.field_vectors)
             for (out, field) in zip(outputs, fields)
-                mul!(out, plan.projection, field)
+                _enqueue_mul!(out, plan.projection, field, plan.coefficients)
             end
         end
         synchronize_backend!(execution_style(plan.projection))

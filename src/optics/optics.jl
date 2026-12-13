@@ -175,6 +175,7 @@ import ..Backends:
     AbstractExecutionStyle,
     ScalarCPUStyle,
     _enqueue_mul!,
+    _prepare_mul_coefficients,
     _prepare_inplace_fft,
     _throw_compute_device_error,
     _with_compute_device,

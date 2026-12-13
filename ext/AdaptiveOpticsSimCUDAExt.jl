@@ -228,6 +228,60 @@ end
         coefficients.beta, C)
 end
 
+# Use the coefficient array's actual context. Re-resolving its ordinal on
+# every Fourier pair allocates a callback and queries the driver.
+function Optics._with_optical_device(f::F, storage::CUDA.CuArray) where {F}
+    target = CUDA.context(storage)
+    CUDA.context() == target && return f()
+    return CUDA.context!(f, target)
+end
+
+# CUDA.jl 6.6 queries the library version and selects scalar types on every
+# generic BLAS call. These two projections have fixed complex precision.
+struct OpticalBLAS{S}
+    scalars::S
+end
+
+function Optics._prepare_optical_mul(storage::CUDA.CuMatrix{T}) where {T<:Union{ComplexF32,ComplexF64}}
+    return OpticalBLAS(Backends._prepare_mul_coefficients(storage))
+end
+
+_complex_gemm(::Type{ComplexF32}) = CUDA.CUBLAS.cublasCgemm_v2_64
+_complex_gemm(::Type{ComplexF64}) = CUDA.CUBLAS.cublasZgemm_v2_64
+_complex_gemv(::Type{ComplexF32}) = CUDA.CUBLAS.cublasCgemv_v2_64
+_complex_gemv(::Type{ComplexF64}) = CUDA.CUBLAS.cublasZgemv_v2_64
+_gemm_operand(A::CUDA.CuMatrix) = ('N', A)
+_gemm_operand(A::Adjoint) = ('C', parent(A))
+
+const CuOpticalMatrix{T} = Union{CUDA.CuMatrix{T}, Adjoint{T,<:CUDA.CuMatrix{T}}}
+
+function Backends._enqueue_mul!(C::CUDA.CuMatrix{T}, A::CuOpticalMatrix{T},
+    B::CuOpticalMatrix{T}, plan::OpticalBLAS) where {T}
+    a, left = _gemm_operand(A)
+    b, right = _gemm_operand(B)
+    m, n, k = CUDA.CUBLAS.gemm_dims(a, b, left, right, C)
+    α, β = plan.scalars
+    if CUDA.math_mode() != CUDA.DEFAULT_MATH
+        return CUDA.CUBLAS.gemm!(a, b, α, left, right, β, C)
+    end
+    _complex_gemm(T)(CUDA.CUBLAS.handle(), a, b, m, n, k, α, left, stride(left,2),
+        right, stride(right,2), β, C, stride(C,2))
+    return C
+end
+
+function Backends._enqueue_mul!(y::CUDA.CuVector{T}, A::CUDA.CuMatrix{T},
+    x::CUDA.CuVector{T}, plan::OpticalBLAS) where {T}
+    m, n = size(A)
+    length(x) == n && length(y) == m || throw(DimensionMismatch("fiber projection"))
+    α, β = plan.scalars
+    _complex_gemv(T)(CUDA.CUBLAS.handle(), 'N', m, n, α, A, stride(A,2), x, stride(x,1),
+        β, y, stride(y,1))
+    return y
+end
+
+# Unusual layouts keep LinearAlgebra's array-specific dispatch.
+Backends._enqueue_mul!(C::AbstractVecOrMat{<:Complex}, A, B, ::OpticalBLAS) = mul!(C, A, B)
+
 function Backends._prepare_graph_rng(
     device::Backends.AcceleratorComputeDevice{Backends.CUDABackend},
     seed::UInt64,
