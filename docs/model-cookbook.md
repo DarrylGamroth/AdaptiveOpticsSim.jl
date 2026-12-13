@@ -352,7 +352,80 @@ target. There is no implicit CPU fallback or mixed-device copy.
 For a CPU RTC, `PreparedGraphHILBoundary` performs explicit complete-frame and
 complete-command copies between the device graph and host exchange arrays.
 
-## Recipe 9: External Coronagraph Model With Proper.jl
+## Recipe 9: Coronagraph Propagation
+
+### Sampled optical elements and an ideal null
+
+Use a `SampledTransmissionPlan` to apply an apodizer, binary shaped pupil,
+or apodizing phase plate on the declared field grid. Supply the amplitude
+or complex transmission in array axis order. An amplitude plus an OPD map
+models a phase plate at each wavelength.
+
+```julia
+using AdaptiveOpticsSim.Optics
+
+# pupil_field, reference and design_opd_m share one sampled pupil grid.
+apodizer = Optics.SampledTransmissionPlan(pupil_field, design_amplitude;
+    opd_m=design_opd_m)
+camera = prepare_optical_train(pupil_field, apodizer, FraunhoferPropagation)
+image = IntensityMap(pupil_field, camera)
+propagate!(image, pupil_field, camera)
+
+# Ideal on-axis rejection for a declared complex reference pupil.
+ideal = Optics.PerfectCoronagraphPlan(pupil_field, reference)
+ideal_camera = prepare_optical_train(pupil_field, ideal, FraunhoferPropagation)
+ideal_image = IntensityMap(pupil_field, ideal_camera)
+propagate!(ideal_image, pupil_field, ideal_camera)
+```
+
+The ideal model subtracts the projection onto the reference pupil, including
+its complex amplitude and phase. This is a validation model for coherent
+fields. An extended source uses independent tilted pupil fields with their
+intensities combined by source weight.
+
+### Lyot relay with an occulting disk
+
+Prepare a compact focal quadrature for a mask with a known uniform exterior.
+Here `diameter_m` is the entrance pupil diameter and `wavelength_m` is the
+field's monochromatic wavelength, both in metres. The occulting disk is
+2 λ/D in radius at this wavelength.
+
+```julia
+angle = wavelength_m / diameter_m
+mask_grid = Optics.MatrixFourierPlan(pupil_field; dimensions=(81, 81),
+    sampling=(angle / 16, angle / 16))
+occulter = CircularOcculter(2angle)
+lyot = Optics.LyotCoronagraphPlan(mask_grid, occulter;
+    apodizer=design_amplitude, lyot_stop=sampled_stop, supersampling=5)
+camera = prepare_optical_train(pupil_field, lyot, FraunhoferPropagation)
+image = IntensityMap(pupil_field, camera)
+propagate!(image, pupil_field, camera)
+```
+
+The post-stop Lyot field uses the input pupil coordinates. Sample the
+stop on that grid with any pupil shear or rotation already applied. For
+broadband studies, hold physical mask angles fixed and prepare one relay
+per wavelength. Change a phase step by supplying its OPD in metres, or a
+scalar vortex relief by supplying its design wavelength. Combine detected
+intensity by spectral and source weights. Propagate an off-axis source
+with its physical pupil tilt.
+
+A sampled focal mask accepts real amplitude or complex transmission and
+an explicit exterior transmission. Unity exterior propagates only the
+mask's departure from unity and adds the original apodized field. An
+opaque exterior, such as a shaped-pupil coronagraph's focal aperture, uses
+zero. Each ray and pupil reference surface in a detailed instrument
+prescription still belongs to that prescription.
+
+Extended phase masks require a focal grid wide enough to capture the
+scattered field. To refine a vortex center, supply a tuple of relay plans
+and one pair of angular transition radii per refinement. Check accuracy
+by increasing the focal extent, decreasing the pupil pitch and decreasing
+the finest angular pitch independently. Four-quadrant masks also need
+sufficient sampling along the full quadrant boundaries. Do not infer a
+physical contrast floor from leakage on one numerical grid.
+
+### Detailed prescriptions with Proper.jl
 
 Detailed coronagraph propagation belongs at an optional prepared external-
 optics seam. A typical composition:

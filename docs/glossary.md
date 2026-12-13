@@ -159,6 +159,13 @@ Package-architecture terms are used consistently as follows:
 
 | Term | Project meaning |
 |---|---|
+| Sampled field transmission | A dimensionless complex multiplier on one declared optical grid. A real, nonnegative sample is field amplitude rather than intensity transmission. An OPD map supplies phase at the field wavelength. |
+| Apodizer | A spatially varying transmission in a pupil plane used to shape diffraction. A shaped pupil uses a designed amplitude pattern, and an apodizing phase plate uses a designed phase pattern. |
+| Lyot stop | A field transmission at a re-imaged pupil downstream of a focal-plane mask. The Lyot plane is the pupil location, and the post-stop field is the optical product. |
+| Lyot coronagraph | A relay from entrance pupil to focal-plane mask and to a re-imaged pupil with a Lyot stop. An apodized pupil Lyot coronagraph also includes an entrance apodizer. |
+| Scalar vortex mask | An angular focal-plane phase ramp with an integer number of signed phase turns around its center. |
+| Four-quadrant phase mask | A focal-plane mask that delays the field in alternating quadrants by a prescribed phase or optical path difference. |
+| Perfect coronagraph | An ideal analytical model that rejects the component of a pupil field in the direction of one declared complex reference field. |
 | Pupil plane | A transverse plane conjugate to the aperture stop. Represented by `PupilPlane()`. |
 | Focal plane | A physical focus or focal-mask plane. Represented by `FocalPlane()`. Its coordinates may be angular when that is the declared propagation output. |
 | Pupil-plane placement | The declared optical location of a component in a plane conjugate to the aperture stop, represented by `PupilPlane()` metadata or explicit application topology. It is optical placement, not CPU/GPU placement, command cadence, or controller grouping. |

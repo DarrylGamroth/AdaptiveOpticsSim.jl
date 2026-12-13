@@ -106,6 +106,48 @@ retain their original phase ramp and angular sample count. Only the
 [reference reader](../reference_harness.jl) converts those radii by
 N/(N−1). The stored images and comparison tolerances are unchanged.
 
+## Scalar coronagraphs
+
+[`coronagraphy.toml`](coronagraphy.toml) uses
+[HCIPy 69ec95b](https://github.com/ehpor/hcipy/tree/69ec95b372e3dc6fc16b34cde8291feeffb13cc9)
+from the local `RTC_planning/hcipy` checkout, with its
+[MIT license](https://github.com/ehpor/hcipy/blob/69ec95b372e3dc6fc16b34cde8291feeffb13cc9/LICENSE).
+The [generator](../../scripts/coronagraph_references.py) runs on CPU with
+Python 3.13.5, NumPy 2.5.5 and SciPy 1.18.1. It calls HCIPy's compact
+Lyot coronagraph and ideal rank-one projection directly. It computes
+the extended and sampled masks' output with independent forward and
+backward HCIPy Fraunhofer propagators on the declared focal grid.
+
+The pupil is rectangular and has a central obstruction and narrow
+blocked strips. The Lyot stop is displaced. The focal grids have unequal
+angular pitches. The generator applies a signed vortex, a rotated quadrant
+mask with a chromatic OPD step and a complex sampled focal mask. It
+expresses the output field in cell amplitudes by multiplying the HCIPy
+density by the square root of pupil cell area. The focal relay phase
+cancels between the forward and backward operations.
+
+The independent image reference uses the same science crop for clean and
+masked propagation. Raw contrast divides annular mean by the clear
+on-axis peak. Throughput divides all masked image power in the crop by
+the clear power at the same offset. Both branches retain the apodizer
+and displaced Lyot stop. No phase, offset or gain is fitted.
+
+Generate a comparison without modifying the committed fixture.
+
+```sh
+candidate=$(mktemp)
+PYTHONPATH=/path/to/pinned/hcipy OPENBLAS_NUM_THREADS=1     python3 scripts/coronagraph_references.py "$candidate"
+diff -u test/reference_propagation/coronagraphy.toml "$candidate"
+```
+
+The [test suite](../coronagraphy.jl) separately checks phase-mask refinement
+and a charge-two vortex with a circular central obstruction. For uniform
+on-axis illumination and an inner disk of radius a, the transmitted
+amplitude's magnitude is (a/r)² in the open external annulus inside the
+outer aperture, away from the two edges. The clear aperture shows the
+sampling floor. The obstructed aperture converges toward this nonzero
+analytical leakage over the same Lyot stop.
+
 ## SPIDERS coronagraph
 
 The [SPIDERS generator](../../scripts/spiders_contrast.py) reads the

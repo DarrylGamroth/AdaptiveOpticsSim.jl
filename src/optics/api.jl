@@ -94,6 +94,8 @@ public AbstractTelescopeDefinition, TelescopeDefinition, prepare_telescope
 public validate_telescope_target
 public AbstractPropagationModel, AbstractPropagationPlan
 public FraunhoferPropagationPlan
+public SampledTransmissionPlan, PerfectCoronagraphPlan, LyotCoronagraphPlan
+export CircularOcculter, ScalarVortexMask, FourQuadrantPhaseMask
 public MatrixFourierPlan, MatrixFourierPropagation
 public FieldPerturbation, OPDPerturbation, SurfaceDisplacement, PhasePerturbation
 public FractionalAmplitude, AdditiveField, FieldResponse, prepare_field_response
