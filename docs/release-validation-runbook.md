@@ -20,8 +20,9 @@ change.
 5. Confirm that optional hardware is healthy before starting a billed or remote
    run.
 
-Bootstrap General and the project registry before resolving any candidate
-environment. The project registry supplies AdaptiveOpticsCalibration 0.17.1:
+Use Julia 1.13 or newer. Bootstrap General and the project registry before
+resolving any candidate environment. The project registry supplies
+AdaptiveOpticsCalibration, including the 0.18 series.
 
 ~~~bash
 julia --startup-file=no -e 'using Pkg; Pkg.Registry.add("General"); Pkg.Registry.add(Pkg.RegistrySpec(url="https://github.com/DarrylGamroth/PackageRegistry.git"))'

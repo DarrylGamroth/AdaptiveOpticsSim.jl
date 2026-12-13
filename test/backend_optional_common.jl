@@ -2254,7 +2254,7 @@ function run_optional_spad_moment_checks(
     return nothing
 end
 
-# AMDGPU/GPUCompiler on the maintained Julia 1.12.6 host can segfault while
+# AMDGPU/GPUCompiler previously segfaulted while
 # compiling the portable Poisson kernel. Keep deterministic SPAD semantics in
 # the release target without silently promoting a stochastic AMDGPU claim.
 run_optional_spad_moment_checks(
@@ -2341,7 +2341,7 @@ function run_optional_ingaas_moment_checks(
     return nothing
 end
 
-# AMDGPU/GPUCompiler on the maintained Julia 1.12.6 host can segfault while
+# AMDGPU/GPUCompiler previously segfaulted while
 # compiling the portable Poisson kernel. Deterministic InGaAs persistence and
 # residency remain release-target checks; stochastic moment qualification is a
 # CUDA and CPU claim until that compiler failure is resolved.

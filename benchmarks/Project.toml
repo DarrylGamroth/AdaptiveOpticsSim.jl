@@ -10,9 +10,9 @@ AdaptiveOpticsSim = {path = ".."}
 HdrHistogram = {url = "https://github.com/DarrylGamroth/HdrHistogram.jl.git", rev = "cd42987e0739c06d29d20b4341f088b85e7a620c"}
 
 [compat]
-AdaptiveOpticsCalibration = "=0.17.1"
+AdaptiveOpticsCalibration = "0.17.1, 0.18"
 AdaptiveOpticsSim = "0.4"
 BenchmarkTools = "1"
 HdrHistogram = "0.4"
 KernelAbstractions = "=0.10.1"
-julia = "1.12"
+julia = "1.13"

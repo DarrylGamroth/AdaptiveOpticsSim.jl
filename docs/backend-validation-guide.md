@@ -52,11 +52,10 @@ julia --project=. test/ci/impact_planner.jl --path path/to/changed_file.jl
 
 `ka-cpu` exercises KernelAbstractions CPU kernels and style constraints.
 `backend-smoke` exercises an optional backend only when its package was imported
-before `AdaptiveOpticsSim` loaded and its device is functional. It does not
-dynamically import a backend after AOS has loaded; that ordering is unsafe on
-Julia 1.12. The dedicated AMDGPU and CUDA hardware entry points below preload
-their backends. A skip in the CPU composition suite is not hardware
-qualification.
+before `AdaptiveOpticsSim` loaded and its device is functional. The dedicated
+AMDGPU and CUDA entry points preload their backends so extensions are available
+when the shared harness loads. Skipped CPU smoke tests leave hardware
+qualification to these dedicated runs.
 
 Set Julia, BLAS, FFT-provider, OpenMP, and vendor math-library thread counts
 deliberately. Deterministic evidence uses one thread. Performance evidence must

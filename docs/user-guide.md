@@ -367,7 +367,7 @@ and pyRTC validation surfaces.
 
 ### Obtain And Install The Software
 
-Install Git, Python, and [Julia 1.12 or newer](https://julialang.org/downloads/).
+Install Git, Python, and [Julia 1.13 or newer](https://julialang.org/downloads/).
 pyRTC currently supports Python 3.9 through 3.13; use a dedicated virtual
 environment. Clone AOS into one working directory:
 

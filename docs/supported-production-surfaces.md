@@ -10,7 +10,7 @@ needs a public contract, focused tests, and relevant backend evidence.
 
 ## CPU Baseline
 
-The Julia 1.12 CPU baseline includes:
+The Julia 1.13 CPU baseline includes
 
 - explicit telescope, source, aperture, optical-product, propagation, direct
   imaging, NCPA, and controllable-optic operations
@@ -79,8 +79,9 @@ backend coverage; it does not qualify capture, multiple-device hardware,
 physical instruments or acquisition rates.
 
 The CPU qualification environment (`test/cpu`) and CPU benchmark environment
-(`benchmarks`) pin KernelAbstractions 0.10.1 and registered AOC 0.17.1.
-KA CPU kernels and algorithm graphs are checked on Julia 1.13.2. This version
+(`benchmarks`) pin KernelAbstractions 0.10.1 and accept registered AOC
+0.17.1 through 0.17.x and 0.18.x.
+KA CPU kernels and algorithm graphs are checked on Julia 1.13. This version
 selection also applies to ordinary CPU execution without changing its dispatch
 to KA kernels. KA CPU is a test fallback for exercising kernel implementations
 when GPU hardware is unavailable; it is not the normal simulator execution path
@@ -109,10 +110,10 @@ The AMDGPU test and benchmark environments pin AMDGPU 2.9.2 and
 KernelAbstractions 0.10.1. This includes the upstream
 [Julia 1.13 precompilation fix](https://github.com/JuliaGPU/AMDGPU.jl/commit/d276a5cd42bf52a869f8f414873526ee3cc999bd)
 for checked integer division, transpose matrix-vector multiplication, and
-cropped array copies. These AMDGPU environments pin registered AOC 0.17.1.
+cropped array copies. These AMDGPU environments use the CPU project's AOC range.
 The CUDA test and benchmark projects admit CUDA 6.x starting at 6.6,
 KernelAbstractions 0.10.x starting at 0.10.3, and AdaptiveOpticsCalibration
-(AOC) 0.17.x starting at 0.17.5. Keep each resolved manifest with its
+(AOC) 0.17.x starting at 0.17.5 or 0.18.x. Keep each resolved manifest with its
 validation or benchmark results. Rerun correctness and allocation checks
 when qualifying a new resolution. AOC 0.17.1 moved cold `KernelExecution` construction out of line to
 prevent partially initialized specification boxes on Julia 1.13.2

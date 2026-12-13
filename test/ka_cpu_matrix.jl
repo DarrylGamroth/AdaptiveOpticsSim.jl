@@ -1643,7 +1643,7 @@ end
         # end-to-end wfs/tomography fixtures. Accelerator-only publication,
         # scatter, and modulation-batch paths are covered by the optional
         # backend suites; atomic kernels are not portable to the KA CPU Array
-        # backend on Julia 1.12.
+        # backend.
         deferred = Set([
             # Accelerator-only paths: cuda_external_exposure.jl,
             # amdgpu_external_exposure_execution.jl and cuda_spectral_synthesis.jl.
