@@ -94,7 +94,8 @@ public AbstractTelescopeDefinition, TelescopeDefinition, prepare_telescope
 public validate_telescope_target
 public AbstractPropagationModel, AbstractPropagationPlan
 public FraunhoferPropagationPlan
-public SampledTransmissionPlan, PerfectCoronagraphPlan
+public SampledTransmissionPlan, PerfectCoronagraphPlan, LyotCoronagraphPlan
+export CircularOcculter, ScalarVortexMask, FourQuadrantPhaseMask
 public MatrixFourierPlan, MatrixFourierPropagation
 public FresnelPropagationPlan, OpticalTrainPlan
 public propagation_plan

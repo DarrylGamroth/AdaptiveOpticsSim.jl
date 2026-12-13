@@ -46,6 +46,10 @@ function _require_transmission_plane(metadata)
     return nothing
 end
 
+_require_coronagraph_pupil(::PupilPlane) = nothing
+_require_coronagraph_pupil(::AbstractOpticalPlaneKind) =
+    throw(InvalidConfiguration("coronagraph input must be a pupil-plane field"))
+
 function _require_host_samples(samples, metadata, label)
     compute_device(samples) isa HostComputeDevice || throw(
         InvalidConfiguration("$label must be prepared in host storage"))
@@ -166,8 +170,7 @@ struct PerfectCoronagraphPlan{M<:OpticalPlaneMetadata,B<:AbstractMatrix,R} <:
     function PerfectCoronagraphPlan(input::OpticalPlaneMetadata,
         reference::AbstractMatrix{<:Number})
         _require_transmission_plane(input)
-        input.kind isa PupilPlane || throw(
-            InvalidConfiguration("a perfect coronagraph requires a pupil-plane field"))
+        _require_coronagraph_pupil(input.kind)
         _require_host_samples(reference, input, "perfect coronagraph reference")
         E = input.numeric_type
         basis = Matrix{E}(reference)

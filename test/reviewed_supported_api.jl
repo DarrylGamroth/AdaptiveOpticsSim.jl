@@ -50,7 +50,8 @@ const REVIEWED_SUPPORTED_API = (
             :AbstractSpatialMeasure, :AchromaticSpectralCoordinate, :ActuatorGridTopology,
             :ActuatorHealthMap, :AngularCoordinates, :AnnularAperture, :Asterism,
             :BiOEdgeAmplitudeMask, :CartesianTiltBasis, :CellIntegratedMeasure,
-            :CircularAperture, :CircularFilter, :CircularModulation, :ClippedActuators,
+            :CircularAperture, :CircularFilter, :CircularModulation, :CircularOcculter,
+            :FourQuadrantPhaseMask, :ScalarVortexMask, :ClippedActuators,
             :CoherentFieldCombination, :CompositeDMActuatorModel, :CurvatureDefocusPair,
             :DMAdditive, :DMReplace, :DeformableMirror, :DenseInfluenceMatrix, :DetectorPlane,
             :DimensionlessNormalization, :ElectricField, :FocalPlane, :focus_stage,
@@ -97,7 +98,7 @@ const REVIEWED_SUPPORTED_API = (
         public_advanced =
         (
             :DirectImagingPlan, :FraunhoferPropagationPlan, :FresnelPropagationPlan, :OpticalTrainPlan,
-            :SampledTransmissionPlan, :PerfectCoronagraphPlan,
+            :SampledTransmissionPlan, :PerfectCoronagraphPlan, :LyotCoronagraphPlan,
             :MatrixFourierPlan, :MatrixFourierPropagation,
             :MicrolensPropagationPlan, :PreparedBundledDirectImaging, :PreparedDirectImaging,
             :PreparedDirectImagingBatch, :PreparedIncoherentDirectImaging,
