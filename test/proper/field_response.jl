@@ -18,6 +18,9 @@ function test_proper_response(storage)
         proper = O.prepare_field_response(f, ctx, O.OPDPerturbation; distance_m=z)
         m = storage(T[cospi(i/n) - j/n for i in 1:n*n, j in 1:2])
         a, b = O.linearize(native, m), O.linearize(proper, m)
+        out = O.ElectricField(proper)
+        O.field_response!(out, proper, reshape(view(m,:,1), n, n))
+        @test vec(Array(out.values)) ≈ Array(a.response)[:,1] rtol=tol
         @test a.reference.metadata == b.reference.metadata
         @test Array(a.reference.values) ≈ Array(b.reference.values) rtol=tol
         @test Array(a.response) ≈ Array(b.response) rtol=tol

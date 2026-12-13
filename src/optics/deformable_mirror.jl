@@ -301,12 +301,15 @@ struct DeformableMirrorParams{
     I<:AbstractDMInfluenceModel,
     TP<:AbstractDMTopology,
     AM<:AbstractDMActuatorModel,
+    G<:AbstractFloat,
 }
     n_act::Int
     topology::TP
     influence_model::I
     actuator_model::AM
     misregistration::Misregistration{T}
+    sampling_m::NTuple{2,G}
+    origin_m::NTuple{2,G}
 end
 
 mutable struct DeformableMirrorState{
@@ -659,9 +662,10 @@ function DeformableMirror(tel::Telescope; n_act::Union{Nothing,Int}=nothing,
     )
     resolved_actuator_model = _resolve_dm_actuator_model(actuator_model, T, backend, n_commands)
     params = DeformableMirrorParams{T,typeof(resolved_model),
-        typeof(resolved_topology),typeof(resolved_actuator_model)}(
+        typeof(resolved_topology),typeof(resolved_actuator_model),eltype(tel.aperture.sampling_m)}(
         topology_axis_count(resolved_topology), resolved_topology,
-        resolved_model, resolved_actuator_model, misregistration)
+        resolved_model, resolved_actuator_model, misregistration,
+        tel.aperture.sampling_m, tel.aperture.origin_m)
     opd = backend{T}(undef, n, n)
     fill!(opd, zero(T))
     opd_vec = reshape(opd, :)

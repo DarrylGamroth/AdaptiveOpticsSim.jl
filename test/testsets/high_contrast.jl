@@ -80,3 +80,19 @@ end
         _ -> error("detector failed"), apply!, base, positive, -positive; samples=2)
     @test command == base
 end
+
+@testset "Registered actuator derivatives and independent products" begin
+    tel = Telescope(resolution=8, diameter=1.6, central_obstruction=0.0)
+    dm = DeformableMirror(tel; n_act=3, influence_width=0.35)
+    field = sampled_pupil(ones(ComplexF64,8,8); pitch=(0.2,0.2))
+    model = FraunhoferPropagation(field)
+    o = Optics.prepare_field_response(field, model, Optics.OPDPerturbation)
+    @test_throws InvalidConfiguration Optics.linearize(o, dm; max_bytes=1)
+    a, b = Optics.linearize(o, dm), Optics.linearize(o, dm)
+    fill!(a.reference.values,0)
+    @test norm(b.reference.values) ≈ 8
+    wrong = sampled_pupil(ones(ComplexF64,8,8); pitch=(0.4,0.4))
+    registration = Optics.prepare_field_response(wrong, FraunhoferPropagation(wrong),
+        Optics.OPDPerturbation)
+    @test_throws InvalidConfiguration Optics.linearize(registration,dm)
+end

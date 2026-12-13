@@ -69,6 +69,13 @@ function _prepare_field_response(field, model, output_metadata, perturbation)
     end
 end
 
+"""Allocate a complex output for a prepared matrix-free direction, including Proper paths."""
+ElectricField(owner::_FieldDerivative) =
+    _allocate_propagation_output(owner.incident, owner.reference.metadata; initialize=true)
+
+_mode_device(modes) = compute_device(modes)
+_mode_device(modes::GaussianInfluenceOperator) = compute_device(modes.pupil_backend)
+
 function _check_field_modes(owner, modes)
     Base.require_one_based_indexing(modes)
     a = owner.incident
@@ -78,7 +85,7 @@ function _check_field_modes(owner, modes)
     (eltype(modes) === T || (owner.perturbation == AdditiveField &&
         eltype(modes) === Complex{T})) ||
         throw(InvalidConfiguration("incompatible precision or complex mode for a real perturbation"))
-    compute_device(modes) == a.metadata.device ||
+    _mode_device(modes) == a.metadata.device ||
         throw(InvalidConfiguration("modes and field must share a device"))
 end
 
@@ -98,7 +105,9 @@ function field_response!(out::ElectricField, owner::_FieldDerivative, direction:
     any(a -> Base.mightalias(out.values, a.values),
         (owner.incident, owner.reference, owner.tangent)) &&
         throw(InvalidConfiguration("directional output must not change the reference or tangent"))
-    return _propagate_direction!(out, owner, direction)
+    return _with_compute_device(owner.incident.metadata.device) do
+        _propagate_direction!(out, owner, direction)
+    end
 end
 
 function _propagate_direction!(out, owner, direction)
@@ -129,22 +138,49 @@ function linearize(owner::_FieldDerivative, modes::AbstractMatrix; max_bytes=typ
     bytes = Base.checked_mul(sizeof(out), size(modes, 2))
     bytes <= max_bytes || throw(InvalidConfiguration(
         "response needs $bytes bytes; use field_response! for one direction at a time"))
-    G = similar(out, length(out), size(modes, 2))
-    for j in axes(modes, 2)
-        m = reshape(view(modes, :, j), size(owner.incident.values))
-        _propagate_direction!(owner.output, owner, m)
-        copyto!(view(G, :, j), vec(out))
+    return _with_compute_device(owner.incident.metadata.device) do
+        G = similar(out, length(out), size(modes, 2))
+        work = _column_workspace(execution_style(out), modes)
+        for j in axes(modes, 2)
+            m = reshape(_mode_column(work, modes, j), size(owner.incident.values))
+            _propagate_direction!(owner.output, owner, m)
+            copyto!(view(G, :, j), vec(out))
+        end
+        ref = owner.reference
+        reference = ElectricField(ref.metadata, copy(ref.values))
+        synchronize_backend!(execution_style(G))
+        FieldResponse(owner.incident.metadata, owner.perturbation, reference, G)
     end
-    synchronize_backend!(execution_style(G))
-    return FieldResponse(owner.incident.metadata, owner.perturbation, owner.reference, G)
+end
+
+# A projected region may be tiny even when a sampled actuator matrix would
+# take gigabytes. Stream the existing lazy Gaussian operator one column at a time.
+_column_workspace(style, modes) = nothing
+_mode_column(::Nothing, modes, j) = view(modes, :, j)
+
+function _column_workspace(::AcceleratorStyle, op::GaussianInfluenceOperator)
+    return similar(op.pupil_backend, eltype(op), size(op,1), 1)
+end
+
+function _mode_column(column::AbstractMatrix, op::GaussianInfluenceOperator, j)
+    n = op.resolution
+    launch_kernel_async!(execution_style(column), dm_materialize_gaussian_kernel!,
+        column, op.pupil_backend, view(op.coordinates_backend, :, j:j), op.center,
+        op.inv_scale, op.inv_two_sigma2, n, 1; ndrange=(n,n,1))
+    return column
 end
 
 function linearize(owner::_FieldDerivative, dm::DeformableMirror; kwargs...)
     owner.perturbation == OPDPerturbation || throw(InvalidConfiguration(
         "the DM influence matrix maps applied coefficients directly to OPD"))
-    size(surface_opd(dm)) == size(owner.incident.values) ||
+    plane = owner.incident.metadata
+    size(surface_opd(dm)) == plane.dimensions ||
         throw(DimensionMismatchError("DM and incident grid sizes must agree"))
-    return linearize(owner, sampled_influence_matrix(dm); kwargs...)
+    require_metric_coordinates(plane; label="DM perturbation plane")
+    plane.sampling == dm.params.sampling_m && plane.origin == dm.params.origin_m &&
+        plane.orientation == PlaneAxisOrientation() || throw(InvalidConfiguration(
+            "DM influences must be registered to the incident grid before differentiation"))
+    return linearize(owner, dm.state.modes; kwargs...)
 end
 
 """
@@ -162,7 +198,9 @@ function intensity_jacobian!(J::AbstractMatrix, response::FieldResponse)
         throw(InvalidConfiguration("Jacobian precision and device must match the field"))
     (Base.mightalias(J, G) || Base.mightalias(J, E)) &&
         throw(InvalidConfiguration("Jacobian must be separate from the field response"))
-    @. J = 2 * real(conj(E) * G)
-    synchronize_backend!(execution_style(J))
-    return J
+    return _with_compute_device(response.reference.metadata.device) do
+        @. J = 2 * real(conj(E) * G)
+        synchronize_backend!(execution_style(J))
+        J
+    end
 end

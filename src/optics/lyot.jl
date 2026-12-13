@@ -336,10 +336,10 @@ end
 
 function _propagate_lyot_terms!(out, field, relayed, terms)
     for term in terms
-        propagate!(term.focal, field, term.forward)
+        _enqueue_fourier!(term.focal.values, field.values, term.forward)
         _enqueue_transmission!(execution_style(term.focal.values), term.focal.values,
             term.focal.values, term.correction)
-        propagate!(relayed, term.focal, term.backward)
+        _enqueue_fourier!(relayed.values, term.focal.values, term.backward)
         out .+= relayed.values
     end
     return out

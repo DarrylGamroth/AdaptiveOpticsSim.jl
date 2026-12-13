@@ -26,8 +26,13 @@ function Optics.prepare_field_response(field::Optics.ElectricField,
     Optics._require_propagation_grid(input, "Proper field response")
     T = real(input.numeric_type)
     λ = T(Optics.electric_field_wavelength(input.spectral))
-    wf = Proper.WaveFront(similar(field.values), λ, T(first(input.sampling)), zero(T), one(T))
-    model = ProperPlaneTransfer(Proper.prepare_propagation(wf, T(distance_m), context))
+    model = Backends._with_compute_device(input.device) do
+        wf = Proper.WaveFront(similar(field.values), λ, T(first(input.sampling)), zero(T), one(T))
+        prepared = Proper.prepare_propagation(wf, T(distance_m), context)
+        Backends.compute_device(prepared.field) == input.device || throw(
+            AdaptiveOpticsSim.InvalidConfiguration("Proper scratch and field devices differ"))
+        ProperPlaneTransfer(prepared)
+    end
     output = Optics._plane_metadata(Optics.IntermediatePlane(), input.dimensions,
         input.numeric_type, input.backend, input.device; input.coordinate_domain,
         input.sampling, input.origin, input.centering, input.orientation, input.spectral,

@@ -497,9 +497,9 @@ wavelength-specific measured transfers where available.
 
 Mode normalization uses the represented quadrature. Increase the grid
 extent and resolution to capture the cladding field and confirm orthogonality
-before interpreting absolute throughput. Point samples require explicit
-weights. Cell amplitudes must already include the square root of the same
-weights. At high numerical aperture, longitudinal fields and coupling
+before interpreting absolute throughput. Supply fiber modes as point values
+in every case. For the incident field, point samples require explicit
+weights and cell amplitudes already include their square roots. At high numerical aperture, longitudinal fields and coupling
 between guided vector modes require a different physical model. See the
 [weak-guidance LP eigenproblem](https://doi.org/10.1364/AO.10.002252),
 [lantern mode conversion](https://arxiv.org/abs/1503.02837), and

@@ -36,9 +36,9 @@ function MatrixFourierPlan(input::OpticalPlaneMetadata; dimensions::NTuple{2,Int
         input.device; coordinate_domain=AngularCoordinates(), sampling=pitch, origin,
         input.orientation, input.spectral, input.normalization, input.spatial_measure,
         input.coherence)
-    left = _fourier_axis(input, output, P(λ), 1)
+    left = _fourier_storage(input.device, _fourier_axis(input, output, P(λ), 1))
     right = _fourier_axis(input, output, P(λ), 2)
-    return MatrixFourierPlan(input, output, left, copy(transpose(right)))
+    return MatrixFourierPlan(input, output, left, _fourier_storage(input.device, permutedims(right)))
 end
 
 # E = K₁ A K₂ᵀ. A cell amplitude is the field density times √area.
@@ -52,7 +52,7 @@ function _fourier_axis(input, output, λ::P, d) where {P}
         θ = output.origin[d] + (i - 1) * du
         K[i, j] = scale * cispi(-2 * x * θ / λ)
     end
-    return _fourier_storage(input.device, K)
+    return K
 end
 
 _fourier_storage(::HostComputeDevice, K) = K
@@ -91,9 +91,19 @@ function propagate!(out::AbstractMatrix{Complex{T}}, field::ElectricField,
     p = _require_model_match(field, model).plan
     _require_propagation_array_contract(out, p.output_metadata, "matrix Fourier output")
     Base.require_one_based_indexing(field.values, out)
-    _fourier_product!(out, p.left, field.values, p.right, model.workspace)
-    synchronize_backend!(execution_style(out))
-    return out
+    any(a -> Base.mightalias(out, a), (p.left, p.right, model.workspace)) &&
+        throw(InvalidConfiguration("Fourier output must not overwrite coefficients or scratch"))
+    return _with_compute_device(p.input_metadata.device) do
+        _enqueue_fourier!(out, field.values, model)
+        synchronize_backend!(execution_style(out))
+        out
+    end
+end
+
+# Called only within an established execution context with validated bindings.
+function _enqueue_fourier!(out, input, model)
+    p = model.plan
+    _fourier_product!(out, p.left, input, p.right, model.workspace)
 end
 
 function _fourier_product!(out, left, input, right, tmp)

@@ -82,7 +82,7 @@ function test_field_response(storage)
             out = ElectricField(f, model)
             Optics.field_response!(out, owner, storage(d))
             @test vec(Array(out.values)) ≈ g rtol=tol
-            @test_throws InvalidConfiguration Optics.field_response!(r.reference, owner, storage(d))
+            @test_throws InvalidConfiguration Optics.field_response!(owner.reference, owner, storage(d))
         end
     end
 end
