@@ -136,20 +136,25 @@ function _replay_external_frame!(frame, propagation)
 end
 
 function _step_external_frame!(prepared, sample)
+    frame = _external_frame(prepared.frames, sample)
+    # Resolve all scalar pitches before any detector can advance. A read-only
+    # sampling query can still fail, for example on rectangular output pixels.
+    pitches = map(frame.paths, prepared.sampling_nodes) do path, node
+        optical_sampling_m(prepared_graph_node(path.graph, node))
+    end
     _stage_external_branches!(prepared)
-    _replay_external_frame!(_external_frame(prepared.frames, sample), prepared.propagation)
+    _replay_external_frame!(frame, prepared.propagation)
     for exposure in values(prepared.exposures)
         exposure.sequence += 1
         exposure.start_ns = exposure.next_ns = sample.finish
     end
-    return nothing
+    return pitches
 end
 
-function _publish_external_frame!(emit::F, prepared, sample) where {F}
+function _publish_external_frame!(emit::F, prepared, sample, pitches) where {F}
     frame = _external_frame(prepared.frames, sample)
-    map(keys(prepared.graphs), frame.paths, prepared.sampling_nodes,
-            values(prepared.exposures), values(prepared.observations)) do name, path, node, exposure, observation
-        sampling = optical_sampling_m(prepared_graph_node(path.graph, node))
+    map(keys(prepared.graphs), frame.paths, pitches, values(prepared.exposures),
+            values(prepared.observations)) do name, path, sampling, exposure, observation
         metadata = _exposure_metadata(sample.timestamp, sample.duration, sample.generation,
             exposure.sequence, sampling, path.kind)
         response = _observation_response(observation)

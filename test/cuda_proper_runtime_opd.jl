@@ -169,7 +169,8 @@ end
 
 # A generic two-path plant with an optional live phase screen and one noisy camera.
 # The second path can invalidate the frame after the first intensity is valid.
-function cuda_frame_plant(; second_period=ModelDuration(1_000_000), live_screen=true)
+function cuda_frame_plant(; second_period=ModelDuration(1_000_000), live_screen=true,
+        rectangular=false)
     screen = (op="add_opd", name="correction", input="correction", size=(17,17),
         axes=(1,2), sampling_m=(0.00025,0.00025), center_pixel=(9.0,9.0),
         schema="test.opd-metres/1", outside_opd_m=0.0)
@@ -185,7 +186,7 @@ function cuda_frame_plant(; second_period=ModelDuration(1_000_000), live_screen=
             optics = only(definition.nodes)
             pitch = optical_sampling_m(optics.config)
             pixels = pixel_integration_node(:pixels; input_shape=(32,32), output_shape=(32,32),
-                input_sampling_m=(pitch,pitch), output_sampling_m=(pitch,pitch),
+                input_sampling_m=(pitch,pitch), output_sampling_m=(pitch,rectangular ? 2pitch : pitch),
                 input_center_pixel=(17,17), output_center_pixel=(17,17),
                 input_schema="org.adaptiveopticssim.optical-intensity/1",
                 output_schema="test.relative-pixel-flux/1", T=Float32)
@@ -211,8 +212,11 @@ function cuda_frame_plant(; second_period=ModelDuration(1_000_000), live_screen=
         pixel_sampling_m=sampling, exposure_duration_s=0.001, frame_schema="test.frame/1")
     observation = (output=:intensity, sampling_node=:optics)
     period = ModelDuration(1_000_000)
+    pixel_observation = merge(observation, (; sampling_node=:pixels))
+    observations = rectangular ? (a=pixel_observation, b=merge(observation, (; response))) :
+        (a=merge(pixel_observation, (; response)), b=observation)
     return prepare_external_pupil((; a, b); input_names=(opd=:opd, amplitude=:amplitude),
-        observations=(a=merge(observation, (; sampling_node=:pixels, response)), b=observation),
+        observations,
         exposure_durations=(a=period, b=second_period))
 end
 
@@ -316,6 +320,18 @@ end
             domain=ntuple(_ -> UInt8(1), 16), generation=UInt64(1), sequence=UInt64(1))
         @test graph_step_sequence(fixed.propagation.graph) == 1
         @test Array(fixed.exposures.b.image) ≈ 0.25 .* Array(fixed.exposures.a.image)
+        # The first observation cannot publish a scalar pitch. Its error must
+        # precede admission and the second observation's noisy detector.
+        invalid = cuda_frame_plant(; rectangular=true)
+        for _ in 1:2
+            @test_throws "square output pixels" step_external_pupil!(Returns(nothing),
+                invalid, zeros(Float32, 16, 16), ones(Float32, 16, 16),
+                ModelTimestamp(0), ModelDuration(1_000_000);
+                domain=ntuple(_ -> UInt8(1), 16), generation=UInt64(1), sequence=UInt64(1))
+            @test iszero(invalid.state.sequence)
+            @test all(e -> iszero(e.sequence), values(invalid.exposures))
+            @test iszero(graph_step_sequence(invalid.observations.b.response.graph))
+        end
     else
         @test plant.frames === nothing
     end

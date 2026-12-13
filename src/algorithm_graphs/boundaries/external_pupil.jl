@@ -1115,13 +1115,13 @@ function _step_external_pupil!(emit::F, prepared, opd, amplitude, timestamp, dur
         all(e -> e.start_ns == e.next_ns == start && iszero(e.covered_ns),
             values(prepared.exposures))
     if frame
-        _step_external_frame!(prepared, sample)
+        pitches = _step_external_frame!(prepared, sample)
     else
         _step_external_observations!(emit, prepared, sample, reuse)
     end
     state.domain=domain;state.generation=generation;state.sequence=sequence
     state.last_end_ns=finish;state.lost_samples=lost_samples
-    frame && _publish_external_frame!(emit, prepared, sample)
+    frame && _publish_external_frame!(emit, prepared, sample, pitches)
     return true
 end
 
