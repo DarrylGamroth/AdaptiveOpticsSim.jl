@@ -268,8 +268,8 @@ const REVIEWED_SUPPORTED_API = (
     Calibration = (
         exported_routine =
         (
-            :InteractionMatrix, :ModalBasis, :basis_from_m2c, :interaction_matrix,
-            :modal_basis,
+            :InteractionMatrix, :ModalBasis, :PushPullObservations, :basis_from_m2c,
+            :interaction_matrix, :modal_basis, :push_pull_observations,
         ),
         exported_integration =
         (

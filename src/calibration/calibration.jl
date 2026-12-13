@@ -9,6 +9,7 @@ AdaptiveOpticsCalibration.
 module Calibration
 
 import AdaptiveOpticsCalibration
+import AdaptiveOpticsCalibration: ProbeBases, InteractionMatrices
 import AdaptiveOpticsCalibration.ModalBases: KarhunenLoeveBasis
 using KernelAbstractions
 using LinearAlgebra
@@ -67,6 +68,7 @@ include("reconstructor_products.jl")
 include("modal_basis.jl")
 include("modal_opd_expansion.jl")
 include("interaction_matrix.jl")
+include("push_pull.jl")
 include("fitting_error.jl")
 include("misregistration_identification.jl")
 include("ad_sensitivities.jl")

@@ -137,6 +137,28 @@ solves, products, and diagnostics through its direct API. The
 combined Subaru AO188/AO3k model likewise moves to a downstream instrument
 package.
 
+For a signed CPU calibration, use one probe method for generation and
+normalization. The callback writes each WFS measurement into its supplied
+buffer. The WFS, pupil and mirror use the same precision. An optional modal
+basis maps the two probe coordinates to mirror commands in this example.
+
+```julia
+import AdaptiveOpticsSim as AOS
+import AdaptiveOpticsCalibration as AOC
+
+probe = AOC.ProbeBases.ZonalPushPull([0.25, 0.125])
+observations = AOS.Calibration.push_pull_observations(
+    measure!, dm, measurement, pupil, probe, basis)
+product = AOS.Calibration.interaction_matrix(observations)
+product.status == AOC.InteractionMatrices.StructuredValid || error(product.status)
+D = AOC.InteractionMatrices.interaction_matrix(product)
+```
+
+The rows of `D` are measurements and its columns are derivatives per modal
+command unit. Omit `basis` to probe the mirror coefficients directly. The
+callback-based `interaction_matrix(measure!, ...)` still records raw columns
+at the requested amplitude. A raw column is not a normalized derivative.
+
 The main modeling objects are:
 
 - `Telescope` and `Source` for optical geometry and illumination
