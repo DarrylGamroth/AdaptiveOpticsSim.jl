@@ -201,6 +201,16 @@ end
         @test mask ≈ cis.(T(2pi)/(T(wavelength)*T(1e-6)) .* T.(opd))
         @test AlgorithmGraphs.graph_node_bindings(proper_optical_train_node_factory(),config) == (:a,:d)
     end
+    # An integer number of waves and a quarter-wave offset both lose phase
+    # information if the OPD or the angle is first rounded to Float32.
+    config = merge(base, (wavelength_um=1.0, steps=(step,), transmission="a", fpm_opd="d"))
+    for (path, phasor) in ((0.125, 1), (0.12500025, im))
+        graph = train_graph(config; T=Float32, opd=zeros(Float32, 8, 8),
+            amplitude=ones(Float32, 8, 8), bindings=(a=amplitude, d=fill(path, 8, 8)))
+        mask = centered_train_mask(graph, 1)
+        @test eltype(mask) === ComplexF32
+        @test mask ≈ fill(phasor, 8, 8) atol=1e-6
+    end
     config = merge(base,(steps=(merge(step,(phase="retardance",)),),transmission="a",fpm_opd="d",retardance="p"))
     @test_throws AlgorithmGraphError train_graph(config;bindings=(a=amplitude,d=opd,p=zeros(8,8)))
     for invalid in (fill(NaN,8,8),zeros(2,2))

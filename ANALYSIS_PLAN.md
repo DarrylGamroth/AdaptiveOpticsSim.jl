@@ -41,6 +41,312 @@ Worktrees under /tmp/aos-hci-20261212/{aos,lyot,vector,aoc}. Keep deliverables
 in local Git, excluding ephemeral test outputs. Benchmarks/results archives
 omitted from sparse trees. No competing performance runs.
 
+## Follow-up validation, 2026-12-12
+
+Starting point is clean AOS main at 0fa0bbeb. Use the tracked instrument
+prescriptions at 321af0da without changing the simulations checkout. Keep
+native packets and full images temporary. Preserve scripts, input identities,
+quantitative tests and results here.
+
+1. **GPI2 to CAL2** (complete). Freeze a simulated GPI2 pupil. Compare
+   the published packet path with a separate HCIPy calculation from native
+   amplitude and OPD. Check signed probes, fields, flux, SCC modulation,
+   LLOWFS response, radial contrast and companion transmission. Separate
+   the scalar 1024² prescription from the larger C-RED 2 camera profiles.
+   Test sampling and axis conventions without fitting shifts, gain or piston.
+2. **Numerical limits** (complete). Hold physical
+   coordinates and the contrast definition fixed while varying pupil pitch,
+   support, focal extent and integration separately. Measure a known null
+   alongside physical leakage, comparing CPU and CUDA in both precisions.
+   Report discretization separately from arithmetic error. Keep convergence
+   results specific to the tested geometries.
+
+### CAL2 optical handoff
+
+[Reproduction and conventions](test/reference_propagation/README.md#gpi2-pupil-to-cal2) · [224 comparisons](benchmarks/results/platform/2026-12-12-optical-validation/cal2-hcipy.csv)
+
+The 240² native pupil SHA-256 was
+`4706647f3880c05c006f832253d18c220f025aae00832bacc205e8b5a33276a6`.
+The publisher produced packet
+`c629161b4a478b73e7a489cb012b4a0e2a857be9f31600a55fae65ff1b26f1e2`.
+Only the packing subprocess used the HIL 0.5.14 environment with AOS 0.3.33.
+The optical calculations used AOS 0.4.2, Proper 0.4.5, Julia 1.13.5 and
+CUDA.jl 6.6.0 on an RTX 3080. The registered AOS source and extensions
+matched this checkout. CUDA graph capture and reset passed for each branch.
+The software replay passed 83 checks per precision at 1024² and 15 camera
+checks. CPU/CUDA agreement and external accuracy are separate criteria.
+
+For the 1.55 μm scalar prescription, relative errors use the HCIPy norm
+for each quantity. The 1024² Float64 grid gave maximum envelope, intensity
+and flux errors of 1.26 × 10⁻¹⁰, 2.48 × 10⁻¹⁰ and 2.48 × 10⁻¹⁰ on either
+backend. The SCC difference error stayed below 2.89 × 10⁻¹⁰. The LLOWFS
+response to opposite 40 nm OPD ramps agreed within 2.22 × 10⁻¹⁰.
+As negative controls, transposing the incident arrays or reversing the
+OPD sign in HCIPy increased the GPI2 SCC image error to 0.935 and 0.987.
+
+Unfringed raw contrast for unit-width bins from 2 to 10 λ/D, with the
+flat-phase GPI2 illumination, was 1.8704e-4, 9.7200e-4, 2.6238e-4,
+9.1081e-5, 1.1429e-4, 9.5809e-6, 8.1107e-6 and 3.1348e-6. Each mean
+uses the same clear on-axis peak. The ray scale was −4.46937 cells per
+λ/D. The companion landed within half a pixel per axis of its prediction.
+Within 1 λ/D, the masked and clear powers were 54.386% and 53.993% of
+incident power. The ratio 1.00727 compares two finite-aperture outputs.
+The entire masked grid collected 72.566% of incident power.
+Maximum relative disagreement with HCIPy was 1.27 × 10⁻¹² across the
+eight annuli and 2.38 × 10⁻¹⁰ in companion core fractions.
+
+The Float32 C-RED 2 profile used the GPI2 frame and independent Float64
+HCIPy propagation followed by rectangular pixel integration. Errors below
+are relative to each HCIPy product. The signed difference uses the same
+incident pupil in the two SCC states.
+
+| Product | CPU image | CUDA image | CPU flux | CUDA flux |
+|---|---:|---:|---:|---:|
+| SCC | 2.229e-4 | 2.251e-4 | 1.549e-5 | 2.481e-5 |
+| SCC unfringed | 2.229e-4 | 2.251e-4 | 1.549e-5 | 2.482e-5 |
+| SCC difference | 1.432e-3 | 1.432e-3 | — | — |
+| LLOWFS | 2.603e-4 | 2.603e-4 | 6.803e-7 | 5.885e-6 |
+
+CPU and CUDA agreed within 1.072e-5 for images and 9.34e-6 for flux.
+The SCC difference is only 0.239% of the fringed image norm. Compare it
+directly because image parity alone gives a weak bound on the difference.
+These errors describe the specified input, nominal masks and discrete
+grids. They do not quantify alignment uncertainty or achievable contrast
+on a physical instrument.
+
+### CAL2 precision limit with Proper 0.4.5
+
+On the same 1024² grids the Float32 SCC envelope **missed the exploratory
+0.5% full-field target** on both backends for the GPI frame, flat and both
+signed probes, in both chopper states. The largest error was 0.610%.
+The table uses relative norms against HCIPy. The annular entry is the
+largest relative error of any single annulus.
+
+| Float32 quantity | CPU | CUDA |
+|---|---:|---:|
+| GPI frame, entire SCC envelope | 5.5293e-3 | 5.5289e-3 |
+| GPI frame, SCC envelope within 10 λ/D | 1.1982e-3 | 1.1984e-3 |
+| GPI frame, SCC difference | 1.3677e-3 | 1.3722e-3 |
+| GPI frame, LLOWFS envelope | 6.6096e-4 | 6.6029e-4 |
+| LLOWFS signed response | 3.5363e-3 | 3.4960e-3 |
+| Worst contrast annulus | 7.2444e-4 | 7.2256e-4 |
+| Companion core fractions | 2.5303e-5 | 3.2806e-5 |
+
+The [CPU trace](benchmarks/results/platform/2026-12-12-optical-validation/cal2-scc-precision.csv)
+compares the same GPI frame against the Float64 graph after each surface.
+The first large jump from 2.39e-4 to 5.69e-3 occurs on propagation 69.
+The error reaches 1.09e-2 on propagation 79. Both change reference
+surface. Rounding only the field to ComplexF32 after each operation leaves
+8.33e-8 final error. With Float32 operations, translating both axial
+coordinates by the current position before each step reduces final pitch
+error from 29.0 to 1.47 ppm and field error from 5.53e-3 to 2.39e-4.
+This isolates sensitivity to the axial origin in the reference geometry.
+The translation is an offline experiment. Applying it indiscriminately
+would change the meaning of absolute surface positions.
+
+### CAL2 geometry precision, 2026-12-13
+
+[HCIPy comparison](benchmarks/results/platform/2026-12-13-cal2-geometry/cal2-hcipy.csv) · [CPU trace](benchmarks/results/platform/2026-12-13-cal2-geometry/cal2-scc-precision.csv) · [Captured replay](benchmarks/results/platform/2026-12-13-cal2-geometry/cal2-replay.csv)
+
+The comparison used the AOS 0.4.3 candidate based on `0fa0bbeb` and
+the Proper 0.4.6 candidate based on `7f95d51`. AOS requires the
+new Proper geometry option. The same
+GPI2 native input, published packet, instrument YAML, Julia 1.13.5,
+CUDA.jl 6.6.0, RTX 3080 and HCIPy revision were used for the comparison.
+
+AOS preserves the authored prescription in Float64. Proper computes
+z, waist location, radius of curvature, sampling and phase coefficients in
+Float64 before rounding the separable phasors into ComplexF32 storage.
+This keeps absolute surface positions intact. Field buffers and FFTs stay
+ComplexF32. Aperture edges are tested in geometry precision and sampled
+mask phases are evaluated before their complex multipliers are rounded.
+A declared detector grid still uses the requested output type.
+
+The CPU SCC pitch agreed exactly with the Float64 trace at every surface.
+Field errors at surfaces 69 and 79 fell from 5.69e-3 and 1.09e-2 to
+2.61e-6 and 3.62e-6 respectively. Changing the axial origin in the
+diagnostic now changes the final field error by less than 2e-9. The
+ordinary path reproduces the CPU graph's saved field exactly. In the small
+regression, a 10.34 mm focus after a 127.98 m path produced relative field
+error 1.21 on the released packages and 1.68e-7 after the change. The
+corrected Float32 and Float64 trains both returned 2.8588891553920515e-8 m
+per pixel.
+
+All 30 full-field comparisons at 1024² passed the 0.5% target on CPU and
+CUDA combined. The released versions missed 16. The independent script
+now fails on any miss. Each entry below is relative to HCIPy.
+
+| ComplexF32 result at 1024² | CPU | CUDA |
+|---|---:|---:|
+| GPI2 SCC envelope | 3.952e-6 | 8.523e-6 |
+| Largest full-field error | 3.958e-6 | 8.877e-6 |
+| Largest image error | 7.767e-6 | 1.754e-5 |
+| Largest flux error | 7.597e-6 | 1.610e-5 |
+| GPI2 SCC difference | 2.343e-4 | 2.338e-4 |
+| LLOWFS signed response | 1.041e-4 | 1.064e-4 |
+| Worst contrast annulus | 2.646e-6 | 6.893e-6 |
+| Companion core fractions | 7.517e-6 | 1.554e-5 |
+
+The field comparison uses the complex envelope on each native reference
+surface. The camera comparison uses integrated intensity. Neither measures
+a physical contrast floor.
+
+| ComplexF32 propagation and C-RED 2 pixel integration | CPU | CUDA |
+|---|---:|---:|
+| SCC image | 5.970e-6 | 1.691e-5 |
+| SCC flux | 5.844e-6 | 1.576e-5 |
+| Unfringed SCC image | 5.974e-6 | 1.691e-5 |
+| Unfringed SCC flux | 5.845e-6 | 1.575e-5 |
+| SCC difference | 1.401e-4 | 1.343e-4 |
+| LLOWFS image | 6.013e-6 | 1.175e-5 |
+| LLOWFS flux | 5.961e-6 | 1.172e-5 |
+
+The AOS Proper CPU suite, CUDA train suite and CUDA plane response checks
+passed, as did Proper's propagation numerics, geometry, prepared propagation
+and prepared phase tests on CPU and CUDA. The final focused check covered
+the fixed-grid Fourier mode, device entrance and reset on both backends.
+The CAL2 replay passed 181 checks including native capture of every branch
+and exact post-reset CUDA images. All 224 HCIPy comparisons passed. The
+Float64 comparison results were unchanged at the reported precision.
+The candidate was tested on Julia 1.13.5. The package excludes older
+Julia versions. AMDGPU was outside this comparison.
+
+The [benchmark](benchmarks/cal2_precision.jl) used the same first pupil
+in both builds. Each branch ran independently with one Julia, BLAS and
+FFTW thread. Each sample includes one captured graph step and completion.
+Preparation, input copies and image readback were outside the timed region.
+Three blocks of 32 steps follow warmup and separate host and device
+allocation probes. The sample distribution describes these runs on one
+GPU. It cannot establish a latency guarantee.
+
+The first candidate evaluated every aperture subcell in Float64.
+Changing just the centered circle arithmetic back to Float32 on SCC
+reduced the 1024² median from 11.28 to 6.19 ms, but changed the image
+by 5.22e-7 in relative norm. The final device path retains the Float64
+radius. With an odd number of subcells per pixel, subcell centers have
+integer coordinates when measured in subcell widths. Comparing squared
+integer distances to the floored squared limit avoids repeated floating-point
+divisions. A fused multiply-add detects products rounded up to an integer.
+Large grids and shifted apertures retain floating-point evaluation.
+
+All 126 saved products matched byte for byte after this optimization.
+Separately, the device circle previously expanded the radius by 1e-10
+before squaring, while the CPU applied that tolerance to squared distance.
+At radius 1 − 7.5e-11 pixels, the adjacent pixel included 54 of 121
+subcells on CUDA and 53 on CPU. Both now include 53 for Float32 and
+Float64 fields. The two tolerance formulas selected the same subcells
+in all 97 in-grid aperture edge regions of the six CAL2 prescriptions.
+The final CUDA replay also matched the saved data in all 85 capture,
+field, image and reset checks.
+
+Median synchronized CUDA time in milliseconds per branch, 96 samples each.
+The three builds in the raw data are `before` (registered packages),
+`float64_edges` (first candidate) and `after` (integer subcell distances).
+All nine configurations in each build recorded zero warmed host and device
+bytes. The probes measure replay allocations, excluding preparation and
+resident storage.
+
+| Branch and grid | Released | Float64 edges | Final | Final vs released |
+|---|---:|---:|---:|---:|
+| Float32 SCC 1024² | 5.953 | 11.216 | 6.197 | +4.11% |
+| Float32 unfringed 1024² | 5.961 | 11.185 | 6.201 | +4.04% |
+| Float32 LLOWFS 1024² | 4.862 | 8.584 | 5.084 | +4.57% |
+| Float32 SCC camera 3072² | 59.901 | 74.566 | 62.497 | +4.33% |
+| Float32 unfringed camera 3072² | 59.948 | 74.746 | 62.515 | +4.28% |
+| Float32 LLOWFS camera 4096² | 92.358 | 109.325 | 94.499 | +2.32% |
+| Float64 SCC 1024² | 36.461 | 36.517 | 36.484 | +0.06% |
+| Float64 unfringed 1024² | 36.513 | 36.483 | 36.460 | −0.15% |
+| Float64 LLOWFS 1024² | 28.694 | 28.800 | 28.680 | −0.05% |
+
+For this prescription, retain Float64 geometry with ComplexF32 storage.
+The largest full-field error fell from 0.610% to 0.000888% for a measured
+2.3–4.6% increase in Float32 replay time. Keep the full Float64 path as
+the numerical control for tighter error budgets and other prescriptions.
+
+### Registered Proper integration, 2026-12-13
+
+After publication of [Proper 0.4.6](https://github.com/DarrylGamroth/Proper.jl/releases/tag/v0.4.6)
+at `fcc216b`, the installed source matched registry tree
+`b5b55bea45f8cf5a983b8b61b766403e2c7d939b`. The AOS 0.4.3 checkout
+was the only path dependency. Julia 1.13.5 resolved CUDA.jl 6.6.0,
+PipeWireAORTC 0.7.46 and AdaptiveOpticsSimPipeWireHIL 0.5.15 together.
+Both the native GPI2 pupil and the packed packet reproduced the
+[original SHA-256 values](#cal2-optical-handoff).
+
+With one Julia, BLAS and FFTW thread, the Proper integration suite passed
+5,922 CPU checks. The CUDA optical train, spectrum and compiled path suites
+passed 858, 297 and 6,661 checks respectively. The high-contrast selector
+passed 436 checks on CPU and 456 on the RTX 3080. CUDA passed 779
+external-pupil checks.
+
+The [offline instrument replays](docs/backend-validation-guide.md#instrument-replays)
+passed all 238 checks for REVOLT Classic, Copper, GPI2, GPI2 optical
+and the three CAL2 branches. Every CUDA graph captured all its nodes.
+Each warmed replay allocated zero measured host and device bytes.
+The largest relative flux discrepancy against CPU was 1.001 × 10⁻⁵.
+The largest difference in quantized detector frames was one code.
+
+The GPI2 → CAL2 replay passed 181 checks over the reference, matched
+and camera grids. Across 33 exposures, the largest relative image and
+flux differences from CPU were 1.118 × 10⁻⁵ and 9.912 × 10⁻⁶.
+The 62-step SCC trace reproduced the archived CSV byte for byte.
+
+### Charge-two vortex convergence
+
+[Numerical study](test/vortex_convergence.jl) · [160 measurements](benchmarks/results/platform/2026-12-12-optical-validation/vortex-convergence.csv)
+
+Run from the repository root with both projects instantiated. Omit
+`cuda` for a CPU-only sweep. Julia 1.13.5 with one Julia and one BLAS
+thread passed 554 checks on CPU and CUDA across 40 configurations.
+
+```sh
+JULIA_LOAD_PATH="@:$PWD/test/cuda:@stdlib" julia --startup-file=no --threads=1 --project=. \
+    test/vortex_convergence.jl /tmp/vortex-convergence.csv cuda
+```
+
+At 700 nm and D = 1 m, compare 1,596 fixed samples from 2 to 6 λ/D on
+a 64² science grid with pitch 0.25 λ/D. Normalize each complex output by
+the matching unocculted peak amplitude with the same stop. For the clear
+disk the true field vanishes inside the Lyot stop. For the 0.15 m radius
+obstruction the transmitted field in 0.21 < r < 0.42 m is
+(0.15/r)² exp(2iθ). Its analytic Fourier integral gives mean raw contrast
+4.12109568001798e-4. Independent SciPy integration of r J₀ and J₂/r gives
+4.12109568001797e-4. The CSV reports relative complex field and mean
+contrast errors against this result. Delta power is mean |E − E₆₄,CPU|²
+on the identical discrete grid, with reductions in Float64.
+
+![Numerical leakage versus focal support and pupil sampling](benchmarks/results/platform/2026-12-12-optical-validation/vortex-convergence.svg)
+
+With 256 samples across D, extending the outer focal half-width from 8 to
+128 λ/D reduced clear leakage from 2.11e-6 to 1.79e-11. At 32 λ/D the
+mean stayed within 0.004% when padding increased from one to four pupil
+diameters. Increasing pupil sampling alone at that extent did not lower
+the residual. Four subcells per mask axis at a coarse 0.25 λ/D pitch
+increased the obstructed contrast error from 0.131% to 1.04%. Refining
+the pitch to 0.0625 λ/D with four subcells reduced it to 0.113%.
+Mask averaging alone cannot resolve the varying focal field.
+
+The finest run used 512 samples across D, outer half-width 256 λ/D,
+outer and inner pitches 1/8 and 1/40 λ/D, one mask sample per cell and
+16 × 16 integration at the pupil and Lyot edges. The inner half-width
+was 2.4 λ/D and the raised cosine transition spanned 0.75 to 2.25 λ/D.
+
+| Backend | Precision | Clear mean | Brightest clear pixel | Obstructed mean | Relative field error |
+|---|---|---:|---:|---:|---:|
+| CPU | Float64 | 1.2117e-13 | 7.538e-13 | 4.1208755e-4 | 1.0531e-4 |
+| CPU | Float32 | 1.2292e-13 | 7.783e-13 | 4.1208734e-4 | 1.0544e-4 |
+| CUDA | Float64 | 1.2117e-13 | 7.538e-13 | 4.1208755e-4 | 1.0531e-4 |
+| CUDA | Float32 | 1.2301e-13 | 7.744e-13 | 4.1208761e-4 | 1.0534e-4 |
+
+The finest obstructed mean agreed with the analytic result within 0.0054%.
+The previous refinement at 256 samples and 128 λ/D still leaked 1.95e-12.
+The measured residual is specific to this grid. It is still changing with
+sampling and cannot establish a universal contrast floor. Across all 40
+grids Float32 clear-field delta power stayed below 1.35e-16. Interference
+with the sampling residual changed the deepest mean null by up to 1.53%.
+Use absolute field errors near a null and check convergence again for a
+different pupil, mask, spectral band or region of interest.
+
 ## Architecture and conventions
 
 Use AOS.Optics for field products, pupil geometry, coherent operators, optical

@@ -25,8 +25,9 @@ function _polychromatic_optical_train_node(::Type{T}, name, reference, config, b
         nothing
     end
     wavelengths = map(channels) do channel
-        value = T(AOG._file_real(channel.wavelength_um, "channel wavelength_um"))
-        isfinite(value) && value > 0 && isfinite(value*T(1e-6)) && value*T(1e-6) > 0 ||
+        value = Float64(AOG._file_real(channel.wavelength_um, "channel wavelength_um"))
+        wavelength_m = T(value * 1e-6)
+        isfinite(wavelength_m) && wavelength_m > 0 ||
             throw(AOG.AlgorithmGraphError("channel wavelength must be finite, positive and representable in metres"))
         value
     end
@@ -48,7 +49,7 @@ function _polychromatic_optical_train_node(::Type{T}, name, reference, config, b
     end
     # The common AOS spectrum defines photon-number fractions, not energy
     # fractions. Convert the declared micrometres at this physical API boundary.
-    samples = [AdaptiveOpticsSim.Optics.SpectralSample{T}(wavelengths[i]*T(1e-6),
+    samples = [AdaptiveOpticsSim.Optics.SpectralSample{T}(T(wavelengths[i] * 1e-6),
         T(weights[i]/total)) for i in eachindex(channels)]
     spectrum = AdaptiveOpticsSim.Optics.SpectralBundle(samples)
     plans = map(channels, wavelengths) do channel, wavelength
@@ -56,7 +57,7 @@ function _polychromatic_optical_train_node(::Type{T}, name, reference, config, b
             step isa NamedTuple || throw(AOG.AlgorithmGraphError("step must be a mapping"))
             _train_step(step, T, merge(config, (;wavelength_um=wavelength)), bindings)
         end
-        OpticalTrainPlan(steps, reference.resolution, reference.pupil_resolution,
+        OpticalTrainPlan(T, steps, reference.resolution, reference.pupil_resolution,
             reference.diameter_m, wavelength, reference.schemas, nothing, reference.output_quantity)
     end
     normalized_weights = Tuple(sample.weight for sample in spectrum)
@@ -136,7 +137,7 @@ end
 # A source cell is uniform over [(i-center-1/2)*pitch,(i-center+1/2)*pitch].
 # Fractions are overlap/source width; their tensor product conserves integrated
 # source-cell power wherever the reference grid covers the source support.
-function _cell_overlaps(n, source_pitch::T, destination_pitch::T) where {T}
+function _cell_overlaps(n, source_pitch, destination_pitch, ::Type{T}=typeof(source_pitch)) where {T}
     all(x -> isfinite(x) && x > 0, (source_pitch, destination_pitch)) ||
         throw(AOG.AlgorithmGraphError("polychromatic output sampling must be finite and positive"))
     source_pitch == destination_pitch && return nothing
@@ -185,7 +186,7 @@ function AOG.prepare_graph_node(::Type{PolychromaticOpticalTrainNode{T}},
         _prepare_optical_train(channel, inputs, (; output), target)
     end
     overlaps = map(channels) do channel
-        _prepare_cell_overlaps(_cell_overlaps(n, AOG.optical_sampling_m(channel), output_sampling), n, target)
+        _prepare_cell_overlaps(_cell_overlaps(n, AOG.optical_sampling_m(channel), output_sampling, T), n, target)
     end
     scratch = Backends.allocate_device_array(target, T, n, n)
     fill!(scratch, 0)

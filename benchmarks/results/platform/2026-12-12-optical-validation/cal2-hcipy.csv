@@ -1,0 +1,225 @@
+profile,backend,case,quantity,relative_error
+reference,cpu,scc_gpi,image,2.40232e-10
+reference,cpu,scc_gpi,flux,2.42018e-10
+reference,cpu,scc_gpi,envelope,1.22554e-10
+reference,cuda,scc_gpi,image,2.40239e-10
+reference,cuda,scc_gpi,flux,2.42024e-10
+reference,cuda,scc_gpi,envelope,1.22557e-10
+matched,cpu,scc_gpi,image,0.000229051
+matched,cpu,scc_gpi,flux,9.24101e-06
+matched,cpu,scc_gpi,envelope,0.00552927
+matched,cpu,scc_gpi,envelope inside 10 lambda/D,0.00119824
+matched,cuda,scc_gpi,image,0.000231042
+matched,cuda,scc_gpi,flux,1.70801e-05
+matched,cuda,scc_gpi,envelope,0.00552888
+matched,cuda,scc_gpi,envelope inside 10 lambda/D,0.00119844
+reference,cpu,scc_flat,image,2.47069e-10
+reference,cpu,scc_flat,flux,2.47375e-10
+reference,cpu,scc_flat,envelope,1.25022e-10
+reference,cuda,scc_flat,image,2.47078e-10
+reference,cuda,scc_flat,flux,2.47383e-10
+reference,cuda,scc_flat,envelope,1.25026e-10
+matched,cpu,scc_flat,image,0.000155674
+matched,cpu,scc_flat,flux,7.12107e-06
+matched,cpu,scc_flat,envelope,0.0060945
+matched,cuda,scc_flat,image,0.000158656
+matched,cuda,scc_flat,flux,1.55949e-05
+matched,cuda,scc_flat,envelope,0.00609395
+reference,cpu,scc_plus,image,2.47175e-10
+reference,cpu,scc_plus,flux,2.47379e-10
+reference,cpu,scc_plus,envelope,1.25025e-10
+reference,cuda,scc_plus,image,2.47184e-10
+reference,cuda,scc_plus,flux,2.47386e-10
+reference,cuda,scc_plus,envelope,1.25028e-10
+matched,cpu,scc_plus,image,0.000155672
+matched,cpu,scc_plus,flux,7.11644e-06
+matched,cpu,scc_plus,envelope,0.00609663
+matched,cuda,scc_plus,image,0.000158678
+matched,cuda,scc_plus,flux,1.56196e-05
+matched,cuda,scc_plus,envelope,0.00609609
+reference,cpu,scc_minus,image,2.46964e-10
+reference,cpu,scc_minus,flux,2.47372e-10
+reference,cpu,scc_minus,envelope,1.25021e-10
+reference,cuda,scc_minus,image,2.46972e-10
+reference,cuda,scc_minus,flux,2.47379e-10
+reference,cuda,scc_minus,envelope,1.25025e-10
+matched,cpu,scc_minus,image,0.000155641
+matched,cpu,scc_minus,flux,7.0974e-06
+matched,cpu,scc_minus,envelope,0.00609618
+matched,cuda,scc_minus,image,0.000158676
+matched,cuda,scc_minus,flux,1.55844e-05
+matched,cuda,scc_minus,envelope,0.00609564
+reference,cpu,scc_unfringed_gpi,image,2.40232e-10
+reference,cpu,scc_unfringed_gpi,flux,2.42018e-10
+reference,cpu,scc_unfringed_gpi,envelope,1.22554e-10
+reference,cuda,scc_unfringed_gpi,image,2.40239e-10
+reference,cuda,scc_unfringed_gpi,flux,2.42024e-10
+reference,cuda,scc_unfringed_gpi,envelope,1.22557e-10
+matched,cpu,scc_unfringed_gpi,image,0.000229055
+matched,cpu,scc_unfringed_gpi,flux,9.22167e-06
+matched,cpu,scc_unfringed_gpi,envelope,0.00552926
+matched,cuda,scc_unfringed_gpi,image,0.000231045
+matched,cuda,scc_unfringed_gpi,flux,1.7085e-05
+matched,cuda,scc_unfringed_gpi,envelope,0.00552887
+reference,cpu,scc_unfringed_flat,image,2.47069e-10
+reference,cpu,scc_unfringed_flat,flux,2.47374e-10
+reference,cpu,scc_unfringed_flat,envelope,1.25022e-10
+reference,cuda,scc_unfringed_flat,image,2.47077e-10
+reference,cuda,scc_unfringed_flat,flux,2.47382e-10
+reference,cuda,scc_unfringed_flat,envelope,1.25025e-10
+matched,cpu,scc_unfringed_flat,image,0.000155639
+matched,cpu,scc_unfringed_flat,flux,7.11225e-06
+matched,cpu,scc_unfringed_flat,envelope,0.00609447
+matched,cuda,scc_unfringed_flat,image,0.000158623
+matched,cuda,scc_unfringed_flat,flux,1.55545e-05
+matched,cuda,scc_unfringed_flat,envelope,0.00609393
+reference,cpu,scc_unfringed_plus,image,2.47175e-10
+reference,cpu,scc_unfringed_plus,flux,2.47378e-10
+reference,cpu,scc_unfringed_plus,envelope,1.25024e-10
+reference,cuda,scc_unfringed_plus,image,2.47183e-10
+reference,cuda,scc_unfringed_plus,flux,2.47386e-10
+reference,cuda,scc_unfringed_plus,envelope,1.25028e-10
+matched,cpu,scc_unfringed_plus,image,0.00015564
+matched,cpu,scc_unfringed_plus,flux,7.10583e-06
+matched,cpu,scc_unfringed_plus,envelope,0.00609661
+matched,cuda,scc_unfringed_plus,image,0.000158668
+matched,cuda,scc_unfringed_plus,flux,1.56081e-05
+matched,cuda,scc_unfringed_plus,envelope,0.00609607
+reference,cpu,scc_unfringed_minus,image,2.46963e-10
+reference,cpu,scc_unfringed_minus,flux,2.47371e-10
+reference,cpu,scc_unfringed_minus,envelope,1.25021e-10
+reference,cuda,scc_unfringed_minus,image,2.46971e-10
+reference,cuda,scc_unfringed_minus,flux,2.47378e-10
+reference,cuda,scc_unfringed_minus,envelope,1.25024e-10
+matched,cpu,scc_unfringed_minus,image,0.000155644
+matched,cpu,scc_unfringed_minus,flux,7.10594e-06
+matched,cpu,scc_unfringed_minus,envelope,0.00609616
+matched,cuda,scc_unfringed_minus,image,0.00015865
+matched,cuda,scc_unfringed_minus,flux,1.55964e-05
+matched,cuda,scc_unfringed_minus,envelope,0.00609562
+reference,cpu,scc_unfringed_companion,image,2.37991e-10
+reference,cpu,scc_unfringed_companion,flux,2.38121e-10
+reference,cpu,scc_unfringed_companion,envelope,1.19612e-10
+reference,cuda,scc_unfringed_companion,image,2.38e-10
+reference,cuda,scc_unfringed_companion,flux,2.38128e-10
+reference,cuda,scc_unfringed_companion,envelope,1.19616e-10
+matched,cpu,scc_unfringed_companion,image,0.000245909
+matched,cpu,scc_unfringed_companion,flux,9.59405e-06
+matched,cpu,scc_unfringed_companion,envelope,0.00267366
+matched,cuda,scc_unfringed_companion,image,0.000246842
+matched,cuda,scc_unfringed_companion,flux,1.71493e-05
+matched,cuda,scc_unfringed_companion,envelope,0.00267348
+reference,cpu,clear_flat,image,2.46424e-10
+reference,cpu,clear_flat,flux,2.46506e-10
+reference,cpu,clear_flat,envelope,1.23786e-10
+reference,cuda,clear_flat,image,2.46432e-10
+reference,cuda,clear_flat,flux,2.46513e-10
+reference,cuda,clear_flat,envelope,1.2379e-10
+matched,cpu,clear_flat,image,5.41097e-05
+matched,cpu,clear_flat,flux,8.46889e-06
+matched,cpu,clear_flat,envelope,0.00261815
+matched,cuda,clear_flat,image,6.01744e-05
+matched,cuda,clear_flat,flux,1.66723e-05
+matched,cuda,clear_flat,envelope,0.00261778
+reference,cpu,clear_companion,image,2.37973e-10
+reference,cpu,clear_companion,flux,2.38115e-10
+reference,cpu,clear_companion,envelope,1.19621e-10
+reference,cuda,clear_companion,image,2.37981e-10
+reference,cuda,clear_companion,flux,2.38123e-10
+reference,cuda,clear_companion,envelope,1.19625e-10
+matched,cpu,clear_companion,image,0.000246474
+matched,cpu,clear_companion,flux,9.78573e-06
+matched,cpu,clear_companion,envelope,0.00277338
+matched,cuda,clear_companion,image,0.000247331
+matched,cuda,clear_companion,flux,1.73172e-05
+matched,cuda,clear_companion,envelope,0.00277319
+reference,cpu,llowfs_gpi,image,2.10876e-10
+reference,cpu,llowfs_gpi,flux,2.10331e-10
+reference,cpu,llowfs_gpi,envelope,1.06325e-10
+reference,cuda,llowfs_gpi,image,2.1088e-10
+reference,cuda,llowfs_gpi,flux,2.10334e-10
+reference,cuda,llowfs_gpi,envelope,1.06327e-10
+matched,cpu,llowfs_gpi,image,0.00030348
+matched,cpu,llowfs_gpi,flux,3.55366e-07
+matched,cpu,llowfs_gpi,envelope,0.000660959
+matched,cuda,llowfs_gpi,image,0.0003029
+matched,cuda,llowfs_gpi,flux,6.68589e-06
+matched,cuda,llowfs_gpi,envelope,0.000660292
+reference,cpu,llowfs_flat,image,2.12579e-10
+reference,cpu,llowfs_flat,flux,2.12018e-10
+reference,cpu,llowfs_flat,envelope,1.07137e-10
+reference,cuda,llowfs_flat,image,2.12583e-10
+reference,cuda,llowfs_flat,flux,2.12022e-10
+reference,cuda,llowfs_flat,envelope,1.07138e-10
+matched,cpu,llowfs_flat,image,0.000371968
+matched,cpu,llowfs_flat,flux,5.13515e-06
+matched,cpu,llowfs_flat,envelope,0.000839596
+matched,cuda,llowfs_flat,image,0.000371375
+matched,cuda,llowfs_flat,flux,1.12179e-05
+matched,cuda,llowfs_flat,envelope,0.000838482
+reference,cpu,llowfs_plus,image,2.12541e-10
+reference,cpu,llowfs_plus,flux,2.11958e-10
+reference,cpu,llowfs_plus,envelope,1.07106e-10
+reference,cuda,llowfs_plus,image,2.12545e-10
+reference,cuda,llowfs_plus,flux,2.11962e-10
+reference,cuda,llowfs_plus,envelope,1.07108e-10
+matched,cpu,llowfs_plus,image,0.000371918
+matched,cpu,llowfs_plus,flux,5.12689e-06
+matched,cpu,llowfs_plus,envelope,0.000839438
+matched,cuda,llowfs_plus,image,0.000371325
+matched,cuda,llowfs_plus,flux,1.12364e-05
+matched,cuda,llowfs_plus,envelope,0.00083833
+reference,cpu,llowfs_minus,image,2.12617e-10
+reference,cpu,llowfs_minus,flux,2.12079e-10
+reference,cpu,llowfs_minus,envelope,1.07166e-10
+reference,cuda,llowfs_minus,image,2.12621e-10
+reference,cuda,llowfs_minus,flux,2.12082e-10
+reference,cuda,llowfs_minus,envelope,1.07168e-10
+matched,cpu,llowfs_minus,image,0.000371988
+matched,cpu,llowfs_minus,flux,5.12896e-06
+matched,cpu,llowfs_minus,envelope,0.000839436
+matched,cuda,llowfs_minus,image,0.00037139
+matched,cuda,llowfs_minus,flux,1.1242e-05
+matched,cuda,llowfs_minus,envelope,0.000838323
+reference,cpu,gpi,SCC difference,2.79514e-10
+reference,cpu,flat,SCC difference,2.84645e-10
+reference,cpu,plus,SCC difference,2.81218e-10
+reference,cpu,minus,SCC difference,2.88224e-10
+reference,cpu,plus_minus,LLOWFS signed response,2.2141e-10
+reference,cpu,photometry,worst annulus,1.2643219804431283e-12
+reference,cpu,photometry,companion,2.37944e-10
+reference,cuda,gpi,SCC difference,2.79551e-10
+reference,cuda,flat,SCC difference,2.84663e-10
+reference,cuda,plus,SCC difference,2.81199e-10
+reference,cuda,minus,SCC difference,2.8818e-10
+reference,cuda,plus_minus,LLOWFS signed response,2.21409e-10
+reference,cuda,photometry,worst annulus,1.262101534393878e-12
+reference,cuda,photometry,companion,2.37951e-10
+matched,cpu,gpi,SCC difference,0.00136766
+matched,cpu,flat,SCC difference,0.0010905
+matched,cpu,plus,SCC difference,0.00116889
+matched,cpu,minus,SCC difference,0.000992946
+matched,cpu,plus_minus,LLOWFS signed response,0.00353631
+matched,cpu,photometry,worst annulus,0.0007244371131032157
+matched,cpu,photometry,companion,2.53033e-05
+matched,cuda,gpi,SCC difference,0.00137217
+matched,cuda,flat,SCC difference,0.00109738
+matched,cuda,plus,SCC difference,0.00118436
+matched,cuda,minus,SCC difference,0.00101679
+matched,cuda,plus_minus,LLOWFS signed response,0.00349595
+matched,cuda,photometry,worst annulus,0.0007225635950585119
+matched,cuda,photometry,companion,3.28055e-05
+camera,cpu,scc_gpi,image,0.000222889
+camera,cpu,scc_gpi,flux,1.54879e-05
+camera,cuda,scc_gpi,image,0.000225118
+camera,cuda,scc_gpi,flux,2.48131e-05
+camera,cpu,scc_unfringed_gpi,image,0.000222864
+camera,cpu,scc_unfringed_gpi,flux,1.54927e-05
+camera,cuda,scc_unfringed_gpi,image,0.000225093
+camera,cuda,scc_unfringed_gpi,flux,2.48242e-05
+camera,cpu,llowfs_gpi,image,0.000260265
+camera,cpu,llowfs_gpi,flux,6.80298e-07
+camera,cuda,llowfs_gpi,image,0.000260307
+camera,cuda,llowfs_gpi,flux,5.88529e-06
+camera,cpu,gpi,SCC difference,0.00143233
+camera,cuda,gpi,SCC difference,0.0014324

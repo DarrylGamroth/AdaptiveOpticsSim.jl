@@ -101,7 +101,9 @@ end
 Return the physical sample pitch in metres on both axes of a Proper optical
 train's raw output intensity or complex electric field. A prepared scalar
 owner reports its frozen native output pitch, including before the first step.
-A mapped train reports its declared fixed pitch or cold-prepared reference
+The scalar prescription uses Float64 positions, wavelengths and sampling
+for both ComplexF32 and ComplexF64 fields. A mapped train reports its
+declared fixed pitch at the output precision or cold-prepared reference
 output pitch. Obtain an owner with `prepared_graph_node(graph, node_name)`.
 Pixel-integration owners and configurations instead report their declared output
 pitch, and require equal pitches on both axes for this scalar interface.

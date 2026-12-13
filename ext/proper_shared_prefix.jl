@@ -39,7 +39,7 @@ end
 
 Base.@nospecializeinfer function _same_train_entrance(
         @nospecialize(a::OpticalTrainPlan), @nospecialize(b::OpticalTrainPlan))
-    return typeof(a.diameter_m) === typeof(b.diameter_m) &&
+    return a.field_type === b.field_type &&
         a.resolution == b.resolution && a.pupil_resolution == b.pupil_resolution &&
         a.diameter_m == b.diameter_m && a.wavelength_um == b.wavelength_um &&
         a.schemas == b.schemas && isequal(a.pupil_grid, b.pupil_grid) &&
@@ -118,7 +118,7 @@ Base.@nospecializeinfer function AOG._prepare_external_pupil_propagation(
         configurations[index].pixels === nothing ? :propagation => _shared_output(index) :
             _shared_pixels(index) => :output) for index in eachindex(paths))
     plan = SharedOpticalTrainPlan(Tuple(paths), prefix_count)
-    T = typeof(reference.diameter_m)
+    T = reference.field_type
     geometries = Vector{NamedTuple}(undef, count)
     for index in 1:count
         train = trains[index]
@@ -162,7 +162,7 @@ function _shared_train_inputs(inputs, index, plan, ::Type{T}) where {T}
 end
 
 function _train_with_steps(plan::OpticalTrainPlan, steps)
-    return OpticalTrainPlan(steps, plan.resolution, plan.pupil_resolution,
+    return OpticalTrainPlan(plan.field_type, steps, plan.resolution, plan.pupil_resolution,
         plan.diameter_m, plan.wavelength_um, plan.schemas, plan.pupil_grid,
         plan.output_quantity)
 end
@@ -214,7 +214,7 @@ end
 Base.@nospecializeinfer function _prepare_shared_branch(@nospecialize(path::OpticalTrainPlan),
         @nospecialize(geometry), index, @nospecialize(inputs::NamedTuple),
         @nospecialize(outputs::NamedTuple), target, prefix_count)
-    path_inputs = _shared_train_inputs(inputs, index, path, typeof(path.diameter_m))
+    path_inputs = _shared_train_inputs(inputs, index, path, path.field_type)
     output = getproperty(outputs, _shared_output(index))
     owner = _prepare_train_owner(path, path_inputs, (; output), target, geometry)
     return _shared_train_suffix(owner, prefix_count)

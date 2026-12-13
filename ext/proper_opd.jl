@@ -7,7 +7,7 @@ function _runtime_opd_step(step, ::Type{T}) where {T}
     input = AOG._file_identifier(step.input, "runtime OPD input")
     input in (:pupil_opd, :pupil_amplitude, :output, AOG._PROPER_CONFIG_FIELDS...) &&
         throw(AOG.AlgorithmGraphError("runtime OPD input '$input' is reserved"))
-    grid = _sampled_grid(step, T, "runtime OPD")
+    grid = _sampled_grid(step, Float64, "runtime OPD")
     schema = AOG._file_string(step.schema, "runtime OPD schema")
     isempty(schema) && throw(AOG.AlgorithmGraphError("runtime OPD schema must not be empty"))
     outside_opd_m = T(AOG._file_real(step.outside_opd_m, "outside_opd_m"))
@@ -73,11 +73,11 @@ struct BilinearInterpolationPlan{I,W,A,T}
     outside::T
 end
 
-function _grid_axis_map(n, source_size, sampling::T, source_sampling, center) where {T}
+function _grid_axis_map(n, source_size, sampling, source_sampling, center, ::Type{T}) where {T}
     indices = Vector{NTuple{2,Int}}(undef, n)
     weights = Vector{T}(undef, n)
     for index in 1:n
-        coordinate = T(index-fld(n,2)-1)*sampling/source_sampling+center
+        coordinate = (index-fld(n,2)-1)*sampling/source_sampling+center
         isfinite(coordinate) || throw(AOG.AlgorithmGraphError("runtime OPD coordinate is not representable"))
         if 0 <= coordinate < source_size+1
             lower = floor(Int, coordinate)
@@ -92,12 +92,12 @@ function _grid_axis_map(n, source_size, sampling::T, source_sampling, center) wh
     return FixedSizeVectorDefault{NTuple{2,Int}}(indices), FixedSizeVectorDefault{T}(weights)
 end
 
-function _bilinear_interpolation_plan(grid, n, sampling::T, outside::T) where {T}
+function _bilinear_interpolation_plan(grid, n, sampling, outside::T) where {T}
     isfinite(sampling) && sampling > 0 || throw(AOG.AlgorithmGraphError("runtime OPD plane sampling must be finite and positive"))
     rows, dy = _grid_axis_map(n, grid.size[grid.axes[1]], sampling,
-        grid.sampling_m[1], grid.center_pixel[1])
+        grid.sampling_m[1], grid.center_pixel[1], T)
     columns, dx = _grid_axis_map(n, grid.size[grid.axes[2]], sampling,
-        grid.sampling_m[2], grid.center_pixel[2])
+        grid.sampling_m[2], grid.center_pixel[2], T)
     return BilinearInterpolationPlan(rows, columns, dy, dx, grid.axes, outside)
 end
 
@@ -162,7 +162,7 @@ Base.@nospecializeinfer function _prepare_runtime_opd_train(
     end
     entrance_geometry = plan.pupil_grid === nothing ? nothing :
         _bilinear_interpolation_plan(plan.pupil_grid, plan.resolution,
-            plan.diameter_m/T(plan.pupil_resolution), zero(T))
+            plan.diameter_m/plan.pupil_resolution, zero(T))
     entrance = _prepare_grid_interpolation(entrance_geometry, target)
     owner = RuntimeOPDTrainOwner(train, Tuple(interpolation), Tuple(opd_inputs), entrance)
     _prepare_train_capture!(owner, target)

@@ -148,6 +148,70 @@ outer aperture, away from the two edges. The clear aperture shows the
 sampling floor. The obstructed aperture converges toward this nonzero
 analytical leakage over the same Lyot stop.
 
+## GPI2 pupil to CAL2
+
+The [offline replay](../cal2_hcipy.jl) uses the first GPI2 optical-reference
+frame, published as `[quantity,y,x]` in metres of OPD and field amplitude.
+The [independent calculation](../../scripts/cal2_hcipy.py) reads the native
+`[x,y]` arrays instead. Both use the generated CAL2 prescriptions from
+`adaptive-optics-simulations` at `321af0da7231597ce1a279a67e7607f76213a5e4`.
+The relay tracks the Gaussian beam parameter with ABCD matrices and uses
+[HCIPy](https://github.com/ehpor/hcipy/tree/69ec95b372e3dc6fc16b34cde8291feeffb13cc9)
+Fresnel and Fraunhofer operators. Thanks to Emiel H. Por and contributors
+([MIT license](https://github.com/ehpor/hcipy/blob/69ec95b372e3dc6fc16b34cde8291feeffb13cc9/LICENSE)).
+The circular apertures use 11 × 11 subcells. The Lyot holes use cell centers.
+The complex envelopes use the same reference surfaces, unitary cell scaling
+and omitted carrier. No gain, phase or position is fitted.
+
+Check the 1024² optical model in both precisions and the C-RED 2 profile
+separately. The `matched` profile uses Float32 inputs and ComplexF32 fields
+and FFTs with the same Float64 geometry as the reference. Each full complex
+envelope must pass the 0.5% relative norm limit independently of the image,
+response and inner field checks. The C-RED 2 profile
+uses a 3072² SCC grid and a 4096² LLOWFS grid, then integrates power over
+15 μm pixels by area overlap. The signed OPD ramps and photometry use the
+native illumination with the atmospheric OPD replaced. The companion is at
+(5, −2) λ/D. A paraxial ray locates the aperture independently of the PSF.
+Both comparison images retain the main Lyot stop with the SCC hole closed.
+Only the focal obscuration is removed for the clear reference.
+
+Use Julia 1.13 with the project registry installed. One environment can
+load the instrument, pack the pupil and run the optics with AOS 0.4.3,
+Proper 0.4.6, PipeWireAORTC 0.7.46 and AdaptiveOpticsSimPipeWireHIL 0.5.15.
+The Python 3.13.5 environment used the HCIPy revision above, NumPy 2.4.4,
+SciPy 1.17.1 and PyYAML 6.0.3. Allow 1.2 GiB for temporary arrays.
+From the AOS root run
+
+```sh
+out=$(mktemp -d)
+sim=../adaptive-optics-simulations
+optics_env=$(mktemp -d)
+export JULIA_NUM_THREADS=1
+julia --project="$optics_env" -e 'using Pkg; Pkg.add(["AdaptiveOpticsSim", "Proper",
+    "PipeWireAORTC", "AdaptiveOpticsSimPipeWireHIL", "CUDA", "YAML"])'
+julia --project="$optics_env" scripts/gpi2_pupil.jl "$sim" "$out"
+julia --project="$optics_env" scripts/gpi2_pupil.jl "$out"
+julia --project="$optics_env" test/cal2_hcipy.jl "$sim" "$out"
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 scripts/cal2_hcipy.py "$sim" "$out"
+julia --project="$optics_env" test/cal2_precision.jl "$sim" "$out" > "$out/trace.csv"
+julia --startup-file=no -O1 --project="$optics_env" benchmarks/cal2_precision.jl "$sim" "$out" "$out/replay.csv"
+```
+
+To test a checkout, run `using Pkg; Pkg.develop(path=pwd())` from the
+AOS root in the optics environment. To measure the baseline, run the
+same benchmark with registered AOS 0.4.2 and Proper
+0.4.5 in a separate environment. Use one Julia thread and keep the
+measurement host idle. The benchmark records synchronized captured steps
+with the GPI input resident. The two allocation columns repeat separate
+warmed measurements per configuration.
+
+The CPU trace compares ordinary Float32 execution against Float64, then
+separately tests rounding field storage and translating the axial origin.
+It checks that both unmodified paths reproduce the saved fields exactly.
+This checks the optical handoff and scalar prescription. Live transport,
+chopper exposure timing, detector noise and controller feedback are outside
+the comparison. See the [measured results](../../ANALYSIS_PLAN.md#follow-up-validation-2026-12-12).
+
 ## SPIDERS coronagraph
 
 The [SPIDERS generator](../../scripts/spiders_contrast.py) reads the

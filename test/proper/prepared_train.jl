@@ -52,9 +52,43 @@ function force_prepared_train(owner,target)
     return ext.RuntimeOPDTrainOwner(replacement,owner.interpolation,owner.inputs,owner.entrance)
 end
 
+# Subtracting the absolute lens and waist positions in Float32 loses a
+# significant part of this short focal distance. Check the complex envelope
+# without adjusting its phase or rescaling the final grid.
+function focused_relay(array, target, T, execution)
+    p = 32
+    steps = ((op="propagate", distance_m=127.980123),
+        (op="lens", focal_length_m=0.01034123),
+        (op="propagate_to_focus", offset_m=0.0))
+    config = (; resolution=64, pupil_resolution=p, diameter_m=0.011321127,
+        wavelength_um=1.557123, steps, output_quantity=:electric_field)
+    node = proper_optical_train_node_factory(; T)(:optics, config, (;))
+    opd = array(T[30e-9 * sin(0.3i - 0.1j) for i in 1:p, j in 1:p])
+    amplitude = array(ones(T, p, p))
+    graph = algorithm_graph((node,);
+        inputs=(graph_input(:opd, :optics => :pupil_opd, opd),
+            graph_input(:amplitude, :optics => :pupil_amplitude, amplitude)),
+        outputs=(graph_output(:field, :optics => :output),))
+    prepared = prepare_algorithm_graph(graph; target, execution)
+    step_graph!(prepared)
+    owner = AlgorithmGraphs.prepared_graph_node(prepared, :optics)
+    field = Array(graph_output(prepared, :field))
+    @test eltype(field) === Complex{T}
+    @test optical_sampling_m(owner) == owner.workspace.wavefront.sampling_m
+    return field, optical_sampling_m(owner)
+end
+
 function check_prepared_train(array,target;captured=false)
     ext=Base.get_extension(AdaptiveOpticsSim,:AdaptiveOpticsSimProperExt)
     backend=AdaptiveOpticsSim.Backends
+    @testset "Short focus after a long relay on $array" begin
+        reference, pitch = focused_relay(Array, backend.HostComputeDevice(), Float64,
+            StreamGraphExecution())
+        execution = captured ? CapturedGraphExecution() : StreamGraphExecution()
+        field, sampling = focused_relay(array, target, Float32, execution)
+        @test sampling === pitch
+        @test field ≈ reference rtol=5e-6
+    end
     @testset "Centered pupil after a live DM on $array" begin
         for T in (Float32, Float64), p in (3, 8)
             n = 8

@@ -1,0 +1,232 @@
+accelerator_package = "6.6.0"
+adaptive_optics_sim = "0.4.3"
+backend = "cuda"
+captured_nodes = 4
+device_bytes = 0
+frames = 2000
+host_bytes = 0
+independent_steps = [1, 1, 0]
+julia = "1.13.5"
+off_axis = 0.9945459438040505
+on_axis = 0.01952651123842993
+prefix_operations = 20
+proper = "0.4.6"
+rtc = "0.7.46"
+shared_steps = 3
+simulations_revision = "321af0da7231597ce1a279a67e7607f76213a5e4"
+trace_steps = 0
+
+[[comparisons]]
+flux_error = 2.6493930617644245e-6
+image_error = 2.6179424171978305e-6
+path = "llowfs"
+phase = "none"
+product = "detector"
+reference = 2.5035829208059434e7
+sequence = 1
+shared = true
+total = 2.5035762878307234e7
+[[comparisons]]
+flux_error = 2.3279667554363115e-6
+image_error = 2.5346849099879897e-6
+path = "scc"
+phase = "fringed"
+product = "detector"
+reference = 1.0935563210341264e6
+sequence = 1
+shared = true
+total = 1.093553775271366e6
+[[comparisons]]
+flux_error = 2.6963538276606684e-6
+image_error = 2.6601790735225848e-6
+path = "llowfs"
+phase = "none"
+product = "relative_pixel_flux"
+reference = 3129.478645419511
+sequence = 1
+shared = true
+total = 3129.470207237787
+[[comparisons]]
+flux_error = 2.3754453121115887e-6
+image_error = 2.576970246576956e-6
+path = "scc"
+phase = "fringed"
+product = "relative_pixel_flux"
+reference = 136.69454011135747
+sequence = 1
+shared = true
+total = 136.69421540095297
+[[comparisons]]
+flux_error = 2.457600103917413e-6
+image_error = 2.756617325614687e-6
+path = "scc"
+phase = "unfringed"
+product = "relative_pixel_flux"
+reference = 60.5742439428305
+sequence = 1
+shared = true
+total = 60.57409507556229
+[[comparisons]]
+flux_error = 2.6206120825389954e-6
+image_error = 2.5679674706052366e-6
+path = "llowfs"
+phase = "none"
+product = "detector"
+reference = 2.505454120494865e7
+sequence = 2
+shared = true
+total = 2.5054475546715245e7
+[[comparisons]]
+flux_error = 2.446650339232172e-6
+image_error = 2.744096410832128e-6
+path = "scc"
+phase = "unfringed"
+product = "detector"
+reference = 487630.5434957447
+sequence = 2
+shared = true
+total = 487629.35043431004
+[[comparisons]]
+flux_error = 2.6664671614974256e-6
+image_error = 2.610837072571941e-6
+path = "llowfs"
+phase = "none"
+product = "relative_pixel_flux"
+reference = 3131.8176471753513
+sequence = 2
+shared = true
+total = 3131.8092962864393
+[[comparisons]]
+flux_error = 2.3997242441602908e-6
+image_error = 2.5882194481721737e-6
+path = "scc"
+phase = "fringed"
+product = "relative_pixel_flux"
+reference = 134.88858844138372
+sequence = 2
+shared = true
+total = 134.88826474596777
+[[comparisons]]
+flux_error = 2.4944458171319778e-6
+image_error = 2.785613795067712e-6
+path = "scc"
+phase = "unfringed"
+product = "relative_pixel_flux"
+reference = 60.953817958564386
+sequence = 2
+shared = true
+total = 60.95366591256814
+[[comparisons]]
+flux_error = 2.6008773603372246e-6
+image_error = 2.564293985581105e-6
+path = "llowfs"
+phase = "none"
+product = "detector"
+reference = 2.49435744570503e7
+sequence = 3
+shared = false
+total = 2.494350958187221e7
+[[comparisons]]
+flux_error = 2.256561486247195e-6
+image_error = 2.4591581604621343e-6
+path = "scc"
+phase = "fringed"
+product = "detector"
+reference = 1.1227387994709609e6
+sequence = 3
+shared = false
+total = 1.1227362659418269e6
+[[comparisons]]
+flux_error = 2.6476868888446735e-6
+image_error = 2.6083494755626523e-6
+path = "llowfs"
+phase = "none"
+product = "relative_pixel_flux"
+reference = 3117.9468064868906
+sequence = 3
+shared = false
+total = 3117.938551140011
+[[comparisons]]
+flux_error = 2.3041399082093544e-6
+image_error = 2.5004387645692585e-6
+path = "scc"
+phase = "fringed"
+product = "relative_pixel_flux"
+reference = 140.3423499043665
+sequence = 3
+shared = false
+total = 140.34202653595727
+[[comparisons]]
+flux_error = 2.6216928132721728e-6
+image_error = 2.573386364361871e-6
+path = "llowfs"
+phase = "none"
+product = "detector"
+reference = 2.493457161006816e7
+sequence = 4
+shared = true
+total = 2.493450623928097e7
+[[comparisons]]
+flux_error = 2.420687750453196e-6
+image_error = 2.734507722529297e-6
+path = "scc"
+phase = "unfringed"
+product = "detector"
+reference = 495624.64889560617
+sequence = 4
+shared = true
+total = 495623.44914308976
+[[comparisons]]
+flux_error = 2.6686961362151497e-6
+image_error = 2.617165917534788e-6
+path = "llowfs"
+phase = "none"
+product = "relative_pixel_flux"
+reference = 3116.8214531064104
+sequence = 4
+shared = true
+total = 3116.8131352570413
+[[comparisons]]
+flux_error = 2.369483147913516e-6
+image_error = 2.573746006254144e-6
+path = "scc"
+phase = "fringed"
+product = "relative_pixel_flux"
+reference = 133.07876925368487
+sequence = 4
+shared = true
+total = 133.07845392578378
+[[comparisons]]
+flux_error = 2.4680399955501435e-6
+image_error = 2.7750852400359855e-6
+path = "scc"
+phase = "unfringed"
+product = "relative_pixel_flux"
+reference = 61.95308110055911
+sequence = 4
+shared = true
+total = 61.95292819787711
+
+[curves.scc_cpu]
+contrast = [0.00023380100196028245, 0.00023045952169861722, 0.0002830755203309999, 0.0002784364434747755, 0.00022754193009050144, 0.00019369204943152832, 0.00016125354260015373, 0.0001347114986578813, 0.00011076790929186101, 9.170259346515234e-5, 7.154635845533258e-5, 5.625873457990686e-5, 4.404036244434745e-5, 3.3143623773110365e-5, 2.5210053462686437e-5]
+contrast_error = 3.8294554177698e-6
+throughput = [0.04413373210933241, 0.0372768661452003, 0.0919114646387113, 0.47809750455900224, 0.8792329777514913, 0.9838696255370055, 0.994546804806357, 0.9992912746545232, 0.9996246232007291, 1.0000329721700294]
+throughput_error = 1.176718292028589e-6
+
+[curves.scc_cuda]
+contrast = [0.00023380101725243484, 0.00023045954421450928, 0.0002830754954564738, 0.0002784364570280548, 0.0002275419259970224, 0.00019369213284774924, 0.00016125356396949319, 0.00013471150981778432, 0.00011076791891098962, 9.170260343568088e-5, 7.154635341373591e-5, 5.625873485699426e-5, 4.404036138380121e-5, 3.3143616426956216e-5, 2.5210050627421757e-5]
+contrast_error = 3.7317558058136413e-6
+throughput = [0.044133736197207965, 0.03727687339871275, 0.09191145796916618, 0.4780975360618387, 0.8792329620504569, 0.9838695477471913, 0.9945468031583147, 0.9992912273274374, 0.9996246205261159, 1.0000329761268008]
+throughput_error = 9.821336967030803e-7
+
+[curves.scc_unfringed_cpu]
+contrast = [1.5532564952122146e-5, 2.100734922574755e-5, 9.157150570034746e-5, 9.854965073206607e-5, 6.781289546141196e-5, 5.447729636338471e-5, 4.529182154816968e-5, 3.9868645254975656e-5, 3.669914271399192e-5, 3.6441602723995536e-5, 3.190027541962325e-5, 2.9742497716434172e-5, 2.754576540311529e-5, 2.396087715067378e-5, 2.0975929532622167e-5]
+contrast_error = 3.716907296635874e-5
+throughput = [0.01952651123842993, 0.0337155792703942, 0.08957561228212993, 0.4767920047488419, 0.8785831226624858, 0.9838260420970648, 0.9945459438040505, 0.9992899689066008, 0.9996244033182959, 1.000032361055711]
+throughput_error = 1.136560350945004e-6
+
+[curves.scc_unfringed_cuda]
+contrast = [1.553257798101066e-5, 2.100734781178873e-5, 9.157147186003476e-5, 9.854963969335778e-5, 6.781286988598953e-5, 5.4477365994499986e-5, 4.529184736371395e-5, 3.986865794364864e-5, 3.669915296853922e-5, 3.644161921372867e-5, 3.19002733212694e-5, 2.9742504766610384e-5, 2.7545771713857874e-5, 2.3960875909813997e-5, 2.097592985775348e-5]
+contrast_error = 3.723637828179083e-5
+throughput = [0.019526511538795803, 0.03371558484144878, 0.08957560719029452, 0.47679202522864866, 0.8785831108963565, 0.9838259906812008, 0.9945459205784648, 0.9992899208112264, 0.999624410337981, 1.0000323320645492]
+throughput_error = 9.713237343333958e-7

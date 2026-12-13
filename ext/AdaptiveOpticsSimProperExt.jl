@@ -75,12 +75,14 @@ Base.@nospecializeinfer function _train_step(step::NamedTuple, ::Type{T},
             opd_role = AOG._file_identifier(step.opd, "sampled mask OPD role")
             opd = _mask_snapshot(AOG._require_binding(bindings,
                 getproperty(config, opd_role), "sampled mask OPD"), T, :opd)
-            wavelength_m = T(AOG._file_real(config.wavelength_um, "wavelength_um"))*T(1e-6)
+            wavelength_m = Float64(AOG._file_real(config.wavelength_um, "wavelength_um")) * 1e-6
             isfinite(wavelength_m) && wavelength_m > 0 ||
                 throw(AOG.AlgorithmGraphError("sampled mask wavelength must be finite and positive"))
-            converted = (T(2pi)/wavelength_m) .* opd
-            all(isfinite, converted) || throw(AOG.AlgorithmGraphError("sampled mask OPD phase is not representable"))
-            FixedSizeMatrixDefault{T}(converted)
+            # Reduce the angle in Float64. Rounding a many-wave phase to T
+            # before cis can rotate the mask even at an exact integer wave.
+            converted = (2pi / wavelength_m) .* opd
+            all(x -> isfinite(T(x)), converted) || throw(AOG.AlgorithmGraphError("sampled mask OPD phase is not representable"))
+            FixedSizeMatrixDefault{Float64}(converted)
         elseif hasproperty(step, :phase)
             phase_role = AOG._file_identifier(step.phase, "sampled mask phase role")
             _mask_snapshot(AOG._require_binding(bindings,
@@ -90,13 +92,13 @@ Base.@nospecializeinfer function _train_step(step::NamedTuple, ::Type{T},
         end
         phase === nothing || size(phase) == size(amplitude) ||
             throw(AOG.AlgorithmGraphError("sampled mask amplitude and phase shapes must match"))
-        sampling_m = _mask_pair(step.sampling_m, T, "sampling_m")
+        sampling_m = _mask_pair(step.sampling_m, Float64, "sampling_m")
         all(>(zero(T)), sampling_m) || throw(AOG.AlgorithmGraphError("sampled mask sampling_m must be positive"))
-        center_pixel = _mask_pair(step.center_pixel, T, "center_pixel")
+        center_pixel = _mask_pair(step.center_pixel, Float64, "center_pixel")
         outside_amplitude = T(AOG._file_real(step.outside_amplitude, "outside_amplitude"))
         0 <= step.outside_amplitude <= 1 && isfinite(outside_amplitude) ||
             throw(AOG.AlgorithmGraphError("outside_amplitude must be in [0,1]"))
-        outside_phase_rad = T(AOG._file_real(step.outside_phase_rad, "outside_phase_rad"))
+        outside_phase_rad = Float64(AOG._file_real(step.outside_phase_rad, "outside_phase_rad"))
         isfinite(outside_phase_rad) || throw(AOG.AlgorithmGraphError("outside_phase_rad is not representable"))
         resampling = hasproperty(step, :resampling) ?
             Symbol(AOG._file_string(step.resampling, "sampled mask resampling")) : :bilinear
@@ -113,14 +115,15 @@ Base.@nospecializeinfer function _train_step(step::NamedTuple, ::Type{T},
         circles = map(step.circles) do circle
             circle isa NamedTuple || throw(AOG.AlgorithmGraphError("circle must be a mapping"))
             AOG._require_named_fields(circle, (:radius_m, :x_m, :y_m), (:radius_m, :x_m, :y_m), "circle")
-            values = map(k -> T(AOG._file_real(getproperty(circle, k), "circle $k")), (:radius_m, :x_m, :y_m))
+            values = map(k -> Float64(AOG._file_real(getproperty(circle, k), "circle $k")), (:radius_m, :x_m, :y_m))
             all(isfinite, values) && values[1] > 0 || throw(AOG.AlgorithmGraphError("invalid circle dimensions"))
             NamedTuple{(:radius_m, :x_m, :y_m)}(values)
         end
         return (; op=Symbol(op), name, circles, mode=Symbol(mode))
     end
     key = only(fields)
-    value = T(AOG._file_real(getproperty(step, key), "optical step $key"))
+    raw = AOG._file_real(getproperty(step, key), "optical step $key")
+    value = key === :amplitude ? T(raw) : Float64(raw)
     isfinite(value) || throw(AOG.AlgorithmGraphError("optical step $key is not representable"))
     if key == :radius_m
         value > 0 || throw(AOG.AlgorithmGraphError("radius_m must be positive"))
@@ -150,9 +153,9 @@ function _mask_snapshot(array, ::Type{T}, quantity) where {T}
     all(isfinite, host) || throw(AOG.AlgorithmGraphError("sampled mask $quantity must be finite"))
     quantity === :amplitude && !all(x -> 0 <= x <= 1, host) &&
         throw(AOG.AlgorithmGraphError("sampled mask amplitude must be in [0,1]"))
-    converted = T.(host)
-    all(isfinite, converted) || throw(AOG.AlgorithmGraphError("sampled mask $quantity is not representable"))
-    return FixedSizeMatrixDefault{T}(converted)
+    all(x -> isfinite(T(x)), host) || throw(AOG.AlgorithmGraphError("sampled mask $quantity is not representable"))
+    S = quantity === :amplitude ? T : Float64
+    return FixedSizeMatrixDefault{S}(S.(host))
 end
 
 function _train_surface!(wf, step, args...)
@@ -183,12 +186,15 @@ end
 
 struct OpticalTrainNode{T} end
 
+# Keep the prescription and reference surfaces in Float64. T controls field,
+# FFT, mask and output storage, independently of the distance to a waist.
 struct OpticalTrainPlan{T,S,G,Q}
+    field_type::Type{T}
     steps::S
     resolution::Int
     pupil_resolution::Int
-    diameter_m::T
-    wavelength_um::T
+    diameter_m::Float64
+    wavelength_um::Float64
     schemas::NTuple{3,String}
     pupil_grid::G
     output_quantity::Q
@@ -215,8 +221,8 @@ Base.@nospecializeinfer function AOG._proper_optical_train_node(::Type{T}, name:
     p = hasproperty(config, :pupil_resolution) ?
         AOG._file_integer(config.pupil_resolution, "pupil_resolution") : n
     0 < p <= n || throw(AOG.AlgorithmGraphError("pupil_resolution must be in 1:resolution"))
-    diameter = T(AOG._file_real(config.diameter_m, "diameter_m"))
-    wavelength = T(AOG._file_real(config.wavelength_um, "wavelength_um"))
+    diameter = Float64(AOG._file_real(config.diameter_m, "diameter_m"))
+    wavelength = Float64(AOG._file_real(config.wavelength_um, "wavelength_um"))
     all(x -> isfinite(x) && x > 0, (diameter, wavelength)) ||
         throw(AOG.AlgorithmGraphError("diameter and wavelength must be finite and positive"))
     output_quantity = hasproperty(config, :output_quantity) ?
@@ -232,8 +238,8 @@ Base.@nospecializeinfer function AOG._proper_optical_train_node(::Type{T}, name:
         isempty(value) && throw(AOG.AlgorithmGraphError("$key must not be empty"))
         value
     end
-    pupil_grid = hasproperty(config, :pupil_grid) ? _entrance_pupil_grid(config.pupil_grid, T, p) : nothing
-    plan = OpticalTrainPlan(steps, n, p, diameter, wavelength, schemas, pupil_grid, output_quantity)
+    pupil_grid = hasproperty(config, :pupil_grid) ? _entrance_pupil_grid(config.pupil_grid, Float64, p) : nothing
+    plan = OpticalTrainPlan(T, steps, n, p, diameter, wavelength, schemas, pupil_grid, output_quantity)
     if hasproperty(config, :channels) || hasproperty(config, :output_sampling_m)
         return _polychromatic_optical_train_node(T, name, plan, config, bindings)
     end
@@ -278,7 +284,8 @@ function _mask_sample(step, row, col)
     return step.outside
 end
 
-function _resample_mask(step, n, sampling::T) where {T}
+function _resample_mask(step, n, sampling)
+    T = eltype(step.amplitude)
     isfinite(sampling) && sampling > 0 ||
         throw(AOG.AlgorithmGraphError("sampled mask has invalid plane sampling"))
     step.resampling === :band_limited && return _band_limited_mask(step, n, sampling)
@@ -305,15 +312,16 @@ end
 # Cold phasor resampling adopted from spectre masks.py (336ba8db), as used
 # by SPIDERSSim physical15_masks.jl. Filter the complex multiplier relative to
 # its outside field, never a wrapped phase angle or an interpolated sag.
-function _band_limited_mask(step, n, sampling::T) where {T}
+function _band_limited_mask(step, n, sampling)
+    T = eltype(step.amplitude)
     rows, columns = size(step.amplitude)
     source = [_mask_sample(step, i, j)-step.outside for i in 1:rows, j in 1:columns]
     spectrum = fftshift(fft(ifftshift(source)))
     fy = ((0:rows-1) .- fld(rows,2)) ./ (rows*step.sampling_m[1])
     fx = ((0:columns-1) .- fld(columns,2)) ./ (columns*step.sampling_m[2])
-    cutoff = T(0.9)/(2sampling)
-    iy = findall(f -> abs(f) < T(1.5)*cutoff, fy)
-    ix = findall(f -> abs(f) < T(1.5)*cutoff, fx)
+    cutoff = 0.9/(2sampling)
+    iy = findall(f -> abs(f) < 1.5*cutoff, fy)
+    ix = findall(f -> abs(f) < 1.5*cutoff, fx)
     filtered = spectrum[iy,ix]
     for j in eachindex(ix), i in eachindex(iy)
         radial = (fy[iy[i]]^2+fx[ix[j]]^2)/cutoff^2
@@ -325,8 +333,8 @@ function _band_limited_mask(step, n, sampling::T) where {T}
         (step.center_pixel[2]-(fld(columns,2)+1))*step.sampling_m[2]
     inside_y = findall(v -> abs(v) <= rows*step.sampling_m[1]/2, y)
     inside_x = findall(v -> abs(v) <= columns*step.sampling_m[2]/2, x)
-    ky = cis.(T(2pi) .* (y[inside_y] * transpose(fy[iy])))
-    kx = cis.(T(2pi) .* (x[inside_x] * transpose(fx[ix])))
+    ky = cis.(2pi .* (y[inside_y] * transpose(fy[iy])))
+    kx = cis.(2pi .* (x[inside_x] * transpose(fx[ix])))
     output = fill(Complex{T}(step.outside),n,n)
     output[inside_y,inside_x] .+= ((ky * filtered) * transpose(kx)) ./ (rows*columns)
     return output
@@ -335,8 +343,8 @@ end
 Base.@nospecializeinfer function _prepare_train_geometry(
         @nospecialize(plan::OpticalTrainPlan{T}), target) where {T}
     n = plan.resolution
-    wf = Proper.WaveFrontGeometry(plan.diameter_m, plan.wavelength_um*T(1e-6), n;
-        beam_diam_fraction=T(plan.pupil_resolution/n))
+    wf = Proper.WaveFrontGeometry(plan.diameter_m, plan.wavelength_um * 1e-6, n;
+        beam_diam_fraction=plan.pupil_resolution/n)
     # Index 1 is the entrance. Each following surface is the geometry just after
     # its optical step, including PROPER's reference-surface transition.
     entrance = _wavefront_geometry(wf)
@@ -345,14 +353,14 @@ Base.@nospecializeinfer function _prepare_train_geometry(
     masks = Vector{Union{Nothing,AbstractMatrix}}(undef, length(plan.steps))
     for index in eachindex(masks)
         step = getfield(plan.steps, index)
-        sampling = T(Proper.prop_get_sampling(wf))
+        sampling = Proper.prop_get_sampling(wf)
         mask = if step.op === :circular_mask
             isfinite(sampling) && sampling > 0 ||
                 throw(AOG.AlgorithmGraphError("circular mask has invalid plane sampling"))
             center = fld(n,2)+1
             for (index, circle) in pairs(step.circles)
-                j = round(Int, clamp(circle.x_m/sampling+center, one(T), T(n)))
-                i = round(Int, clamp(circle.y_m/sampling+center, one(T), T(n)))
+                j = round(Int, clamp(circle.x_m/sampling+center, 1, n))
+                i = round(Int, clamp(circle.y_m/sampling+center, 1, n))
                 hypot((j-center)*sampling-circle.x_m, (i-center)*sampling-circle.y_m) <= circle.radius_m ||
                     throw(AOG.AlgorithmGraphError(
                         "circular mask '$(step.name)' circle $index has no represented sample on the $(n)x$(n) grid at sampling $(sampling) m; increase sampling support or revise the declared ideal mask"))
@@ -407,8 +415,8 @@ Base.@nospecializeinfer function _prepare_optical_train(
     end
     field = Backends.allocate_device_array(target, Complex{T}, n, n)
     context = Proper.RunContext(typeof(field))
-    wavefront = Proper.prop_begin!(field, plan.diameter_m, plan.wavelength_um*T(1e-6);
-        beam_diam_fraction=T(plan.pupil_resolution/n), context)
+    wavefront = Proper.prop_begin!(field, plan.diameter_m, plan.wavelength_um * 1e-6;
+        beam_diam_fraction=plan.pupil_resolution/n, geometry_type=Float64, context)
     padded_opd = Backends.allocate_device_array(target, T, n, n)
     padded_amplitude = similar(padded_opd)
     fill!(padded_opd, 0)
@@ -444,33 +452,14 @@ function _prepare_train_capture!(owner,
     return nothing
 end
 
-function _copy_entrance_pupil!(::Backends.ScalarCPUStyle, opd, amplitude, pupil_opd, pupil_amplitude)
-    copyto!(opd, pupil_opd)
-    copyto!(amplitude, pupil_amplitude)
-    return nothing
-end
-
-@kernel function _copy_entrance_pupil_kernel!(opd, amplitude, pupil_opd, pupil_amplitude)
-    i = @index(Global, Linear)
-    opd[i] = pupil_opd[i]
-    amplitude[i] = pupil_amplitude[i]
-end
-
-function _copy_entrance_pupil!(style::Backends.AcceleratorStyle, opd, amplitude, pupil_opd, pupil_amplitude)
-    Backends.launch_kernel_async!(style, _copy_entrance_pupil_kernel!, opd, amplitude,
-        pupil_opd, pupil_amplitude; ndrange=length(opd))
-    return nothing
-end
-
-# Keep the ordinary host path as the reference. Older supported Proper
-# releases expose only the separate amplitude and OPD operations.
+# Keep the ordinary host calculation as the reference for fused device ingress.
 _fuse_entrance(::Backends.ScalarCPUStyle) = false
-_fuse_entrance(::Backends.AcceleratorStyle) = isdefined(Proper, :_begin_entrance!)
+_fuse_entrance(::Backends.AcceleratorStyle) = true
 
 function _begin_device_entrance!(owner, phase, sampling...)
     plan, workspace = owner.plan, owner.workspace
     Proper._begin_entrance!(workspace.wavefront, plan.diameter_m,
-        plan.wavelength_um * oftype(plan.wavelength_um, 1e-6),
+        plan.wavelength_um * 1e-6,
         plan.pupil_resolution / plan.resolution, owner.pupil_amplitude, owner.pupil_opd,
         phase, (workspace.padded_amplitude, workspace.padded_opd), sampling...)
     return nothing
@@ -487,8 +476,8 @@ function _begin_optical_train!(owner::OpticalTrainOwner, phase=nothing)
     plan.pupil_resolution < plan.resolution && fill!(opd, 0)
     offset = fld(plan.resolution,2)-fld(plan.pupil_resolution,2)
     indices = (1:plan.pupil_resolution) .+ offset
-    _copy_entrance_pupil!(Backends.execution_style(opd), view(opd, indices, indices),
-        view(amplitude, indices, indices), owner.pupil_opd, owner.pupil_amplitude)
+    copyto!(view(opd, indices, indices), owner.pupil_opd)
+    copyto!(view(amplitude, indices, indices), owner.pupil_amplitude)
     return _form_entrance_field!(owner, phase)
 end
 
@@ -496,7 +485,7 @@ function _form_entrance_field!(owner, phase)
     plan, workspace = owner.plan, owner.workspace
     wf = workspace.wavefront
     Proper.prop_begin!(wf, plan.diameter_m,
-        plan.wavelength_um*oftype(plan.wavelength_um, 1e-6);
+        plan.wavelength_um * 1e-6;
         beam_diam_fraction=plan.pupil_resolution/plan.resolution)
     Proper.prop_multiply(wf, workspace.padded_amplitude)
     Proper._apply_phase!(wf, workspace.padded_opd, phase)

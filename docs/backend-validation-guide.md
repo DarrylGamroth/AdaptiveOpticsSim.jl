@@ -528,10 +528,9 @@ latency as though they were the same metric.
 ## Instrument replays
 
 Use a sibling `adaptive-optics-simulations` checkout with its prepared
-instruments and calibration data. Install the project registry and use
-a PipeWireAORTC release that accepts AOS 0.4 and AOC 0.18. PipeWireAORTC
-0.7.45 restricts AOS to 0.3.x and AOC to 0.17.x, so a fresh resolution
-requires a newer RTC release.
+instruments and calibration data. Install the project registry. PipeWireAORTC
+0.7.46 supports AOS 0.4 and AOC 0.18. The optical trains require Proper
+0.4.6 or later in the 0.4 series.
 Instantiate the instrument project once. The scripts run offline
 on one Julia thread. They use the instrument compiler directly and need no
 live RTC, HIL adapter or camera.
@@ -621,6 +620,20 @@ and ten source offsets for throughput.
 The fringed branch transmitted 4.41% of its clear flux on axis and the
 unfringed branch transmitted 1.95%. Both transmitted 99.45% at 6 λ/D.
 The largest contrast differences occurred at 1 λ/D and 3 λ/D respectively.
+
+The [2026-12-13 SPIDERS replay](../benchmarks/results/platform/2026-12-13-cal2-geometry/spiders.toml)
+used the AOS 0.4.3 candidate, registered Proper 0.4.6 and PipeWireAORTC
+0.7.46. With Float64 geometry and ComplexF32 fields, maximum relative
+errors against the same reference were as follows.
+
+| Chopping phase | CPU contrast | CUDA contrast | CPU throughput | CUDA throughput |
+| --- | ---: | ---: | ---: | ---: |
+| Fringed | 0.000383% | 0.000373% | 0.000118% | 0.0000982% |
+| Unfringed | 0.00372% | 0.00372% | 0.000114% | 0.0000971% |
+
+Across the 19 CPU and CUDA comparisons the maximum relative image and
+flux errors were 2.79 × 10⁻⁶ and 2.70 × 10⁻⁶. The 2,000 warmed CUDA
+submissions again allocated zero measured host and device bytes.
 
 ### Check CUDA kernel capture
 
@@ -886,7 +899,7 @@ For AMDGPU substitute `amdgpu` for `cuda` in the first command.
 backend=cuda
 envdir=$(mktemp -d)
 sed "s|path = \"../..\"|path = \"$PWD\"|" test/$backend/Project.toml > "$envdir/Project.toml"
-julia --project="$envdir" -e 'using Pkg; Pkg.add(Pkg.PackageSpec(name="Proper", version="0.4.5"))'
+julia --project="$envdir" -e 'using Pkg; Pkg.add("Proper")'
 julia --threads=1 --project="$envdir" test/high_contrast_backend.jl "$backend"
 julia --threads=1 --project="$envdir" benchmarks/benchmark_high_contrast.jl "$backend"
 ```

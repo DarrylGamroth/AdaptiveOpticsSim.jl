@@ -16,7 +16,7 @@ end
 
 Use Proper's envelope-only, fixed-pitch planar drift for both the reference
 and directional fields. The grid must be square with equal steps. Distances
-and optical parameters are evaluated at Proper's field precision. Never
+and optical parameters use Float64 independently of the field storage. Never
 supply a spherical-reference amplitude as a planar field.
 """
 function Optics.prepare_field_response(field::Optics.ElectricField,
@@ -30,11 +30,10 @@ function Optics.prepare_field_response(field::Optics.ElectricField,
         AdaptiveOpticsSim.InvalidConfiguration("Proper context and field devices differ"))
     Base.mightalias(scratch, field.values) && throw(
         AdaptiveOpticsSim.InvalidConfiguration("Proper FFT scratch aliases the incident field"))
-    T = real(input.numeric_type)
-    λ = T(Optics.electric_field_wavelength(input.spectral))
+    λ = Float64(Optics.electric_field_wavelength(input.spectral))
     model = Backends._with_compute_device(input.device) do
-        wf = Proper.WaveFront(similar(field.values), λ, T(first(input.sampling)), zero(T), one(T))
-        prepared = Proper.prepare_propagation(wf, T(distance_m), context)
+        wf = Proper.WaveFront(similar(field.values), λ, Float64(first(input.sampling)), 0.0, 1.0)
+        prepared = Proper.prepare_propagation(wf, distance_m, context)
         Backends.compute_device(prepared.field) == input.device || throw(
             AdaptiveOpticsSim.InvalidConfiguration("Proper scratch and field devices differ"))
         ProperPlaneTransfer(prepared)

@@ -37,6 +37,15 @@ input/output precision. An application constructing nodes directly can call
 `proper_optical_train_node_factory(; T=Float64)(name, config, (;))`. Without
 `using Proper`, construction raises `AlgorithmGraphError`.
 
+The scalar train requires Proper 0.4.6 or later in the 0.4 series. Both
+precisions use Float64 for wavelength, axial position, waist location,
+native sampling and quadratic phase coefficients. A short distance to a
+waist is a difference of two absolute positions. Rounding those positions
+to Float32 can move the focus even when the field itself is well resolved.
+The Float32 train retains ComplexF32 fields, FFT plans and phase tables.
+Supply physical parameters at their original precision. Converting a
+previously rounded Float32 coordinate to Float64 cannot recover its digits.
+
 ```yaml
 schema_version: 1
 name: science
@@ -296,7 +305,7 @@ from centered optical coordinates to FFT order once. Each frame multiplies the
 complex field directly by those coefficients. The outer AOS graph captures the
 complete pipeline.
 
-With Proper 0.4.5 on Julia 1.13, the accelerator forms the entrance field
+The accelerator forms the entrance field
 in one kernel. It samples each centered amplitude and OPD map, saves both
 samples in the existing padded buffers and writes A exp(2πi OPD/λ) in FFT
 order. A sampled entrance uses the same bilinear interpolation tables as
@@ -306,7 +315,7 @@ step, even when a mirror reused the OPD buffer on the previous step.
 The extension uses Proper's internal `_begin_entrance!` because the public
 `prop_begin!` overload does not take the prepared phase, interpolation
 tables or retained buffers. Keep the CPU calculation as the comparison
-path. Proper 0.4.3 and 0.4.4 also use the separate operations on devices.
+path.
 
 The AMDGPU selector `test/amdgpu_proper_capture.jl` compares CPU, streamed
 AMDGPU and captured HIP replay in Float32/Float64, including changing pupil
