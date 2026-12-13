@@ -12,7 +12,7 @@ HdrHistogram = {url = "https://github.com/DarrylGamroth/HdrHistogram.jl.git", re
 
 [compat]
 AMDGPU = "=2.9.2"
-AdaptiveOpticsCalibration = "0.17.1, 0.18"
+AdaptiveOpticsCalibration = "0.18"
 AdaptiveOpticsSim = "0.4"
 BenchmarkTools = "1"
 HdrHistogram = "0.4"

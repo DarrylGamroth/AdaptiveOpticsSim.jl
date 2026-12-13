@@ -529,8 +529,9 @@ latency as though they were the same metric.
 
 Use a sibling `adaptive-optics-simulations` checkout with its prepared
 instruments and calibration data. Install the project registry and use
-a PipeWireAORTC release that accepts AOS 0.4. PipeWireAORTC 0.7.45
-restricts AOS to 0.3.x, so a fresh resolution requires a newer RTC release.
+a PipeWireAORTC release that accepts AOS 0.4 and AOC 0.18. PipeWireAORTC
+0.7.45 restricts AOS to 0.3.x and AOC to 0.17.x, so a fresh resolution
+requires a newer RTC release.
 Instantiate the instrument project once. The scripts run offline
 on one Julia thread. They use the instrument compiler directly and need no
 live RTC, HIL adapter or camera.

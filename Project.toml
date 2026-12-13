@@ -46,7 +46,7 @@ AdaptiveOpticsSimYAMLExt = "YAML"
 [compat]
 AMDGPU = "2.9.2"
 AbstractFFTs = "1.5"
-AdaptiveOpticsCalibration = "0.17.1, 0.18"
+AdaptiveOpticsCalibration = "0.18"
 AppleAccelerate = "0.7"
 Aqua = "0.8"
 CUDA = "6.6"

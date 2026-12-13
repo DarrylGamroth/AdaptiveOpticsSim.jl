@@ -79,8 +79,7 @@ backend coverage; it does not qualify capture, multiple-device hardware,
 physical instruments or acquisition rates.
 
 The CPU qualification environment (`test/cpu`) and CPU benchmark environment
-(`benchmarks`) pin KernelAbstractions 0.10.1 and accept registered AOC
-0.17.1 through 0.17.x and 0.18.x.
+(`benchmarks`) pin KernelAbstractions 0.10.1 and use registered AOC 0.18.
 KA CPU kernels and algorithm graphs are checked on Julia 1.13. This version
 selection also applies to ordinary CPU execution without changing its dispatch
 to KA kernels. KA CPU is a test fallback for exercising kernel implementations
@@ -113,12 +112,9 @@ for checked integer division, transpose matrix-vector multiplication, and
 cropped array copies. These AMDGPU environments use the CPU project's AOC range.
 The CUDA test and benchmark projects admit CUDA 6.x starting at 6.6,
 KernelAbstractions 0.10.x starting at 0.10.3, and AdaptiveOpticsCalibration
-(AOC) 0.17.x starting at 0.17.5 or 0.18.x. Keep each resolved manifest with its
+(AOC) 0.18.x. Keep each resolved manifest with its
 validation or benchmark results. Rerun correctness and allocation checks
-when qualifying a new resolution. AOC 0.17.1 moved cold `KernelExecution` construction out of line to
-prevent partially initialized specification boxes on Julia 1.13.2
-([Julia compiler defect](https://github.com/JuliaLang/julia/issues/62524)).
-These preparation claims apply to AOC 0.17.1 and separately qualified successors.
+when qualifying a new resolution.
 
 CUDA.jl 6.6 or newer within major version 6 is required. CUDA is the GPU
 performance target. AMDGPU is the portability target. Its automated release

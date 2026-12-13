@@ -9,8 +9,7 @@ offline CPU/GPU studies. The maintained design uses idiomatic Julia dispatch,
 explicit optical products, prepared workspaces, and backend-portable
 algorithms.
 
-AdaptiveOpticsSim requires Julia 1.13 or newer. The package accepts
-AdaptiveOpticsCalibration 0.18 and the 0.17 series starting at 0.17.1.
+AdaptiveOpticsSim requires Julia 1.13 or newer and AdaptiveOpticsCalibration 0.18.
 
 ## Installation
 
