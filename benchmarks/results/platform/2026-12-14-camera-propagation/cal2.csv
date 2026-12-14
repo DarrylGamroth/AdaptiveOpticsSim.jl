@@ -1,0 +1,7 @@
+branch,mode,phase_bytes,kernels,graphs,host_bytes,device_bytes,median_us,p95_us
+llowfs,ordinary,0,241,1,0,0,94172.3815,94430.6617
+llowfs,axes,1278576,187,1,0,0,88676.9865,89043.3501
+scc,ordinary,0,291,1,0,0,61808.2085,61894.15655
+scc,axes,1180416,227,1,0,0,58799.55,58868.104
+scc_unfringed,ordinary,0,291,1,0,0,61795.9335,61906.7851
+scc_unfringed,axes,1180416,227,1,0,0,58798.2155,58917.10645000001

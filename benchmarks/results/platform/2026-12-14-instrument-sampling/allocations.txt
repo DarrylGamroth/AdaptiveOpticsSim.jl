@@ -1,0 +1,4 @@
+revolt-copper (host = 288, device = 0) events=3
+272 maybe_record_alloc_to_profile jl_gc_alloc_ jl_alloc_genericmemory_unchecked _new_genericmemory_ jl_alloc_genericmemory ijl_idtable_rehash rehash! setindex! preserve_handle _trywait wait drain_retired_periodically jfptr_drain_retired_periodically_20765 jl_apply start_task
+gpi2-optical (host = 288, device = 0) events=3
+272 maybe_record_alloc_to_profile jl_gc_alloc_ jl_alloc_genericmemory_unchecked _new_genericmemory_ jl_alloc_genericmemory ijl_idtable_rehash rehash! setindex! preserve_handle _trywait wait drain_retired_periodically jfptr_drain_retired_periodically_20765 jl_apply start_task

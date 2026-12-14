@@ -73,7 +73,7 @@ function submit_pupil!(emit::F, plant, pupil, amplitude, period, sequence; kwarg
     return nothing
 end
 
-function matched_submission(plant, pupil, amplitude, period; kwargs...)
+function count_exposures()
     counts = Ref((llowfs=0, fringed=0, unfringed=0))
     function emit(name, image, metadata)
         (; llowfs, fringed, unfringed) = counts[]
@@ -82,6 +82,11 @@ function matched_submission(plant, pupil, amplitude, period; kwargs...)
             fringed=fringed + (phase === :fringed), unfringed=unfringed + (phase === :unfringed))
         return nothing
     end
+    return emit, counts
+end
+
+function matched_submission(plant, pupil, amplitude, period; kwargs...)
+    emit, counts = count_exposures()
     submit(sequence) = submit_pupil!(emit, plant, pupil, amplitude, period, sequence; kwargs...)
     return submit, counts
 end

@@ -8,7 +8,7 @@ using LinearAlgebra, PipeWireAORTC, Proper, YAML, Test
 const IC = PipeWireAORTC.InstrumentConfiguration
 const AG = AdaptiveOpticsSim.AlgorithmGraphs
 
-function instrument_case(root, name)
+function instrument_case(root, name; pupil_resolution=480)
     classic = name == "revolt-classic"
     science = name == "gpi2-optical"
     copper = name == "revolt-copper"
@@ -25,7 +25,7 @@ function instrument_case(root, name)
     settings = if science
         plant["settings"]
     elseif revolt
-        (; pupil_resolution=480, atmosphere=(; rng_seed=1))
+        (; pupil_resolution, atmosphere=(; rng_seed=1))
     else
         (; atmosphere=(; rng_seed=1, altitude_m=[0.0, 4500.0, 10000.0],
             wind_speed_m_s=[10.0, 12.0, 15.0], wind_direction_deg=[0.0, 45.0, 90.0],
@@ -150,6 +150,10 @@ function replay_instrument(root, name)
         execution=StreamGraphExecution()).graph
     target = Backends.compute_device(CUDA.zeros(Float32, 1))
     gpu = IC.prepare_system(case.model; target, execution=CapturedGraphExecution()).graph
+    return check_instrument!(cpu, gpu, case, name)
+end
+
+function check_instrument!(cpu, gpu, case, name)
     captured = captured_graph_node_count(gpu)
     @test captured == length(case.model.document["nodes"])
     sky = AG.prepared_graph_node(cpu, Val(:atmosphere))
@@ -243,22 +247,26 @@ function replay_cal2(root, branch)
     check_warmed_replay(gpu, "cal2_$branch")
     reset_graph!(gpu)
     @test image(gpu, 0) == initial
+    return gpu
 end
 
-BLAS.set_num_threads(1)
-Backends.set_fft_provider_threads!(1)
-CUDA.allowscalar(false)
-isempty(ARGS) && error("usage: instrument_replay.jl SIMULATIONS_REPOSITORY [INSTRUMENT ...]")
-root = abspath(ARGS[1])
 const INSTRUMENTS = ("revolt-classic", "revolt-copper", "gpi2", "gpi2-optical", "cal2")
-instruments = length(ARGS) == 1 ? INSTRUMENTS : ARGS[2:end]
-all(in(INSTRUMENTS), instruments) || error("choose an instrument from $INSTRUMENTS")
-@testset "Instrument replay ($name)" for name in instruments
-    if name == "cal2"
-        @testset "$branch" for branch in ("llowfs", "scc", "scc_unfringed")
-            replay_cal2(root, branch)
+
+if abspath(PROGRAM_FILE) == @__FILE__
+    BLAS.set_num_threads(1)
+    Backends.set_fft_provider_threads!(1)
+    CUDA.allowscalar(false)
+    isempty(ARGS) && error("usage: instrument_replay.jl SIMULATIONS_REPOSITORY [INSTRUMENT ...]")
+    root = abspath(ARGS[1])
+    instruments = length(ARGS) == 1 ? INSTRUMENTS : ARGS[2:end]
+    all(in(INSTRUMENTS), instruments) || error("choose an instrument from $INSTRUMENTS")
+    @testset "Instrument replay ($name)" for name in instruments
+        if name == "cal2"
+            @testset "$branch" for branch in ("llowfs", "scc", "scc_unfringed")
+                replay_cal2(root, branch)
+            end
+        else
+            replay_instrument(root, name)
         end
-    else
-        replay_instrument(root, name)
     end
 end

@@ -132,16 +132,21 @@ and terminal PTP/resampling cancellation are preserved. This adds no field or
 coefficient storage. Propagation tuple construction narrows the preparation-time
 common type before submission; captured replay retains the same ownership rules.
 
-Qualified CUDA 1024² ComplexF32 scalar optical trains can retain fixed phases and
-sampled multipliers, joining mapping passes around their original FFTs. Ordinary
-PROPER propagation supplies nominal geometry; runtime OPD retains its original
-interpolation and phase arithmetic. Exact reflection checks compress symmetric
-masks. Preparation falls back to ordinary execution beyond a 128 MiB cache
-budget. The live field remains the original FFT scratch; shared-prefix partial
-execution and checkpoint ownership are unchanged. Other devices retain ordinary
-execution. The portable forced path is checked on CPU and AMDGPU; this does not
-qualify its performance there. YAML steps and live pupil/DM inputs remain
-configurable; fixed changes require preparation and capture again.
+On SM 8.6 with 5 MiB of L2 and default CUDA math, scalar ComplexF32
+trains can join mapping passes around their original FFTs. The 480² and
+1024² grids cache fixed phases and sampled multipliers. The 3072² and
+4096² grids retain the two axes of each quadratic phase after checking
+their product against the full PROPER table. They apply the ordinary
+optics at the original input geometry of each surface. A failed factor
+check or a cache over 128 MiB selects ordinary propagation. Other device
+classes retain ordinary execution.
+
+The shared prefix uses the same policy as a complete train. Each branch
+resumes at the fork with its own FFT scratch and only the remaining
+steps. Runtime OPD keeps its original interpolation and phase arithmetic.
+Changes to fixed optics require new preparation and capture. See the
+[camera measurements](../benchmarks/results/platform/2026-12-14-camera-propagation/README.md)
+for the sampling and memory tradeoffs.
 
 External-pupil GPU exposure helpers capture validation, accumulation, finish,
 clear and detector scaling separately. Float64 scientific accumulation and
@@ -161,7 +166,10 @@ exposure arithmetic; cross-backend division can differ in the last bit.
 Run `julia --project=test/proper test/proper/compiled_paths.jl` for the focused
 CPU equations and warmed zero-allocation checks. The CUDA/AMDGPU compiled-path
 selectors exercise the same odd/even, mixed-defocus and ghost fixtures with
-streamed execution, capture replay, changed live inputs and reset. The private
+streamed execution, capture replay, changed live inputs and reset. A captured
+compiled optical node stages its six validation flags on the replay stream
+before the graph completion wait. Completion checks the staged flags before
+publishing the step. The private
 qualification hook `_enqueue_compiled_paths!(owner, share_prefix, batch_fast)`
 can select the original per-plane filters with `batch_fast=false`; this is not
 an instrument setting. Compare all products and individual envelopes before
@@ -567,6 +575,16 @@ and a tilted pupil. Check the integrated images, total flux and first
 image after reset. For these graphs the warmed allocation checks cover
 `step_graph!` and exclude staging and readout.
 
+The [CUDA instrument benchmarks](../benchmarks/results/platform/2026-12-14-instrument-replay/README.md)
+use a separate project with PipeWireAORTC 0.9. They time the configured
+plants and the CPU parity cases separately. Only the Fourier Shack–Hartmann
+replays exercise the experimental cuTile and MathDx pixel integrators.
+
+The [sampling and calibration study](../benchmarks/results/platform/2026-12-14-instrument-sampling/README.md)
+profiles the configured plants, checks Pyramid sensitivity and CAL2 sampling,
+and compares captured optical trains on matched inputs. It distinguishes
+the SPIDERS clocked simulation from its alternate full-exposure replay.
+
 The [SPIDERS replay](../test/spiders_external_pupil.jl) compares both
 chopping phases against separately stepped CPU graphs. It also checks
 the raw contrast and throughput of each branch against an
@@ -666,6 +684,11 @@ shared submissions and two independent submissions, one per chopping
 phase. The SPIDERS ranges include external input handling, optical
 propagation, validation, exposure accumulation and camera emission.
 Preparation, reset and test-only CPU comparisons are outside the ranges.
+
+Use `--timings` with the same checker to report calls per frame, summed
+kernel durations and each kernel's share of device time. This option
+accepts a subset of the profiles and still checks all submissions in
+each supplied profile. Run the default command for full coverage.
 
 The [0.4.0 capture counts](../benchmarks/results/platform/2026-12-12-optical-validation/cuda-capture.csv)
 from Nsight Systems 2026.3.2 on the RTX 3080 cover 34 submissions. All

@@ -1,0 +1,7 @@
+branch,layout,grid,plane_pairs,extra_spectrum_bytes,graphs,aos_nodes,cuda_nodes,kernels,host_bytes,device_bytes,p50_us,p95_us
+llowfs,native,4096,9,0,1,2,188,187,0,0,88673.3335,88850.01319999999
+llowfs,transposed,4096,9,134217728,1,2,206,205,0,0,88588.284,88691.1731
+scc,native,3072,13,0,1,2,228,227,0,0,58798.6045,58933.125850000004
+scc,transposed,3072,13,75497472,1,2,254,253,0,0,59960.4005,60033.81815
+scc_unfringed,native,3072,13,0,1,2,228,227,0,0,58764.849,58891.88285
+scc_unfringed,transposed,3072,13,75497472,1,2,254,253,0,0,59924.594,60015.018099999994

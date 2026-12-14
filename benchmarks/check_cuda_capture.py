@@ -1,6 +1,7 @@
 """Check warmed instrument replay in Nsight Systems node-level SQLite exports."""
 
-from collections import Counter
+import argparse
+from collections import Counter, defaultdict
 import csv
 from pathlib import Path
 import sqlite3
@@ -20,7 +21,7 @@ FRAMES = {
 }
 
 
-def check_trace(database):
+def check_trace(database, timings=None):
     # Assign asynchronous work to the range that submitted it, even if the
     # device finishes after the host leaves the NVTX range.
     ranges = database.execute("""
@@ -29,7 +30,8 @@ def check_trace(database):
         ORDER BY n.start
     """).fetchall()
     kernels = database.execute("""
-        SELECT k.graphId, k.graphNodeId, k.correlationId, api.value, a.start, name.value
+        SELECT k.graphId, k.graphNodeId, k.correlationId, api.value, a.start, name.value,
+               k.end - k.start
         FROM CUPTI_ACTIVITY_KIND_KERNEL k
         LEFT JOIN CUPTI_ACTIVITY_KIND_RUNTIME a USING (correlationId)
         LEFT JOIN StringIds api ON api.id = a.nameId
@@ -42,7 +44,7 @@ def check_trace(database):
         FROM CUPTI_ACTIVITY_KIND_RUNTIME r JOIN StringIds s ON s.id = r.nameId
         WHERE s.value LIKE 'cuGraphLaunch%' OR s.value LIKE 'cudaGraphLaunch%'
     """).fetchall()
-    for graph, node, correlation, api, _, name in kernels:
+    for graph, node, correlation, api, _, name, _ in kernels:
         if not graph or not node or not (api or "").startswith(("cuGraphLaunch", "cudaGraphLaunch")):
             raise ValueError(f"{name} was not traced to a graph launch ({api}, {correlation=})")
 
@@ -56,27 +58,53 @@ def check_trace(database):
         frame = [k for k in kernels if start <= k[4] < end]
         if not frame or any(k[2] != launches[0] for k in frame):
             raise ValueError(f"Incomplete graph coverage in {label} at {start}")
+        if timings is not None:
+            for *_, name, duration in frame:
+                timings[label][name].append(duration)
         assigned += len(frame)
         yield label, len(launches), len(frame)
     if assigned != len(kernels):
         raise ValueError(f"Assigned {assigned} of {len(kernels)} kernels to replay ranges")
 
 
-def main(paths):
+def write_timings(writer, frames, timings):
+    writer.writerow(("profile", "frames", "kernel", "calls_per_frame",
+                     "mean_total_us_per_frame", "pct_kernel_time"))
+    for label, count in frames.items():
+        durations = timings[label]
+        total = sum(map(sum, durations.values()))
+        for name, samples in sorted(durations.items(), key=lambda item: -sum(item[1])):
+            elapsed = sum(samples)
+            writer.writerow((label, count, name, len(samples) / count,
+                             round(elapsed / count / 1000, 4), round(100 * elapsed / total, 4)))
+
+
+def main(paths, *, timings=False):
     frames, launches, kernels = Counter(), Counter(), Counter()
+    samples = defaultdict(lambda: defaultdict(list)) if timings else None
     for path in paths:
         with sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True) as db:
-            for label, count, total in check_trace(db):
+            for label, count, total in check_trace(db, samples):
                 frames[label] += 1
                 launches[label] += count
                 kernels[label] += total
-    if frames != FRAMES:
-        raise ValueError(f"Expected {FRAMES}, observed {dict(frames)}")
+    # A profile may select individual plants. The capture gate always requires
+    # the complete suite, including the separate noise-disabled optical replay.
+    expected = {label: FRAMES[label] for label in frames} if timings else FRAMES
+    if not frames or frames != expected:
+        raise ValueError(f"Expected {expected}, observed {dict(frames)}")
     writer = csv.writer(sys.stdout, lineterminator="\n")
+    if timings:
+        return write_timings(writer, frames, samples)
     writer.writerow(("replay", "frames", "graph_launches_with_kernels", "captured_kernels"))
     for label in FRAMES:
         writer.writerow((label, frames[label], launches[label], kernels[label]))
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--timings", action="store_true",
+                        help="report per-kernel timings for the supplied replay profiles")
+    parser.add_argument("paths", nargs="+")
+    args = parser.parse_args()
+    main(args.paths, timings=args.timings)
