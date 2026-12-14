@@ -33,7 +33,7 @@ function replace_fft(segment::Ext.TrainPropagationSegment, fft)
         return Proper.PreparedPropagation(p.before, p.transfer, p.after, p.field,
             TrialFFT(p.forward, fft), p.backward, p.direction, p.scale)
     end
-    return Ext.TrainPropagationSegment(operations, segment.multipliers, segment.tail)
+    return Ext.TrainPropagationSegment(operations, segment.multipliers, segment.tail, segment.screen)
 end
 
 struct TransposedPairs end

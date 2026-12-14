@@ -62,9 +62,17 @@ end
 
 function _compiled_paths_execute_group!(w, sequence, offset, step)
     input = iszero(step.cache) ? w.field : w.shared_prefixes[step.cache]
-    masked = sequence[step.index].kind == PathMultiply
-    mask = masked ? sequence[step.index].array : nothing
-    first = step.index + masked
+    start = step.index
+    if sequence[start].kind == PathNormalize
+        # Finish the same reduction before packing. Compute E / √P on
+        # each read, before the sampled mask, edge and incoming phase.
+        power = _compiled_paths_power!(input, w.normalization)
+        input = Base.Broadcast.instantiate(Base.broadcasted(_normalized_sample, input, power))
+        start += 1
+    end
+    masked = sequence[start].kind == PathMultiply
+    mask = masked ? sequence[start].array : nothing
+    first = start + masked
     initial = w.propagation[offset + first]
     edge = _compiled_paths_edge(w.edge_multiplier, sequence[first])
     backend = KernelAbstractions.get_backend(w.field)

@@ -45,10 +45,12 @@ KernelAbstractions.@kernel function _compiled_paths_power_finalize_kernel!(power
     end
 end
 
+@inline _normalized_sample(value, power) = iszero(power) ? zero(value) : value / sqrt(power)
+
 KernelAbstractions.@kernel function _compiled_paths_normalize_kernel!(field, power, count)
     i = @index(Global, Linear)
     if i <= count
-        @inbounds field[i] = iszero(power[1]) ? zero(eltype(field)) : field[i]/sqrt(power[1])
+        @inbounds field[i] = _normalized_sample(field[i], power[1])
     end
 end
 
@@ -73,14 +75,21 @@ function _compiled_paths_normalize!(field::Matrix, workspace)
     return field
 end
 
-function _compiled_paths_normalize!(field, workspace)
+_compiled_paths_power!(field::Matrix, workspace) = sum(abs2, field)
+
+function _compiled_paths_power!(field, workspace)
     style = Backends.execution_style(field)
     Backends.launch_kernel_async!(style, _compiled_paths_power_partials_kernel!,
         workspace.partials, field, length(field); ndrange=256length(workspace.partials))
     Backends.launch_kernel_async!(style, _compiled_paths_power_finalize_kernel!,
         workspace.power, workspace.partials, length(workspace.partials); ndrange=256)
-    Backends.launch_kernel_async!(style, _compiled_paths_normalize_kernel!,
-        field, workspace.power, length(field); ndrange=length(field))
+    return workspace.power
+end
+
+function _compiled_paths_normalize!(field, workspace)
+    power = _compiled_paths_power!(field, workspace)
+    Backends.launch_kernel_async!(Backends.execution_style(field), _compiled_paths_normalize_kernel!,
+        field, power, length(field); ndrange=length(field))
     return field
 end
 

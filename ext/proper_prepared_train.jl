@@ -1,9 +1,10 @@
 # Fixed scalar train lowering. The ordinary train routines remain the geometry
 # authority and numerical oracle.
-struct TrainPropagationSegment{P,M,T}
+struct TrainPropagationSegment{P,M,T,S}
     propagation::P
     multipliers::M
     tail::T
+    screen::S
 end
 struct TrainRuntimeOPD{I}
 end
@@ -146,7 +147,12 @@ function _prepare_train_execution(owner, target, cache::Union{Val{:planes},Val{:
     # numerical fallback remains available when this cold resource budget is exceeded.
     for (index, step) in enumerate(plan.steps)
         if step.op === :add_opd
-            segments = (segments..., TrainPropagationSegment(propagation, multipliers, pending), TrainRuntimeOPD{index}())
+            screen = TrainRuntimeOPD{index}()
+            fuse = !isempty(propagation) && _fuse_grid_interpolation(Backends.execution_style(wf.field))
+            segment = TrainPropagationSegment(propagation, multipliers, pending,
+                fuse ? screen : nothing)
+            segments = (segments..., segment)
+            fuse || (segments = (segments..., screen))
             propagation = ()
             multipliers = ()
             pending = ()
@@ -171,7 +177,7 @@ function _prepare_train_execution(owner, target, cache::Union{Val{:planes},Val{:
             # budget. Retain the original optics and their input geometry.
             _train_optic!(wf, step, w.masks[index], context)
             if !isempty(propagation)
-                segments = (segments..., TrainPropagationSegment(propagation, multipliers, ()))
+                segments = (segments..., TrainPropagationSegment(propagation, multipliers, (), nothing))
                 propagation = ()
                 multipliers = ()
             end
@@ -191,7 +197,7 @@ function _prepare_train_execution(owner, target, cache::Union{Val{:planes},Val{:
             return nothing
         end
     end
-    segments = (segments..., TrainPropagationSegment(propagation, multipliers, pending))
+    segments = (segments..., TrainPropagationSegment(propagation, multipliers, pending, nothing))
     execution = PreparedTrainExecution(segments, _wavefront_geometry(wf), wf.field, similar(wf.field, 0, 0),
         Proper._prepare_phase(wf))
     AOG.reset_graph_node!(owner)
@@ -218,7 +224,9 @@ function _propagate_train_field!(owner, execution::PreparedTrainExecution)
 end
 function _step_train_segment!(owner, segment::TrainPropagationSegment, empty, phase)
     train = _scalar_train(owner)
-    _step_train_propagation!(train.workspace.wavefront.field, segment.propagation, segment.multipliers, segment.tail, empty)
+    tail = _train_tail(owner, segment.tail, segment.screen, phase)
+    _step_train_propagation!(train.workspace.wavefront.field, segment.propagation,
+        segment.multipliers, tail, empty)
     return nothing
 end
 
@@ -235,6 +243,41 @@ function _step_train_propagation!(field, propagation::Tuple{P,Vararg{P}}, multip
     return nothing
 end
 
+# The last FFT join already visits each raw-order sample. Apply the live
+# screen there, after the outgoing scale, phase and any fixed surfaces.
+struct SampledOPD{I,A,G,P}
+    input::I
+    sampled::A
+    grid::G
+    phase::P
+end
+Adapt.@adapt_structure SampledOPD
+
+_train_tail(owner, tail, ::Nothing, phase) = tail
+function _train_tail(owner::RuntimeOPDTrainOwner, tail, ::TrainRuntimeOPD{I}, phase) where {I}
+    w = owner.train.workspace
+    factor = isnothing(phase) ? 2π / w.wavefront.wavelength_m : phase
+    screen = SampledOPD(owner.inputs[I], w.padded_opd, owner.interpolation[I], factor)
+    return (tail..., screen)
+end
+
+# The source uses its own sampling. Only the interpolated grid must match
+# the field, just as for a stored PROPER multiplier.
+Proper._check_propagation_multiplier(screen::SampledOPD, input, scratch) =
+    Proper._check_propagation_multiplier(screen.sampled, input, scratch)
+
+@inline function Proper._propagation_input(value, screen::SampledOPD, i, j)
+    ny, nx = size(screen.sampled)
+    row, col = i + fld(ny, 2), j + fld(nx, 2)
+    row > ny && (row -= ny)
+    col > nx && (col -= nx)
+    opd = _interpolated_sample(screen.input, row, col, screen.grid)
+    # This permutation writes each retained OPD sample exactly once.
+    @inbounds screen.sampled[row, col] = opd
+    return Proper._entrance_phase(value, opd, screen.phase)
+end
+
+# Host grids and screens without a preceding FFT use the ordinary two steps.
 function _step_train_segment!(owner::RuntimeOPDTrainOwner, ::TrainRuntimeOPD{I}, empty, phase) where {I}
     _step_opd_optic!(owner.train.workspace, owner.inputs[I], owner.train.plan.steps[I],
         owner.train.workspace.masks[I], owner.interpolation[I], phase)

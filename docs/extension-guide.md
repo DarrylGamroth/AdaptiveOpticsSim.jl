@@ -120,8 +120,12 @@ these decisions when changing the prepared backend or propagation policy.
 Adjacent prepared propagations using the same FFT scratch stay in FFT
 order. Each transform can have one preceding sampled mask. The executor
 packs once, joins successive transforms in PROPER's multiplication order
-and unpacks at the end of the range. Live screens, normalization and
-checkpoints end a range. The terminal transfer and resampling reduction
+and unpacks at the end of the range. Live screens and checkpoints end a
+range. Normalization requires a power reduction over the complete field.
+If a prepared FFT follows, its input pass reads `E / √P` before applying
+the mask, edge or phase. Zero power produces a zero field. A checkpoint
+between normalization and propagation requires the normalized field in
+centered storage. The terminal transfer and resampling reduction
 retains precedence. Range lengths and positions are ordinary indices, so
 longer prescriptions use the same executor. The ordinary traversal remains
 an independent numerical reference.

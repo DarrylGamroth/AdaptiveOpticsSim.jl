@@ -72,6 +72,7 @@ struct BilinearInterpolationPlan{I,W,A,T}
     axes::A
     outside::T
 end
+Adapt.@adapt_structure BilinearInterpolationPlan
 
 function _grid_axis_map(n, source_size, sampling, source_sampling, center, ::Type{T}) where {T}
     indices = Vector{NTuple{2,Int}}(undef, n)
@@ -174,10 +175,10 @@ end
     return permutation[1] == 1 ? input[row, column] : input[column, row]
 end
 
-@inline function _interpolated_sample(input, row, column, row_indices, column_indices,
-        row_weights, column_weights, permutation, outside)
-    i, j = row_indices[row], column_indices[column]
-    dy, dx = row_weights[row], column_weights[column]
+@inline function _interpolated_sample(input, row, column, plan::BilinearInterpolationPlan)
+    i, j = plan.row_indices[row], plan.column_indices[column]
+    dy, dx = plan.row_weights[row], plan.column_weights[column]
+    permutation, outside = plan.axes, plan.outside
     return (1-dy)*((1-dx)*_grid_sample(input, i[1], j[1], permutation, outside)+
         dx*_grid_sample(input, i[1], j[2], permutation, outside))+
         dy*((1-dx)*_grid_sample(input, i[2], j[1], permutation, outside)+
@@ -191,27 +192,22 @@ end
 
 function _interpolate_grid!(::Backends.ScalarCPUStyle, output, input, plan::BilinearInterpolationPlan)
     for column in axes(output, 2), row in axes(output, 1)
-        output[row,column] = _interpolated_sample(input, row, column,
-            plan.row_indices, plan.column_indices, plan.row_weights,
-            plan.column_weights, plan.axes, plan.outside)
+        output[row,column] = _interpolated_sample(input, row, column, plan)
     end
     return nothing
 end
 
-Backends.KernelAbstractions.@kernel function _interpolate_grid_kernel!(output, input,
-        row_indices, column_indices, row_weights, column_weights, permutation, outside)
+Backends.KernelAbstractions.@kernel function _interpolate_grid_kernel!(output, input, plan)
     row, column = Backends.KernelAbstractions.@index(Global, NTuple)
     if row <= size(output, 1) && column <= size(output, 2)
-        output[row,column] = _interpolated_sample(input, row, column, row_indices,
-            column_indices, row_weights, column_weights, permutation, outside)
+        output[row,column] = _interpolated_sample(input, row, column, plan)
     end
 end
 
 function _interpolate_grid!(style::Backends.AcceleratorStyle, output, input,
         plan::BilinearInterpolationPlan)
-    Backends.launch_kernel_async!(style, _interpolate_grid_kernel!, output, input,
-        plan.row_indices, plan.column_indices, plan.row_weights, plan.column_weights,
-        plan.axes, plan.outside; ndrange=size(output))
+    Backends.launch_kernel_async!(style, _interpolate_grid_kernel!, output, input, plan;
+        ndrange=size(output))
     return nothing
 end
 
@@ -257,15 +253,10 @@ _begin_optical_train!(owner::RuntimeOPDTrainOwner, phase=nothing) =
 
 _begin_sampled_pupil!(train, ::Nothing, phase=nothing) = _begin_optical_train!(train, phase)
 
-@inline _sample_entrance(input, row, col, grid) =
-    _interpolated_sample(input, row, col, grid...)
-
 function _begin_sampled_pupil!(train, entrance::BilinearInterpolationPlan, phase=nothing)
     workspace = train.workspace
-    if _fuse_entrance(Backends.execution_style(workspace.wavefront.field))
-        grid = (entrance.row_indices, entrance.column_indices, entrance.row_weights,
-            entrance.column_weights, entrance.axes, entrance.outside)
-        return _begin_device_entrance!(train, phase, _sample_entrance, grid)
+    if _fuse_grid_interpolation(Backends.execution_style(workspace.wavefront.field))
+        return _begin_device_entrance!(train, phase, _interpolated_sample, entrance)
     end
     _interpolate_grid!(workspace.padded_opd, train.pupil_opd, entrance)
     _interpolate_grid!(workspace.padded_amplitude, train.pupil_amplitude, entrance)

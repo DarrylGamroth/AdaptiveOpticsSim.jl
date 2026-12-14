@@ -27,14 +27,19 @@ function _compiled_paths_prepare_range!(steps, sequence, propagation, offset, fi
     index = first
     while index <= last
         op = sequence[index]
-        if op.kind in (PathMultiply, PathTransferFunction, PathFourierTransform)
-            stop = _compiled_paths_group_end(sequence, propagation, offset, index, last)
+        if op.kind in (PathNormalize, PathMultiply, PathTransferFunction, PathFourierTransform)
+            # The first pack can consume a normalization inside this range.
+            # A checkpoint or a terminal resampler still ends the group.
+            start = index + (op.kind == PathNormalize)
+            stop = _compiled_paths_group_end(sequence, propagation, offset, start, last)
             if stop > index
                 push!(steps, PathExecutionStep(ExecutePropagationGroup, index, stop, 0))
                 index = stop + 1
                 continue
             end
-            if op.kind == PathMultiply
+            if op.kind == PathNormalize
+                kind = ExecuteNormalize
+            elseif op.kind == PathMultiply
                 kind = ExecuteMultiply
             elseif _compiled_paths_resample_tail(sequence, index, last)
                 tail = propagation[offset + index + 1]
@@ -46,8 +51,6 @@ function _compiled_paths_prepare_range!(steps, sequence, propagation, offset, fi
             else
                 kind = ExecutePropagation
             end
-        elseif op.kind == PathNormalize
-            kind = ExecuteNormalize
         elseif op.kind == PathSpectralMultiplier
             kind = ExecuteSpectralMultiplier
         elseif op.kind == PathResample

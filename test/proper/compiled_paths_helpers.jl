@@ -59,6 +59,9 @@ function compiled_paths_grouped_fixture(; n=8)
     # An isolated PTP between two sampled masks used to split the group.
     insert!(prefix, 9, deepcopy(prefix[4]))
     insert!(prefix, 10, Dict("kind"=>"mult", "array"=>"mask"))
+    # The previous transforms have changed the power. Normalize before a
+    # nonuniform transmission to catch normalization on the wrong side of it.
+    insert!(prefix, 6, deepcopy(prefix[2]))
     push!(prefix,deepcopy(prefix[3]))
     return fixture
 end

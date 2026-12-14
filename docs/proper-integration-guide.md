@@ -196,6 +196,12 @@ values may change between completed steps; their bindings and geometry remain
 fixed until preparation is repeated. Supplying a correction both at the entrance
 and through `add_opd` applies it twice.
 
+When a prepared device train has a preceding FFT, its final field write
+can also apply the live screen. Each FFT sample maps to one centered OPD
+pixel. The join interpolates that pixel once, retains its value in metres
+and applies the phase after the outgoing propagation factors and fixed
+surfaces. The CPU reference evaluates these steps separately.
+
 Runtime OPD steps require a scalar train on CPU, CUDA or AMDGPU. Preparation
 rejects configurations that combine runtime OPD steps with `channels` or
 `output_sampling_m`. Trains with runtime OPD steps or `pupil_grid`

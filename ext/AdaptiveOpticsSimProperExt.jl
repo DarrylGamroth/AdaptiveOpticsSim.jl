@@ -455,9 +455,9 @@ function _prepare_train_capture!(owner,
     return nothing
 end
 
-# Keep the ordinary host calculation as the reference for fused device ingress.
-_fuse_entrance(::Backends.ScalarCPUStyle) = false
-_fuse_entrance(::Backends.AcceleratorStyle) = true
+# Keep the host interpolation separate as a reference for fused device sampling.
+_fuse_grid_interpolation(::Backends.ScalarCPUStyle) = false
+_fuse_grid_interpolation(::Backends.AcceleratorStyle) = true
 
 function _begin_device_entrance!(owner, phase, sampling...)
     plan, workspace = owner.plan, owner.workspace
@@ -470,7 +470,7 @@ end
 
 function _begin_optical_train!(owner::OpticalTrainOwner, phase=nothing)
     plan, workspace = owner.plan, owner.workspace
-    if _fuse_entrance(Backends.execution_style(workspace.wavefront.field))
+    if _fuse_grid_interpolation(Backends.execution_style(workspace.wavefront.field))
         return _begin_device_entrance!(owner, phase)
     end
     opd, amplitude = workspace.padded_opd, workspace.padded_amplitude

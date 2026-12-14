@@ -172,13 +172,16 @@ function check_prepared_train(array,target;captured=false)
             (Float64, 8, Val(:planes), true), (Float64, 16, Val(:planes), true),
             (Float32, 12, Val(:axes), false), (Float32, 12, Val(:axes), true))
         for (T, n, cache, cache_masks) in cases
-            fixture = prepared_train_fixture(array, target, T, n)
+            fixture = prepared_train_fixture(array, target, T, n; outside_opd_m=3e-8)
             reference_graph=fixture.prepare();candidate_graph=fixture.prepare()
             reference=AlgorithmGraphs.prepared_graph_node(reference_graph,:optics)
             owner=backend._with_prepared_device_execution_context(candidate_graph.context) do
                 force_prepared_train(AlgorithmGraphs.prepared_graph_node(candidate_graph, :optics),
                     target, cache; cache_masks)
             end
+            segments = owner.train.workspace.execution.segments
+            fused = count(s -> s isa ext.TrainPropagationSegment && !isnothing(s.screen), segments)
+            @test fused == (array === Array ? 0 : 1)
             field=owner.train.workspace.wavefront.field
             operation()=AlgorithmGraphs.step_graph_node!(owner)
             recorded=backend._with_prepared_device_execution_context(candidate_graph.context) do
@@ -201,6 +204,9 @@ function check_prepared_train(array,target;captured=false)
                     recorded===nothing ? operation() : backend._launch_prepared_device_graph!(recorded,candidate_graph.context)
                     backend._synchronize_context!(candidate_graph.context)
                 end
+                # An FFT-order write into the centered retained map can leave
+                # intensity unchanged while corrupting every OPD coordinate.
+                @test Array(owner.train.workspace.padded_opd) == Array(reference.train.workspace.padded_opd)
                 expected=Array(reference.train.output);actual=Array(owner.train.output)
                 tolerance=T===Float32 ? 1e-5 : 1e-11
                 @test norm(actual-expected)/norm(expected)<=tolerance

@@ -39,6 +39,35 @@
     @test first(steps).kind==CP.LoadCheckpoint
     @test steps[2].kind==CP.ExecuteMultiply
 
+    # A normalization can feed the first FFT read only if no checkpoint
+    # requires the normalized field in centered coordinates.
+    normalized = [sequence[2], sequence[4], sequence[5]]
+    transforms = [nothing, nothing, propagation[5]]
+    empty!(steps)
+    CP._compiled_paths_prepare_range!(steps, normalized, transforms, 0, 1, 3)
+    @test only(steps).kind == CP.ExecutePropagationGroup
+    @test (only(steps).index, only(steps).stop) == (1, 3)
+    group = only(steps)
+    empty!(steps)
+    checkpoint = CP.PathPrefixPlan(0, 0, CP._compiled_paths_seal([CP.PathPrefixCheckpoint(1, 1)]))
+    CP._compiled_paths_prepare_sequence!(steps, normalized, transforms, 0, checkpoint)
+    @test [s.kind for s in steps] == [CP.ExecuteNormalize, CP.StoreCheckpoint, CP.ExecutePropagationGroup]
+    @test last(steps).index == 2
+
+    # Compare packing directly with a separately normalized field. A dark
+    # entrance must remain exactly zero, even after a nonzero exposure.
+    work = (; w.field, w.normalization, w.edge_multiplier, propagation=transforms)
+    seed = fixture.arrays["entrance"]
+    copyto!(work.field, seed ./ sqrt(sum(abs2, seed)))
+    CP._compiled_paths_execute_group!(work, normalized, 0, last(steps))
+    expected = copy(work.field)
+    copyto!(work.field, seed)
+    CP._compiled_paths_execute_group!(work, normalized, 0, group)
+    @test work.field ≈ expected rtol=1e-12
+    fill!(work.field, 0)
+    CP._compiled_paths_execute_group!(work, normalized, 0, group)
+    @test all(iszero, work.field)
+
     # Instruction storage types are independent of geometry, anchor values
     # and program length. Long user prescriptions grow data, not tuple types.
     for n in (7,16), count in (1,40)
