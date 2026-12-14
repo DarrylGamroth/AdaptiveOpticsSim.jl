@@ -551,4 +551,8 @@ include("compiled_paths_node.jl")
 AOG._readonly_optical_sampling(::Union{OpticalTrainOwner,RuntimeOPDTrainOwner,
     PolychromaticOpticalTrainOwner,CompiledPathsOwner}) = true
 
+AOG._sample_validation_flags(::Union{OpticalTrainOwner,RuntimeOPDTrainOwner,
+    PolychromaticOpticalTrainOwner}) = ()
+AOG._sample_validation_flags(owner::CompiledPathsOwner) = (owner.workspace.validation.device,)
+
 end

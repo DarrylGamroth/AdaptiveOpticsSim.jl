@@ -1,0 +1,9 @@
+run,mode,rule,samples_per_exposure,median_ms,p95_ms,host_bytes,device_bytes
+verify,separate,endpoint,10,63.297592,68.85336619999998,0,0
+verify,separate,midpoint,5,31.7882575,34.202602399999996,0,0
+verify,combined,endpoint,10,62.501403,66.8751061,288,0
+verify,combined,midpoint,5,31.9512375,33.4782789,0,0
+repeat,separate,endpoint,10,66.374561,71.83357989999999,0,0
+repeat,separate,midpoint,5,33.1444405,36.66304194999999,0,0
+repeat,combined,endpoint,10,64.936068,68.92404715,0,0
+repeat,combined,midpoint,5,32.395058,34.4206415,0,0

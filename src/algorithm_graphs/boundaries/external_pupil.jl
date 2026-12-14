@@ -412,7 +412,7 @@ function PreparedExternalPupil(graphs, exposures, pupil_opd, pupil_amplitude,
         end
     end
     frames = readonly_sampling ? _prepare_external_frames(propagation,
-        (; graphs, exposures, observations, propagation, exposure_execution)) : nothing
+        (; graphs, exposures, observations, input_names, propagation, exposure_execution)) : nothing
     return PreparedExternalPupil(graphs, exposures, pupil_opd, pupil_amplitude,
         observations, input_names, propagation, exposure_execution, sampling_nodes,
         readonly_sampling, frames, state)
@@ -637,7 +637,9 @@ original branch graph sequences describe only their standalone use.
 Coordinated CUDA graphs with equal exposure periods, read-only sampling and
 optional single-node captured frame detectors automatically compose complete
 exposures into one graph per chopping phase when the driver and compiler support
-conditional graphs. Other configurations keep their usual execution policy.
+conditional graphs. Independent captured optical paths with device-visible
+validation can likewise accumulate a sample on all cameras together until
+the next callback boundary. Each sample still reads the current live inputs.
 See [`step_external_pupil!`](@ref) for the callback and partial-exposure rules.
 """
 function prepare_external_pupil(graphs::NamedTuple;exposure_durations::NamedTuple,
@@ -1047,11 +1049,12 @@ older-generation samples are rejected with `false`. Different domains require
 repreparation. `emit(name,image,metadata)` runs synchronously with a completed
 borrowed image. Copy the image before retaining it. A callback that queues
 asynchronous GPU work on its own buffers manages that work's completion.
-For a complete aligned sample on an eligible CUDA plant, all observations
+For a complete aligned sample on a coordinated CUDA plant with frame replay, all observations
 commit before the first callback. Borrow the images read-only. A callback
 exception stops delivery and leaves the frame committed. Pass
 `interleave_callbacks=true` when a callback must run before the next observation
-is integrated. Partial or unaligned samples always use that observation order.
+is integrated. Independent paths and partial or unaligned samples always use
+that observation order, including when CUDA combines the work between callbacks.
 No transport or controller runs in this API.
 Chopped observations classify the actual model-time exposure, not receive or
 emission parity. A gap discards partial coverage without moving the phase origin.
@@ -1108,15 +1111,13 @@ function _step_external_pupil!(emit::F, prepared, opd, amplitude, timestamp, dur
         prepared.pupil_opd[index]=a==0 ? 0 : opd[index]
     end
     sample = (; timestamp, duration, generation, start, finish)
-    # A partial or offset sample needs the ordinary overlap integrator. It
-    # can rejoin frame replay at the next complete exposure boundary.
-    frame = prepared.frames !== nothing && !interleave_callbacks &&
+    frame = prepared.propagation !== nothing && prepared.frames !== nothing && !interleave_callbacks &&
         span == first(prepared.exposures).duration_ns && iszero(rem(start, span)) &&
         all(e -> e.start_ns == e.next_ns == start && iszero(e.covered_ns),
             values(prepared.exposures))
     if frame
         pitches = _step_external_frame!(prepared, sample)
-    else
+    elseif interleave_callbacks || !_try_external_sample!(emit, prepared, sample, prepared.frames)
         _step_external_observations!(emit, prepared, sample, reuse)
     end
     state.domain=domain;state.generation=generation;state.sequence=sequence

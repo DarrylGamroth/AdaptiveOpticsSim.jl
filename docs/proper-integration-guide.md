@@ -639,8 +639,25 @@ runs. An exception stops subsequent callbacks and leaves the frame committed.
 Pass `interleave_callbacks=true` to `step_external_pupil!` when an earlier
 callback must run before a later observation is integrated. Partial and
 unaligned samples automatically use this order. Single-launch replay resumes
-on the next complete aligned exposure. Plants with unequal periods or
-unsupported graph configurations retain their usual per-observation delivery.
+on the next complete aligned exposure.
+
+Independent CUDA paths can also compose samples within a common exposure.
+Every source interval still stages its own pupil and live mirror inputs.
+Each sample strictly inside the exposure takes one graph launch. It checks
+all selected paths before adding their intensities, weighted by the actual
+interval in nanoseconds, to the Float64 accumulators. At the boundary the
+first launch also finishes the first observation. The following observations
+recheck their intensities after each callback. Each accumulator clears only
+after its callback returns. The timing and order of delivery stay the same
+as for ordinary per-observation integration.
+
+This requires independent captured optical paths with read-only sampling,
+device-visible validation and the same CUDA and response capabilities as
+above. The overlap integrator still handles samples spanning two exposures,
+coverage that starts mid-exposure, unequal periods, repeated use of one
+graph, unsafe buffer sharing and custom nodes without these guarantees.
+Set `interleave_callbacks=true`
+to force ordinary per-observation integration.
 
 ### Detector responses
 

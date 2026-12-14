@@ -22,6 +22,9 @@ FRAMES = {
 
 
 EXPOSURES = {"endpoint": 2, "midpoint": 2}
+# One submission per interval, a second readout after the first callback,
+# and a separate post-callback clear for each of the two cameras.
+EXPOSURE_LAUNCH_LIMIT = {"endpoint": 10 + 3, "midpoint": 5 + 3}
 
 
 def check_trace(database, timings=None, *, exposures=False):
@@ -58,8 +61,9 @@ def check_trace(database, timings=None, *, exposures=False):
         launches = [call for call, time in submissions if start <= time < end]
         # A clocked exposure spans multiple independently supplied pupils.
         # The single-submission gate still applies to ordinary frame traces.
-        if not exposures and len(launches) != 1:
-            raise ValueError(f"Expected one graph launch in {label} at {start}, got {len(launches)}")
+        limit = EXPOSURE_LAUNCH_LIMIT[label] if exposures else 1
+        if not 1 <= len(launches) <= limit:
+            raise ValueError(f"Expected 1 to {limit} graph launches in {label} at {start}, got {len(launches)}")
         frame = [k for k in kernels if start <= k[4] < end]
         if not frame or any(k[2] not in launches for k in frame):
             raise ValueError(f"Incomplete graph coverage in {label} at {start}")

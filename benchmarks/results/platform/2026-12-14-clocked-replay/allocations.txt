@@ -1,0 +1,8 @@
+profile endpoint 1 (host = 0, device = 0) allocations=0
+profile endpoint 2 (host = 0, device = 0) allocations=0
+profile endpoint 3 (host = 0, device = 0) allocations=0
+profile endpoint 4 (host = 0, device = 0) allocations=0
+profile midpoint 1 (host = 0, device = 0) allocations=0
+profile midpoint 2 (host = 0, device = 0) allocations=0
+profile midpoint 3 (host = 0, device = 0) allocations=0
+profile midpoint 4 (host = 0, device = 0) allocations=0

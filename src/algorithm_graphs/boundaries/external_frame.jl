@@ -20,22 +20,30 @@ function _frame_path(graph, observation, executions, start, period)
     return (; graph, execution=first(executions), kind)
 end
 
-function _frame_acquisition(path, observation)
+function _frame_readout(path, observation)
     execution = path.execution
     response = _observation_response(observation)
-    finish = response === nothing ? (execution.finish,) :
+    return response === nothing ? (execution.finish,) :
         (execution.finish_response, response.graph.execution.captured)
-    return (execution.accumulate_full, finish..., execution.clear)
+end
+
+function _frame_acquisition(path, observation)
+    return (path.execution.accumulate_full, _frame_readout(path, observation)...,
+        path.execution.clear)
+end
+
+function _frame_paths(prepared, start, period)
+    return map(values(prepared.graphs), values(prepared.observations),
+            values(prepared.exposure_execution)) do branch, observation, executions
+        _frame_path(branch, observation, executions, start, period)
+    end
 end
 
 function _capture_external_frame(prepared, comparison, start, period)
     propagation = prepared.propagation
     graph = propagation.graph
     observations = values(prepared.observations)
-    paths = map(values(prepared.graphs), observations,
-            values(prepared.exposure_execution)) do branch, observation, executions
-        _frame_path(branch, observation, executions, start, period)
-    end
+    paths = _frame_paths(prepared, start, period)
     responses = Tuple(o.response.graph for o in observations if _observation_response(o) !== nothing)
     branches = map(path -> path.graph, paths)
     # A valid crop can hide a nonfinite raw pixel. Failed optical graphs
@@ -60,14 +68,11 @@ function _capture_external_frame(prepared, comparison, start, period)
     captured = Backends._capture_conditional_graph(graph.context, status,
         (optics, publish, acquisition))
     states = map(g -> g.state, (graph, branches..., responses...))
-    return (; paths, branches, responses, states, captured, status, host)
+    return (; graph, paths, branches, responses, states, captured, status, host)
 end
 
-# Only the coordinated owner can supply a device-side routing predicate.
-# Unsupported topologies and drivers retain the existing per-graph captures.
-_prepare_external_frames(propagation, plant) = nothing
-function _prepare_external_frames(propagation::NamedTuple, plant)
-    graph = propagation.graph
+function _prepare_external_frames(propagation, plant)
+    graph = propagation === nothing ? first(plant.graphs) : propagation.graph
     graph.execution isa _PreparedCapturedGraphExecution || return nothing
     Backends._supports_conditional_graphs(graph.context) || return nothing
     period = first(plant.exposures).duration_ns
@@ -75,6 +80,7 @@ function _prepare_external_frames(propagation::NamedTuple, plant)
     all(_supports_frame_response, values(plant.observations)) || return nothing
     all(e isa _ExternalExposureExecution for variants in values(plant.exposure_execution)
         for e in variants) || return nothing
+    propagation === nothing && return _prepare_external_samples(plant)
     owner = prepared_graph_node(graph, Val(:propagation))
     return _prepare_coordinated_frames(owner, plant)
 end
@@ -92,9 +98,26 @@ end
 _external_frame(frames, sample) = iseven(div(sample.start, sample.finish - sample.start)) ?
     frames.even : frames.odd
 
-function _replay_external_frame!(frame, propagation)
-    graph = propagation.graph
-    context = graph.context
+_enqueue_external_frame!(frame, context, ::Nothing) =
+    _launch_prepared_device_graph!(frame.captured, context)
+
+function _commit_external_optics!(frame, propagation)
+    propagation.state.shared = iszero(frame.host[1])
+    _check_pixel_flux(iszero(frame.host[2] & 0x04))
+    if propagation.state.shared
+        GraphCore._commit_graph_step!(propagation.graph.state)
+    else
+        map(frame.branches) do branch
+            GraphCore._commit_graph_step!(branch.state)
+        end
+    end
+    return nothing
+end
+
+# Both coordinated frames and independent samples reserve their child graphs
+# until one completion wait. The last decision byte gates detector acquisition.
+function _replay_external_frame!(frame, propagation, span=nothing)
+    context = frame.graph.context
     foreach(GraphCore._check_graph_submission, frame.states)
     # Tuple mapping specializes the distinct detector and branch owners.
     map(frame.responses) do response
@@ -104,20 +127,12 @@ function _replay_external_frame!(frame, propagation)
     foreach(GraphCore._reserve_graph_step!, frame.states)
     try
         _with_prepared_device_execution_context(context) do
-            _launch_prepared_device_graph!(frame.captured, context)
+            _enqueue_external_frame!(frame, context, span)
             Backends._copy_prepared_device_buffer!(context, parent(frame.host), frame.status)
             _synchronize_context_blocking!(context)
         end
-        propagation.state.shared = iszero(frame.host[1])
-        _check_pixel_flux(iszero(frame.host[2] & 0x04))
-        if propagation.state.shared
-            GraphCore._commit_graph_step!(graph.state)
-        else
-            map(frame.branches) do branch
-                GraphCore._commit_graph_step!(branch.state)
-            end
-        end
-        if iszero(frame.host[3])
+        _commit_external_optics!(frame, propagation)
+        if iszero(last(frame.host))
             map(frame.responses) do response
                 GraphCore._complete_prepared_graph_execution!(response.execution, response.nodes)
                 GraphCore._commit_graph_step!(response.state)
@@ -126,22 +141,26 @@ function _replay_external_frame!(frame, propagation)
     catch
         # Device failure can leave either route partially written.
         foreach(state -> state.failed = true, frame.states)
-        GraphCore._drain_failed_graph_submission!(graph)
+        GraphCore._drain_failed_graph_submission!(frame.graph)
         rethrow()
     finally
         foreach(state -> state.pending = false, frame.states)
     end
-    _check_intensity_flags(frame.host[3])
+    _check_intensity_flags(last(frame.host))
     return nothing
+end
+
+function _frame_pitches(frame, prepared)
+    # Resolve all scalar pitches before any detector can advance. A read-only
+    # sampling query can still fail, for example on rectangular output pixels.
+    return map(frame.paths, prepared.sampling_nodes) do path, node
+        optical_sampling_m(prepared_graph_node(path.graph, node))
+    end
 end
 
 function _step_external_frame!(prepared, sample)
     frame = _external_frame(prepared.frames, sample)
-    # Resolve all scalar pitches before any detector can advance. A read-only
-    # sampling query can still fail, for example on rectangular output pixels.
-    pitches = map(frame.paths, prepared.sampling_nodes) do path, node
-        optical_sampling_m(prepared_graph_node(path.graph, node))
-    end
+    pitches = _frame_pitches(frame, prepared)
     _stage_external_branches!(prepared)
     _replay_external_frame!(frame, prepared.propagation)
     for exposure in values(prepared.exposures)
@@ -151,22 +170,28 @@ function _step_external_frame!(prepared, sample)
     return pitches
 end
 
+function _publish_external_image!(emit::F, name, path, sampling, exposure, observation,
+        timestamp, generation) where {F}
+    metadata = _exposure_metadata(timestamp, ModelDuration(exposure.duration_ns), generation,
+        exposure.sequence, sampling, path.kind)
+    response = _observation_response(observation)
+    _with_prepared_device_execution_context(path.graph.context) do
+        if response === nothing
+            emit(name, exposure.image, metadata)
+        else
+            emit(name, graph_output(response.graph, response.output),
+                merge(metadata, (; quantity=:detector_frame, frame_schema=response.frame_schema)))
+        end
+    end
+    return nothing
+end
+
 function _publish_external_frame!(emit::F, prepared, sample, pitches) where {F}
     frame = _external_frame(prepared.frames, sample)
     map(keys(prepared.graphs), frame.paths, pitches, values(prepared.exposures),
             values(prepared.observations)) do name, path, sampling, exposure, observation
-        metadata = _exposure_metadata(sample.timestamp, sample.duration, sample.generation,
-            exposure.sequence, sampling, path.kind)
-        response = _observation_response(observation)
-        _with_prepared_device_execution_context(path.graph.context) do
-            if response === nothing
-                emit(name, exposure.image, metadata)
-            else
-                emit(name, graph_output(response.graph, response.output),
-                    merge(metadata, (; quantity=:detector_frame, frame_schema=response.frame_schema)))
-            end
-        end
-        nothing
+        _publish_external_image!(emit, name, path, sampling, exposure, observation,
+            sample.timestamp, sample.generation)
     end
     return nothing
 end

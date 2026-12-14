@@ -45,6 +45,17 @@ function reset_run!(run)
     reset_external_pupil!(run.science.plant)
 end
 
+# Use exactly the same captures and scientific state for the control. Only
+# the parent graphs are omitted. Always run the two views serially.
+function separate_submissions(run)
+    p = run.science.plant
+    @assert p.propagation === nothing && p.frames !== nothing
+    plant = PreparedExternalPupil(p.graphs, p.exposures, p.pupil_opd, p.pupil_amplitude,
+        p.observations, p.input_names, p.propagation, p.exposure_execution,
+        p.sampling_nodes, p.readonly_sampling, nothing, p.state)
+    return merge(run, (; science=merge(run.science, (; plant))))
+end
+
 function probe_commands(science)
     return map((0f0, 0.01f0, -0.015f0)) do value
         command = zero(science.source_command)
@@ -116,6 +127,7 @@ function check_replay!(run, commands, expected)
     EP.step_clocked_source!((args...) -> error("early emission"), run.science,
         last(commands); generation=UInt64(1))
     @test check_pair!(run, commands) == result
+    @test check_pair!(separate_submissions(run), commands) == result
     return nothing
 end
 
@@ -159,14 +171,21 @@ function benchmark!(runs, command)
         end
         return check_matched_frames!(counts, 4)
     end
-    for block in 1:8, slot in 1:2
-        i = mod1(block + slot - 1, 2)
+    for block in 1:8, slot in eachindex(runs)
+        i = mod1(block + slot - 1, length(runs))
+        # Switching modes changes stream ownership of the shared arrays.
+        # Exercise both chopping phases on the selected streams before timing.
+        for _ in 1:2
+            expose!(emit, runs[i], command)
+        end
+        check_matched_frames!(counts, 2)
         bytes = record!(view(buffers[i], :, block), emit, runs[i], command)
-        @assert bytes.host == bytes.device == 0 bytes
+        @assert bytes.host == bytes.device == 0 (block, i, bytes)
         check_matched_frames!(counts, 8)
     end
     for (run, times) in zip(runs, buffers)
-        println("timing ", run.sample_at, " ", run.samples, " ", median(times) / 1e6,
+        mode = run.science.plant.frames === nothing ? "separate" : "combined"
+        println("timing ", mode, " ", run.sample_at, " ", run.samples, " ", median(times) / 1e6,
             " ", quantile(vec(times), 0.95) / 1e6, " ", join(vec(times), ','))
     end
 end
@@ -190,5 +209,6 @@ end
             println("quadrature ", norm(a - b) / norm(b), " ", abs(sum(Float64, a) / sum(Float64, b) - 1))
         end
     end
-    benchmark!(gpu, commands[2])
+    runs = TRACE ? gpu : (map(separate_submissions, gpu)..., gpu...)
+    benchmark!(runs, commands[2])
 end
