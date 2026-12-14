@@ -208,7 +208,19 @@ function _compiled_paths_filter_batch(target, ::Type{T}, n, transfers) where {T}
         Backends.plan_ifft_backend!(field, (1, 2)))
 end
 
+function _compiled_paths_identity_filter(plan)
+    length(plan.fast_paths) == plan.n_env || return false
+    unity(a) = all(isone, Array(a))
+    return all(pairs(plan.fast_paths)) do (index, path)
+        path.source_index == index && isempty(path.defocus_transfer) &&
+            unity(path.shift_transfer) && all(unity, path.phase_multiplier)
+    end
+end
+
 function _compiled_paths_fast_workspace(plan, ::Type{T}) where {T}
+    if _compiled_paths_identity_filter(plan)
+        return PathFastWorkspace(nothing, nothing, _compiled_paths_seal(Int[]))
+    end
     image_transfers = [path.shift_transfer for path in plan.fast_paths for _ in 1:plan.n_anchor]
     defocus_transfers = [path.defocus_transfer[a] for path in plan.fast_paths
         for a in 1:plan.n_anchor if path.source_index != 0 && !isempty(path.defocus_transfer)]
@@ -306,6 +318,30 @@ function _compiled_paths_operation_workspace(op, field, target, ::Type{T}) where
     identity_roll = op.kind == PathResample && !isempty(op.auxiliary) &&
         all(value -> isequal(value, one(value)), Array(op.auxiliary))
     return PathOperationWorkspace(input, temporary, mapped, opd, electric_field, identity_roll)
+end
+
+# All prefixes see the same live entrance. The interpolation depends on K,
+# not on the wavelength of the phase application. Reuse two existing real
+# scratch planes per repeated K. The ordinary traversal still owns its
+# per-operation scratch and never consumes these bindings.
+function _compiled_paths_entrance_maps(paths, operations, ::Type{A}) where {A}
+    groups = IdDict{A,Vector{Int}}()
+    offset = 0
+    for path in paths
+        for (i, op) in pairs(path.prefix)
+            op.kind == PathLiveScreen && op.source == 2 || continue
+            push!(get!(Vector{Int}, groups, op.array), offset + i)
+        end
+        offset += length(path.prefix) + length(path.closed) + length(path.only)
+    end
+    slots = zeros(Int, length(operations))
+    maps = Tuple{A,Int,Int}[]
+    for (kernel, indices) in groups
+        length(indices) > 1 || continue
+        push!(maps, (kernel, indices[1], indices[2]))
+        slots[indices] .= length(maps)
+    end
+    return (; maps=_compiled_paths_seal(maps), slots=_compiled_paths_seal(slots))
 end
 
 function _compiled_paths_bind(target, ::Type{T}, value, n, role) where {T}
@@ -502,7 +538,8 @@ function _prepare_compiled_paths(metadata, read_array, execution_context;
         plan, closed_sources, only_sources, coefficients, Val(batch_size))
     propagation = _compiled_paths_prepare_propagation(paths, wf, ctx)
     branch_batch = _compiled_paths_prepare_branch_batch(plan, field, propagation, image_resample)
-    workspace = CompiledPathsWorkspace(field, prefix, prefix_fields, wf, ctx, operations,
+    entrances = _compiled_paths_entrance_maps(paths, operations, A)
+    workspace = CompiledPathsWorkspace(field, prefix, prefix_fields, wf, ctx, operations, entrances,
         physical_fft, image_fft, phantom_fft,
         _compiled_paths_array(target, Complex{T}, image_size, image_size),
         _compiled_paths_array(target, Complex{T}, image_size, image_size),

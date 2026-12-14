@@ -103,7 +103,7 @@ field batches. Its included files separate other responsibilities:
 - `compiled_paths/fields.jl`: normalization, shifts, crops, padding and FFT/filter primitives
 - `compiled_paths/scheduling.jl`: cold group selection, checkpoint boundaries and shared/unshared instruction ranges
 - `compiled_paths/preparation.jl`: validated program loading, shared-prefix preparation and workspace construction
-- `compiled_paths/execution.jl`: bounded instruction selection with statically specialized transform-group arities
+- `compiled_paths/execution.jl` executes prepared operations and propagation ranges
 
 Batch-specific admission stays beside its executor so the dependency checks and
 the storage they protect can be reviewed together. All files extend the same
@@ -117,14 +117,21 @@ Group selection and terminal cancellation cannot cross a checkpoint. Separate
 shared/unshared ranges retain the ordinary traversal's cache ownership. Rebuild
 these decisions when changing the prepared backend or propagation policy.
 
-The finite group arities use literal `Val(2/4/6/8/10)` calls, and paired terminal
-FFT handling uses a union of two concrete types. Wavelengths, grid dimensions,
-coefficients, path length and complete YAML topology remain data rather than
-creating a new method family for each prescription. This bounds specialization
-while allowing Julia to compile the numerical kernels for their concrete types.
-The ordinary executor does not consult the prepared instruction stream. Captured
-GPU replay launches the recorded graph; this scheduling cleanup alone does not
-remove a GPU kernel or establish a throughput improvement.
+Adjacent prepared propagations using the same FFT scratch stay in FFT
+order. Each transform can have one preceding sampled mask. The executor
+packs once, joins successive transforms in PROPER's multiplication order
+and unpacks at the end of the range. Live screens, normalization and
+checkpoints end a range. The terminal transfer and resampling reduction
+retains precedence. Range lengths and positions are ordinary indices, so
+longer prescriptions use the same executor. The ordinary traversal remains
+an independent numerical reference.
+
+Repeated entrance interpolation uses the same bound live inputs and
+the identical interpolation matrix. Each evaluation refreshes both the
+optical path difference and log attenuation before applying phase at the
+individual wavelengths. The image filter can be omitted when all paths map
+to their sources in order, have no defocus or ghosts, and every transfer
+and phase multiplier equals unity. The calibrated main phase still applies.
 
 ## Algorithm Graph Adapters
 

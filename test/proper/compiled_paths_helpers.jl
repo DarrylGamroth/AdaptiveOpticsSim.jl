@@ -49,13 +49,16 @@ function compiled_paths_synthetic_fixture(; forward=true, from_waist=true,n=8)
     return (; metadata, arrays, n, m, lambda, dx, dz, forward, from_waist)
 end
 
-function compiled_paths_grouped_fixture()
-    fixture=compiled_paths_synthetic_fixture()
+function compiled_paths_grouped_fixture(; n=8)
+    fixture=compiled_paths_synthetic_fixture(; n)
     prefix=only(fixture.metadata["propagations"])["prefix"]
     for _ in 1:3
         append!(prefix,[Dict("kind"=>"mult","array"=>"mask"),
             deepcopy(prefix[4]),deepcopy(prefix[5])])
     end
+    # An isolated PTP between two sampled masks used to split the group.
+    insert!(prefix, 9, deepcopy(prefix[4]))
+    insert!(prefix, 10, Dict("kind"=>"mult", "array"=>"mask"))
     push!(prefix,deepcopy(prefix[3]))
     return fixture
 end

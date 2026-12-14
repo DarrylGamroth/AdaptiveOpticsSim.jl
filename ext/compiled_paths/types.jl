@@ -24,9 +24,8 @@ struct PathOperation{T,A}
     source::UInt8 # 1 = DM OPD; 2 = entrance OPD and log-amplitude attenuation
 end
 
-# Closed execution vocabulary. Geometry and cache indices remain values; only
-# the finite transform-group arities specialize tuple arithmetic. This avoids
-# one Julia type/method family per complete YAML prescription.
+# Closed execution vocabulary. Geometry and cache indices remain values; a
+# transform range has the same representation at every program length.
 @enum PathExecutionKind begin
     ExecuteMultiply
     ExecuteNormalize
@@ -35,12 +34,7 @@ end
     ExecuteResample
     ExecuteLiveDM
     ExecuteLiveEntrance
-    ExecutePropagationPair
-    ExecuteGroup2
-    ExecuteGroup4
-    ExecuteGroup6
-    ExecuteGroup8
-    ExecuteGroup10
+    ExecutePropagationGroup
     ExecutePropagationResample
     ExecuteCancelledResample
     LoadCheckpoint
@@ -50,7 +44,7 @@ end
 struct PathExecutionStep
     kind::PathExecutionKind
     index::Int # operation position within its sequence
-    mask::Int  # initial multiplier position for a transform group, or zero
+    stop::Int  # inclusive end of a propagation group, or zero
     cache::Int # checkpoint slot; zero means the current field for a group
 end
 
@@ -198,13 +192,14 @@ struct PathBranchBatch{A,V,F,B,P,R}
     resampling::R
 end
 
-struct CompiledPathsWorkspace{A,W,C,O,F,V,N,M,L,B,P,E,K,R,Q}
+struct CompiledPathsWorkspace{A,W,C,O,F,V,N,M,L,B,P,E,K,R,Q,H}
     field::A
     prefix::A
     shared_prefixes::V
     wavefront::W
     context::C
     operations::O
+    entrance_maps::H
     physical_fft::F
     image_fft::F
     phantom_fft::F

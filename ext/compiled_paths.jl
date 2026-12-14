@@ -70,31 +70,6 @@ function _compiled_paths_proper_pair!(workspace, op, next, ::Nothing, ::Nothing)
     return nothing
 end
 
-function _compiled_paths_proper_group!(workspace, operations, masks,
-    prepared::NTuple{N,P},input=workspace.field,initial_mask=nothing) where {N,P<:Proper.PreparedPropagation}
-    edge(op)=_compiled_paths_edge(workspace.edge_multiplier, op)
-    gain(op)=op.kind==PathFourierTransform ? op.gouy : one(op.gouy)
-    inputs=ntuple(Val(N)) do i
-        i==1 ? (initial_mask,edge(operations[i])) :
-            isodd(i) ? (masks[fld(i-1,2)].array,edge(operations[i])) : edge(operations[i])
-    end
-    Proper.propagate!(workspace.field,prepared,input;centered=true,
-        input_multipliers=inputs,output_multipliers=map(gain,operations))
-    return nothing
-end
-function _compiled_paths_proper_group!(workspace,operations,masks,::NTuple{N,Nothing},
-    input=workspace.field,initial_mask=nothing) where {N}
-    input === workspace.field || Backends.copyto_backend_async!(workspace.field,input)
-    initial_mask === nothing || (workspace.field .*=initial_mask)
-    for i in 1:N
-        if i>1 && isodd(i)
-            workspace.field .*=masks[fld(i-1,2)].array
-        end
-        _compiled_paths_proper!(workspace,operations[i])
-    end
-    return nothing
-end
-
 function _compiled_paths_apply_resampling_roll!(frequency, op, work, prepared)
     if !isempty(op.auxiliary) && !(prepared && work.identity_roll)
         frequency .*= op.auxiliary
@@ -148,23 +123,6 @@ function _compiled_paths_proper_resample!(w,op,tf,resample,work,first,last,::Val
     _compiled_paths_proper_pair!(w,op,tf,first,last)
     return _compiled_paths_resample!(w,resample,work)
 end
-function _compiled_paths_execute_group!(owner,sequence,offset,index,::Val{N},
-    input=owner.workspace.field,initial_mask=nothing) where {N}
-    return _compiled_paths_execute_group!(owner,sequence,offset,index,Val(N),input,initial_mask,
-        owner.workspace.propagation[offset+index])
-end
-function _compiled_paths_execute_group!(owner,sequence,offset,index,::Val{N},
-    input,initial_mask,::P) where {N,P}
-    positions=ntuple(i->index+3fld(i-1,2)+mod(i-1,2),Val(N))
-    masks=ntuple(i->sequence[index+3i-1],Val(N÷2-1))
-    # Preparation seals one propagation type (or all Nothing). Narrow it before
-    # constructing the tuple, rather than boxing Union-valued tuple elements.
-    prepared=ntuple(i->owner.workspace.propagation[offset+positions[i]]::P,Val(N))
-    _compiled_paths_proper_group!(owner.workspace,map(i->sequence[i],positions),masks,
-        prepared,input,initial_mask)
-    return nothing
-end
-
 function _compiled_paths_interpolate!(work, kernel, source, coefficients)
     work.input .= source
     Backends._enqueue_mul!(work.temporary, kernel, work.input, coefficients)
@@ -538,6 +496,7 @@ function _compiled_paths_slow!(owner,share_prefix::Bool=true,prepared::Bool=true
     include_reference = reference_sequences === nothing
     offset=0
     check = _cpu_propagation_checkpoint(plan.target)
+    prepared && _compiled_paths_map_entrance!(owner, check)
     for (index,path) in enumerate(plan.paths)
         _check_propagation(check)
         sharing=plan.shared_prefixes[index]
@@ -636,8 +595,15 @@ end
 
 function _compiled_paths_fast!(envelopes, sources, owner, free_ghost, defocus=nothing)
     plan, fast = owner.plan, owner.workspace.fast
-    _compiled_paths_defocus!(sources, owner, defocus)
     check = _cpu_propagation_checkpoint(plan.target)
+    if fast.image === nothing
+        for i in eachindex(envelopes, sources)
+            _check_propagation(check)
+            Backends.copyto_backend_async!(envelopes[i], sources[i])
+        end
+        return nothing
+    end
+    _compiled_paths_defocus!(sources, owner, defocus)
     for (k, path) in enumerate(plan.fast_paths), a in 1:plan.n_anchor
         _check_propagation(check)
         slot = _compiled_paths_slot(k, a, plan.n_anchor)
@@ -734,18 +700,15 @@ function _compiled_paths_selected_exact!(owner, ::Val{:fringed})
     return owner.products.fringed
 end
 
-function _compiled_paths_selected_intensity!(owner, ::Val{:unfringed}, defocus=nothing)
-    w = owner.workspace
-    _compiled_paths_fast!(w.closed_envelopes, w.closed_sources, owner, true, defocus)
-    AdaptiveOpticsSim.Optics.synthesize_spectrum!(owner.synthesis[1])
-    return owner.products.unfringed
-end
+_compiled_paths_selected_output(owner, ::Val{:unfringed}) =
+    (owner.workspace.closed_envelopes, owner.synthesis[1])
+_compiled_paths_selected_output(owner, ::Val{:fringed}) =
+    (owner.workspace.open_envelopes, owner.synthesis[2])
 
-function _compiled_paths_selected_intensity!(owner, ::Val{:fringed}, defocus=nothing)
-    w = owner.workspace
-    _compiled_paths_fast!(w.open_envelopes, w.closed_sources, owner, true, defocus)
-    AdaptiveOpticsSim.Optics.synthesize_spectrum!(owner.synthesis[2])
-    return owner.products.fringed
+function _compiled_paths_selected_intensity!(owner, product, defocus=nothing)
+    envelopes, synthesis = _compiled_paths_selected_output(owner, product)
+    _compiled_paths_fast!(envelopes, owner.workspace.closed_sources, owner, true, defocus)
+    return AdaptiveOpticsSim.Optics.synthesize_spectrum!(synthesis)
 end
 
 include("compiled_paths/field_merge.jl")

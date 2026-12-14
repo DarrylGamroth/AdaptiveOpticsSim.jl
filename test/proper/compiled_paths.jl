@@ -5,6 +5,9 @@ include("compiled_paths_schedule.jl")
     fixtures=(compiled_paths_grouped_fixture(),
         (compiled_paths_resample_fixture(;n,distance) for n in (7,8),distance in (-0.004,0.0,0.004))...)
     for fixture in fixtures
+    # Exercise the same nontrivial filter on both sides of the exact
+    # propagation comparison. Skipping an identity FFT changes rounding.
+    only(fixture.metadata["fast_paths"])["phase_multiplier"] = ["phase"]
     dm=zeros(fixture.n,fixture.n)
     owner=AdaptiveOpticsSim.Optics.prepare_compiled_optical_paths(fixture.metadata,
         ref->fixture.arrays[ref];dm_opd=dm)

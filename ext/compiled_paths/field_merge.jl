@@ -244,25 +244,7 @@ function _propagate_scc_field!(owner, path, offset, index, merge, product)
     n = first(shape)
     start = _pack_scc_field!(owner, path, offset, product, backend, shape)
     terminal = length(closed) - 1
-    previous = w.propagation[offset + start]
-    Proper._propagation_fft!(previous)
-    for j in start+1:terminal
-        closed[j].kind == PathMultiply && continue
-        next = w.propagation[offset + j]
-        mask = closed[j-1].kind == PathMultiply ? closed[j-1].array : nothing
-        edge = _compiled_paths_edge(w.edge_multiplier, closed[j])
-        prior = mask === nothing ? closed[j-1] : closed[j-2]
-        Proper._propagation_join_kernel!(backend, (16, 16))(
-            previous.field, previous.after, previous.scale, _compiled_paths_branch_gain(prior),
-            (mask, edge), next.before, fld(n, 2); ndrange=shape)
-        # Keep the terminal transfer in Fourier order for the cropped GEMMs.
-        if j == terminal
-            Backends.enqueue_fft_plan!(next.field, next.forward)
-        else
-            Proper._propagation_fft!(next)
-        end
-        previous = next
-    end
+    previous = _compiled_paths_continue!(w, closed, offset, start, terminal; keep_spectrum=true)
     Proper._propagation_transfer_unpack_kernel!(backend, (16, 16))(
         w.physical_fft.scratch, previous.field, previous.transfer, previous.after,
         n^2 * previous.scale, one(closed[terminal].gouy), cld(n, 2); ndrange=shape)
@@ -275,6 +257,7 @@ end
 
 function _compiled_paths_merged!(owner, product, merge::SCCFieldMerge)
     plan, w = owner.plan, owner.workspace
+    _compiled_paths_map_entrance!(owner)
     offset = 0
     for (index, path) in enumerate(plan.paths)
         prefix, from_entrance = merge.prefixes[index]
@@ -283,6 +266,20 @@ function _compiled_paths_merged!(owner, product, merge::SCCFieldMerge)
         offset += length(path.prefix)
         _propagate_scc_field!(owner, path, offset, index, merge, product)
         offset += length(path.closed) + length(path.only)
+    end
+    return _compiled_paths_finish_merged!(owner, product, merge)
+end
+
+function _compiled_paths_finish_merged!(owner, product, merge)
+    plan, w = owner.plan, owner.workspace
+    # A single corrected beam can go straight into the selected spectral
+    # inputs when its image filter is exactly the identity.
+    if w.fast.image === nothing && plan.n_env == 1
+        envelopes, synthesis = _compiled_paths_selected_output(owner, product)
+        for a in 1:plan.n_anchor
+            envelopes[a] .= w.closed_sources[a] .* plan.main_phase
+        end
+        return AdaptiveOpticsSim.Optics.synthesize_spectrum!(synthesis)
     end
     for a in 1:plan.n_anchor
         w.closed_sources[a] .*= plan.main_phase

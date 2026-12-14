@@ -114,10 +114,12 @@ end
             compare_compiled_input_capture(model,T)
         end
     end
-    mktempdir() do directory
-        model=compiled_paths_yaml_fixture(directory;fixture=compiled_paths_grouped_fixture())
-        for T in (Float32,Float64)
-            compare_compiled_input_capture(model,T)
+    for n in (7, 8)
+        mktempdir() do directory
+            model = compiled_paths_yaml_fixture(directory; fixture=compiled_paths_grouped_fixture(; n))
+            for T in (Float32, Float64)
+                compare_compiled_input_capture(model, T)
+            end
         end
     end
     for n in (7,8),distance in (-0.004,0.0,0.004)
