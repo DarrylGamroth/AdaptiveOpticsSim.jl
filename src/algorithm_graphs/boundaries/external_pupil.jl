@@ -465,11 +465,11 @@ function optical_execution_graph(prepared::PreparedExternalPupil, name::Symbol;
         haskey(observation, :chopping) || throw(ArgumentError("observation has no unfringed graph"))
         graph = observation.chopping.unfringed
     end
-    return _external_pupil_execution_graph(prepared.propagation, graph, name, unfringed)
+    return _external_pupil_execution_graph(prepared.propagation, graph)
 end
 
-_external_pupil_execution_graph(::Nothing, graph, name, unfringed) = graph
-_external_pupil_execution_graph(propagation, graph, name, unfringed) =
+_external_pupil_execution_graph(::Nothing, graph) = graph
+_external_pupil_execution_graph(propagation, graph) =
     propagation.state.shared ? propagation.graph : graph
 
 _observation_response(observation) = get(observation, :response, nothing)

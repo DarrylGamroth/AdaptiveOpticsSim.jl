@@ -372,48 +372,18 @@ On GPU, call `FilterGraphs.prepare_captured_graph(graph, device)` and then
 `FilterGraphs.process_device!` to consume completed device products.
 GPU preparation requires native capture for the complete chain.
 
-## Dual SCC and LLOWFS on FilterGraphs
+## Optical train and pixel integration on FilterGraphs
 
-For the fitted SPIDERS model, prepare the external pupil from its authored
-optical and detector graphs. Select the pilot before advancing the model.
+Use `description = AdaptiveOpticsSim.Optics.llowfs_filter_graph(definition)`
+for a Float32 optical train followed by pixel integration. Pass
+`description.document` and `description.algorithms` to
+`FilterGraphs.prepare_graph`. The inputs are pupil OPD, pupil amplitude and
+DM OPD. The output is detector-grid intensity.
 
-~~~julia
-using AdaptiveOpticsSim, Proper, FilterGraphAlgorithms, FilterGraphs
-
-pilot = AdaptiveOpticsSim.Optics.prepare_filtergraphs_external_pupil(prepared)
-~~~
-
-The pilot takes ownership of the prepared pupil and its exact optical, DM, and
-detector buffers. Step and reset only the returned owner through the existing
-external pupil API. If the pupil is part of a clocked source, replace its
-`plant` with the returned owner before stepping the source.
-
-FilterGraphs schedules the optical observations. GPU preparation requires native
-capture of the two SCC phases and the case where one pupil sample crosses their
-boundary. The SCC and LLOWFS exposure accumulators still publish on their own
-model-time windows, and the detector responses still run after their exposures.
-Apply controller commands at the same model sample boundary as with the original
-owner. Preparing an external pupil without the opt-in call uses AOS execution.
-
-For the direct LLOWFS port, pass the same authored LLOWFS definition used to
-prepare the pupil.
-
-~~~julia
-O = AdaptiveOpticsSim.Optics
-pilot = O.prepare_filtergraphs_external_pupil(prepared; llowfs_definition)
-~~~
-
-This prepares the optical train and pixel integration as separate
-FilterGraphAlgorithms nodes in one LLOWFS graph. Pupil OPD, pupil amplitude,
-DM OPD, and intensity are real Float32 arrays. Complex wavefields are private
-to the optical train. On GPU the LLOWFS graph requires native capture and
-replays separately from the SCC graph for the active chop phase. The completed
-intensity is copied into the AOS exposure input on the same device.
-
-To prepare just the LLOWFS computation, use
-`description = O.llowfs_filter_graph(llowfs_definition)` and pass its
-`document` and `algorithms` to `FilterGraphs.prepare_graph`. AOS still owns
-the exposure clocks, detector responses, and when a DM command takes effect.
+For multiple optical observations use `AlgorithmGraphs.prepare_external_pupil`.
+Supply matching named tuples of graphs, exposure durations and observations.
+Each observation selects its output and can configure its own chopping and
+detector response. The application chooses the names and optical layout.
 
 ## Shack–Hartmann and CMOS camera adapters
 

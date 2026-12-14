@@ -126,7 +126,7 @@ const REVIEWED_SUPPORTED_API = (
             :LPMode, :lp_modes,
             :intensity!, :prepare_spectral_synthesis, :synthesize_spectrum!,
             :prepare_compiled_optical_paths, :propagate_compiled_optical_paths!,
-            :fitted_scc_filter_graph, :llowfs_filter_graph, :prepare_filtergraphs_external_pupil,
+            :fitted_scc_filter_graph, :llowfs_filter_graph,
             :shack_hartmann_rate_filter_graph, :cmos_filter_graph,
             :shack_hartmann_camera_filter_graph, :with_filtergraphs_shack_hartmann_camera,
             :prepare_telescope, :propagation_input_metadata, :propagation_output_metadata,

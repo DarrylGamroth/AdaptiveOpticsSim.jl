@@ -50,7 +50,10 @@ function optical_owner(target; spectrum=false, response=false, shared_execution=
         observations=NamedTuple{keys(graphs)}(observations))
 end
 
+include("external_pupil_layout.jl")
+
 function test_external_pupil_optics(target)
+    test_external_pupil_layout(target, CapturedGraphExecution())
     @testset "External-pupil propagation and exposures" begin
         trains = ((false, nothing), (true, nothing),
             (false, StreamGraphExecution()), (false, CapturedGraphExecution()))

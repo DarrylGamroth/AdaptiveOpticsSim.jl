@@ -95,38 +95,9 @@ with native capture on GPU.
 """
 function with_filtergraphs_shack_hartmann_camera end
 
-"""
-    prepare_filtergraphs_external_pupil(prepared; single_scc_product=false,
-        merge_scc_fields=false, llowfs_definition=nothing)
-
-Select the experimental FilterGraphs optical executor for an unused, fitted
-SPIDERS SCC/LLOWFS external pupil. The returned owner takes over the original
-optical buffers, exposure history and detector response. Retain and step only
-the returned owner. Keep using the existing external pupil and DM input API.
-
-Load FilterGraphs, FilterGraphAlgorithms and Proper to enable this method.
-CPU uses a prepared FilterGraphs graph. Supported accelerators require native
-capture of each SCC chopping selection. The caller and the external pupil own
-the exposure and feedback clocks.
-
-Set `single_scc_product=true` to select the experimental CUDA path for a
-fitted SCC observation with one compiled optical node and no pixel MTF.
-It computes only the intensity used by the current exposure. Combining the
-complex fields before their common transforms changes Float32 roundoff.
-Set `merge_scc_fields=true` with `single_scc_product=true` to merge the fringed
-fields after the second differing mask and use only the closed field for the
-unfringed image when the compiled prescription admits that traversal.
-
-Supply the authored LLOWFS graph definition as `llowfs_definition` to prepare
-its two direct Algorithms once in their own FilterGraphs graph. Use the same
-prescription as the prepared AOS observation. The returned owner feeds the
-detector-grid intensity to the existing exposure accumulator.
-"""
-function prepare_filtergraphs_external_pupil end
-
 # Backend policy hooks for cold preparation; other backends retain the ordinary
 # multiplier storage and BLAS arithmetic.
-_prepared_optical_train_enabled(target, field) = false
+_optical_train_cache(target, field) = nothing
 _compiled_paths_branch_batch_enabled(target, field) = false
 _compiled_paths_resample_batch_size(target, field, image_size, count) = 1
 function _compiled_paths_resample_mul!(field, temporary, kernel, coefficients)
