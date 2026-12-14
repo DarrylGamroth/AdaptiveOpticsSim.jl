@@ -1,0 +1,5 @@
+run,mode,rule,samples_per_exposure,exposures,median_ms,p95_ms,host_bytes,device_bytes
+1,separate,endpoint,10,64,60.944942,63.37159445,0,0
+1,separate,midpoint,5,64,30.65451,31.928558149999997,0,0
+1,combined,endpoint,10,64,60.531012,62.749774849999994,0,0
+1,combined,midpoint,5,64,30.333313,32.201191599999994,0,0
