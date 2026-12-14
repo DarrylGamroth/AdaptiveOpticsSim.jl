@@ -1,0 +1,7 @@
+camera,variant,replays,blocks,process_host_bytes,device_bytes,sampled_allocations
+llowfs,planes,384,12,0,0,0
+llowfs,axes,384,12,0,0,0
+scc,serial,384,12,0,0,0
+scc,batch,384,12,0,0,0
+scc_unfringed,serial,384,12,0,0,0
+scc_unfringed,batch,384,12,0,0,0

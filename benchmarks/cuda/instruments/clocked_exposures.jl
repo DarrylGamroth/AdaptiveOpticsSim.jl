@@ -148,7 +148,7 @@ function record!(times, emit::F, run, command) where {F}
     return (; host, device)
 end
 
-function benchmark!(runs, command)
+function benchmark!(runs, command; labels=nothing)
     buffers = map(_ -> zeros(Int, 8, 8), runs)
     emit, counts = count_exposures()
     for (run, times) in zip(runs, buffers)
@@ -183,14 +183,15 @@ function benchmark!(runs, command)
         @assert bytes.host == bytes.device == 0 (block, i, bytes)
         check_matched_frames!(counts, 8)
     end
-    for (run, times) in zip(runs, buffers)
+    for (i, (run, times)) in enumerate(zip(runs, buffers))
         mode = run.science.plant.frames === nothing ? "separate" : "combined"
+        isnothing(labels) || (mode = labels[i])
         println("timing ", mode, " ", run.sample_at, " ", run.samples, " ", median(times) / 1e6,
             " ", quantile(vec(times), 0.95) / 1e6, " ", join(vec(times), ','))
     end
 end
 
-@testset "Clocked optical exposure sampling" begin
+function clocked_exposures()
     BLAS.set_num_threads(1)
     Backends.set_fft_provider_threads!(1)
     directory = joinpath(abspath(SIMULATIONS), "spiders")
@@ -211,4 +212,10 @@ end
     end
     runs = TRACE ? gpu : (map(separate_submissions, gpu)..., gpu...)
     benchmark!(runs, commands[2])
+end
+
+if abspath(PROGRAM_FILE) == @__FILE__
+    @testset "Clocked optical exposure sampling" begin
+        clocked_exposures()
+    end
 end
