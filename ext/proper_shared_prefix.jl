@@ -216,7 +216,10 @@ Base.@nospecializeinfer function _prepare_shared_branch(@nospecialize(path::Opti
         @nospecialize(outputs::NamedTuple), target, prefix_count)
     path_inputs = _shared_train_inputs(inputs, index, path, path.field_type)
     output = getproperty(outputs, _shared_output(index))
-    owner = _prepare_train_owner(path, path_inputs, (; output), target, geometry)
+    # This owner only resumes at the fork. The independent graph already
+    # owns its complete train, including any fixed propagation cache.
+    owner = _prepare_train_owner(path, path_inputs, (; output), target, geometry;
+        whole_train=false)
     return _shared_train_suffix(owner, prefix_count)
 end
 
@@ -371,8 +374,8 @@ end
 function _enqueue_shared_train!(owner)
     prefix = _scalar_train(owner.prefix)
     check = _train_checkpoint(prefix)
-    # Continue each branch from the ordinary train's raw complex field at the fork.
-    _propagate_train_field!(owner.prefix, nothing, check)
+    # The prefix is a complete train. Only the suffix needs partial execution.
+    _propagate_train_field!(owner.prefix, prefix.workspace.execution)
     source = prefix.workspace.wavefront.field
     for branch in owner.branches
         train = _scalar_train(branch.owner)

@@ -33,10 +33,10 @@ function prepared_train_fixture(array,target,T,n; p=4, sampled_pupil=true, outsi
     return (;inputs,prepare)
 end
 
-function force_prepared_train(owner,target)
+function force_prepared_train(owner, target, cache)
     ext=Base.get_extension(AdaptiveOpticsSim,:AdaptiveOpticsSimProperExt)
     train=ext._scalar_train(owner);w=train.workspace
-    execution=ext._prepare_train_execution(train,target,Val(:enabled))
+    execution=ext._prepare_train_execution(train,target,cache)
     execution===nothing && error("fixture did not establish raw FFT storage")
     # Exercise the portable phase kernel on every backend, independently of
     # the cold device/shape policy that qualifies production selection.
@@ -81,6 +81,18 @@ end
 function check_prepared_train(array,target;captured=false)
     ext=Base.get_extension(AdaptiveOpticsSim,:AdaptiveOpticsSimProperExt)
     backend=AdaptiveOpticsSim.Backends
+    @testset "Quadratic phase cache admission on $array" begin
+        workspace = (xphase=array(ComplexF32[1, im]), yphase=array(ComplexF32[1, -im]))
+        table = array(ComplexF32[1 im; -im 1] ./ 4)
+        phase = ext._axis_phase(table, workspace, 0.25f0)
+        @test phase !== nothing
+        # A stale workspace can match both axes but disagree in the interior.
+        different = array(ComplexF32[1 im; -im -1] ./ 4)
+        @test isnothing(ext._axis_phase(different, workspace, 0.25f0))
+        fill!(workspace.xphase, 0)
+        fill!(workspace.yphase, 0)
+        @test Array(phase.y) .* transpose(Array(phase.x)) == Array(table)
+    end
     @testset "Short focus after a long relay on $array" begin
         reference, pitch = focused_relay(Array, backend.HostComputeDevice(), Float64,
             StreamGraphExecution())
@@ -132,12 +144,17 @@ function check_prepared_train(array,target;captured=false)
         end
     end
     @testset "Prepared scalar train $array" begin
-        for T in (Float32,Float64),n in (8,16)
+        # 1/12 is inexact in Float32. Moving the FFT normalization to the
+        # wrong side of the complex axis product can change this phase.
+        cases = ((Float32, 8, Val(:planes)), (Float32, 16, Val(:planes)),
+            (Float64, 8, Val(:planes)), (Float64, 16, Val(:planes)),
+            (Float32, 12, Val(:axes)))
+        for (T, n, cache) in cases
             fixture=prepared_train_fixture(array,target,T,n)
             reference_graph=fixture.prepare();candidate_graph=fixture.prepare()
             reference=AlgorithmGraphs.prepared_graph_node(reference_graph,:optics)
             owner=backend._with_prepared_device_execution_context(candidate_graph.context) do
-                force_prepared_train(AlgorithmGraphs.prepared_graph_node(candidate_graph,:optics),target)
+                force_prepared_train(AlgorithmGraphs.prepared_graph_node(candidate_graph,:optics),target,cache)
             end
             field=owner.train.workspace.wavefront.field
             operation()=AlgorithmGraphs.step_graph_node!(owner)
@@ -174,7 +191,7 @@ function check_prepared_train(array,target;captured=false)
             end
             # A rejected cache budget preserves the ordinary fallback contract.
             disabled=backend._with_prepared_device_execution_context(reference_graph.context) do
-                ext._prepare_train_execution(reference.train,target,Val(:enabled);cache_limit=0)
+                ext._prepare_train_execution(reference.train,target,cache;cache_limit=0)
             end
             @test disabled===nothing
             backend._with_prepared_device_execution_context(reference_graph.context) do

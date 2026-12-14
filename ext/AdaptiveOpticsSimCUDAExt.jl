@@ -22,8 +22,8 @@ Backends.compute_device_identifier(array::CUDA.CuArray) =
 # Fixed-sampling sweeps qualify these FFT sizes on the sm86 / 5 MiB device
 # class. A broader cache-size rule regressed at side 560: do not interpolate
 # this table to other FFT sizes or point counts. Other devices and precisions
-# keep the existing limit. See the modulation-batches benchmark results.
-function _pyramid_modulation_batch_device_qualified(field)
+# keep their existing policies. See the modulation and instrument benchmarks.
+function _qualified_sm86_grid(field)
     device = CUDA.device(field)
     CUDA.capability(device) == v"8.6" || return false
     CUDA.attribute(device, CUDA.DEVICE_ATTRIBUTE_L2_CACHE_SIZE) == 5 * 1024 * 1024 ||
@@ -31,15 +31,14 @@ function _pyramid_modulation_batch_device_qualified(field)
     return size(field, 1) == size(field, 2)
 end
 
-function Optics._prepared_optical_train_enabled(
+function Optics._optical_train_cache(
     ::Backends.AcceleratorComputeDevice{Backends.CUDABackend},
     field::CUDA.CuMatrix{ComplexF32},
 )
-    size(field) == (1024,1024) || return false
-    device = CUDA.device(field)
-    return CUDA.capability(device) == v"8.6" &&
-        CUDA.attribute(device,CUDA.DEVICE_ATTRIBUTE_L2_CACHE_SIZE) == 5 * 1024 * 1024 &&
-        CUDA.math_mode() == CUDA.DEFAULT_MATH
+    side = size(field, 1)
+    side in (480, 1024, 3072, 4096) || return nothing
+    _qualified_sm86_grid(field) && CUDA.math_mode() == CUDA.DEFAULT_MATH || return nothing
+    return side in (480, 1024) ? Val(:planes) : Val(:axes)
 end
 
 function WavefrontSensors._pyramid_modulation_batch_limit(
@@ -47,7 +46,7 @@ function WavefrontSensors._pyramid_modulation_batch_limit(
     field::AbstractMatrix{ComplexF32}, point_count::Int, plane_bytes::Int,
 )
     default_limit = WavefrontSensors._PYRAMID_ACCELERATOR_MODULATION_BATCH_LIMIT
-    _pyramid_modulation_batch_device_qualified(field) || return default_limit
+    _qualified_sm86_grid(field) || return default_limit
     side = size(field, 1)
     if (side == 2880 && point_count == 192) ||
             (side == 3072 && point_count == 256)
@@ -78,7 +77,7 @@ function WavefrontSensors._pyramid_modulation_batch_budget_bytes(
     field::AbstractMatrix{ComplexF32}, point_count::Int, plane_bytes::Int,
 )
     default_budget = WavefrontSensors._PYRAMID_ACCELERATOR_MODULATION_BATCH_BUDGET_BYTES
-    _pyramid_modulation_batch_device_qualified(field) || return default_budget
+    _qualified_sm86_grid(field) || return default_budget
     side = size(field, 1)
     if (side == 2880 && point_count == 192) ||
             (side == 3072 && point_count == 256)
@@ -94,7 +93,7 @@ function WavefrontSensors._prepare_pyramid_modulation_fft(
     field_stack::CUDA.CuArray{ComplexF32,3}, point_count::Int,
 )
     if point_count == 192 && size(field_stack, 1) == 2880 &&
-            _pyramid_modulation_batch_device_qualified(field_stack)
+            _qualified_sm86_grid(field_stack)
         return WavefrontSensors._prepare_pyramid_transpose_fft(field_stack)
     end
     return WavefrontSensors._prepare_pyramid_native_fft(field_stack)

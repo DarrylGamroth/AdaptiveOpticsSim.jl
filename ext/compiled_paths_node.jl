@@ -148,8 +148,7 @@ end
 
 function _native_scc_selection(owner, product, ::AOG.CapturedGraphExecution,
         ::Backends.AcceleratorComputeDevice{Backends.CUDABackend})
-    return (product, _prepare_scc_field_merge(owner.propagation;
-        share_defocus=true, compose_resampling=true))
+    return (product, _prepare_scc_field_merge(owner.propagation))
 end
 
 function AOG._prepare_output_nodes(nodes::Tuple{<:AOG.PreparedGraphNode{Name,<:CompiledPathsOwner}},
@@ -211,8 +210,9 @@ end
 function _step_compiled_paths_node!(style::Backends.AcceleratorStyle,owner)
     _enqueue_compiled_paths_inputs!(style,owner)
     _enqueue_compiled_paths_node!(owner)
-    _check_compiled_paths_inputs!(owner.workspace.validation)
-    return nothing
+    validation = owner.workspace.validation
+    copyto!(parent(validation.host), validation.device)
+    return _check_compiled_paths_inputs!(validation)
 end
 AOG.step_graph_node!(owner::CompiledPathsOwner)=
     _step_compiled_paths_node!(Backends.execution_style(owner.inputs.dm_opd),owner)
@@ -220,22 +220,14 @@ function AOG.enqueue_captured_graph_node!(owner::CompiledPathsOwner)
     _enqueue_compiled_paths_inputs!(Backends.execution_style(owner.inputs.dm_opd),owner)
     return _enqueue_compiled_paths_node!(owner)
 end
-_enqueue_captured_scc_product!(owner::CompiledPathsOwner, product::Val) =
-    _enqueue_captured_scc_product!(owner, (product, nothing))
 
-function _enqueue_captured_scc_product!(owner::CompiledPathsOwner, selection::Tuple{Val{P},M}) where {P,M}
-    product, merge = selection
-    _enqueue_compiled_paths_inputs!(Backends.execution_style(owner.inputs.dm_opd), owner)
-    propagation = owner.propagation
-    _interpolate_grid!(propagation.inputs.dm_opd, owner.inputs.dm_opd, owner.mapping.dm)
-    _compiled_paths_entrance!(owner, owner.mapping.pupil)
-    intensity = merge === nothing ? _compiled_paths_selected!(propagation, product) :
-        _compiled_paths_merged!(propagation, product, merge)
-    Backends.copyto_backend_async!(getproperty(owner.outputs, P), intensity)
+# Read all six flags on the replay stream before the graph's completion wait.
+function AOG._enqueue_captured_graph_node_status!(owner::CompiledPathsOwner, context)
+    validation = owner.workspace.validation
+    Backends._copy_prepared_device_buffer!(context, parent(validation.host), validation.device)
     return nothing
 end
-
-AOG._complete_captured_graph_node!(owner::CompiledPathsOwner)=
+AOG._complete_captured_graph_node!(owner::CompiledPathsOwner) =
     _check_compiled_paths_inputs!(owner.workspace.validation)
 _compiled_paths_entrance!(owner,::Nothing)=nothing
 function _compiled_paths_entrance!(owner,mapping::BilinearInterpolationPlan)
@@ -371,7 +363,6 @@ function _compiled_paths_ratio!(style::Backends.AcceleratorStyle,attenuation,amp
 end
 
 function _check_compiled_paths_inputs!(validation::CompiledPathsInputValidation)
-    copyto!(parent(validation.host),validation.device)
     failure=validation.host
     iszero(failure[1]) || throw(ArgumentError("DM OPD must be finite"))
     iszero(failure[2]) || throw(ArgumentError("entrance OPD must be finite"))

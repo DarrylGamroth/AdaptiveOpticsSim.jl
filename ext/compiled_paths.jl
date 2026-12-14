@@ -734,30 +734,11 @@ function _compiled_paths_selected_exact!(owner, ::Val{:fringed})
     return owner.products.fringed
 end
 
-function _compiled_paths_selected!(owner, product::Val{:unfringed})
-    _compiled_paths_slow!(owner)
-    return _compiled_paths_selected_intensity!(owner, product)
-end
-
 function _compiled_paths_selected_intensity!(owner, ::Val{:unfringed}, defocus=nothing)
     w = owner.workspace
     _compiled_paths_fast!(w.closed_envelopes, w.closed_sources, owner, true, defocus)
     AdaptiveOpticsSim.Optics.synthesize_spectrum!(owner.synthesis[1])
     return owner.products.unfringed
-end
-
-function _compiled_paths_selected!(owner, product::Val{:fringed})
-    plan, w = owner.plan, owner.workspace
-    _compiled_paths_slow!(owner)
-    # Each subsequent shift, defocus and phase operation is linear and uses
-    # the same operator for both fields. The free ghosts enter only once.
-    for slot in eachindex(w.closed_sources)
-        gain = plan.pinhole_gain[mod1(slot, plan.n_anchor)]
-        closed = w.closed_sources[slot]
-        only = w.only_sources[slot]
-        @. closed = closed + gain * only
-    end
-    return _compiled_paths_selected_intensity!(owner, product)
 end
 
 function _compiled_paths_selected_intensity!(owner, ::Val{:fringed}, defocus=nothing)

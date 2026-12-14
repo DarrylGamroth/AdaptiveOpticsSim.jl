@@ -1,6 +1,7 @@
 module AdaptiveOpticsSimProperExt
 
 using AdaptiveOpticsSim
+import Adapt
 using Proper
 using FFTW: fft, fftshift, ifftshift
 using FixedSizeArrays: FixedSizeMatrixDefault, FixedSizeVectorDefault, FixedSizeVector
@@ -396,15 +397,16 @@ function AOG.prepare_graph_node(::Type{OpticalTrainNode{T}}, plan::OpticalTrainP
 end
 
 Base.@nospecializeinfer function _prepare_train_owner(@nospecialize(plan::OpticalTrainPlan),
-        @nospecialize(inputs), @nospecialize(outputs), target, @nospecialize(geometry))
+        @nospecialize(inputs), @nospecialize(outputs), target, @nospecialize(geometry);
+        whole_train=true)
     (plan.pupil_grid !== nothing || any(step -> step.op === :add_opd, plan.steps)) &&
-        return _prepare_runtime_opd_train(plan, inputs, outputs, target, geometry)
-    return _prepare_optical_train(plan, inputs, outputs, target, geometry)
+        return _prepare_runtime_opd_train(plan, inputs, outputs, target, geometry; whole_train)
+    return _prepare_optical_train(plan, inputs, outputs, target, geometry; whole_train)
 end
 
 Base.@nospecializeinfer function _prepare_optical_train(
         @nospecialize(plan::OpticalTrainPlan{T}), @nospecialize(inputs), @nospecialize(outputs),
-        target, @nospecialize(geometry=nothing)) where {T}
+        target, @nospecialize(geometry=nothing); whole_train=true) where {T}
     n = plan.resolution
     for (array, shape, numeric_type) in
             ((inputs.pupil_opd, (plan.pupil_resolution, plan.pupil_resolution), T),
@@ -428,6 +430,7 @@ Base.@nospecializeinfer function _prepare_optical_train(
         geometry.masks, nothing)
     owner = OpticalTrainOwner(plan, workspace, inputs.pupil_opd, inputs.pupil_amplitude, outputs.output, geometry.surfaces)
     _prepare_train_capture!(owner, target)
+    whole_train || return owner
     execution = _prepare_train_execution(owner,target)
     if execution !== nothing
         workspace = OpticalTrainWorkspace(wavefront,context,padded_opd,padded_amplitude,

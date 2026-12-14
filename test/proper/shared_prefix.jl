@@ -160,7 +160,7 @@ end
         expected = copy(wf.field)
         @test any(!iszero, expected)
 
-        execution = ext._prepare_train_execution(train, target, Val(:enabled))
+        execution = ext._prepare_train_execution(train, target, Val(:planes))
         @test execution !== nothing
         for strategy in (nothing, execution)
             fill!(wf.field, T(NaN))

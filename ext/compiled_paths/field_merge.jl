@@ -11,11 +11,13 @@ struct SCCFieldMerge{S,P,R,I,D,C}
     composed::C
 end
 
-function _prepare_scc_field_merge(owner; share_defocus=false, compose_resampling=false)
+function _prepare_scc_field_merge(owner)
     plan, w = owner.plan, owner.workspace
     w.branch_batch === nothing && return nothing
     w.image_resample === nothing && return nothing
     plan.image_size < plan.grid || return nothing
+    # The batch packer consumes two distinct masks separated by two transforms.
+    # Other layouts use the ordinary, separate branch traversal.
     offset = 0
     for path in plan.paths
         closed, pinhole = path.closed, path.only
@@ -64,8 +66,8 @@ function _prepare_scc_field_merge(owner; share_defocus=false, compose_resampling
     resample = PathResampleBatch(batch.batch_size, batch.field, batch.temporary,
         batch.kernel, batch.forward, _compiled_paths_seal(outputs), batch.coefficients)
     crop = _compiled_paths_prepare_branch_resampling(plan, w.field, plan.paths, resample)
-    defocus = share_defocus ? _prepare_shared_scc_defocus(owner) : nothing
-    composed = compose_resampling ? _prepare_scc_composed_resampling(plan, w.field, crop, resample) : nothing
+    defocus = _prepare_shared_scc_defocus(owner)
+    composed = _prepare_scc_composed_resampling(plan, w.field, crop, resample)
     return SCCFieldMerge(_compiled_paths_seal(steps), _compiled_paths_seal(prefixes),
         crop, resample, defocus, composed)
 end

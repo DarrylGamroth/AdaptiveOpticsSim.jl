@@ -134,7 +134,7 @@ _require_sampled_train_target(target) =
 
 Base.@nospecializeinfer function _prepare_runtime_opd_train(
         @nospecialize(plan::OpticalTrainPlan{T}), @nospecialize(inputs), @nospecialize(outputs),
-        target, @nospecialize(geometry)) where {T}
+        target, @nospecialize(geometry); whole_train=true) where {T}
     _require_sampled_train_target(target)
     length(plan.steps) <= AOG._PROPER_MAX_SAMPLED_STEPS ||
         throw(AOG.AlgorithmGraphError("sampled scalar train exceeds the total optical step limit"))
@@ -148,7 +148,7 @@ Base.@nospecializeinfer function _prepare_runtime_opd_train(
             !Base.has_offset_axes(array) && Backends.compute_device(array) == target ||
             throw(AOG.AlgorithmGraphError("runtime OPD buffer contract mismatch for '$(step.input)'"))
     end
-    train = _prepare_optical_train(plan, inputs, outputs, target, geometry)
+    train = _prepare_optical_train(plan, inputs, outputs, target, geometry; whole_train)
     # Sample each OPD on its incident plane, before that optical step is applied.
     interpolation = Vector{Union{Nothing,BilinearInterpolationPlan}}(nothing, length(plan.steps))
     opd_inputs = Vector{Union{Nothing,AbstractMatrix}}(nothing, length(plan.steps))

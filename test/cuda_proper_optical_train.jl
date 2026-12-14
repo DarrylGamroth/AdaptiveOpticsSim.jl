@@ -21,7 +21,8 @@ function cuda_proper_definition(config, opd, amplitude; bindings=(;))
         outputs=(graph_output(:intensity, :optics => :output),))
 end
 
-function compare_cuda_proper_capture(::Type{T}, config; bindings=(;)) where {T}
+function compare_cuda_proper_capture(::Type{T}, config; bindings=(;),
+        check_relay=false) where {T}
     p = config.pupil_resolution
     initial_opd = T[3e-8 * sin(0.7i) * cos(0.4j) for i in 1:p, j in 1:p]
     initial_amplitude = T[0.5 + 0.2cos(0.3i + 0.6j) for i in 1:p, j in 1:p]
@@ -35,6 +36,13 @@ function compare_cuda_proper_capture(::Type{T}, config; bindings=(;)) where {T}
         target=Backends.HostComputeDevice())
     @test captured_graph_node_count(captured) == 1
     owner = AlgorithmGraphs.prepared_graph_node(captured, Val(:optics))
+    if check_relay
+        device = CUDA.device(opd)
+        qualified = CUDA.capability(device) == v"8.6" &&
+            CUDA.attribute(device, CUDA.DEVICE_ATTRIBUTE_L2_CACHE_SIZE) == 5 * 1024 * 1024 &&
+            CUDA.math_mode() == CUDA.DEFAULT_MATH
+        @test !isnothing(owner.workspace.execution) == qualified
+    end
     @test AlgorithmGraphs.graph_node_capture_capability(owner) isa AlgorithmGraphs.GraphNodeCaptureSafe
     field = owner.workspace.wavefront.field
     fft_workspace = owner.workspace.context.workspace.fft
@@ -57,6 +65,12 @@ function compare_cuda_proper_capture(::Type{T}, config; bindings=(;)) where {T}
         expected = Array(graph_output(stream, Val(:intensity)))
         @test actual ≈ expected rtol=rtol atol=atol
         @test actual ≈ graph_output(host, Val(:intensity)) rtol=rtol atol=atol
+        if check_relay
+            # Intensity alone misses an incorrect quadratic phase at the output.
+            reference = AlgorithmGraphs.prepared_graph_node(host, Val(:optics))
+            @test Array(field) ≈ reference.workspace.wavefront.field rtol=rtol
+            @test sum(Float64, actual) ≈ sum(Float64, graph_output(host, :intensity)) rtol=5e-5
+        end
         @test all(isfinite, actual)
         @test sum(actual) > 0
         @test optical_sampling_m(owner) ≈ optical_sampling_m(AlgorithmGraphs.prepared_graph_node(stream, Val(:optics)))
@@ -115,6 +129,16 @@ end
         mask_phase = T[0.8sin(0.3i - 0.5j) for i in 1:5, j in 1:7]
         compare_cuda_proper_capture(T, config; bindings=(; mask_amplitude, mask_phase))
     end
+end
+
+@testset "CUDA prepared relay across focus" begin
+    steps = ((op="circular_aperture", radius_m=0.0035),
+        (op="lens", focal_length_m=0.12), (op="propagate", distance_m=0.12),
+        (op="circular_obscuration", radius_m=0.00001),
+        (op="propagate", distance_m=0.08), (op="lens", focal_length_m=0.08))
+    config = (; resolution=480, pupil_resolution=240, diameter_m=0.008,
+        wavelength_um=1.55, steps)
+    compare_cuda_proper_capture(Float32, config; check_relay=true)
 end
 
 # Keep runtime OPD and entrance-grid capture in the maintained scalar Proper gate.

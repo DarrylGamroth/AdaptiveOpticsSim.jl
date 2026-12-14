@@ -148,6 +148,15 @@ end
         gpu=compiled_paths_test_graph(model;mode="reference_ratio",reference,
             dm=device.dm,opd=device.opd,amplitude=device.amplitude,
             target=COMPILED_TARGET,execution=CapturedGraphExecution())
+        # Completion must use the flags staged by the replay stream. A second
+        # read from the valid device buffer would hide this host-side error.
+        step_graph!(gpu)
+        owner = AlgorithmGraphs.prepared_graph_node(gpu, :optics)
+        flags = owner.workspace.validation.host
+        flags[1] = 1
+        @test_throws r"DM OPD" AlgorithmGraphs._complete_captured_graph_node!(owner)
+        step_graph!(gpu)
+        @test all(iszero, flags)
         for (role,index,value,message) in (
                 (:dm,CartesianIndex(2,3),NaN32,r"DM OPD"),
                 (:opd,CartesianIndex(2,3),Inf32,r"entrance OPD"),
