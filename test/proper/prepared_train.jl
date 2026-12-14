@@ -33,10 +33,10 @@ function prepared_train_fixture(array,target,T,n; p=4, sampled_pupil=true, outsi
     return (;inputs,prepare)
 end
 
-function force_prepared_train(owner, target, cache)
+function force_prepared_train(owner, target, cache; cache_masks)
     ext=Base.get_extension(AdaptiveOpticsSim,:AdaptiveOpticsSimProperExt)
     train=ext._scalar_train(owner);w=train.workspace
-    execution=ext._prepare_train_execution(train,target,cache)
+    execution=ext._prepare_train_execution(train, target, cache; cache_masks)
     execution===nothing && error("fixture did not establish raw FFT storage")
     # Exercise the portable phase kernel on every backend, independently of
     # the cold device/shape policy that qualifies production selection.
@@ -81,6 +81,28 @@ end
 function check_prepared_train(array,target;captured=false)
     ext=Base.get_extension(AdaptiveOpticsSim,:AdaptiveOpticsSimProperExt)
     backend=AdaptiveOpticsSim.Backends
+    @testset "Exact FFT-ordered mask storage on $array" begin
+        # Distinct row and column weights expose a transposed lookup. The
+        # last positive frequency occurs twice only on the odd axis.
+        rows, cols = [0, 1, 2, 3, 3, 2, 1], [0, 1, 2, 3, 4, 3, 2, 1]
+        for T in (Float32, Float64)
+            transmission = T[i + 8j for i in rows, j in cols]
+            for symmetric in (true, false), phase in (zero(T), -zero(T), eps(T))
+                expected = complex.(transmission, phase)
+                symmetric || (expected[end, end] = complex(nextfloat(transmission[end, end]), phase))
+                field = array(copy(expected))
+                mask = ext._prepare_train_multiplier(field, target)
+                @test eltype(mask) === (isequal(phase, zero(T)) ? T : Complex{T})
+                @test size(parent(mask)) == (symmetric ? (4, 5) : size(expected))
+                if symmetric
+                    @test all(axis -> isbits(axis), parentindices(mask))
+                end
+                fill!(field, Complex{T}(NaN))
+                field .= mask
+                @test isequal(Array(field), expected)
+            end
+        end
+    end
     @testset "Quadratic phase cache admission on $array" begin
         workspace = (xphase=array(ComplexF32[1, im]), yphase=array(ComplexF32[1, -im]))
         table = array(ComplexF32[1 im; -im 1] ./ 4)
@@ -146,15 +168,16 @@ function check_prepared_train(array,target;captured=false)
     @testset "Prepared scalar train $array" begin
         # 1/12 is inexact in Float32. Moving the FFT normalization to the
         # wrong side of the complex axis product can change this phase.
-        cases = ((Float32, 8, Val(:planes)), (Float32, 16, Val(:planes)),
-            (Float64, 8, Val(:planes)), (Float64, 16, Val(:planes)),
-            (Float32, 12, Val(:axes)))
-        for (T, n, cache) in cases
-            fixture=prepared_train_fixture(array,target,T,n)
+        cases = ((Float32, 8, Val(:planes), true), (Float32, 16, Val(:planes), true),
+            (Float64, 8, Val(:planes), true), (Float64, 16, Val(:planes), true),
+            (Float32, 12, Val(:axes), false), (Float32, 12, Val(:axes), true))
+        for (T, n, cache, cache_masks) in cases
+            fixture = prepared_train_fixture(array, target, T, n)
             reference_graph=fixture.prepare();candidate_graph=fixture.prepare()
             reference=AlgorithmGraphs.prepared_graph_node(reference_graph,:optics)
             owner=backend._with_prepared_device_execution_context(candidate_graph.context) do
-                force_prepared_train(AlgorithmGraphs.prepared_graph_node(candidate_graph,:optics),target,cache)
+                force_prepared_train(AlgorithmGraphs.prepared_graph_node(candidate_graph, :optics),
+                    target, cache; cache_masks)
             end
             field=owner.train.workspace.wavefront.field
             operation()=AlgorithmGraphs.step_graph_node!(owner)
@@ -182,6 +205,7 @@ function check_prepared_train(array,target;captured=false)
                 tolerance=T===Float32 ? 1e-5 : 1e-11
                 @test norm(actual-expected)/norm(expected)<=tolerance
                 @test maximum(abs,actual-expected)/maximum(abs,expected)<=tolerance
+                @test sum(Float64, actual) ≈ sum(Float64, expected) rtol=tolerance
                 expected_field=Array(reference.train.workspace.wavefront.field)
                 @test norm(Array(field)-expected_field)/norm(expected_field)<=tolerance
                 @test ext._wavefront_geometry(owner.train.workspace.wavefront)==ext._wavefront_geometry(reference.train.workspace.wavefront)
@@ -191,7 +215,7 @@ function check_prepared_train(array,target;captured=false)
             end
             # A rejected cache budget preserves the ordinary fallback contract.
             disabled=backend._with_prepared_device_execution_context(reference_graph.context) do
-                ext._prepare_train_execution(reference.train,target,cache;cache_limit=0)
+                ext._prepare_train_execution(reference.train, target, cache; cache_masks, cache_limit=0)
             end
             @test disabled===nothing
             backend._with_prepared_device_execution_context(reference_graph.context) do

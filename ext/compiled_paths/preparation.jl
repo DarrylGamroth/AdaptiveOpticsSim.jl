@@ -647,12 +647,6 @@ function _compiled_paths_prepare_edge_multiplier(paths, target, field)
     all(value -> isequal(imag(value), zero(T)), values) || return nothing
     ny, nx = size(values)
     iseven(ny) && iseven(nx) || return nothing
-    iy = Int32[min(i, ny + 2 - i) for i in 1:ny]
-    ix = Int32[min(i, nx + 2 - i) for i in 1:nx]
-    quarter = real.(values[1:ny÷2+1, 1:nx÷2+1])
-    isequal(complex.(quarter[iy, ix]), values) || return nothing
-    resident = _compiled_paths_resident(target, quarter, T)
-    rows = _compiled_paths_resident(target, iy, Int32)
-    columns = ny == nx ? rows : _compiled_paths_resident(target, ix, Int32)
-    return (edge, view(resident, rows, columns))
+    compact = _reflected_multiplier(real.(values), target)
+    return isnothing(compact) ? nothing : (edge, compact)
 end

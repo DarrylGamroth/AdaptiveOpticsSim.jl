@@ -42,7 +42,9 @@ precisions use Float64 for wavelength, axial position, waist location,
 native sampling and quadratic phase coefficients. A short distance to a
 waist is a difference of two absolute positions. Rounding those positions
 to Float32 can move the focus even when the field itself is well resolved.
-The Float32 train retains ComplexF32 fields, FFT plans and phase tables.
+The Float32 train retains ComplexF32 fields, FFT plans and phase factors.
+On qualified CUDA grids the factors can be stored as two axes when their
+product reproduces every entry of the phase table at field precision.
 Supply physical parameters at their original precision. Converting a
 previously rounded Float32 coordinate to Float64 cannot recover its digits.
 

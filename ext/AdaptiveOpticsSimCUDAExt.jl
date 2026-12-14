@@ -38,7 +38,9 @@ function Optics._optical_train_cache(
     side = size(field, 1)
     side in (480, 1024, 3072, 4096) || return nothing
     _qualified_sm86_grid(field) && CUDA.math_mode() == CUDA.DEFAULT_MATH || return nothing
-    return side in (480, 1024) ? Val(:planes) : Val(:axes)
+    # Phase storage and mask caching are independent. Use separable
+    # phases at 1024 while keeping surfaces in the existing FFT joins.
+    return (; phases=side == 480 ? Val(:planes) : Val(:axes), masks=side <= 1024)
 end
 
 function WavefrontSensors._pyramid_modulation_batch_limit(

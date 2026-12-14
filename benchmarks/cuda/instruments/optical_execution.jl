@@ -4,39 +4,27 @@
 include("fidelity.jl")
 const Ext = Base.get_extension(AdaptiveOpticsSim, :AdaptiveOpticsSimProperExt)
 
-# Only the representation of a phase may differ. Keep all production cached
-# optics and their grouping when using the smaller axis tables.
-function axis_execution(owner, target)
+# Use the production preparation for both representations. Compare every
+# coefficient before timing the same FFT sequence and surface grouping.
+function phase_comparison(owner, target)
     train = Ext._scalar_train(owner)
-    planes = train.workspace.execution
-    axes = Ext._prepare_train_execution(train, target, Val(:axes))
-    isnothing(axes) && return nothing
-    factors = [p for s in axes.segments if s isa Ext.TrainPropagationSegment
-        for p in s.propagation]
-    index = 0
-    segments = map(planes.segments) do s
-        s isa Ext.TrainPropagationSegment || return s
-        propagation = map(s.propagation) do original
-            index += 1
-            trial = factors[index]
-            @assert original.direction == trial.direction && original.scale == trial.scale
-            @assert trial.field === original.field
-            for key in (:before, :transfer, :after)
-                a, b = getproperty(original, key), getproperty(trial, key)
-                @assert size(a) == size(b) && (isempty(a) || all(a .== b))
-            end
-            trial
-        end
-        Ext.TrainPropagationSegment(propagation, s.multipliers, s.tail)
+    axes = train.workspace.execution
+    planes = Ext._prepare_train_execution(train, target, Val(:planes))
+    phases(plan) = [phase for s in plan.segments if s isa Ext.TrainPropagationSegment
+        for p in s.propagation for phase in (p.before, p.transfer, p.after)]
+    a, b = phases(axes), phases(planes)
+    @assert length(a) == length(b) && any(!isempty, a)
+    for (axis, plane) in zip(a, b)
+        @assert axis isa Ext.TrainAxisPhase
+        @assert size(axis) == size(plane) && (isempty(plane) || all(plane .== axis))
     end
-    @assert index == length(factors)
-    bytes(plan) = sum(Ext._phase_bytes(phase)
-        for s in plan.segments if s isa Ext.TrainPropagationSegment
-        for p in s.propagation for phase in (p.before, p.transfer, p.after))
-    trial = Ext.PreparedTrainExecution(segments, planes.geometry, planes.field,
-        planes.empty, planes.phase)
-    println("phase tables ", bytes(planes), " -> ", bytes(trial))
-    return trial
+    masks = [mask for s in axes.segments if s isa Ext.TrainPropagationSegment
+        for group in (s.multipliers..., s.tail) for mask in group]
+    println("phase tables ", sum(Ext._phase_bytes, b), " -> ", sum(Ext._phase_bytes, a))
+    println("mask storage ", length(masks), " masks, ", count(m -> eltype(m) <: Real, masks),
+        " real, ", count(m -> m isa SubArray, masks), " reflected, ",
+        sum(m -> sizeof(parent(m)), masks), " bytes")
+    return (; axes, planes)
 end
 
 # A batch is eligible only for an independent final prefix group with the
@@ -140,33 +128,34 @@ function Ext._compiled_paths_node_product!(owner, product, batch::AnchorBatch)
     return Ext._compiled_paths_finish_merged!(owner, product, merge)
 end
 
-function trials(capture, graph, target, ::Val{:llowfs})
+function trials(capture, graph, target, ::Val{:llowfs}, compare)
     owner = AG.prepared_graph_node(graph, :llowfs)
     pixel = AG.prepared_graph_node(graph, :camera_pixels)
-    axes = axis_execution(owner, target)
-    isnothing(axes) && error("Phase coefficients do not admit exact axis reconstruction")
+    executions = compare(owner, target)
     function capture_train(execution)
         return capture() do
             Ext._step_train_execution!(owner, execution)
             AG.enqueue_captured_graph_node!(pixel)
         end
     end
-    return (; planes=capture_train(Ext._scalar_train(owner).workspace.execution),
-        axes=capture_train(axes))
+    return map(capture_train, executions)
 end
 
-function trials(capture, graph, target, ::Val{:scc})
+batch_comparison(owner, merge) = (; serial=merge, batch=anchor_batch(owner, merge))
+
+function trials(capture, graph, target, ::Val{:scc}, compare)
     owner = AG.prepared_graph_node(graph, :scc)
     product, merge = owner.selection
     @assert !isnothing(merge)
-    batch = anchor_batch(owner.propagation, merge)
-    function capture_path(selection)
+    edge = last(owner.propagation.workspace.edge_multiplier)
+    @test all(i -> i isa Ext.FFTReflection, parentindices(edge))
+    function capture_path(plan)
         return capture() do
             Ext._enqueue_compiled_paths_inputs!(B.execution_style(owner.inputs.dm_opd), owner)
-            Ext._enqueue_compiled_paths_node!(owner, selection)
+            Ext._enqueue_compiled_paths_node!(owner, (product, plan))
         end
     end
-    return (; serial=capture_path(owner.selection), batch=capture_path((product, batch)))
+    return map(capture_path, compare(owner.propagation, merge))
 end
 
 function planes(graph, ::Val{:llowfs})
@@ -210,7 +199,7 @@ function measure_optics!(label, operations)
     flush(stdout)
 end
 
-function compare_optics(definition, branch, probes)
+function compare_optics(definition, branch, probes, compare)
     target = B.compute_device(CUDA.zeros(Float32, 1))
     kind = branch == "llowfs" ? Val(:llowfs) : Val(:scc)
     cpu = IC.prepare_system(definition; simulation_graph=branch,
@@ -220,7 +209,7 @@ function compare_optics(definition, branch, probes)
     @test captured_graph_node_count(gpu) == length(gpu.nodes)
     response!(gpu, first(probes))
     operations = B._with_prepared_device_execution_context(gpu.context) do
-        trials(Proper.prepare_cuda_graph, gpu, target, kind)
+        trials(Proper.prepare_cuda_graph, gpu, target, kind, compare)
     end
     images = map(probes) do probe
         reference = response!(cpu, probe)
@@ -258,16 +247,16 @@ function compare_optics(definition, branch, probes)
     return images
 end
 
-function optical_execution(root)
+function optical_execution(root; llowfs=phase_comparison, scc=batch_comparison)
     CUDA.allowscalar(false)
     BLAS.set_num_threads(1)
     B.set_fft_provider_threads!(1)
     definition = joinpath(root, "generated", "fitted-no-ghosts", "definition.yaml")
     probes = camera_probes(root)
     @testset "Captured camera computations" begin
-        compare_optics(definition, "llowfs", probes)
-        fringed = compare_optics(definition, "scc", probes)
-        unfringed = compare_optics(definition, "scc_unfringed", probes)
+        compare_optics(definition, "llowfs", probes, llowfs)
+        fringed = compare_optics(definition, "scc", probes, scc)
+        unfringed = compare_optics(definition, "scc_unfringed", probes, scc)
         selected = fitted_region(root, "fitted-no-ghosts")
         for (a, b) in zip(fringed, unfringed)
             reference = (a.reference - b.reference)[selected]

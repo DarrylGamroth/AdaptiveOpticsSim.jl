@@ -9,7 +9,7 @@ struct TrainRuntimeOPD{I}
 end
 struct TrainSurface{I} end
 
-# On large grids keep the two axes that PROPER used to form the quadratic
+# Keep the two axes that PROPER used to form the quadratic
 # phase. PROPER supplies the folded FFT indices, including the Nyquist sample.
 struct TrainAxisPhase{T,V<:AbstractVector{T}} <: AbstractMatrix{T}
     x::V
@@ -74,30 +74,56 @@ function _prepare_train_propagations!(wf, distance, context, cache)
     return propagation
 end
 
-function _prepare_train_multiplier(mask, reflection, target)
-    n = size(mask, 1)
-    values = Backends.host_array(mask)
-    indices = Int[min(i, n - i + 2) for i in 1:n]
-    quadrant = view(values, 1:fld(n, 2) + 1, 1:fld(n, 2) + 1)
-    # Exact reconstruction, including signed zeros; asymmetric masks retain
-    # dense storage. Reflection changes neither coordinates nor coefficients.
-    if isequal(quadrant[indices, indices], values)
-        compact = Backends.allocate_device_array(target, eltype(mask), size(quadrant)...)
-        copyto!(compact, Array(quadrant))
-        return view(compact, reflection, reflection)
-    end
-    return mask
+# Reflect an FFT-ordered axis about its origin. A view uses this index
+# calculation directly in each join, without loading an index table.
+struct FFTReflection <: AbstractVector{Int}
+    n::Int
+end
+Base.size(axis::FFTReflection) = (axis.n,)
+Base.@propagate_inbounds function Base.getindex(axis::FFTReflection, i::Int)
+    @boundscheck checkbounds(axis, i)
+    return min(i, axis.n - i + 2)
+end
+
+function _reflected_multiplier(values, target)
+    ny, nx = size(values)
+    rows, columns = FFTReflection(ny), FFTReflection(nx)
+    quadrant = view(values, 1:fld(ny, 2) + 1, 1:fld(nx, 2) + 1)
+    # Include signed zeros and the even-grid Nyquist samples in the check.
+    isequal(view(quadrant, rows, columns), values) || return nothing
+    compact = Backends.allocate_device_array(target, eltype(values), size(quadrant)...)
+    copyto!(compact, Array(quadrant))
+    return view(compact, rows, columns)
+end
+
+function _prepare_train_multiplier(field, target)
+    values = Backends.host_array(field)
+    # A real transmission needs only one component per sample. Keep a
+    # complex mask if even one imaginary component differs from +0.
+    real_only = all(z -> isequal(imag(z), zero(real(z))), values)
+    samples = real_only ? real.(values) : values
+    reflected = _reflected_multiplier(samples, target)
+    isnothing(reflected) || return reflected
+    real_only || return copy(field)
+    mask = Backends.allocate_device_array(target, eltype(samples), size(samples)...)
+    return copyto!(mask, samples)
 end
 
 function _prepare_train_execution(owner, target)
     cache = AdaptiveOpticsSim.Optics._optical_train_cache(target, owner.workspace.wavefront.field)
     isnothing(cache) && return nothing
     any(step -> step.op in (:propagate, :propagate_to_focus), owner.plan.steps) || return nothing
-    return _prepare_train_execution(owner, target, cache)
+    execution = _prepare_train_execution(owner, target, cache.phases; cache_masks=cache.masks)
+    # If the backend used a nonseparable phase, retain the original plane
+    # policy on grids that can afford cached masks.
+    if isnothing(execution) && cache.masks && cache.phases === Val(:axes)
+        return _prepare_train_execution(owner, target, Val(:planes))
+    end
+    return execution
 end
 
 function _prepare_train_execution(owner, target, cache::Union{Val{:planes},Val{:axes}};
-        cache_limit=128 * 1024 * 1024)
+        cache_masks=cache === Val(:planes), cache_limit=128 * 1024 * 1024)
     cache_limit >= 0 || throw(AOG.AlgorithmGraphError("prepared train cache budget must be nonnegative"))
     plan, w = owner.plan, owner.workspace
     wf, context = w.wavefront, w.context
@@ -111,16 +137,11 @@ function _prepare_train_execution(owner, target, cache::Union{Val{:planes},Val{:
         return nothing
     end
     _begin_optical_train!(owner)
-    n = plan.resolution
-    reflection = if cache === Val(:planes)
-        indices = Backends.allocate_device_array(target, Int32, n)
-        copyto!(indices, Int32[min(i, n - i + 2) for i in 1:n])
-    end
     propagation = ()
     multipliers = ()
     pending = ()
     segments = ()
-    cache_bytes = isnothing(reflection) ? 0 : sizeof(reflection)
+    cache_bytes = 0
     # Bound retained acceleration storage for other configurable trains. The
     # numerical fallback remains available when this cold resource budget is exceeded.
     for (index, step) in enumerate(plan.steps)
@@ -145,7 +166,7 @@ function _prepare_train_execution(owner, target, cache::Union{Val{:planes},Val{:
                 multipliers = (multipliers..., pending)
                 pending = ()
             end
-        elseif cache === Val(:axes)
+        elseif !cache_masks
             # For a large plane even one dense multiplier may exhaust the
             # budget. Retain the original optics and their input geometry.
             _train_optic!(wf, step, w.masks[index], context)
@@ -161,7 +182,7 @@ function _prepare_train_execution(owner, target, cache::Union{Val{:planes},Val{:
             # or adjacent multiplier is combined/reassociated during preparation.
             fill!(wf.field, one(eltype(wf.field)))
             _train_optic!(wf, step, w.masks[index], context)
-            mask = _prepare_train_multiplier(copy(wf.field), reflection, target)
+            mask = _prepare_train_multiplier(wf.field, target)
             pending = (pending..., mask)
             cache_bytes += sizeof(parent(mask))
         end

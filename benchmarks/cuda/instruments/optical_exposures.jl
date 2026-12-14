@@ -7,10 +7,10 @@ include("optical_execution.jl")
 
 # Substitute only the captured executable. The variants run serially with
 # the same device inputs, products, validation flags and detector states.
-function recapture(graph, kind)
+function recapture(graph, kind, compare)
     return B._with_prepared_device_execution_context(graph.context) do
         @assert isempty(graph.delayed_links)
-        operation = last(trials(identity, graph, graph.target, kind))
+        operation = last(trials(identity, graph, graph.target, kind, compare))
         operation()
         CUDA.synchronize()
         captured = B._capture_prepared_device_graph(operation, graph.context)
@@ -33,7 +33,8 @@ function substitute(run, branches)
     return merge(run, (; science=merge(run.science, (; plant))))
 end
 
-function optical_exposures(root)
+function optical_exposures(root; llowfs=phase_comparison, scc=batch_comparison,
+        labels=("production", "planes", "batch", "both"))
     BLAS.set_num_threads(1)
     B.set_fft_provider_threads!(1)
     target = B.compute_device(CUDA.zeros(Float32, 1))
@@ -42,12 +43,12 @@ function optical_exposures(root)
     commands = Clocked.probe_commands(base.science)
     expected = Clocked.check_pair!(base, commands)
     # The callbacks retain the new phase arrays, FFT plans and batch scratch.
-    owners = (; ll=recapture(branches.llowfs, Val(:llowfs)),
-        f=recapture(branches.fringed, Val(:scc)), u=recapture(branches.unfringed, Val(:scc)))
+    owners = (; ll=recapture(branches.llowfs, Val(:llowfs), llowfs),
+        f=recapture(branches.fringed, Val(:scc), scc), u=recapture(branches.unfringed, Val(:scc), scc))
     GC.@preserve owners begin
-        axes = (; llowfs=owners.ll.prepared)
-        batch = (; fringed=owners.f.prepared, unfringed=owners.u.prepared)
-        variants = map((axes, batch, merge(axes, batch))) do replacement
+        low_order = (; llowfs=owners.ll.prepared)
+        science = (; fringed=owners.f.prepared, unfringed=owners.u.prepared)
+        variants = map((low_order, science, merge(low_order, science))) do replacement
             run = substitute(base, merge(branches, replacement))
             result = Clocked.check_pair!(run, commands)
             @test result.pupils == expected.pupils && result.mirrors == expected.mirrors
@@ -57,11 +58,12 @@ function optical_exposures(root)
             end
             run
         end
-        Clocked.benchmark!((base, variants...), commands[2];
-            labels=("production", "axes", "batch", "both"))
+        Clocked.benchmark!((base, variants...), commands[2]; labels)
     end
 end
 
-@testset "Optical exposure variants" begin
-    optical_exposures(joinpath(abspath(Clocked.SIMULATIONS), "spiders"))
+if abspath(PROGRAM_FILE) == @__FILE__
+    @testset "Optical exposure variants" begin
+        optical_exposures(joinpath(abspath(Clocked.SIMULATIONS), "spiders"))
+    end
 end

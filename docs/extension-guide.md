@@ -126,6 +126,16 @@ retains precedence. Range lengths and positions are ordinary indices, so
 longer prescriptions use the same executor. The ordinary traversal remains
 an independent numerical reference.
 
+During preparation, scalar trains can keep the two axes of a quadratic
+phase if their product reproduces every coefficient at field precision.
+The FFT normalization stays on the original axis. Mask storage is a
+separate choice. A transmission with only positive-zero imaginary parts
+can use real samples. Scalar trains and compiled paths can store one
+quadrant of an exactly symmetric mask. Each join reflects its FFT indices
+about the origin, including the Nyquist sample on even grids. Preparation
+checks the whole mask, including signed zeros, before dropping any samples.
+The joins apply each optical factor in its original order.
+
 Repeated entrance interpolation uses the same bound live inputs and
 the identical interpolation matrix. Each evaluation refreshes both the
 optical path difference and log attenuation before applying phase at the
