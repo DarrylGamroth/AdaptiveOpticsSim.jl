@@ -6,6 +6,7 @@ struct MultiLayerAtmosphereOPDNodeConfig{TD,AD,S,T<:AbstractFloat}
     atmosphere::AD
     source::S
     atmosphere_step::T
+    sample_at::Symbol
     rng_seed::UInt64
     atmosphere_opd_schema::String
     amplitude_schema::String
@@ -29,6 +30,7 @@ function _multilayer_atmosphere_opd_config(
     altitude,
     layer_ids,
     atmosphere_step::Real,
+    sample_at::Symbol=:endpoint,
     rng_seed::Integer,
     atmosphere_opd_schema::AbstractString,
     propagation::Symbol=:geometric,
@@ -44,6 +46,9 @@ function _multilayer_atmosphere_opd_config(
     step = T(atmosphere_step)
     isfinite(step) && step > zero(T) || throw(AlgorithmGraphError(
         "atmosphere_step must be finite and positive",
+    ))
+    sample_at in (:endpoint, :midpoint) || throw(AlgorithmGraphError(
+        "sample_at must be :endpoint or :midpoint",
     ))
     rng_seed isa Bool && throw(AlgorithmGraphError(
         "multilayer atmosphere rng_seed must be an integer, not Bool",
@@ -108,6 +113,7 @@ function _multilayer_atmosphere_opd_config(
         atmosphere,
         source,
         step,
+        sample_at,
         UInt64(rng_seed),
         String(atmosphere_opd_schema),
         String(amplitude_schema),
@@ -119,7 +125,7 @@ end
     multilayer_atmosphere_opd_node(name; resolution,
         telescope_diameter_m, r0, reference_wavelength_m, fractional_cn2, wind_speed,
         wind_direction_deg, altitude, layer_ids, atmosphere_step,
-        rng_seed, atmosphere_opd_schema, ...)
+        rng_seed, atmosphere_opd_schema, sample_at=:endpoint, ...)
 
 Declare one finite moving-screen multilayer-atmosphere operation. Preparation
 creates the stochastic phase screens and one infinite-source direction renderer
@@ -129,6 +135,11 @@ polar convention as the optical source (default: on axis). Each invocation
 advances the single atmosphere writer by `atmosphere_step` seconds and publishes one
 complete pupil-plane atmospheric OPD map in metres. Set `low_frequency_completion=true`
 to advect an additional long-period screen with each layer.
+
+For a step covering [t, t + Δt), the default `sample_at=:endpoint` renders
+the screen at t + Δt. Set `sample_at=:midpoint` for t + Δt/2. Both advance
+the model clock by Δt. For example, five midpoint samples over a 10 ms
+exposure use `atmosphere_step=0.002` and a matching 2 ms source period.
 
 Set `propagation=:fresnel`, `source_wavelength_m`, and `amplitude_schema` to
 publish a wavelength-specific OPD and the matching `atmosphere_amplitude`
@@ -153,6 +164,7 @@ function multilayer_atmosphere_opd_node(
     altitude,
     layer_ids,
     atmosphere_step::Real,
+    sample_at::Symbol=:endpoint,
     rng_seed::Integer,
     atmosphere_opd_schema::AbstractString,
     propagation::Symbol=:geometric,
@@ -185,6 +197,7 @@ function multilayer_atmosphere_opd_node(
         altitude,
         layer_ids,
         atmosphere_step,
+        sample_at,
         rng_seed,
         atmosphere_opd_schema,
         propagation, source_wavelength_m, amplitude_schema, padding,
@@ -254,6 +267,26 @@ function prepare_graph_node(
         target, nothing, amplitude)
 end
 
+# Frozen flow samples the screen at x + shift − v(t + Δt). Adding vΔt/2
+# to the footprint samples the midpoint without changing the clock, the
+# screen state or the number of propagations. Captured replay copies the
+# renderer geometry below. Streamed Fresnel uses the padded layer contexts.
+function _center_screen_samples!(renderer, layered, layers, step)
+    for (i, layer) in enumerate(layers)
+        p = layer.params
+        dx = (p.wind_velocity_x * step / p.sampling_m) / 2
+        dy = (p.wind_velocity_y * step / p.sampling_m) / 2
+        renderer.shift_x[i] += dx
+        renderer.shift_y[i] += dy
+        if _has_drift(layered)
+            ctx = layered.contexts[i]
+            layered.contexts[i] = Atmospheres.LayerRenderContext(
+                ctx.shift_x + dx, ctx.shift_y + dy, ctx.footprint_scale)
+        end
+    end
+    return nothing
+end
+
 function _prepare_multilayer_atmosphere_opd(config::MultiLayerAtmosphereOPDNodeConfig,
         output, target, rejection, amplitude=nothing)
     T = eltype(output)
@@ -270,6 +303,9 @@ function _prepare_multilayer_atmosphere_opd(config::MultiLayerAtmosphereOPDNodeC
     prepared_rejection = _prepare_spatial_ao_rejection(rejection, atmosphere)
     _apply_spatial_ao_rejection!(prepared_rejection)
     layered = _prepare_layered_pupil(config, atmosphere, pupil, amplitude)
+    if config.sample_at === :midpoint
+        _center_screen_samples!(renderer, layered, atmosphere.layers, config.atmosphere_step)
+    end
     replay = _prepare_moving_screen_replay(
         atmosphere,
         renderer,

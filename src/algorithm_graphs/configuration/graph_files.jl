@@ -335,6 +335,7 @@ function _multilayer_atmosphere_opd_f32_node(
         :aperture_revision,
         :atmosphere_opd_schema,
         :atmosphere_step,
+        :sample_at,
         :central_obstruction_ratio,
         :fractional_cn2,
         :layer_ids,
@@ -424,6 +425,8 @@ function _multilayer_atmosphere_opd_f32_node(
             config.atmosphere_step,
             "$context.atmosphere_step",
         ),
+        sample_at=hasproperty(config, :sample_at) ?
+            _file_identifier(config.sample_at, "$context.sample_at") : :endpoint,
         rng_seed=_file_integer(config.rng_seed, "$context.rng_seed"),
         atmosphere_opd_schema=_file_string(
             config.atmosphere_opd_schema,

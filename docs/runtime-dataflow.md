@@ -618,9 +618,7 @@ Physical frequencies use the full screen sampling Δ = telescope_diameter_m/N,
 not cycles per array element or per detector pixel. The cutoff must be positive
 and no greater than 1/(2Δ). This real-even filter is applied once during
 preparation and after each reset, using retained backend FFT workspace. It
-adds no per-step FFT or RNG consumption. Moving-screen wind, source direction,
-model-time cadence, captured replay and seeded reset retain their ordinary
-semantics: each invocation publishes the next `atmosphere_step` epoch.
+adds no per-step FFT or RNG consumption.
 
 This is an instantaneous noiseless spatial model, not a facility fit or temporal
 closed loop. Hard-cutoff ringing, finite periodic-screen recurrence and existing
@@ -630,6 +628,35 @@ applied. Ordinary and captured execution require backend parity tests; seeded
 random realizations are reproducible on a backend, not promised bit-identical
 across backends. A sampled residual does not qualify an instrument's sensor
 observability, calibrated operating range, noisy-loop science or deadlines.
+
+**Exposure sampling with moving screens**
+
+The finite multilayer and spatial AO residual nodes accept `sample_at`.
+The default `endpoint` renders the end of each source interval. With
+`midpoint`, a step over [t, t + Δt) renders the atmosphere at t + Δt/2.
+The graph still advances by Δt. For frozen flow the layer displacement is
+linear in time. The prepared footprint includes half the wind displacement
+to evaluate the midpoint in both ordinary and captured execution.
+
+For five samples in a 10 ms exposure, configure the atmosphere node with
+the following fields and set the source period to 2 ms (500 samples/s).
+
+```yaml
+atmosphere_step: 0.002
+sample_at: midpoint
+```
+
+In Julia use `sample_at=:midpoint`. In general, use Δt = exposure duration
+divided by the sample count. Choose an exact number of model nanoseconds
+per interval. The five states at 1, 3, 5, 7 and 9 ms each contribute
+2 ms of **intensity** to the same detector exposure. Submit each interval
+at its start, using the command adopted at that boundary. A command adopted
+at 10 ms first affects the next exposure. A command arriving between source
+ticks waits for the next adoption boundary. Sampling the atmosphere at the
+midpoint does not increase the command update rate or change chopping.
+
+Changing an instrument's source period requires checking its motion model,
+command schedule and calibration together.
 
 Detector nodes use a short scientific selector rather than a Julia implementation
 name:

@@ -21,7 +21,10 @@ FRAMES = {
 }
 
 
-def check_trace(database, timings=None):
+EXPOSURES = {"endpoint": 2, "midpoint": 2}
+
+
+def check_trace(database, timings=None, *, exposures=False):
     # Assign asynchronous work to the range that submitted it, even if the
     # device finishes after the host leaves the NVTX range.
     ranges = database.execute("""
@@ -50,13 +53,15 @@ def check_trace(database, timings=None):
 
     assigned = 0
     for label, start, end in ranges:
-        if label not in FRAMES:
+        if label not in (EXPOSURES if exposures else FRAMES):
             continue
         launches = [call for call, time in submissions if start <= time < end]
-        if len(launches) != 1:
+        # A clocked exposure spans multiple independently supplied pupils.
+        # The single-submission gate still applies to ordinary frame traces.
+        if not exposures and len(launches) != 1:
             raise ValueError(f"Expected one graph launch in {label} at {start}, got {len(launches)}")
         frame = [k for k in kernels if start <= k[4] < end]
-        if not frame or any(k[2] != launches[0] for k in frame):
+        if not frame or any(k[2] not in launches for k in frame):
             raise ValueError(f"Incomplete graph coverage in {label} at {start}")
         if timings is not None:
             for *_, name, duration in frame:
@@ -79,25 +84,26 @@ def write_timings(writer, frames, timings):
                              round(elapsed / count / 1000, 4), round(100 * elapsed / total, 4)))
 
 
-def main(paths, *, timings=False):
+def main(paths, *, timings=False, exposures=False):
     frames, launches, kernels = Counter(), Counter(), Counter()
     samples = defaultdict(lambda: defaultdict(list)) if timings else None
     for path in paths:
         with sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True) as db:
-            for label, count, total in check_trace(db, samples):
+            for label, count, total in check_trace(db, samples, exposures=exposures):
                 frames[label] += 1
                 launches[label] += count
                 kernels[label] += total
     # A profile may select individual plants. The capture gate always requires
     # the complete suite, including the separate noise-disabled optical replay.
-    expected = {label: FRAMES[label] for label in frames} if timings else FRAMES
+    suite = EXPOSURES if exposures else FRAMES
+    expected = {label: suite[label] for label in frames} if timings else suite
     if not frames or frames != expected:
         raise ValueError(f"Expected {expected}, observed {dict(frames)}")
     writer = csv.writer(sys.stdout, lineterminator="\n")
     if timings:
         return write_timings(writer, frames, samples)
     writer.writerow(("replay", "frames", "graph_launches_with_kernels", "captured_kernels"))
-    for label in FRAMES:
+    for label in suite:
         writer.writerow((label, frames[label], launches[label], kernels[label]))
 
 
@@ -105,6 +111,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--timings", action="store_true",
                         help="report per-kernel timings for the supplied replay profiles")
+    parser.add_argument("--exposures", action="store_true",
+                        help="check the clocked exposures with several source samples per frame")
     parser.add_argument("paths", nargs="+")
     args = parser.parse_args()
-    main(args.paths, timings=args.timings)
+    main(args.paths, timings=args.timings, exposures=args.exposures)

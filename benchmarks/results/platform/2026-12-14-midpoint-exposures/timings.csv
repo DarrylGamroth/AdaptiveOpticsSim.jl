@@ -1,0 +1,3 @@
+rule,samples_per_exposure,p50_ms,p95_ms,host_bytes,device_bytes
+endpoint,10,55.836166,57.5098485,0,0
+midpoint,5,27.9884295,28.8732439,0,0

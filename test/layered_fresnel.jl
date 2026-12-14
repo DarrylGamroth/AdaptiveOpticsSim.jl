@@ -178,7 +178,7 @@ function layered_graph_checks(storage)
             source_photon_irradiance_m2_s=100, photon_rate_schema="test.rate/1")
         links = (link(:sky => :atmosphere_opd, :sh => :opd),
             link(:sky => :atmosphere_amplitude, :sh => :amplitude))
-        build(sh, bindings=links) = algorithm_graph((atmosphere, sh); name=:layered,
+        build(sh, bindings=links; sky=atmosphere) = algorithm_graph((sky, sh); name=:layered,
             links=bindings,
             outputs=(graph_output(:opd, :sky => :atmosphere_opd),
                 graph_output(:amplitude, :sky => :atmosphere_amplitude),
@@ -224,6 +224,25 @@ function layered_graph_checks(storage)
             @test all(iszero, Array(graph_output(graph, Val(:amplitude))))
             step_graph!(graph)
             @test Array(graph_output(graph, Val(:rate))) == frames[1]
+        end
+        # Each altitude has its own wind. Sampling the screen at half a
+        # step must agree with propagation at the matching odd 1 ms epoch.
+        mid = multilayer_atmosphere_opd_node(:sky; settings..., fresnel..., guard...,
+            sample_at=:midpoint, atmosphere_step=0.002)
+        execution = storage === Array ? StreamGraphExecution() : CapturedGraphExecution()
+        candidate = prepare_algorithm_graph(build(sensor(fresnel.source_wavelength_m);
+            sky=mid); target, execution)
+        function field(graph)
+            amplitude = Array(graph_output(graph, Val(:amplitude)))
+            opd = Array(graph_output(graph, Val(:opd)))
+            return amplitude .* cispi.(2 .* opd ./ fresnel.source_wavelength_m)
+        end
+        reset_graph!(streamed)
+        for _ in 1:3
+            step_graph!(streamed)
+            step_graph!(candidate)
+            @test field(candidate) ≈ field(streamed) rtol=1e-4
+            step_graph!(streamed)
         end
     end
 end

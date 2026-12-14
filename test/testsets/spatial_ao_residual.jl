@@ -13,13 +13,50 @@ function spatial_ao_test_keywords(; T=Float32)
 end
 
 function spatial_ao_test_graph(rejection; T=Float32, target=Backends.HostComputeDevice(),
-        execution=StreamGraphExecution())
+        execution=StreamGraphExecution(), kwargs...)
     node = spatial_ao_residual_node(:residual;
-        spatial_ao_test_keywords(; T)..., rejection,
+        spatial_ao_test_keywords(; T)..., kwargs..., rejection,
         residual_opd_schema="test.spatial-ao-residual-opd-m/1")
     definition = algorithm_graph((node,); name=:spatial_ao_residual,
         outputs=(graph_output(:opd, :residual => :residual_opd),))
     return prepare_algorithm_graph(definition; target, execution)
+end
+
+function check_atmosphere_midpoints(target, execution, T)
+    rejection = SpatialAORejection(control_cutoff_cycles_per_m=1, residual_amplitude=0.25)
+    settings = (; T, target, low_frequency_completion=true,
+        source_separation_arcsec=3, source_position_angle_deg=35)
+    # Two 10 ms exposures. An independent endpoint graph at 1 ms supplies
+    # the odd epochs 1, 3, …, 19 ms, including the first step after reset.
+    fine = spatial_ao_test_graph(rejection; settings...)
+    mid = spatial_ao_test_graph(rejection; settings..., execution,
+        sample_at=:midpoint, atmosphere_step=0.002)
+    if execution isa CapturedGraphExecution
+        @test captured_graph_node_count(mid) == 1
+    end
+    frame(g) = Array(graph_output(g, Val(:opd)))
+    expected = map(1:20) do _
+        step_graph!(fine)
+        frame(fine)
+    end
+    @test expected[1] != expected[2]
+    actual = map(1:10) do i
+        step_graph!(mid)
+        image = frame(mid)
+        @test image ≈ expected[2i - 1] rtol=200eps(T)
+        image
+    end
+    reset_graph!(mid)
+    for image in actual
+        step_graph!(mid)
+        @test frame(mid) == image
+    end
+end
+
+@testset "Moving screens at the midpoint of each source interval" begin
+    for T in (Float32, Float64)
+        check_atmosphere_midpoints(Backends.HostComputeDevice(), StreamGraphExecution(), T)
+    end
 end
 
 @testset "spatial AO rejection admission" begin
@@ -165,6 +202,13 @@ end
     step_graph!(parsed)
     step_graph!(native)
     @test graph_output(parsed, Val(:opd)) == graph_output(native, Val(:opd))
+    config["sample_at"] = "midpoint"
+    mid = prepare_algorithm_graph(load_algorithm_graph(document))
+    step_graph!(mid)
+    @test graph_output(mid, Val(:opd)) != graph_output(native, Val(:opd))
+    config["sample_at"] = "invalid"
+    @test_throws AlgorithmGraphError load_algorithm_graph(document)
+    delete!(config, "sample_at")
     for key in ("control_cutoff_cycles_per_m", "residual_amplitude", "residual_opd_schema")
         value = pop!(config, key)
         @test_throws AlgorithmGraphError load_algorithm_graph(document)

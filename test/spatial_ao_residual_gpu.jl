@@ -66,6 +66,7 @@ include("testsets/spatial_ao_residual.jl")
 end
 
 @testset "spatial AO residual captured replay" begin
+    check_atmosphere_midpoints(target, CapturedGraphExecution(), Float32)
     rejection = SpatialAORejection(control_cutoff_cycles_per_m=1,
         residual_amplitude=0.25)
     ordinary = spatial_ao_test_graph(rejection; target)

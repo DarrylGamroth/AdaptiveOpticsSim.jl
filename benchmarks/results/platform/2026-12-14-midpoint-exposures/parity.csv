@@ -1,0 +1,3 @@
+rule,max_relative_image_error,max_relative_flux_error
+endpoint,5.296730133804816e-6,2.830588139238708e-6
+midpoint,5.320977466544361e-6,2.8373113930033687e-6
