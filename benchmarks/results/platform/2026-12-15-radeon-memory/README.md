@@ -659,6 +659,115 @@ invalidation probe, time the `precompile` statement for the affected
 Compare with AMDGPU alone and with the driver's imports. The signature
 depends on Julia and GPUCompiler versions.
 
+## Precompiling instrument configuration and ZEMAX preparation
+
+This comparison started at AOS `c5b77025` on `main`, with only unrelated
+untracked FFT results present. The RTC `codex/instrument-latency`
+worktree started clean at `a4c0df04` and ended at `5bb10c40`. Proper
+stayed at `a31961e`. The simulations used the same local input files at
+`63de441` with pre-existing changes. No calibration or optical parameters changed.
+
+### First configuration and preparation
+
+The [measurements](instrument-startup.csv) cover a fresh process per
+instrument, revision and backend with package caches already built. The
+table uses the first timed pair, including the GPI2 CPU sample discussed
+below. Configuration includes loading, settings and graph resolution.
+Preparation adds system construction, including capture on the Radeon.
+Both exclude imports, device initialization and the first frame. Host
+allocation totals include compilation and use decimal MB.
+
+| Graph | Backend | Configuration (s) | Configuration (MB) | Preparation (s) |
+| --- | --- | ---: | ---: | ---: |
+| SPIDERS | CPU | 10.64 → 8.80 | 898 → 391 | 24.12 → 27.22 |
+| GPI2 | CPU | 28.61 → 25.95 | 1,946 → 1,318 | 54.17 → 51.11 |
+| SPIDERS | Radeon | 15.58 → 9.24 | 1,382 → 478 | 57.38 → 66.58 |
+| GPI2 | Radeon | 31.21 → 18.26 | 2,587 → 1,427 | 78.51 → 65.35 |
+
+The first configuration used 32–65% fewer host bytes. Full preparation
+used 16.6–21.3% fewer host bytes with unchanged device allocation totals.
+The host was shared. SPIDERS system construction alone grew from 41.80
+to 57.34 s on the Radeon. On the repeat it took 52.43 s, with
+8.01 s for configuration and 60.44 s overall. Both SPIDERS observations
+exceeded the original 57.38 s. These individual trials show no end-to-end
+speedup for SPIDERS. The build used about 4.09 GB of host allocations in
+all three runs.
+
+### Where compilation moved
+
+The [separate traces](configuration-traces.csv) use AMDGPU imports and
+time each configuration stage independently. The RTC workload parses a
+small in-memory response graph and exercises scalar and array settings.
+After loading the GPU array methods, loader and settings recompilation
+records fell from 25 to zero for SPIDERS and 28 to zero for GPI2 with
+RTC alone. First-time compilation still occurs. Traced settings
+allocations fell from 302 to 1.37 MB and from 423 to 1.19 MB respectively.
+
+AOS then precompiled provenance validation and component preparation
+for the mapping type returned by its strict YAML reader. No instrument
+files are read at precompile time. Relative to RTC alone, traced loader
+allocations fell from 714 to 319 MB for SPIDERS and from 1,512 to 1,021 MB
+for GPI2. The two signatures were cached with AOS and YAML alone.
+Probing after each import showed that HIL, then RTC, could each invalidate
+both. A separate probe of the loaded CPU stack found that adding AMDGPU
+also invalidated both. The Proper and FITSIO probes showed no invalidation.
+The combined GPI2 trace includes two recompilations during loading,
+taking 0.83 s for provenance and 0.98 s for component preparation.
+SPIDERS recorded none. These findings depend on the import sequence
+and package set.
+
+The RTC host and AMDGPU extension images grew by 0.56 and 4.09 MiB.
+The AOS YAML extension grew by 6.33 MiB. The incremental rebuild and
+import runs took 78 s for RTC and 65 s for AOS on this host.
+
+### Parity and reproduction
+
+The full declaration, resolved settings and selected graph document
+matched the saved CPU inputs exactly. All three reset and replay cycles
+reproduced each process's first frame bit for bit. Both Radeon graphs
+captured every node (2 and 12) and replayed with zero host and device
+allocations. Warm reset still used 128 host bytes for GPI2. CPU replay
+remained at zero bytes for SPIDERS and 24,624 bytes for GPI2. Warm
+configuration and replay reported zero compilation time.
+
+The Radeon fields and images matched their own baselines exactly. With
+identical CPU phase screens, the largest relative errors against CPU
+across the two instruments were 1.34 × 10⁻⁶ for the complex field,
+1.82 × 10⁻⁶ for images and 1.39 × 10⁻⁶ for total flux. The SPIDERS CPU
+outputs matched exactly.
+
+The first GPI2 CPU run after the changes failed a stricter cross-process
+bitwise check after timing. Its error columns are empty. With identical
+phase screens, three subsequent processes matched the baseline complex
+field and science intensity exactly. The Pyramid photon-rate image differed
+by at most 9.03 × 10⁻⁸ in relative L² norm and 2.38 × 10⁻⁸ in total flux.
+The within-process reset checks remained exact. In a separate experiment
+the binding guard correctly rejected changing FFT plans on a prepared
+sensor. Preparing a fresh binding for each of three FFTW plan pairs
+with fixed input reproduced differences of 9.08 × 10⁻⁸ to 1.05 × 10⁻⁷
+in image norm. Restoring the original plans restored the exact output.
+This accounts for the scale of variation. The first process's plans
+were not recorded.
+
+Run the `zemax` selector and RTC's `test/captured_optical_preparation.jl`
+with `PIPEWIREAORTC_TEST_BACKEND=cpu` and `amdgpu` in separate processes.
+The ZEMAX selector passed 608 checks and RTC passed 256 core checks,
+300 CPU optical checks and 308 Radeon optical checks.
+
+Use Julia 1.13.5, AMDGPU 2.13.1 and the resolved `idle-capture-20261215/current`
+environment with one Julia, BLAS and FFT thread. Set `RUN` to the local
+`instrument-compile-20261215` directory, which contains the measurement
+driver, logs and stage traces. Set `WORK` to a fresh scratch directory
+and `ENVIRONMENT` to the resolved project directory. From the AOS
+root, run `bash "$RUN/reproduce.sh" save "$WORK" "$ENVIRONMENT"` before
+the changes and repeat with `check` using the same scratch directory and
+resolved environment. The driver pins CPUs 6 and 8, measures SPIDERS
+`fitted-no-ghosts/llowfs` and GPI2 `optical-reference` in reverse order
+on the second pass, and checks fields, images and flux against the saved
+inputs. For separate traces run `stages.jl` with
+`--trace-compile=stderr --trace-compile-timing`, the definition path,
+graph name, `amd` and the saved input file. CUDA remained unloaded.
+
 ## Numerical checks
 
 Relative L² gates were 5 × 10⁻⁴ for fields and images and 5 × 10⁻⁵ for

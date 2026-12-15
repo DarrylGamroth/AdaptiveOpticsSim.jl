@@ -43,8 +43,14 @@ include("zemax_preparation.jl")
 include("zemax_components.jl")
 
 @compile_workload begin
-    _read_strict_yaml(IOBuffer("schema_version: 1\nnodes: [{name: lens, focal_length_m: 0.1}]"),
-        AlgorithmGraphError)
+    let input = IOBuffer("schema_version: 1\nnodes: [{name: lens, focal_length_m: 0.1}]")
+        mapping = typeof(_read_strict_yaml(input, AlgorithmGraphError))
+        # Both calls require real files. Compile their decoded YAML signatures
+        # without opening a prescription or generating optical assets.
+        precompile(Zemax.validate_provenance, (String, mapping))
+        precompile(component_preparation_inputs,
+            (String, String, String, mapping, mapping, Bool))
+    end
 end
 
 end

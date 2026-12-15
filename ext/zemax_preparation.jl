@@ -336,8 +336,12 @@ end
 function preparation_inputs(root; catalog_dir=nothing, frozen=false, settings=Dict())
     root = realpath(root)
     (; definition_path, instrument_path, definition, instrument, recipe_path) = preparation_source(root)
-    recipe_path === nothing && return component_preparation_inputs(root,
-        definition_path, instrument_path, definition, instrument; catalog_dir, frozen)
+    if recipe_path === nothing
+        catalog_dir === nothing || throw(ArgumentError(
+            "component recipes declare explicit hashed catalogs; catalog_dir is only for standalone preparation"))
+        return component_preparation_inputs(root, definition_path, instrument_path,
+            definition, instrument, frozen)
+    end
     definition["defaults"] = selected_settings(definition["defaults"], settings)
     validate_pupil_precision(definition)
     model = Zemax.load_model(recipe_path)

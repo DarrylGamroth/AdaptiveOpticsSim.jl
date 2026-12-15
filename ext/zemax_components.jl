@@ -114,9 +114,8 @@ end
 
 # Authored graphs stay symbolic. RTC expands settings, profiles, responses and
 # component imports after loading these exact raw copies.
-function component_preparation_inputs(root, definition_path, instrument_path, definition, instrument;
-        catalog_dir=nothing, frozen=false)
-    catalog_dir === nothing || throw(ArgumentError("component recipes declare explicit hashed catalogs; catalog_dir is only for standalone preparation"))
+function component_preparation_inputs(root, definition_path, instrument_path,
+        definition, instrument, frozen)
     reference = component_prescription(root, instrument)
     source_path = physical_reference(root, reference)
     components = get(definition, "components", nothing)

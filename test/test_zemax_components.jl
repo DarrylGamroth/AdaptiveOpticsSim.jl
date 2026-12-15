@@ -222,6 +222,10 @@ end
         @test !ispath(joinpath(root, "generated"))
         @test_throws ArgumentError ZCOMP.prepare_component(root, "recipe.yaml", "relay";
             settings=COMPONENT_SETTINGS, diameter_m=0.04, frozen=true)
+        # A standalone catalog directory must never override a component's
+        # declared catalogs, even before the first snapshot is written.
+        @test_throws ArgumentError ZCOMP.prepare(root; catalog_dir=root, yamlfmt="true")
+        @test !ispath(joinpath(root, "generated"))
         ZCOMP.prepare(root; yamlfmt="true")
         receipt = ZCOMP.validate_provenance(root)
         # Provenance still checks both files, but should not build a second
