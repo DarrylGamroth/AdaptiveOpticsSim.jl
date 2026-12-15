@@ -158,18 +158,15 @@ function _require_matching_formats(source, destination, context::AbstractString)
     ))
 end
 
-@inline _parameter_endpoint_keys(::Tuple{}) = ()
-@inline _parameter_endpoint_keys(parameters::Tuple) = (
-    (_node_name(first(parameters).endpoint), _port_name(first(parameters).endpoint)),
-    _parameter_endpoint_keys(Base.tail(parameters))...,
-)
+_binding_key(binding::SparseParameterBinding) =
+    (_node_name(binding.endpoint), _port_name(binding.endpoint))
 
 function _validate_parameters!(
     nodes::NamedTuple,
     parameters::Tuple,
     target::AbstractComputeDevice,
 )
-    keys = _parameter_endpoint_keys(parameters)
+    keys = map(_binding_key, parameters)
     length(keys) == length(unique(keys)) || throw(AlgorithmGraphError(
         "each sparse parameter port may be initialized at most once",
     ))
@@ -321,16 +318,15 @@ function _prepared_graph_inputs(
     return _named_tuple(_boundary_names(definition.inputs), prepared, "graph input")
 end
 
-function _node_ordinal(names::Tuple, sought::Symbol, ordinal::Int=1)
-    isempty(names) && throw(AlgorithmGraphError(
+function _node_ordinal(names::Tuple, sought::Symbol)
+    ordinal = findfirst(==(sought), names)
+    isnothing(ordinal) && throw(AlgorithmGraphError(
         "algorithm graph has no node named $sought",
     ))
-    first(names) === sought && return ordinal
-    return _node_ordinal(Base.tail(names), sought, ordinal + 1)
+    return ordinal
 end
 
-function _ordered_graph_nodes(nodes::NamedTuple, links::Tuple)
-    names = keys(nodes)
+function _graph_node_order(names::Tuple, links::Tuple)
     predecessors = zeros(Int, length(names))
     successors = [Int[] for _ in names]
     for direct in links
@@ -357,8 +353,7 @@ function _ordered_graph_nodes(nodes::NamedTuple, links::Tuple)
             predecessors[destination] -= 1
         end
     end
-    ordered_names = Tuple(names[index] for index in order)
-    return NamedTuple{ordered_names}(map(name -> getproperty(nodes, name), ordered_names))
+    return Tuple(names[index] for index in order)
 end
 
 function _validated_link_format(nodes, link, kind)
@@ -499,79 +494,32 @@ end
 @inline _binding_key(binding::_PreparedInputBinding) =
     (_node_name(binding.destination), _port_name(binding.destination))
 
-@inline _binding_keys(::Tuple{}) = ()
-@inline _binding_keys(bindings::Tuple) =
-    (_binding_key(first(bindings)), _binding_keys(Base.tail(bindings))...)
-
 function _require_unique_destinations(bindings::Tuple)
-    keys = _binding_keys(bindings)
+    keys = map(_binding_key, bindings)
     length(keys) == length(unique(keys)) || throw(AlgorithmGraphError(
         "each frame-data input must have exactly one graph input, direct link, or delayed link",
     ))
     return nothing
 end
 
-@inline function _binding_matches(
-    binding::_PreparedInputBinding,
-    ::AlgorithmPortReference{Node,Port},
-) where {Node,Port}
-    return _node_name(binding.destination) === Node &&
-           _port_name(binding.destination) === Port
-end
-
-function _require_input_binding(::Tuple{}, reference::AlgorithmPortReference)
-    throw(AlgorithmGraphError(
-        "frame-data input $(_node_name(reference)) => $(_port_name(reference)) is unconnected",
-    ))
-end
-
-function _require_input_binding(bindings::Tuple, reference::AlgorithmPortReference)
-    binding = first(bindings)
-    _binding_matches(binding, reference) && return binding.values
-    return _require_input_binding(Base.tail(bindings), reference)
-end
-
-@inline _bind_node_inputs(node_name::Symbol, ::Tuple{}, bindings) = ()
-@inline function _bind_node_inputs(node_name::Symbol, contracts::Tuple, bindings)
-    contract = first(contracts)
-    reference = AlgorithmPortReference(node_name, _port_name(contract))
-    return (
-        _require_input_binding(bindings, reference),
-        _bind_node_inputs(node_name, Base.tail(contracts), bindings)...,
-    )
-end
-
-@inline function _parameter_binding_matches(
-    binding::SparseParameterBinding,
-    ::AlgorithmPortReference{Node,Port},
-) where {Node,Port}
-    return _node_name(binding.endpoint) === Node &&
-           _port_name(binding.endpoint) === Port
-end
-
-function _require_parameter_binding(::Tuple{}, reference::AlgorithmPortReference)
-    throw(AlgorithmGraphError(
-        "sparse parameter $(_node_name(reference)) => $(_port_name(reference)) is unbound",
-    ))
-end
-
-function _require_parameter_binding(
-    bindings::Tuple,
-    reference::AlgorithmPortReference,
+# Resolve endpoints only during admission. Specializing the search on every
+# remaining tuple of graph bindings multiplies compilation work across nodes.
+Base.@nospecializeinfer function _bound_value(
+    @nospecialize(bindings::Tuple), node::Symbol, port::Symbol, role::Symbol,
 )
-    binding = first(bindings)
-    _parameter_binding_matches(binding, reference) && return binding.values
-    return _require_parameter_binding(Base.tail(bindings), reference)
+    for binding in bindings
+        _binding_key(binding) == (node, port) && return binding.values
+    end
+    message = role === :input ? "frame-data input $node => $port is unconnected" :
+        "sparse parameter $node => $port is unbound"
+    throw(AlgorithmGraphError(message))
 end
 
-@inline _bind_node_parameters(node_name::Symbol, ::Tuple{}, bindings) = ()
-@inline function _bind_node_parameters(node_name::Symbol, contracts::Tuple, bindings)
-    contract = first(contracts)
-    reference = AlgorithmPortReference(node_name, _port_name(contract))
-    return (
-        _require_parameter_binding(bindings, reference),
-        _bind_node_parameters(node_name, Base.tail(contracts), bindings)...,
-    )
+function _bind_ports(node, contracts, bindings, role)
+    names = _port_names(contracts)
+    buffers = map(port -> _bound_value(bindings, node, port, role), names)
+    label = role === :input ? "algorithm input port" : "sparse parameter port"
+    return _named_tuple(names, buffers, label)
 end
 
 """One prepared graph-node owner and its exact named buffer bindings."""
@@ -746,28 +694,13 @@ function _prepare_exact_node(
     bindings::Tuple,
     parameter_bindings::Tuple,
     target::AbstractComputeDevice,
-    previous::NamedTuple,
+    previous,
 ) where {Name,Node}
-    input_contracts = _data_input_contracts(values(node.ports))
-    input_values = _bind_node_inputs(Name, input_contracts, bindings)
-    inputs = _named_tuple(
-        _port_names(input_contracts),
-        input_values,
-        "algorithm input port",
-    )
-    parameter_contracts = _parameter_contracts(values(node.ports))
-    parameter_values = _bind_node_parameters(
-        Name,
-        parameter_contracts,
-        parameter_bindings,
-    )
-    parameters = _named_tuple(
-        _port_names(parameter_contracts),
-        parameter_values,
-        "sparse parameter port",
-    )
+    ports = values(node.ports)
+    inputs = _bind_ports(Name, _data_input_contracts(ports), bindings, :input)
+    parameters = _bind_ports(Name, _parameter_contracts(ports), parameter_bindings, :parameter)
     owner = _prepare_with_reuse(
-        hasproperty(previous, Name) ? getproperty(previous, Name).owner : nothing,
+        previous,
         Node,
         node.config,
         node.props,
@@ -790,46 +723,20 @@ function _prepare_exact_node(
     )
 end
 
-@inline _prepare_exact_nodes(
-    ::Tuple{},
-    ::Tuple{},
-    bindings,
-    parameter_bindings,
-    target,
-    ::Tuple{},
-    previous,
-) = ()
-@inline function _prepare_exact_nodes(
-    nodes::Tuple,
-    outputs::Tuple,
-    bindings,
-    parameter_bindings,
-    target,
-    contexts::Tuple,
-    previous,
+# Select a single node before entering its device context. The closure must
+# not capture the remaining graph or specialize on its topological order.
+function _prepare_exact_nodes(
+    order, nodes, outputs, bindings, parameter_bindings, target, contexts, previous,
 )
-    prepared = _with_prepared_device_execution_context(first(contexts)) do
-        _prepare_exact_node(
-            first(nodes),
-            first(outputs),
-            bindings,
-            parameter_bindings,
-            target,
-            previous,
-        )
+    return ntuple(length(order)) do i
+        name = order[i]
+        node = getproperty(nodes, name)
+        output = getproperty(outputs, name)
+        source = hasproperty(previous, name) ? getproperty(previous, name).owner : nothing
+        _with_prepared_device_execution_context(contexts[i]) do
+            _prepare_exact_node(node, output, bindings, parameter_bindings, target, source)
+        end
     end
-    return (
-        prepared,
-        _prepare_exact_nodes(
-            Base.tail(nodes),
-            Base.tail(outputs),
-            bindings,
-            parameter_bindings,
-            target,
-            Base.tail(contexts),
-            previous,
-        )...,
-    )
 end
 
 function _prepare_graph_outputs(
@@ -917,7 +824,7 @@ function _prepare_algorithm_graph(
         definition.links,
         target,
     )
-    ordered_nodes = _ordered_graph_nodes(admitted_nodes, definition.links)
+    order = _graph_node_order(keys(admitted_nodes), definition.links)
     prepared_delays, delayed_values = _prepare_delayed_links(
         definition.delayed_links,
         admitted_nodes,
@@ -944,15 +851,16 @@ function _prepare_algorithm_graph(
 
     try
         node_values = _prepare_exact_nodes(
-            values(ordered_nodes),
-            map(name -> getproperty(node_outputs, name), keys(ordered_nodes)),
+            order,
+            admitted_nodes,
+            node_outputs,
             bindings,
             definition.parameters,
             target,
             execution_preparation.node_contexts,
             previous,
         )
-        nodes = NamedTuple{keys(ordered_nodes)}(
+        nodes = NamedTuple{order}(
             _prepare_output_nodes(node_values, definition, execution),
         )
         outputs = _prepare_graph_outputs(

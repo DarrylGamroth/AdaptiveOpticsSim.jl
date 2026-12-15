@@ -345,6 +345,151 @@ lazy train already retained compact axes. Direct construction avoids
 building a temporary quadrant and testing every product to recover them.
 The new gain applies during preparation.
 
+## Graph construction and instrument configuration
+
+The baseline used local AOS `27c6f97b`, Proper `a31961e` and PipeWireAORTC
+`22c2c62f`. The candidate used the AOS changes here and PipeWireAORTC
+`f04b2b30` on `codex/instrument-latency`. Both arms used the same Proper,
+resolved dependency versions and generated instrument definitions. The
+earlier results above used the registered RTC, so compare within this series.
+
+Each [graph driver](graph.jl) process started with package caches built.
+Declaration covers file loading, settings and graph selection. System covers
+bindings, graph construction, warmup, reset and HIP capture. Preparation
+combines those two intervals. Julia compilation time is part of this total.
+Imports and device initialization are separate.
+
+### First preparation
+
+| Series and graph | Declaration, s | System, s | Preparation, s | Julia compilation, s |
+| --- | ---: | ---: | ---: | ---: |
+| Original order, SPIDERS | 17.51 → 17.16 | 50.38 → 65.92 | 67.88 → 83.08 | 63.79 → 78.60 |
+| Original order, GPI2 | 50.35 → 46.43 | 68.94 → 82.74 | 119.29 → 129.16 | 113.90 → 121.41 |
+| Reverse order, SPIDERS | 15.31 → 14.44 | 40.47 → 45.27 | 55.77 → 59.71 | 52.55 → 56.22 |
+| Reverse order, GPI2 | 31.62 → 22.97 | 49.63 → 41.96 | 81.25 → 64.93 | 77.31 → 61.07 |
+| Fixed affinity, SPIDERS | 14.10 → 10.26 | 41.22 → 36.84 | 55.32 → 47.10 | 51.77 → 43.62 |
+| Fixed affinity, GPI2 | 29.00 → 22.36 | 50.85 → 42.73 | 79.84 → 65.08 | 75.28 → 60.52 |
+
+All arrows show baseline → candidate. The [first series](compilation-latency.csv)
+ran the baseline first. Both graphs got slower overall. Imports also rose
+from 5.55 to 8.33 s for SPIDERS and 6.47 to 9.55 s for GPI2. We repeated
+the first build in reverse order and then baseline first with both processes
+restricted to logical CPUs 6 and 8. The [counter runs](compilation-counters.csv)
+used one fresh process per revision per graph. They include CPU instructions
+and cycles in user space for the whole process, including imports, device
+initialization and verification. They do not isolate the compiler or measure
+GPU instructions.
+
+With fixed affinity, first preparation fell by 14.9% for SPIDERS and
+18.5% for GPI2. Declaration time fell in all three untraced comparisons.
+The overall timing was sensitive to the run, especially for SPIDERS.
+These are single pairs on a shared host. The size of the speedup remains
+uncertain.
+
+First preparation consistently allocated less host memory. SPIDERS went
+from 6.32 to 5.40 GiB (14.5%) and GPI2 from 7.85 to 6.42 GiB (18.2%).
+User-space CPU instructions fell by 5.3–5.4% for SPIDERS and 14.0% for
+GPI2 across both counter runs.
+
+### Repeated preparation and replay
+
+| Graph | Warm preparation, ms | Resolved graph, ms | Reset, ms | Replay, ms |
+| --- | ---: | ---: | ---: | ---: |
+| SPIDERS low-order | 1,362 → 1,663 | 940 → 900 | 0.34 → 0.36 | 34.92 → 39.75 |
+| GPI2 optical reference | 1,072 → 1,366 | 251 → 425 | 1.94 → 2.02 | 55.70 → 57.79 |
+
+These are medians of five subsequent trials from the first series.
+The resolved graph skips instrument loading. Warm GPI2 declaration
+allocations fell by 16.9 MiB. Device allocations for preparation were
+unchanged at 94.75 MiB for SPIDERS and 437.20 MiB for GPI2.
+
+### What compiled
+
+Julia's `--trace-compile-timing` ran separately from the measurements.
+A record can include multiple inlined methods. A method disappearing
+from the trace does not by itself show how much wall time was saved.
+
+- The baseline topological sort specialized a mapping of names over the
+  full admitted node tuple. It also built a second tuple of outputs in the
+  same order. The new sort returns names. Preparation selects each node,
+  output and optional source by name before entering its device context.
+- A single cold lookup resolves each frame or parameter binding by node
+  and port. This avoids separately compiling searches for every remaining
+  tail of the binding tuple. Each prepared owner still holds concrete
+  named tuples. Capture, reset and frame execution use the same paths.
+- The optical cache decision runs before specializing on the detailed
+  train. ZEMAX provenance checks still parse and validate both snapshots,
+  check hashes and compare the generated graphs. Only generation needs the
+  ordered glass and prescription documents for writing.
+- The RTC optics extension precompiles file loading by signature and
+  exercises settings, component expansion, bindings and graph construction
+  on a two-channel host response. The workload requires no instrument
+  files, GPU or running service.
+
+| Trace records | SPIDERS | GPI2 |
+| --- | ---: | ---: |
+| Total | 1,000 → 846 | 1,926 → 1,683 |
+| With `InstrumentConfiguration.` in the signature | 170 → 119 | 244 → 195 |
+| Ordering nodes, s | 0.516 → 0.012 | 2.639 → 0.020 |
+
+The ordering row sums records containing `_ordered_graph_nodes` before
+and `_graph_node_order` after. The separate GPI2 compilation for train
+cache selection on an unsupported grid disappeared.
+The large dictionary reversal for GPI2's glass catalog also disappeared.
+The remaining compilation records for `_prepare_graph_execution` total
+7.09 s and 8.53 s, and those mentioning `GPUCompiler.GPUInterpreter`
+total 6.58 s and 7.51 s for SPIDERS and GPI2 respectively. Both traces
+still include 32 recompilations.
+
+The RTC optics extension's package image grew from 0.25 to 13.29 MiB.
+The AOS Proper extension grew from 9.97 to 19.10 MiB. Rebuilding the
+affected caches and importing all benchmark packages took 95.1 s while
+tests were also running. That is a one-time observation including imports.
+It does not isolate the incremental cost of either workload.
+
+### Verification of the latency changes
+
+All runs captured both SPIDERS nodes or all 12 GPI2 nodes. The first
+frame and the frame after reset agreed exactly in each trial. All fresh
+processes reproduced the previous Radeon sums of 3,175.64537897 for
+low-order intensity and 102,743,656.92042 for photon rate.
+The five warmed frames and replays per
+graph used zero host and device bytes. Warm GPI2 resets allocated 128 host
+bytes apiece on both revisions. These checks compare runs on the Radeon.
+The previous section records the matched-input CPU reference.
+
+The CPU input-copy, algorithm graph and ZEMAX selectors passed 3,169
+checks, including an eleven-node graph with reversed declarations and
+distinct parameter bindings, snapshot validation and deterministic
+regeneration. AOS passed 963 Radeon checks. RTC passed 179 component,
+binding and settings checks without AOS, then 298 CPU optical integration
+checks with the extension loaded. CUDA stayed unloaded.
+
+### Reproducing the latency measurements
+
+The local run directory `graph-latency-20261215` holds the resolved
+environment, raw timings, import profiles and compilation traces. AOS and
+Proper started on local main. The repeat runs used a detached AOS
+baseline. The RTC used a separate worktree for the candidate. Untracked
+AOS FFT pair results and local application edits were left untouched.
+
+Use the environment below with all three local packages developed. Build
+caches before timing, then repeat the two `graph.jl` commands below in
+fresh Julia processes. For the separate traces add
+`--trace-compile-timing --trace-compile=<instrument>.txt` before the
+script path. No custom system image was used.
+
+The fixed-affinity counter run used the following command. Omit
+`taskset -c 6,8` for the unrestricted run and substitute
+`"$GPI2" optical-reference photon_rate` for the second graph.
+
+```sh
+perf stat -x, -e instructions:u,cycles:u -- taskset -c 6,8 \
+    julia --startup-file=no -t1 --project="$RUN/env" \
+    -e 'include(ARGS[1]); GC.gc(true); sample_graph(1, ARGS[2], ARGS[3], Symbol(ARGS[4]))' \
+    "$HERE/graph.jl" "$SPIDERS" llowfs intensity
+```
+
 ## Numerical checks
 
 Relative L² gates were 5 × 10⁻⁴ for fields and images and 5 × 10⁻⁵ for

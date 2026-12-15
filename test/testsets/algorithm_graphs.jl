@@ -666,6 +666,25 @@ end
     @test all(>(0), graph_output(graph, :position))
 end
 
+@testset "Graph preparation keeps repeated ports and sparse parameters independent" begin
+    # Exercise the long-tuple path with a reversed declaration and the same
+    # port names on every node. Parameter order differs from execution order.
+    names = ntuple(i -> Symbol(:stage, i), 11)
+    nodes = map(reverse(names)) do name
+        algorithm_node(name, GraphTestGainDeclaration, GraphTestGainConfiguration(1))
+    end
+    links = ntuple(i -> link(names[i] => :output, names[i + 1] => :input), length(names) - 1)
+    gains = ntuple(i -> Float32[i == 3 ? 2 : i == 7 ? 3 : 1], length(names))
+    parameters = reverse(map((name, gain) -> sparse_parameter(name => :gain, gain), names, gains))
+    graph = prepare_algorithm_graph(algorithm_graph(nodes; links, parameters,
+        inputs=(graph_input(:drive, first(names) => :input, Float32[5]),),
+        outputs=(graph_output(:result, last(names) => :output),)))
+    @test keys(graph.nodes) == names
+    @test all(i -> prepared_graph_node(graph, names[i]).gain === gains[i], eachindex(names))
+    @test warmed_graph_step_allocation_bytes(graph) == 0
+    @test graph_output(graph, :result) == Float32[30]
+end
+
 @testset "portable algorithm graph direct links and sparse parameters" begin
     input = Float32[1, 2, 3]
     definition = algorithm_graph(

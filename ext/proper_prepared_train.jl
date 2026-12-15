@@ -89,7 +89,9 @@ function _prepare_train_multiplier(field, target)
     return copyto!(mask, samples)
 end
 
-function _prepare_train_execution(owner, target)
+# Decide whether to cache before compiling a lowering for every optical step.
+# Unsupported grids take the ordinary path without specializing on the train.
+Base.@nospecializeinfer function _prepare_train_execution(@nospecialize(owner), target)
     cache = AdaptiveOpticsSim.Optics._optical_train_cache(target, owner.workspace.wavefront.field)
     isnothing(cache) && return nothing
     any(step -> step.op in (:propagate, :propagate_to_focus), owner.plan.steps) || return nothing

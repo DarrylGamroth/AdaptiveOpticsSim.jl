@@ -224,6 +224,11 @@ end
             settings=COMPONENT_SETTINGS, diameter_m=0.04, frozen=true)
         ZCOMP.prepare(root; yamlfmt="true")
         receipt = ZCOMP.validate_provenance(root)
+        # Provenance still checks both files, but should not build a second
+        # ordered copy of either snapshot just to compare the graph documents.
+        ext = Base.get_extension(AdaptiveOpticsSim, :AdaptiveOpticsSimYAMLExt)
+        frozen = ext.preparation_inputs(root; frozen=true)
+        @test isnothing(frozen.catalog) && isnothing(frozen.resolved)
         @test all(read(joinpath(root, path)) == bytes for (path, bytes) in authored)
         generated = ["generated/production.yaml", "generated/optical-reference.yaml", "generated/simulation.yaml",
             "generated/optics/resolved.yaml", "generated/optics/glasses.yaml", "generated/optics/provenance.yaml"]

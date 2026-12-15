@@ -206,10 +206,13 @@ function component_preparation_inputs(root, definition_path, instrument_path, de
     outputs = vcat([first(graph) for graph in graphs],
         [ZEMAX_RESOLVED_PATH, ZEMAX_GLASSES_PATH, ZEMAX_PROVENANCE_PATH, ZEMAX_EXECUTION_PATH])
     validate_optical_outputs(root, sources, outputs; regenerated=[ZEMAX_RESOLVED_PATH, ZEMAX_GLASSES_PATH])
-    catalog = ordered(Dict("schema_version" => 2, "recipes" => catalogs))
+    # Validation reads and checks both snapshots above. Only generation
+    # writes them, and generated_yaml already orders each document.
+    catalog = frozen ? nothing :
+        Dict{String,Union{Int,typeof(catalogs)}}("schema_version" => 2, "recipes" => catalogs)
     return (; root, catalog, sources, base_sources=sources, variant_paths=Set{String}(),
-        graphs, glass_path, resolved_path, resolved=ordered(resolved),
-        execution_path, execution=ordered(execution), write_catalog=true)
+        graphs, glass_path, resolved_path, resolved=frozen ? nothing : resolved,
+        execution_path, execution=ordered(execution), write_catalog=!frozen)
 end
 
 function component_screen_length(value::Real)
