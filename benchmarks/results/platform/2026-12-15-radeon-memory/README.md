@@ -159,6 +159,72 @@ The timings are medians of ten alternating pairs with one construction,
 four 512² replays or two 1024² replays per block. Additional 17² and 18²
 checks covered the odd and even quadrant boundaries.
 
+## Captured graph preparation
+
+The [graph benchmark](graph.jl) ran each instrument in a fresh Julia
+process with existing package caches. It used AOS `0c468642`, Proper
+`d63ddc2` and the unmodified generated definitions at
+`adaptive-optics-simulations` `63de441`. Each process used the thread
+counts and local ROCm environment below. The [observations](graph-preparation.csv)
+separate the first call from five repeated builds. Each timing includes
+device synchronization. A full GC preceded each build outside the timer.
+
+| Graph | First preparation | Reported compilation | Warm preparation | Resolved graph only | Reset |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| SPIDERS low-order, 2 nodes | 73.45 s | 70.13 s | 1,373 ms | 857 ms | 0.35 ms |
+| GPI2 optical reference, 12 nodes | 112.73 s | 107.23 s | 1,164 ms | 216 ms | 1.90 ms |
+
+Preparation sums the declaration (load, settings and graph document)
+and system (bindings, graph construction, warmup, reset, HIP capture
+and instrument setup) for each trial. All repeated figures are medians.
+The resolved column separately calls `prepare_algorithm_graph` with the
+last definition. It still creates a fresh graph and capture. Imports
+(4.89 and 5.44 s), device setup (0.58 and 0.55 s) and the first public
+step (0.36 and 1.00 s) are outside preparation. Julia's `@timed`
+compilation and GC counters can overlap.
+
+Warm preparation allocated 1,042 MiB on the host and 146 MiB on the
+device for SPIDERS, and 322 and 439 MiB for GPI2. These are cumulative
+allocations reported by Julia and AMDGPU. Peak and retained memory
+were outside this experiment.
+
+GPI2 declaration alone took a median 702 ms. Reuse the resolved
+definition when its bindings and configuration remain valid. For a
+repeat with identical bindings and starting inputs, reset the existing
+graph. Both first-frame products (SPIDERS intensity and GPI2 photon rate)
+matched exactly after reset on all six trials. All nodes were captured.
+Warmed steps and replays allocated zero host and device bytes. Timed
+GPI2 resets reported 128 host bytes, with zero on SPIDERS. Neither
+reset allocated device memory.
+
+### Reusing fixed optical geometry
+
+The [train experiment](train.jl) built a fresh SPIDERS low-order train
+owner using the existing geometry argument. It shared only fixed masks
+and surface geometry in addition to the original plan and input bindings.
+Every owner had separate output, wavefront field and FFT scratch. The
+reference came from the captured graph. After poisoning each new output,
+the complex field and intensity matched the reference exactly. The parent
+graph also reproduced both products after reset.
+
+| Owner preparation | Median ms | Host MiB allocated | Device MiB allocated |
+| --- | ---: | ---: | ---: |
+| Recompute masks and surfaces | 745.76 | 557.9 | 141.2 |
+| Reuse masks and surfaces | 347.35 | 157.8 | 117.2 |
+
+Reuse was faster in all six alternating pairs after warmup. Individual
+times varied from 613 to 1,322 ms and from 207 to 937 ms respectively.
+The 53% reduction in median time applies only to this owner. The timers
+exclude binding allocation, enclosing graph capture and output checks.
+This experiment retained the original plan and device throughout. It
+does not establish reuse across different optics, sampling or devices.
+
+A separate SPIDERS compilation trace included 5.44 s for the declaration
+wrapper, 5.18 s for GPUCompiler inference machinery, 4.44 s for the
+runtime OPD train warmup method and 2.40 s for mask resampling. These
+are individual compilation records. The warmup method runs before
+HIP capture. The trace does not time HIP capture itself.
+
 ## Numerical checks
 
 Relative L² gates were 5 × 10⁻⁴ for fields and images and 5 × 10⁻⁵ for
@@ -218,6 +284,20 @@ This detects accidental aliasing and incorrect treatment of the Nyquist
 coordinate. The sensor regression also resizes a packed FFT stack to a
 grid with no padding and restores the original grid.
 
+### Regression check after the CPU changes
+
+The [CPU propagation work](../2026-12-15-cpu-propagation/README.md)
+exposed a dispatch error in Proper. Its new CPU phase loops accepted
+`StridedMatrix`. Julia includes dense arrays in that alias, and
+`ROCArray` inherits from `DenseArray` through GPUArraysCore. With scalar
+indexing disabled, the independent field batch and lazy phase tests
+both failed during preparation. Proper `d63ddc2` also requires
+`CPUBackend` for those two specializations.
+
+The rerun with AOS `0c468642` passed 1,677 CPU and 1,647 AMDGPU checks
+in Proper's prepared propagation selector. AOS passed all 953 AMDGPU
+Proper capture checks and 7,041 compiled path checks.
+
 ## Reproduction
 
 These comparisons used Julia 1.13.5, AMDGPU 2.13.1, KernelAbstractions
@@ -256,4 +336,19 @@ julia --startup-file=no --project="$RUN/env" "$RUN/lazy.jl"
 julia --startup-file=no --project="$RUN/env" "$RUN/lazy_extended.jl"
 julia --startup-file=no --project="$RUN/env" "$RUN/cal.jl" amd all
 julia --startup-file=no --project="$RUN/env" "$RUN/cal_final.jl" amd all reuse
+```
+
+The graph probes use the same environment. The last command traces
+compilation in a separate process so tracing stays outside the graph
+timings. The train comparison excludes the first pair in that process.
+
+```sh
+HERE=benchmarks/results/platform/2026-12-15-radeon-memory
+APPS=../adaptive-optics-simulations
+SPIDERS="$APPS/spiders/generated/fitted-no-ghosts/definition.yaml"
+GPI2="$APPS/gpi2/generated/simulation.yaml"
+julia --startup-file=no --project="$RUN/env" "$HERE/graph.jl" "$SPIDERS" llowfs intensity
+julia --startup-file=no --project="$RUN/env" "$HERE/graph.jl" "$GPI2" optical-reference photon_rate
+julia --startup-file=no --project="$RUN/env" --trace-compile="$RUN/compile.txt" \
+    --trace-compile-timing "$HERE/train.jl" "$SPIDERS" llowfs llowfs
 ```
