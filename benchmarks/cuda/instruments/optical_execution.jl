@@ -15,7 +15,7 @@ function phase_comparison(owner, target)
     a, b = phases(axes), phases(planes)
     @assert length(a) == length(b) && any(!isempty, a)
     for (axis, plane) in zip(a, b)
-        @assert axis isa Ext.TrainAxisPhase
+        @assert axis isa Proper.PhaseAxes
         @assert size(axis) == size(plane) && (isempty(plane) || all(plane .== axis))
     end
     masks = [mask for s in axes.segments if s isa Ext.TrainPropagationSegment

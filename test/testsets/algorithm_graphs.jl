@@ -35,9 +35,14 @@ G.reset_graph_node!(::Owner) = nothing
     graph = G.prepare_algorithm_graph(definition)
     ticket = G.step_graph_async!(graph)
     @test_throws G.AlgorithmGraphError G.reset_graph!(graph)
+    @test_throws G.AlgorithmGraphError G.prepare_algorithm_graph(definition; reuse=graph)
     G.wait_graph_step!(ticket)
     @test G.graph_output(graph, :result) == Float32[1, 1]
     G.step_graph!(graph)
+    @test G.graph_output(graph, :result) == Float32[2, 2]
+    fresh = G.prepare_algorithm_graph(definition; reuse=graph)
+    G.step_graph!(fresh)
+    @test G.graph_output(fresh, :result) == Float32[1, 1]
     @test G.graph_output(graph, :result) == Float32[2, 2]
     G.reset_graph!(graph)
     G.step_graph!(graph)

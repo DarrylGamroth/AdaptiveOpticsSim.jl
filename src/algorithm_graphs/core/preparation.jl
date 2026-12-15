@@ -736,12 +736,17 @@ function _synchronize_graph_execution_preparation!(
     return nothing
 end
 
+# Adapters may borrow only immutable preparation products. Matching a name
+# is insufficient to establish that the old configuration is still valid.
+_prepare_with_reuse(previous, args...) = prepare_graph_node(args...)
+
 function _prepare_exact_node(
     node::_AdmittedGraphNode{Name,Node},
     outputs::NamedTuple,
     bindings::Tuple,
     parameter_bindings::Tuple,
     target::AbstractComputeDevice,
+    previous::NamedTuple,
 ) where {Name,Node}
     input_contracts = _data_input_contracts(values(node.ports))
     input_values = _bind_node_inputs(Name, input_contracts, bindings)
@@ -761,7 +766,8 @@ function _prepare_exact_node(
         parameter_values,
         "sparse parameter port",
     )
-    owner = prepare_graph_node(
+    owner = _prepare_with_reuse(
+        hasproperty(previous, Name) ? getproperty(previous, Name).owner : nothing,
         Node,
         node.config,
         node.props,
@@ -791,6 +797,7 @@ end
     parameter_bindings,
     target,
     ::Tuple{},
+    previous,
 ) = ()
 @inline function _prepare_exact_nodes(
     nodes::Tuple,
@@ -799,6 +806,7 @@ end
     parameter_bindings,
     target,
     contexts::Tuple,
+    previous,
 )
     prepared = _with_prepared_device_execution_context(first(contexts)) do
         _prepare_exact_node(
@@ -807,6 +815,7 @@ end
             bindings,
             parameter_bindings,
             target,
+            previous,
         )
     end
     return (
@@ -818,6 +827,7 @@ end
             parameter_bindings,
             target,
             Base.tail(contexts),
+            previous,
         )...,
     )
 end
@@ -889,30 +899,12 @@ function _resolve_graph_execution(definition, target, execution)
     return something(execution, StreamGraphExecution())
 end
 
-"""
-    prepare_algorithm_graph(definition; target=HostComputeDevice(), execution=nothing)
-
-Admit every node's fixed ports, validate all exact formats and connections,
-allocate intermediate and delayed storage, then prepare every node against its
-exact frame-data buffers and startup sparse parameters in one concrete
-single-writer graph owner. Direct dependencies determine a fixed topological
-order, with declaration order breaking ties among ready nodes; direct cycles
-are rejected and delayed links do not constrain same-frame order. Every graph buffer must be native packed storage on
-the exact `target`; preparation never inserts an implicit host/device transfer.
-Execution defaults to a stream unless a node requires capture. An optical train
-on an accelerator requires capture of the entire graph, including both direct
-and delayed dependencies. Explicit stream policies are rejected in that case.
-`CapturedGraphExecution()` records the complete node and delayed-link sequence
-as one native device graph. Every node owner must explicitly satisfy the
-device-command-graph capture contract. `GroupedStreamGraphExecution` retains
-one context lane per node in the widest explicit group and inserts reusable
-same-device event dependencies between groups.
-"""
 function _prepare_algorithm_graph(
     definition::AlgorithmGraphDefinition,
     target::AbstractComputeDevice,
     context,
     execution,
+    previous,
 )
     admitted_nodes = _admitted_graph_nodes(definition)
     _validate_parameters!(admitted_nodes, definition.parameters, target)
@@ -958,6 +950,7 @@ function _prepare_algorithm_graph(
             definition.parameters,
             target,
             execution_preparation.node_contexts,
+            previous,
         )
         nodes = NamedTuple{keys(ordered_nodes)}(
             _prepare_output_nodes(node_values, definition, execution),
@@ -1005,9 +998,34 @@ function _prepare_algorithm_graph(
     end
 end
 
+"""
+    prepare_algorithm_graph(definition; reuse=nothing, target=HostComputeDevice(), execution=nothing)
+
+Admit every node's fixed ports, validate all exact formats and connections,
+allocate intermediate and delayed storage, then prepare every node against its
+exact frame-data buffers and startup sparse parameters in one concrete
+single-writer graph owner. Direct dependencies determine a fixed topological
+order, with declaration order breaking ties among ready nodes; direct cycles
+are rejected and delayed links do not constrain same-frame order. Every graph buffer must be native packed storage on
+the exact `target`; preparation never inserts an implicit host/device transfer.
+Execution defaults to a stream unless a node requires capture. An optical train
+on an accelerator requires capture of the entire graph, including both direct
+and delayed dependencies. Explicit stream policies are rejected in that case.
+`CapturedGraphExecution()` records the complete node and delayed-link sequence
+as one native device graph. Every node owner must explicitly satisfy the
+device-command-graph capture contract. `GroupedStreamGraphExecution` retains
+one context lane per node in the widest explicit group and inserts reusable
+same-device event dependencies between groups.
+
+Pass an idle prepared graph as `reuse` to share fixed resources on the same
+device when a node supports it. The device defaults to that graph's target.
+Every node gets new execution state and outputs. Inputs and parameters remain
+bound to the arrays supplied by the definition.
+"""
 function prepare_algorithm_graph(
     definition::AlgorithmGraphDefinition;
-    target::AbstractComputeDevice=HostComputeDevice(),
+    reuse::Union{Nothing,PreparedAlgorithmGraph}=nothing,
+    target::AbstractComputeDevice=isnothing(reuse) ? HostComputeDevice() : reuse.target,
     execution::Union{
         Nothing,
         StreamGraphExecution,
@@ -1015,6 +1033,11 @@ function prepare_algorithm_graph(
         CapturedGraphExecution,
     }=nothing,
 )
+    if !isnothing(reuse)
+        target == reuse.target || throw(AlgorithmGraphError("graph reuse requires the same device"))
+        (reuse.state.pending || reuse.state.failed) &&
+            throw(AlgorithmGraphError("graph reuse requires an idle, healthy graph"))
+    end
     policy = _resolve_graph_execution(definition, target, execution)
     context = _prepare_device_execution_context(target)
     return _with_prepared_device_execution_context(context) do
@@ -1024,6 +1047,7 @@ function prepare_algorithm_graph(
                 target,
                 context,
                 policy,
+                isnothing(reuse) ? (;) : reuse.nodes,
             )
         finally
             _synchronize_context!(context)

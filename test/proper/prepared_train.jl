@@ -23,21 +23,28 @@ function prepared_train_fixture(array,target,T,n; p=4, sampled_pupil=true, outsi
     bindings=(mask=T[.7+.1sin(.3i+.1j)^2 for i in 1:5,j in 1:6],
         phase=T[.04i-.02j for i in 1:5,j in 1:6])
     inputs=(opd=array(zeros(T,p,p)),amplitude=array(ones(T,p,p)),dm=array(zeros(T,5,6)))
-    function prepare()
+    function definition()
         node=proper_optical_train_node_factory(;T)(:optics,config,(;),bindings)
-        definition=algorithm_graph((node,);inputs=(graph_input(:opd,:optics=>:pupil_opd,inputs.opd),
+        return algorithm_graph((node,);inputs=(graph_input(:opd,:optics=>:pupil_opd,inputs.opd),
             graph_input(:amplitude,:optics=>:pupil_amplitude,inputs.amplitude),
             graph_input(:dm,:optics=>:dm,inputs.dm)),outputs=(graph_output(:intensity,:optics=>:output),))
-        prepare_algorithm_graph(definition;target,execution=StreamGraphExecution())
     end
-    return (;inputs,prepare)
+    prepare() = prepare_algorithm_graph(definition(); target, execution=StreamGraphExecution())
+    return (; inputs, prepare, definition, bindings)
 end
 
 function force_prepared_train(owner, target, cache; cache_masks)
     ext=Base.get_extension(AdaptiveOpticsSim,:AdaptiveOpticsSimProperExt)
     train=ext._scalar_train(owner);w=train.workspace
+    # Without cached surface multipliers, only scalar geometry and plans are
+    # needed. A disposable FFT or entrance-field write changes this sentinel.
+    sentinel = eltype(w.wavefront.field)(2, -3)
+    cache_masks || fill!(w.wavefront.field, sentinel)
     execution=ext._prepare_train_execution(train, target, cache; cache_masks)
     execution===nothing && error("fixture did not establish raw FFT storage")
+    if !cache_masks
+        @test all(==(sentinel), Array(w.wavefront.field))
+    end
     # Exercise the portable phase kernel on every backend, independently of
     # the cold device/shape policy that qualifies production selection.
     if eltype(w.wavefront.field)===ComplexF32
@@ -86,6 +93,40 @@ end
 function check_prepared_train(array,target;captured=false)
     ext=Base.get_extension(AdaptiveOpticsSim,:AdaptiveOpticsSimProperExt)
     backend=AdaptiveOpticsSim.Backends
+    @testset "Optical geometry reuse on $array" begin
+        fixture = prepared_train_fixture(array, target, Float32, 16)
+        definition = fixture.definition()
+        execution = captured ? CapturedGraphExecution() : StreamGraphExecution()
+        source = prepare_algorithm_graph(definition; target, execution)
+        train(g) = ext._scalar_train(AlgorithmGraphs.prepared_graph_node(g, :optics))
+        a = train(source)
+        step_graph!(source)
+        expected = Array(a.output)
+        @test sum(expected) > 0
+        other = prepare_algorithm_graph(definition; reuse=source, execution)
+        b = train(other)
+        @test a.surfaces === b.surfaces
+        @test a.workspace.masks === b.workspace.masks
+        @test a.workspace.wavefront.field !== b.workspace.wavefront.field
+        @test a.workspace.context.workspace.fft.scratch !== b.workspace.context.workspace.fft.scratch
+        @test a.output !== b.output
+        fill!(b.output, NaN32)
+        step_graph!(other)
+        @test Array(b.output) ≈ expected
+        reset_graph!(other)
+        @test Array(a.output) == expected
+        # A changed mask on the same grid and node name must be resampled.
+        fill!(fixture.bindings.mask, 0)
+        changed = prepare_algorithm_graph(fixture.definition(); reuse=source, execution)
+        @test train(changed).workspace.masks !== a.workspace.masks
+        step_graph!(changed)
+        @test Array(train(changed).output) != expected
+        if captured
+            @test captured_graph_node_count(other) == 1
+            @test_throws AlgorithmGraphError prepare_algorithm_graph(definition;
+                reuse=source, target=backend.HostComputeDevice())
+        end
+    end
     if array === Array
         @testset "Wavefront geometry restoration" begin
             wf = Proper.WaveFront(ones(ComplexF32, 8, 8), 1.57e-6, 4.11e-5, 0.01, 1.0)
@@ -118,39 +159,29 @@ function check_prepared_train(array,target;captured=false)
             end
         end
     end
-    @testset "Quadratic phase cache admission on $array" begin
-        workspace = (xphase=array(ComplexF32[1, im]), yphase=array(ComplexF32[1, -im]))
-        table = array(ComplexF32[1 im; -im 1] ./ 4)
-        phase = ext._axis_phase(table, workspace, 0.25f0)
-        @test phase !== nothing
-        # A stale workspace can match both axes but disagree in the interior.
-        different = array(ComplexF32[1 im; -im -1] ./ 4)
-        @test isnothing(ext._axis_phase(different, workspace, 0.25f0))
-        fill!(workspace.xphase, 0)
-        fill!(workspace.yphase, 0)
-        @test Array(phase.y) .* transpose(Array(phase.x)) == Array(table)
-    end
-    @testset "Lazy quadratic phases survive workspace reuse on $array" begin
-        for n in (17, 18), kind in (:ptp, :wts, :stw)
-            input = array(ComplexF32[cispi((2i - 3j) / n) for i in 1:n, j in 1:n])
-            wf = Proper.WaveFront(copy(input), 1.57e-6, 4.11e-5, 0.01, 1.0)
-            ctx = Proper.RunContext(wf)
-            eager = Proper.prepare_propagation(wf, -0.013, ctx; kind)
-            lazy = ext._cache_propagation(eager, ctx, Val(:axes))
-            @test !isnothing(lazy)
-            @test sum(ext._phase_bytes, (lazy.before, lazy.transfer, lazy.after)) ==
-                2 * (fld(n, 2) + 1) * sizeof(ComplexF32)
-            out = similar(input)
-            Proper.propagate!(out, eager, input)
-            expected = Array(out)
-            # A retained view into either preparation buffer would now read NaNs.
-            ws = Proper.qphase_workspace(ctx)
-            for buffer in (eager.before, eager.transfer, eager.after, ws.xphase, ws.yphase,
-                    eager.field, out)
-                isempty(buffer) || fill!(buffer, ComplexF32(NaN, NaN))
+    if isdefined(Proper, :PhaseAxes)
+        @testset "Lazy quadratic phases survive workspace reuse on $array" begin
+            for n in (17, 18), kind in (:ptp, :wts, :stw)
+                input = array(ComplexF32[cispi((2i - 3j) / n) for i in 1:n, j in 1:n])
+                wf = Proper.WaveFront(copy(input), 1.57e-6, 4.11e-5, 0.01, 1.0)
+                ctx = Proper.RunContext(wf)
+                eager = Proper.prepare_propagation(wf, -0.013, ctx; kind)
+                lazy = ext._prepare_train_propagation(wf, -0.013, ctx, kind, Val(:axes))
+                @test !isnothing(lazy)
+                @test sum(ext._phase_bytes, (lazy.before, lazy.transfer, lazy.after)) ==
+                    2 * (fld(n, 2) + 1) * sizeof(ComplexF32)
+                out = similar(input)
+                Proper.propagate!(out, eager, input)
+                expected = Array(out)
+                # A retained view into either preparation buffer would now read NaNs.
+                ws = Proper.qphase_workspace(ctx)
+                for buffer in (eager.before, eager.transfer, eager.after, ws.xphase, ws.yphase,
+                        eager.field, out)
+                    isempty(buffer) || fill!(buffer, ComplexF32(NaN, NaN))
+                end
+                Proper.propagate!(out, lazy, input)
+                @test Array(out) == expected
             end
-            Proper.propagate!(out, lazy, input)
-            @test Array(out) == expected
         end
     end
     @testset "Short focus after a long relay on $array" begin
@@ -206,9 +237,10 @@ function check_prepared_train(array,target;captured=false)
     @testset "Prepared scalar train $array" begin
         # 1/12 is inexact in Float32. Moving the FFT normalization to the
         # wrong side of the complex axis product can change this phase.
+        folded = isdefined(Proper, :PhaseAxes) ? Val(:axes) : Val(:planes)
         cases = ((Float32, 8, Val(:planes), true), (Float32, 16, Val(:planes), true),
             (Float64, 8, Val(:planes), true), (Float64, 16, Val(:planes), true),
-            (Float32, 12, Val(:axes), false), (Float32, 12, Val(:axes), true))
+            (Float32, 12, folded, false), (Float32, 12, folded, true))
         for (T, n, cache, cache_masks) in cases
             fixture = prepared_train_fixture(array, target, T, n; outside_opd_m=3e-8)
             reference_graph=fixture.prepare();candidate_graph=fixture.prepare()

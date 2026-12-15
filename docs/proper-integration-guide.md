@@ -25,11 +25,21 @@ extension; neither Proper nor YAML is a core dependency.
 ```julia
 using AdaptiveOpticsSim.AlgorithmGraphs, Proper, YAML
 
-graph = prepare_algorithm_graph(load_algorithm_graph("science.yaml";
-    bindings=(pupil_opd=opd_m, pupil_amplitude=amplitude)))
+definition = load_algorithm_graph("science.yaml";
+    bindings=(pupil_opd=opd_m, pupil_amplitude=amplitude))
+graph = prepare_algorithm_graph(definition)
 step_graph!(graph)
 pitch_m = optical_sampling_m(AlgorithmGraphs.prepared_graph_node(graph, :optics))
 ```
+
+Use `reset_graph!(graph)` to repeat a run with the existing graph. For a
+second instance, `prepare_algorithm_graph(definition; reuse=graph)` can
+share the fixed masks and reference surfaces of scalar trains on the
+same device. This requires an idle, healthy source graph and the same
+optical plan under the same node name. A changed prescription is prepared
+afresh. Each graph owns its wavefront, FFT scratch, outputs and execution
+state. Input and parameter arrays still come from the definition. Supply
+separate bindings if the graphs need independent inputs.
 
 The built-in node types are `proper_optical_train_f64` and
 `proper_optical_train_f32`. They use the same fixed train schema and differ in

@@ -66,7 +66,8 @@ counts below refer to buffers, not measured DRAM traffic.
   All three variants used the packed Pyramid path and came within one
   ADC code of the noiseless CPU reference on the live command sequence.
 - The 3072² and 4096² ComplexF32 trains reuse the axes of a separable
-  phase. Preparation checks the product against every stored coefficient.
+  phase. The initial version checked the product against every stored
+  coefficient. The follow-up below builds the axes directly in Proper.
   Surface masks stay in the train. The added axes total 1,180,416 bytes
   per 3072² branch and 1,278,576 bytes for the 4096² branch. Other phase
   arithmetic can fall back to ordinary propagation.
@@ -225,6 +226,125 @@ runtime OPD train warmup method and 2.40 s for mask resampling. These
 are individual compilation records. The warmup method runs before
 HIP capture. The trace does not time HIP capture itself.
 
+## Reducing graph preparation time
+
+Follow-up measurements used the same single-threaded environment and
+instrument definitions. The AOS and Proper changes started from local
+`main` at `eb1948e0` and `d63ddc2`, respectively. The AOS checkout had
+an unrelated untracked FFT comparison. The Proper checkout was clean.
+The changes use a small in-memory YAML workload and an 8² host relay
+for precompilation. Scalar optical
+trains can borrow frozen geometry and masks from an idle graph with the
+same device, node name and plan. Each new train binds its wavefront to
+its own FFT scratch from the start. Proper advances the reference
+geometry while preparing the optical primitives. Full graph capture
+still warms the complete frame, resets the simulation, then records it.
+
+### Cold and repeated builds
+
+[Stage measurements](preparation-stages.csv) include the first process
+with the precompile changes alone (`first`), a SPIDERS comparison after
+geometry reuse (`rebuild2`), the final [paired driver](rebuild.jl)
+(`llfinal`, `gpifinal`) and the original [graph driver](graph.jl) on the
+final code (`lloriginal`, `gpioriginal`). The paired driver uses a different
+call sequence. Use the original driver for comparisons to the earlier run.
+
+| Graph | First preparation, s | Reported compilation, s | Warm preparation, ms | Resolved graph only, ms | Reset, ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| SPIDERS low-order | 73.45 → 51.70 | 70.13 → 48.83 | 1,373 → 1,075 | 857 → 661 | 0.35 → 0.35 |
+| GPI2 optical reference | 112.73 → 82.62 | 107.23 → 77.82 | 1,164 → 1,159 | 216 → 308 | 1.90 → 1.97 |
+
+The arrows compare the [earlier baseline](graph-preparation.csv) with
+the final runs, using the same timer boundaries. Compilation still
+accounts for about 94% of first preparation. The five repeated GPI2
+graph builds ranged from 198 to 645 ms. Their median rose, while the
+median for the complete warm preparation changed by less than 1%.
+
+The first SPIDERS observation with the two precompile workloads alone was
+69.46 s. Rebuilding the package caches and loading AOS, Proper and YAML
+took 22.55 s in that environment. That figure includes compilation and
+imports. The Proper extension package image grew by about 8.3 MiB. First
+calls are single observations in separate processes on a shared host.
+Compilation, GPU setup and system load can vary. These measurements do
+not isolate a speedup attributable solely to precompilation.
+
+### Rebuilding the same resolved definition
+
+The paired driver alternated six pairs after one warmup pair. Both arms
+created a new captured graph, including its own state, outputs and FFT
+scratch. The second arm used `prepare_algorithm_graph(definition;
+reuse=graph)`. Validation reads and the explicit GC before each build
+were outside the timer.
+
+| Graph | Fresh ms | Reuse ms | Fresh → reuse host MiB | Fresh → reuse device MiB |
+| --- | ---: | ---: | ---: | ---: |
+| SPIDERS low-order | 345.63 | 117.25 | 558.0 → 157.9 | 94.6 → 70.6 |
+| GPI2 optical reference | 129.18 | 126.69 | 19.5 → 19.4 | 436.5 → 436.5 |
+
+The first reuse call included 1.57 s of compilation for SPIDERS and
+2.21 s for GPI2. SPIDERS benefited in all six pairs, saving about 228 ms
+per warm rebuild. At that rate it takes about seven rebuilds to offset
+the initial compilation. GPI2 saw little benefit from reusing surfaces.
+Prefer `reset_graph!` for another run on the same graph. The earlier SPIDERS
+pair with geometry reuse alone took 758.35 and 346.95 ms. Direct axes and
+scalar planning reduced fresh device allocations from 292 to 135 and
+from 152,589,910 to 99,199,384 bytes. These are cumulative allocation
+requests. The graph's persistent storage was not measured.
+
+### Captured replay and CPU comparison
+
+Both SPIDERS nodes and all 12 GPI2 nodes participated in HIP capture. All 14
+builds per graph reproduced the original Radeon products exactly on
+their first frame and after reset. The replay columns give the median
+synchronized time and **total** allocations for a warmed block of 64 steps.
+
+| Graph | Replay ms | Host bytes | Device bytes | Relative field error | Maximum relative image error | Maximum relative flux error |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| SPIDERS low-order | 33.18 | 0 | 0 | 6.77e-7 | 6.53e-7 | 6.14e-7 |
+| GPI2 optical reference | 55.27 | 96 | 0 | 1.33e-6 | 1.81e-6 | 1.37e-6 |
+
+The GPI2 host total matches the size of the periodic eager GC allocation
+observed in earlier runs. This block did not trace its origin. Eager GC
+remained enabled. GPI2's CPU and Radeon runs generated different initial
+atmospheric phases with the same configuration. Comparing those different
+inputs gave a relative field difference of 1.44. After timing, the driver
+copies the initial Radeon phases into the CPU graph and verifies exact
+input equality. The table compares the resulting science relay field,
+intensity and photon rate. SPIDERS used its original inputs throughout.
+The intensity sums on the Radeon were 3,175.64538 and 44,455.54267 for
+SPIDERS and GPI2 respectively. The GPI2 photon rate summed to 102,743,656.92.
+
+Proper passed 1,866 CPU and 1,707 Radeon prepared propagation checks.
+Review extended the CPU comparisons to all three supported field and
+geometry precision pairs. The Float32-only PTP case exposed a coefficient
+rounding difference of up to 5.85e-8 in the resulting phase factors.
+After matching the ordinary CPU loop's rounding order, all factors agreed
+exactly. The Radeon timings above use Float64 geometry.
+AOS passed 963 HIP capture and train checks, 1,117 CPU optical checks
+and 2,556 CPU graph and input-copy checks. The isolated graph core then
+passed all seven checks including three new assertions on pending
+submissions and independent delayed state.
+
+### Phase preparation
+
+The [phase benchmark](axes.jl) compared the default stored quadrant with
+`phase_storage=:axes` on the Radeon, with eight alternating observations
+per mode on warmed FFT plans. The folded coefficients matched
+exactly on device, including signed zeros, for all nine transforms.
+The [raw observations](axes.csv) use a ComplexF32 field, Float64 geometry,
+a 1.57 µm wavelength, 41.1 µm pitch and −13 mm propagation.
+
+| Side | Device bytes per phase | PTP ms | WTS ms | STW ms |
+| --- | ---: | ---: | ---: | ---: |
+| 1024 | 2,105,352 → 8,208 | 0.490 → 0.040 | 0.411 → 0.026 | 0.441 → 0.030 |
+| 3072 | 18,898,952 → 24,592 | 3.093 → 0.076 | 3.876 → 0.074 | 3.008 → 0.064 |
+| 4096 | 33,587,208 → 32,784 | 5.251 → 0.076 | 4.981 → 0.066 | 5.187 → 0.065 |
+
+Allocation sizes refer to preparation of one active phase. The previous
+lazy train already retained compact axes. Direct construction avoids
+building a temporary quadrant and testing every product to recover them.
+The new gain applies during preparation.
+
 ## Numerical checks
 
 Relative L² gates were 5 × 10⁻⁴ for fields and images and 5 × 10⁻⁵ for
@@ -338,9 +458,12 @@ julia --startup-file=no --project="$RUN/env" "$RUN/cal.jl" amd all
 julia --startup-file=no --project="$RUN/env" "$RUN/cal_final.jl" amd all reuse
 ```
 
-The graph probes use the same environment. The last command traces
-compilation in a separate process so tracing stays outside the graph
-timings. The train comparison excludes the first pair in that process.
+The graph probes use the same dependencies. The follow-up used a fresh
+environment at `radeon-graph-preparation-20261215/reduction/env` with both
+local packages developed and resolved, including PrecompileTools for AOS
+and Adapt for Proper. Set `RUN` to that environment's parent directory.
+The train probe traces compilation in a separate process and excludes
+the first pair from the comparison.
 
 ```sh
 HERE=benchmarks/results/platform/2026-12-15-radeon-memory
@@ -351,4 +474,7 @@ julia --startup-file=no --project="$RUN/env" "$HERE/graph.jl" "$SPIDERS" llowfs 
 julia --startup-file=no --project="$RUN/env" "$HERE/graph.jl" "$GPI2" optical-reference photon_rate
 julia --startup-file=no --project="$RUN/env" --trace-compile="$RUN/compile.txt" \
     --trace-compile-timing "$HERE/train.jl" "$SPIDERS" llowfs llowfs
+julia --startup-file=no --project="$RUN/env" "$HERE/axes.jl"
+julia --startup-file=no --project="$RUN/env" "$HERE/rebuild.jl" "$SPIDERS" llowfs llowfs intensity
+julia --startup-file=no --project="$RUN/env" "$HERE/rebuild.jl" "$GPI2" optical-reference science_relay science_relay_intensity photon_rate
 ```

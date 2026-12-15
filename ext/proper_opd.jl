@@ -128,6 +128,17 @@ end
 
 _scalar_train(owner::RuntimeOPDTrainOwner) = owner.train
 
+function AOG._prepare_with_reuse(previous::Union{OpticalTrainOwner,RuntimeOPDTrainOwner},
+        ::Type{OpticalTrainNode{T}}, plan::OpticalTrainPlan{T}, ::NamedTuple{()},
+        inputs::NamedTuple, outputs::NamedTuple{(:output,)}, ::NamedTuple{()}, target) where {T}
+    train = _scalar_train(previous)
+    # A plan holds private snapshots of sampled masks. Never infer equivalence
+    # from dimensions or a node name when a prescription has been rebuilt.
+    geometry = plan === train.plan ?
+        (; masks=train.workspace.masks, surfaces=train.surfaces) : nothing
+    return _prepare_train_owner(plan, inputs, outputs, target, geometry)
+end
+
 _require_sampled_train_target(::Backends.HostComputeDevice) = nothing
 _require_sampled_train_target(::Backends.AcceleratorComputeDevice{<:Union{Backends.CUDABackend,Backends.AMDGPUBackend}}) = nothing
 _require_sampled_train_target(target) =
@@ -165,9 +176,7 @@ Base.@nospecializeinfer function _prepare_runtime_opd_train(
         _bilinear_interpolation_plan(plan.pupil_grid, plan.resolution,
             plan.diameter_m/plan.pupil_resolution, zero(T))
     entrance = _prepare_grid_interpolation(entrance_geometry, target)
-    owner = RuntimeOPDTrainOwner(train, Tuple(interpolation), Tuple(opd_inputs), entrance)
-    _prepare_train_capture!(owner, target)
-    return owner
+    return RuntimeOPDTrainOwner(train, Tuple(interpolation), Tuple(opd_inputs), entrance)
 end
 
 @inline function _grid_sample(input, row, column, permutation, outside)

@@ -10,41 +10,6 @@ struct TrainRuntimeOPD{I}
 end
 struct TrainSurface{I} end
 
-# Keep the two axes that PROPER used to form the quadratic
-# phase. PROPER supplies the folded FFT indices, including the Nyquist sample.
-struct TrainAxisPhase{T,V<:AbstractVector{T}} <: AbstractMatrix{T}
-    x::V
-    y::V
-end
-Adapt.@adapt_structure TrainAxisPhase
-Base.size(p::TrainAxisPhase) = (length(p.y), length(p.x))
-Base.@propagate_inbounds Base.getindex(p::TrainAxisPhase, i::Int, j::Int) =
-    p.x[j] * p.y[i]
-
-function _axis_phase(phase, workspace, scale)
-    ny, nx = size(phase)
-    nx <= length(workspace.xphase) && ny <= length(workspace.yphase) || return nothing
-    # Preserve the order (scale * x[j]) * y[i] at field precision. Check
-    # every entry before discarding the table. A different PROPER backend
-    # may have used direct phases and left stale factors in its workspace.
-    x = scale .* view(workspace.xphase, 1:nx)
-    y = copy(view(workspace.yphase, 1:ny))
-    isempty(phase) || all(phase .== transpose(x) .* y) || return nothing
-    return TrainAxisPhase(x, y)
-end
-
-_cache_propagation(p, ctx, ::Val{:planes}) = p
-function _cache_propagation(p, ctx, ::Val{:axes})
-    workspace = Proper.qphase_workspace(ctx)
-    before = _axis_phase(p.before, workspace, one(p.scale))
-    transfer = _axis_phase(p.transfer, workspace, p.scale)
-    after = _axis_phase(p.after, workspace, one(p.scale))
-    any(isnothing, (before, transfer, after)) && return nothing
-    return Proper.PreparedPropagation(before, transfer, after, p.field, p.forward,
-        p.backward, p.direction, p.scale)
-end
-
-_phase_bytes(p::TrainAxisPhase) = sizeof(p.x) + sizeof(p.y)
 function _phase_bytes(p)
     storage = Proper._propagation_phase_storage(p)
     return isnothing(storage) ? 0 : sizeof(storage)
@@ -62,16 +27,30 @@ _train_propagation_kind(::typeof(Proper.prop_ptp)) = :ptp
 _train_propagation_kind(::typeof(Proper.prop_wts)) = :wts
 _train_propagation_kind(::typeof(Proper.prop_stw)) = :stw
 
-function _prepare_train_propagations!(wf, distance, context, cache)
+_prepare_train_propagation(wf, dz, ctx, kind, ::Val{:planes}) =
+    Proper.prepare_propagation(wf, dz, ctx; kind)
+
+function _prepare_train_propagation(wf, dz, ctx, kind, ::Val{:axes})
+    isdefined(Proper, :PhaseAxes) || return nothing
+    p = Proper.prepare_propagation(wf, dz, ctx; kind, phase_storage=:axes)
+    # An inseparable backend may return its ordinary phase representation.
+    # Keep the train's cache budget and existing fallback policy in control.
+    return p.transfer isa Proper.PhaseAxes ? p : nothing
+end
+
+function _prepare_train_propagations!(wf, geometry, distance, context, cache)
     propagation = ()
-    observe = function (operation, wavefront, dz, ctx)
-        kind = operation === Proper.prop_stw && wavefront.reference_surface !== Proper.SPHERICAL ?
+    observe = function (operation, surface, dz, _)
+        kind = operation === Proper.prop_stw && surface.reference_surface !== Proper.SPHERICAL ?
             :ptp : _train_propagation_kind(operation)
-        p = Proper.prepare_propagation(wavefront, dz, ctx; kind)
-        propagation = (propagation..., _cache_propagation(p, ctx, cache))
-        operation(wavefront, dz, ctx)
+        # The next primitive can start at an intermediate waist. Advance only
+        # the scalar surface, using Proper's normal transition selection.
+        _restore_wavefront_geometry!(wf, _wavefront_geometry(surface))
+        p = _prepare_train_propagation(wf, dz, context, kind, cache)
+        propagation = (propagation..., p)
+        operation(surface, dz)
     end
-    Proper._prop_propagate!(wf, distance, Proper.PropagateOptions(false), context, observe)
+    Proper._prop_propagate!(geometry, distance, Proper.PropagateOptions(false), nothing, observe)
     return propagation
 end
 
@@ -128,16 +107,11 @@ function _prepare_train_execution(owner, target, cache::Union{Val{:planes},Val{:
     cache_limit >= 0 || throw(AOG.AlgorithmGraphError("prepared train cache budget must be nonnegative"))
     plan, w = owner.plan, owner.workspace
     wf, context = w.wavefront, w.context
-    # Host qualification tests may not have exercised the accelerator warmup.
-    # The ordinary trajectory establishes the same final FFT alias in that case.
-    if wf.field !== Proper.fft_workspace(context).scratch
-        _propagate_train_field!(owner, nothing)
-    end
-    if wf.field !== Proper.fft_workspace(context).scratch
-        AOG.reset_graph_node!(owner)
-        return nothing
-    end
-    _begin_optical_train!(owner)
+    fft = Proper.fft_workspace(context)
+    wf.field === fft.scratch || return nothing
+    n = plan.resolution
+    Proper.ensure_fft_plans!(fft, n, n, Proper.fft_planning_style(context))
+    geometry = _entrance_geometry(plan)
     propagation = ()
     multipliers = ()
     pending = ()
@@ -157,8 +131,10 @@ function _prepare_train_execution(owner, target, cache::Union{Val{:planes},Val{:
             multipliers = ()
             pending = ()
         elseif step.op in (:propagate, :propagate_to_focus)
-            distance = step.op === :propagate ? step.distance_m : Proper.prop_get_distancetofocus(wf) + step.offset_m
-            current = _prepare_train_propagations!(wf, distance, context, cache)
+            _restore_wavefront_geometry!(geometry, owner.surfaces[index])
+            distance = step.op === :propagate ? step.distance_m :
+                Proper.prop_get_distancetofocus(geometry) + step.offset_m
+            current = _prepare_train_propagations!(wf, geometry, distance, context, cache)
             for p in current
                 if isnothing(p)
                     AOG.reset_graph_node!(owner)
@@ -175,7 +151,6 @@ function _prepare_train_execution(owner, target, cache::Union{Val{:planes},Val{:
         elseif !cache_masks
             # For a large plane even one dense multiplier may exhaust the
             # budget. Retain the original optics and their input geometry.
-            _train_optic!(wf, step, w.masks[index], context)
             if !isempty(propagation)
                 segments = (segments..., TrainPropagationSegment(propagation, multipliers, (), nothing))
                 propagation = ()
@@ -186,6 +161,7 @@ function _prepare_train_execution(owner, target, cache::Union{Val{:planes},Val{:
             # Evaluate each fixed multiplier with the original backend and
             # geometry. Only its immutable values are cached; no optical gain
             # or adjacent multiplier is combined/reassociated during preparation.
+            _restore_wavefront_geometry!(wf, owner.surfaces[index])
             fill!(wf.field, one(eltype(wf.field)))
             _train_optic!(wf, step, w.masks[index], context)
             mask = _prepare_train_multiplier(wf.field, target)
@@ -198,7 +174,7 @@ function _prepare_train_execution(owner, target, cache::Union{Val{:planes},Val{:
         end
     end
     segments = (segments..., TrainPropagationSegment(propagation, multipliers, pending, nothing))
-    execution = PreparedTrainExecution(segments, _wavefront_geometry(wf), wf.field, similar(wf.field, 0, 0),
+    execution = PreparedTrainExecution(segments, last(owner.surfaces), wf.field, similar(wf.field, 0, 0),
         Proper._prepare_phase(wf))
     AOG.reset_graph_node!(owner)
     return execution

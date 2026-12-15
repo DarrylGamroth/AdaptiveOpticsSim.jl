@@ -65,15 +65,7 @@ function instrument_case(root, name; pupil_resolution=480)
         model=(; declaration, configured, document))
 end
 
-function stage_screens!(graph, screens)
-    sky = AG.prepared_graph_node(graph, Val(:atmosphere))
-    for (layer, inputs) in zip(sky.atmosphere.layers, screens)
-        for (screen, values) in zip(AdaptiveOpticsSim.Atmospheres._moving_layer_screens(layer), inputs)
-            copyto!(screen.state.phase_rad, values)
-        end
-    end
-    Backends.synchronize_backend!(Backends.execution_style(sky.pupil.opd))
-end
+include("instruments/screens.jl")
 
 function command!(graph, revolt, probe)
     pokes = revolt ? ((:pdm_command, 75, 1f-8),) :
@@ -156,10 +148,7 @@ end
 function check_instrument!(cpu, gpu, case, name)
     captured = captured_graph_node_count(gpu)
     @test captured == length(case.model.document["nodes"])
-    sky = AG.prepared_graph_node(cpu, Val(:atmosphere))
-    screens = map(sky.atmosphere.layers) do layer
-        map(screen -> copy(screen.state.phase_rad), AdaptiveOpticsSim.Atmospheres._moving_layer_screens(layer))
-    end
+    screens = instrument_screens(cpu)
     stage_screens!(gpu, screens)
     first_cpu = first_gpu = nothing
     for (step, probe) in enumerate((0f0, 1f0, -1f0))

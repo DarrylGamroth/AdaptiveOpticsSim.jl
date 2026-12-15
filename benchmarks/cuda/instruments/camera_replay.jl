@@ -33,7 +33,7 @@ function camera_replay(path, branch, comparison=ordinary_relay)
     @assert !isnothing(cache)
     phases = [phase for segment in cache.segments if segment isa Ext.TrainPropagationSegment
         for p in segment.propagation for phase in (p.before, p.transfer, p.after)]
-    @test all(p -> p isa Ext.TrainAxisPhase, phases)
+    @test all(p -> p isa Proper.PhaseAxes, phases)
     println("phase_cache ", branch, " bytes=", sum(Ext._phase_bytes, phases))
     flush(stdout)
     control = comparison(system, target, execution)

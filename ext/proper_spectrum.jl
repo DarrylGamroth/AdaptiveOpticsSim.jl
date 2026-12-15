@@ -183,7 +183,7 @@ function AOG.prepare_graph_node(::Type{PolychromaticOpticalTrainNode{T}},
     output_sampling = something(plan.output_sampling_m, reference_sampling)
     channels = map(plan.channels) do channel
         output = Backends.allocate_device_array(target, T, n, n)
-        _prepare_optical_train(channel, inputs, (; output), target)
+        _prepare_train_owner(channel, inputs, (; output), target, nothing)
     end
     overlaps = map(channels) do channel
         _prepare_cell_overlaps(_cell_overlaps(n, AOG.optical_sampling_m(channel), output_sampling, T), n, target)

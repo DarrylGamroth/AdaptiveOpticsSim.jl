@@ -3,6 +3,7 @@ module AdaptiveOpticsSimProperExt
 using AdaptiveOpticsSim
 import Adapt
 using Proper
+using PrecompileTools: @compile_workload
 using FFTW: fft, fftshift, ifftshift
 using FixedSizeArrays: FixedSizeMatrixDefault, FixedSizeVectorDefault, FixedSizeVector
 using KernelAbstractions: @kernel, @index, @localmem, @synchronize
@@ -341,11 +342,14 @@ function _band_limited_mask(step, n, sampling)
     return output
 end
 
+_entrance_geometry(plan) = Proper.WaveFrontGeometry(plan.diameter_m,
+    plan.wavelength_um * 1e-6, plan.resolution;
+    beam_diam_fraction=plan.pupil_resolution / plan.resolution)
+
 Base.@nospecializeinfer function _prepare_train_geometry(
         @nospecialize(plan::OpticalTrainPlan{T}), target) where {T}
     n = plan.resolution
-    wf = Proper.WaveFrontGeometry(plan.diameter_m, plan.wavelength_um * 1e-6, n;
-        beam_diam_fraction=plan.pupil_resolution/n)
+    wf = _entrance_geometry(plan)
     # Index 1 is the entrance. Each following surface is the geometry just after
     # its optical step, including PROPER's reference-surface transition.
     entrance = _wavefront_geometry(wf)
@@ -399,9 +403,13 @@ end
 Base.@nospecializeinfer function _prepare_train_owner(@nospecialize(plan::OpticalTrainPlan),
         @nospecialize(inputs), @nospecialize(outputs), target, @nospecialize(geometry);
         whole_train=true)
-    (plan.pupil_grid !== nothing || any(step -> step.op === :add_opd, plan.steps)) &&
-        return _prepare_runtime_opd_train(plan, inputs, outputs, target, geometry; whole_train)
-    return _prepare_optical_train(plan, inputs, outputs, target, geometry; whole_train)
+    owner = if plan.pupil_grid !== nothing || any(step -> step.op === :add_opd, plan.steps)
+        _prepare_runtime_opd_train(plan, inputs, outputs, target, geometry; whole_train)
+    else
+        _prepare_optical_train(plan, inputs, outputs, target, geometry; whole_train)
+    end
+    isnothing(_scalar_train(owner).workspace.execution) && _prepare_train_capture!(owner, target)
+    return owner
 end
 
 Base.@nospecializeinfer function _prepare_optical_train(
@@ -415,8 +423,11 @@ Base.@nospecializeinfer function _prepare_optical_train(
         eltype(array) === numeric_type && size(array) == shape && Backends.compute_device(array) == target ||
             throw(AOG.AlgorithmGraphError("Proper optical train buffer contract mismatch"))
     end
-    field = Backends.allocate_device_array(target, Complex{T}, n, n)
-    context = Proper.RunContext(typeof(field))
+    # Own the FFT buffer from the entrance onwards. No disposable propagation
+    # is needed to move the wavefront onto its final storage before capture.
+    prototype = Backends.allocate_device_array(target, Complex{T}, 0, 0)
+    context = Proper.RunContext(typeof(prototype))
+    field = Proper.ensure_fft_scratch!(Proper.fft_workspace(context), n, n)
     wavefront = Proper.prop_begin!(field, plan.diameter_m, plan.wavelength_um * 1e-6;
         beam_diam_fraction=plan.pupil_resolution/n, geometry_type=Float64, context)
     padded_opd = Backends.allocate_device_array(target, T, n, n)
@@ -429,9 +440,7 @@ Base.@nospecializeinfer function _prepare_optical_train(
     workspace = OpticalTrainWorkspace(wavefront, context, padded_opd, padded_amplitude,
         geometry.masks, nothing)
     owner = OpticalTrainOwner(plan, workspace, inputs.pupil_opd, inputs.pupil_amplitude, outputs.output, geometry.surfaces)
-    _prepare_train_capture!(owner, target)
-    whole_train || return owner
-    execution = _prepare_train_execution(owner,target)
+    execution = whole_train ? _prepare_train_execution(owner, target) : nothing
     if execution !== nothing
         workspace = OpticalTrainWorkspace(wavefront,context,padded_opd,padded_amplitude,
             geometry.masks,execution)
@@ -445,11 +454,8 @@ _prepare_train_capture!(owner, target) = nothing
 
 function _prepare_train_capture!(owner,
         ::Backends.AcceleratorComputeDevice{<:Union{Backends.CUDABackend,Backends.AMDGPUBackend}})
-    # All optical geometry depends only on the immutable plan. Exercise the
-    # complete trajectory once while cold: this creates FFT plans, fills fixed
-    # workspaces and settles the live field's alias to the FFT scratch before
-    # any enclosing application capture records addresses. Reset clears only
-    # scientific buffers and leaves those plans and addresses intact.
+    # Ordinary trains still need to populate their workspaces. Prepared trains
+    # get their one complete warmup at the enclosing graph capture boundary.
     AOG.step_graph_node!(owner)
     AOG.reset_graph_node!(owner)
     return nothing
@@ -547,6 +553,27 @@ include("proper_shared_prefix.jl")
 include("proper_prepared_train.jl")
 include("compiled_paths.jl")
 include("compiled_paths_node.jl")
+
+# Exercise the configuration and host preparation paths without planning a
+# device FFT, opening an instrument file or retaining a live graph.
+@compile_workload begin
+    let mask = Dict("op" => "sampled_mask", "name" => "stop", "amplitude" => "stop",
+            "sampling_m" => [0.001, 0.001], "center_pixel" => [5.0, 5.0],
+            "outside_amplitude" => 0.0, "outside_phase_rad" => 0.0)
+        config = Dict("resolution" => 8, "diameter_m" => 0.008, "wavelength_um" => 1.55,
+            "steps" => [mask, Dict("op" => "lens", "focal_length_m" => 0.1),
+                Dict("op" => "propagate", "distance_m" => 0.1)])
+        source = Dict("schema_version" => 1, "name" => "relay",
+            "nodes" => [Dict("name" => "optics", "type" => "proper_optical_train_f32",
+                "config" => config, "bindings" => Dict("stop" => "mask"))],
+            "inputs" => [Dict("name" => key, "binding" => key,
+                "destination" => "optics.pupil_" * key) for key in ("opd", "amplitude")],
+            "outputs" => [Dict("name" => "intensity", "source" => "optics.output")])
+        bindings = (; mask=ones(Float32, 8, 8), opd=zeros(Float32, 8, 8),
+            amplitude=ones(Float32, 8, 8))
+        AOG.prepare_algorithm_graph(AOG.load_algorithm_graph(source; bindings))
+    end
+end
 
 AOG._readonly_optical_sampling(::Union{OpticalTrainOwner,RuntimeOPDTrainOwner,
     PolychromaticOpticalTrainOwner,CompiledPathsOwner}) = true

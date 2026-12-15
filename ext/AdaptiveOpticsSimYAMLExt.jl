@@ -2,6 +2,7 @@ module AdaptiveOpticsSimYAMLExt
 
 import AdaptiveOpticsSim.AlgorithmGraphs: AlgorithmGraphError, _read_algorithm_graph
 import YAML
+using PrecompileTools: @compile_workload
 
 function _strict_mapping(constructor, node, failure)
     # YAML.jl skips its duplicate check for merged mappings. Check explicit
@@ -24,12 +25,12 @@ function _strict_mapping(constructor, node, failure)
     )
 end
 
-function _read_strict_yaml(path, failure)
+_read_strict_yaml(path, failure) = open(io -> _read_strict_yaml(io, failure), path)
+
+function _read_strict_yaml(io::IO, failure)
     constructors = Dict("tag:yaml.org,2002:map" =>
         (constructor, node) -> _strict_mapping(constructor, node, failure))
-    documents = open(path, "r") do io
-        collect(YAML.load_all(io, constructors))
-    end
+    documents = collect(YAML.load_all(io, constructors))
     length(documents) == 1 || throw(failure(
         "expected exactly one YAML document, got $(length(documents))",
     ))
@@ -40,5 +41,10 @@ _read_algorithm_graph(path::AbstractString) = _read_strict_yaml(path, AlgorithmG
 
 include("zemax_preparation.jl")
 include("zemax_components.jl")
+
+@compile_workload begin
+    _read_strict_yaml(IOBuffer("schema_version: 1\nnodes: [{name: lens, focal_length_m: 0.1}]"),
+        AlgorithmGraphError)
+end
 
 end
