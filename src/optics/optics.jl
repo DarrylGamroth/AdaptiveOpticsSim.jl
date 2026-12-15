@@ -119,7 +119,6 @@ using KernelAbstractions
 using LinearAlgebra
 using Statistics
 using SpecialFunctions: besselj, besselkx
-import Interpolations
 using Base.ScopedValues: ScopedValue, with
 
 import ..AdaptiveOpticsSim:

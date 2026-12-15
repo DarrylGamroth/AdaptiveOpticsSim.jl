@@ -490,6 +490,175 @@ perf stat -x, -e instructions:u,cycles:u -- taskset -c 6,8 \
     "$HERE/graph.jl" "$SPIDERS" llowfs intensity
 ```
 
+## GPU compiler invalidation and frame capture
+
+This comparison starts at AOS `d78d19eb` on local main. Proper `a31961e`,
+PipeWireAORTC `f04b2b30` and the two generated definitions are the same as
+in the preceding comparison. The untracked FFT pair results and the local
+edits in the application checkout were left alone. The application graphs
+use the Radeon 680M, AMDGPU 2.13.1, GPUCompiler 2.29.0 and Julia 1.13.5.
+Julia 1.10.14 is outside the supported range.
+
+### Why the first GPU kernel recompiled the compiler
+
+The earlier traces showed Julia recompiling `typeinf_local` for
+`GPUCompiler.GPUInterpreter`. With AMDGPU alone, Julia found this method
+in the package image. The full instrument environment needed another
+5.43 s and 496 MiB to compile that one signature. Importing AMDGPU first
+still cost 6.45 s and 542 MiB.
+
+Julia's method invalidation log traced the change to
+`convert(::Type{Vector{Compiler.MethodMatchTarget}}, ::AbstractArray)`.
+Loading StaticArrays added two applicable methods for sized arrays.
+In a fresh process with only AMDGPU loaded, adding StaticArrays alone
+reproduced the invalidation. The cache lookup took 30 µs before the import
+and recompilation allocated 542 MiB afterwards.
+
+AOS used Interpolations only for bilinear sampling of measured mirror
+influences. This dependency brought in StaticArrays. The resampler now
+computes the source interval and fractional offset once per coordinate.
+It interpolates down each source column and then across in Float64 before
+scaling and converting to Float32. It still rejects uncovered coordinates.
+At the last sample the last interval gets weight one on its upper value.
+
+Resolving the same application environment offline removed ten packages,
+including Interpolations and StaticArrays. No remaining version changed.
+The original compiler probe with the full imports then used 24 µs and
+192 bytes. Other applications may load StaticArrays independently and
+still see the invalidation. No runtime code calls Julia compiler internals
+or changes package load order.
+
+### Capture and first preparation
+
+Warmup and native recording now call one non-inlined frame function that
+enqueues the nodes and publishes delayed links. Preparation still checks
+every node before warmup, waits for completion, resets nodes and delayed
+buffers, then waits again before recording. Replay and completion hooks
+are unchanged.
+
+The [three runs per instrument](capture-latency.csv) used the original
+graph driver with the same import order. `base` is the starting revision,
+`after` is AOS alone, and `joint` also includes the RTC change on
+`codex/instrument-latency` at `a4c0df04`. Compilation is included in
+preparation time. GB and billions of instructions are decimal.
+
+| Graph | Changes | Declaration, s | System, s | First preparation, s | Compilation, s | Host GB | CPU instructions, billions |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| SPIDERS | Baseline | 9.88 | 35.25 | 45.13 | 42.06 | 5.80 | 365.66 |
+| SPIDERS | AOS only | 28.64 | 64.46 | 93.09 | 86.67 | 6.38 | 352.76 |
+| SPIDERS | AOS + RTC | 23.22 | 69.83 | 93.05 | 85.91 | 5.48 | 332.18 |
+| GPI2 | Baseline | 21.86 | 40.65 | 62.51 | 58.43 | 6.89 | 448.46 |
+| GPI2 | AOS only | 57.16 | 72.11 | 129.27 | 121.85 | 7.59 | 443.38 |
+| GPI2 | AOS + RTC | 52.23 | 75.36 | 127.59 | 119.45 | 6.72 | 420.50 |
+
+The host became busy after the baseline. Load average rose from around
+4 to over 20 on 16 logical CPUs. Imports alone took about 10 s compared
+with 4.7–5.5 s earlier. Wall time rose substantially for both instruments.
+The difference in host load prevents a useful comparison of wall times
+in this table. The [paired rerun](#paired-preparation-on-quiet-cores)
+limits background work during each measurement.
+
+The separate compilation traces no longer included any records for
+`GPUCompiler.GPUInterpreter`. The prior traces contained three per
+instrument. The AOS-only traces still spent 12.25 s and 10.74 s compiling
+`_prepare_graph_execution` for SPIDERS and GPI2 under load. We have no
+isolated timing gain for the shared callback. It keeps delayed publication
+and node ordering identical by construction.
+
+### Why the RTC change matters
+
+AOS alone cut allocations during system construction but increased them
+during instrument loading. The AMDGPU import invalidated RTC metadata
+checks that call `all` and `any` on abstract arrays. Reversing the imports
+still left about 1.4 GiB of compiler allocations when requesting the
+`load_simulation(::String)` signature. The optional RTC extension asks
+Julia to compile this signature with the AOS and AMDGPU methods available.
+It adds a 3.87 MiB package image. A fresh request then allocated 525 MiB,
+so some recompilation remains.
+
+The combined changes reduced first preparation allocations by 5.6% and 2.6%
+and whole-process CPU instructions by 9.2% and 6.2% for SPIDERS and GPI2
+respectively. Device allocations during preparation stayed at 94.75 and
+437.20 MiB. The counters include imports, six system builds and six
+resolved graph builds. They do not measure GPU instructions.
+
+All builds captured both SPIDERS nodes and all 12 GPI2 nodes. The first
+frame and the frame after reset agreed exactly in each trial. The sums
+across revisions matched the previous Radeon values for intensity and
+photon rate. Each of the five warmed frame and replay measurements used
+zero host and device bytes.
+Warm resets used zero host bytes for SPIDERS and 128 for GPI2 throughout.
+CUDA stayed unloaded.
+
+### Paired preparation on quiet cores
+
+The [paired measurements](paired-capture.csv) compare the baseline with
+both changes together (`current` uses AOS from this commit and RTC
+`a4c0df04`). Each pair ran the baseline first, with fresh Julia processes,
+the same driver and identical input hashes. First preparation includes
+loading the instrument definition and building the system, including
+compilation and capture. Imports and device initialization are separate.
+Warmed values are medians of five subsequent measurements per process.
+
+| Graph | First preparation, s | Compilation, s | Host GB | Warm preparation, ms | Warm replay, ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| SPIDERS | 39.10 → 36.06 | 36.09 → 33.52 | 5.80 → 5.48 | 1266 → 997 | 31.49 → 31.95 |
+| GPI2 | 63.05 → 61.03 | 58.92 → 56.78 | 6.89 → 6.72 | 964 → 935 | 52.94 → 52.97 |
+
+First preparation took 7.8% less time for SPIDERS and 3.2% less for GPI2.
+System construction saved 3.99 s and 5.80 s respectively, while instrument
+loading cost an extra 0.95 s and 3.78 s. The processes executed 9.6% and
+6.1% fewer user-space instructions. With one pair per instrument, these
+are observations for the combined changes. The timings cannot isolate
+the effect of AOS or establish a replay speedup.
+
+All 24 system builds captured every node and produced identical frames
+before and after reset. Output sums matched across revisions. Device allocation
+during preparation stayed constant. Every warmed frame and replay used
+zero host and device bytes. Reset still used 128 host bytes for GPI2
+and zero for SPIDERS.
+
+Julia ran on CPUs 6 and 8. We sampled utilization once per second and
+checked the preceding 15 seconds before each run. The Radeon averaged
+0% before every run. The CPU group includes CPUs 6–9 to cover the SMT
+siblings. We subtracted the benchmark process's CPU time to estimate
+background activity during each run.
+
+SPIDERS ran on an idle host. Mean background CPU use was 3.0% for the
+baseline and 8.6% for the candidate. For GPI2, other jobs kept the host
+busy. The paired GPI2 runs used quiet benchmark cores with 3.4% and 4.5%
+other work, while background use across the host was 20.3% and 22.1%.
+A separate candidate run with 2.0% background CPU use took 49.54 s.
+We excluded it because no baseline completed under matching whole-host
+idle conditions.
+
+### Checks and reproduction
+
+The 50 CPU mirror tests include exact endpoints, an off-centre impulse,
+strided inputs, signed scaling, input validation and a mirror OPD check.
+A separate seeded comparison against Interpolations 0.16.3 matched all
+651,330 output values byte for byte. It used five noncontiguous source
+planes, Float32 and Float64 input, seven pupil sizes from 1 to 128 and three
+command scales. The Radeon capture checks passed 104 assertions covering
+changed inputs, delayed publication, command updates, reset and allocation
+limits.
+
+The CPU RTC package and measured-influence selectors passed 138 checks
+with the optional extension inactive.
+
+The local `capture-latency-20261215` directory contains the resolved
+environment, diagnostic scripts, logs and traces. The paired runs used
+`idle-capture-20261215` with separate baseline and current environments,
+utilization samples and per-process logs. Use the two `graph.jl`
+commands in the reproduction section with package caches built and prefix
+each with `perf stat -x, -e instructions:u,cycles:u -- taskset -c 6,8`.
+Use separate fresh processes with `--trace-compile-timing` and
+`--trace-compile=<instrument>.txt` for compilation records. For the
+invalidation probe, time the `precompile` statement for the affected
+`typeinf_local` signature from the baseline trace in each fresh process.
+Compare with AMDGPU alone and with the driver's imports. The signature
+depends on Julia and GPUCompiler versions.
+
 ## Numerical checks
 
 Relative L² gates were 5 × 10⁻⁴ for fields and images and 5 × 10⁻⁵ for

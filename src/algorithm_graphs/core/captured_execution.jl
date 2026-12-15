@@ -172,21 +172,21 @@ function _prepare_graph_execution(
         "captured graph execution requires at least one capture-safe node",
     ))
 
-    # Compile and exercise the exact complete-frame enqueue path before
-    # capture. Reset and synchronize restore the graph's initial scientific
-    # state and ensure no warm-up work can still access retained storage.
-    _enqueue_captured_nodes!(nodes)
-    _commit_delayed_links!(delayed_links, delayed_values)
+    # Compile the complete frame once, including publication of delayed
+    # links. Keep the same call boundary during warmup and device capture.
+    @noinline function enqueue_frame!()
+        _enqueue_captured_nodes!(nodes)
+        _commit_delayed_links!(delayed_links, delayed_values)
+        return nothing
+    end
+
+    enqueue_frame!()
     _synchronize_context!(context)
     _reset_nodes!(nodes)
     _reset_delayed_links!(delayed_links, delayed_values)
     _synchronize_context!(context)
 
-    captured = _capture_prepared_device_graph(context) do
-        _enqueue_captured_nodes!(nodes)
-        _commit_delayed_links!(delayed_links, delayed_values)
-        nothing
-    end
+    captured = _capture_prepared_device_graph(enqueue_frame!, context)
     return _PreparedCapturedGraphExecution(captured, count)
 end
 

@@ -28,6 +28,23 @@ end
 _measured_influence_tuple(value, count, convert, name) =
     throw(InvalidConfiguration("$name must be a tuple or vector"))
 
+function _influence_interval(position, extent)
+    1 <= position <= extent || throw(InvalidConfiguration(
+        "influence sampling domain does not cover the full target pupil square"))
+    # At the final sample use the last interval with weight one.
+    lower = min(floor(Int, position), extent - 1)
+    return lower, position - lower
+end
+
+@inline function _sample_influence(samples, column, row, plane)
+    x, u = column
+    y, v = row
+    # Interpolate down each source column, then across, with Float64 weights.
+    left = (1 - v) * samples[x, y, plane] + v * samples[x, y + 1, plane]
+    right = (1 - v) * samples[x + 1, y, plane] + v * samples[x + 1, y + 1, plane]
+    return (1 - u) * left + u * right
+end
+
 """
     resample_measured_influences(samples; grid_shape, sample_origin, sample_pitch,
         pupil_resolution, actuator_pitch_pupil_radius, command_indices,
@@ -94,27 +111,19 @@ function resample_measured_influences(
     coordinates = ntuple(2) do axis
         centre = (axis == 1 ? columns : rows) / 2 + 0.5
         direction = axis == 1 ? 1 : -1
-        values = [
-            (
-                (
-                    centre +
-                    direction * ((i - (resolution + 1) / 2) / half) /
-                    actuator_pitch - origin[axis]
-                ) / pitch[axis] + 1
-            ) for i in 1:resolution
-        ]
-        all(isfinite, values) && minimum(values) >= 1 &&
-            maximum(values) <= size(samples, axis) || throw(InvalidConfiguration(
-                "influence sampling domain does not cover the full target pupil square"))
-        values
+        map(1:resolution) do i
+            radius = (i - (resolution + 1) / 2) / half
+            source = centre + direction * radius / actuator_pitch
+            position = (source - origin[axis]) / pitch[axis] + 1
+            _influence_interval(position, size(samples, axis))
+        end
     end
     column_samples, row_samples = coordinates
     modes = Matrix{Float32}(undef, resolution * resolution, count)
     for (plane, command) in pairs(commands)
-        interpolant = Interpolations.interpolate(
-            view(samples, :, :, plane), Interpolations.BSpline(Interpolations.Linear()))
         for j in 1:resolution, i in 1:resolution
-            value = Float32(interpolant(column_samples[i], row_samples[j]) * scale)
+            sample = _sample_influence(samples, column_samples[i], row_samples[j], plane)
+            value = Float32(sample * scale)
             isfinite(value) || throw(InvalidConfiguration(
                 "resampled influence response must remain finite Float32"))
             modes[i+(j-1)*resolution, command] = value

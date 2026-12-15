@@ -34,10 +34,21 @@ end
             merge(options, (; command_indices=[1, 2]))...) == modes[:, [2, 1]]
         @test InfluenceOptics.resample_measured_influences(samples;
             merge(options, (; pupil_resolution=1))...) == reshape(Float32[452, 252], 1, 2)
-        # Pupil samples on the source-grid endpoints remain admissible.
-        @test size(InfluenceOptics.resample_measured_influences(samples;
-            merge(options, (; actuator_pitch_pupil_radius=0.5))...)) == (4, 2)
+        # The last source sample on each axis must use the upper endpoint
+        # of the last interval. Source rows run down, pupil y runs up.
+        corners = InfluenceOptics.resample_measured_influences(samples;
+            merge(options, (; actuator_pitch_pupil_radius=0.5))...)
+        @test corners == 2.0f0 .* Float32[216 116; 242 142; 212 112; 234 134]
     end
+    # An off-centre impulse on a non-square source catches an exchange
+    # of the row and column fractions.
+    impulse = zeros(Float32, 4, 3, 1)
+    impulse[2, 3, 1] = 1
+    response = InfluenceOptics.resample_measured_influences(impulse;
+        grid_shape=(4, 3), sample_origin=(1.25, 1.0), sample_pitch=(1.0, 1.0),
+        pupil_resolution=2, actuator_pitch_pupil_radius=1.0, command_indices=(1,),
+        opd_scale_m=1, reference_command_m=1)
+    @test vec(response) == Float32[0.375, 0.125, 0, 0]
     precise = fill(1.0 + 2.0^-24, 3, 3, 2)
     precision_options = merge(options, (; opd_scale_m=3e-6))
     @test all(==(3.0f0), InfluenceOptics.resample_measured_influences(
