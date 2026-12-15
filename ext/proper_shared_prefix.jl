@@ -175,9 +175,12 @@ function _wavefront_geometry(wf)
         wf.reference_surface, wf.beam_type_old, wf.propagator_type, wf.rayleigh_factor)
 end
 
-function _restore_wavefront_geometry!(wf, geometry)
-    for name in keys(geometry)
-        setproperty!(wf, name, getproperty(geometry, name))
+function _restore_wavefront_geometry!(wf, geometry::NamedTuple{names}) where {names}
+    # Keep each name constant so Julia can assign the scalar and enum fields
+    # without boxing the geometry or its individual values.
+    ntuple(Val(length(names))) do i
+        setproperty!(wf, names[i], getfield(geometry, i))
+        return nothing
     end
     return nothing
 end

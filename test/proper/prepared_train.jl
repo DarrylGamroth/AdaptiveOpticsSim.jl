@@ -78,9 +78,24 @@ function focused_relay(array, target, T, execution)
     return field, optical_sampling_m(owner)
 end
 
+function geometry_restore_bytes(restore!, wf, geometry)
+    restore!(wf, geometry)
+    return @allocated restore!(wf, geometry)
+end
+
 function check_prepared_train(array,target;captured=false)
     ext=Base.get_extension(AdaptiveOpticsSim,:AdaptiveOpticsSimProperExt)
     backend=AdaptiveOpticsSim.Backends
+    if array === Array
+        @testset "Wavefront geometry restoration" begin
+            wf = Proper.WaveFront(ones(ComplexF32, 8, 8), 1.57e-6, 4.11e-5, 0.01, 1.0)
+            geometry = ext._wavefront_geometry(wf)
+            wf.z_m = 0.0
+            wf.reference_surface = Proper.SPHERICAL
+            @test geometry_restore_bytes(ext._restore_wavefront_geometry!, wf, geometry) == 0
+            @test ext._wavefront_geometry(wf) == geometry
+        end
+    end
     @testset "Exact FFT-ordered mask storage on $array" begin
         # Distinct row and column weights expose a transposed lookup. The
         # last positive frequency occurs twice only on the odd axis.
