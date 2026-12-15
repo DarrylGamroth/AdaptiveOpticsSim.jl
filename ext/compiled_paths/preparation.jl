@@ -305,40 +305,105 @@ function _compiled_paths_operation(table, loadarray, empty, ::Type{T}) where {T}
         get(table, "from_waist", false), get(table, "forward", true), source)
 end
 
-function _compiled_paths_operation_workspace(op, field, target, ::Type{T}) where {T}
-    n = size(field, 1)
-    m = op.kind == PathLiveScreen ? size(op.array, 2) : 0
-    temporary = _compiled_paths_array(target, Complex{T},
-        op.kind in (PathLiveScreen, PathResample) ? n : 0,
-        op.kind == PathLiveScreen ? m : op.kind == PathResample ? n : 0)
-    input = _compiled_paths_array(target, Complex{T}, m, m)
-    mapped = _compiled_paths_array(target, Complex{T}, m == 0 ? 0 : n, m == 0 ? 0 : n)
-    opd = _compiled_paths_array(target, T, m == 0 ? 0 : n, m == 0 ? 0 : n)
-    electric_field = _compiled_paths_electric_field(field, op.dx, op.wavelength_m)
-    identity_roll = op.kind == PathResample && !isempty(op.auxiliary) &&
-        all(value -> isequal(value, one(value)), Array(op.auxiliary))
-    return PathOperationWorkspace(input, temporary, mapped, opd, electric_field, identity_roll)
+# The mask following a live screen is in centered coordinates. Only exact
+# zeros may be omitted. A rectangular box retains every transmitted sample.
+function _screen_support(mask)
+    data = Array(mask)
+    ymin, xmin = size(data)
+    ymax = xmax = 0
+    for x in axes(data, 2), y in axes(data, 1)
+        iszero(data[y, x]) && continue
+        ymin, ymax = min(ymin, y), max(ymax, y)
+        xmin, xmax = min(xmin, x), max(xmax, x)
+    end
+    # Keep the ordinary evaluation for a completely dark mask.
+    iszero(ymax) && return nothing
+    return (ymin:ymax, xmin:xmax)
 end
 
-# All prefixes see the same live entrance. The interpolation depends on K,
-# not on the wavelength of the phase application. Reuse two existing real
-# scratch planes per repeated K. The ordinary traversal still owns its
-# per-operation scratch and never consumes these bindings.
-function _compiled_paths_entrance_maps(paths, operations, ::Type{A}) where {A}
-    groups = IdDict{A,Vector{Int}}()
+function _can_fuse_screen(sequence, sharing, i)
+    1 < i < length(sequence) || return false
+    sequence[i - 1].kind == PathMultiply && sequence[i + 1].kind == PathMultiply ||
+        return false
+    # A neighboring live screen must not consume the same mask twice.
+    i > 2 && sequence[i - 2].kind == PathLiveScreen && return false
+    splits(j) = i - 1 <= j <= i
+    return !splits(sharing.count) && !any(c -> splits(c.index), sharing.checkpoints)
+end
+
+# Interpolations and resamplers execute serially on the owner's stream. The
+# GEMM operands must be distinct even when the input and output sizes match.
+# Only the two real maps of a repeated entrance survive across operations.
+function _compiled_paths_operations(plan, field::A, support=_screen_support) where {A}
+    n = plan.grid
+    T = real(eltype(field))
+    empty = similar(field, 0, 0)
+    unused = similar(field, T, 0, 0)
+    complex_scratch = Dict{Tuple{Symbol,Int,Int},A}()
+    real_scratch = Dict{Tuple{Symbol,Int,Int},typeof(unused)}()
+    scratch(role, ny, nx) = get!(complex_scratch, (role, ny, nx)) do
+        similar(field, ny, nx)
+    end
+    plane(role, ny, nx) = get!(real_scratch, (role, ny, nx)) do
+        similar(field, T, ny, nx)
+    end
+    function interpolation(m, ny, nx)
+        iszero(m) && return PathInterpolation(empty, empty, empty, unused)
+        return PathInterpolation(scratch(:input, m, m), scratch(:temporary, ny, m),
+            scratch(:mapped, ny, nx), plane(:opd, ny, nx))
+    end
+    function prepare(sequence, sharing, i)
+        op = sequence[i]
+        live = op.kind == PathLiveScreen
+        m = live ? size(op.array, 2) : 0
+        dense = interpolation(m, n, n)
+        screen = nothing
+        if live && _can_fuse_screen(sequence, sharing, i)
+            box = support(sequence[i + 1].array)
+            if !isnothing(box)
+                y, x = box
+                rows = length(y) == n ? op.array : op.array[y, :]
+                columns = x == y ? rows : length(x) == n ? op.array : op.array[x, :]
+                local_map = interpolation(m, length(y), length(x))
+                attenuation = op.source == 2 ? plane(:attenuation, length(y), length(x)) : unused
+                screen = PathScreen(rows, columns, (first(y), first(x)), local_map, attenuation)
+            end
+        end
+        temporary = op.kind == PathResample ? scratch(:temporary, n, n) : empty
+        identity_roll = op.kind == PathResample && !isempty(op.auxiliary) &&
+            all(value -> isequal(value, one(value)), Array(op.auxiliary))
+        electric = _compiled_paths_electric_field(field, op.dx, op.wavelength_m)
+        return PathOperationWorkspace(temporary, dense, screen, electric, identity_roll)
+    end
+    return _compiled_paths_seal([prepare(sequence, sharing, i)
+        for (path, reuse) in zip(plan.paths, plan.shared_prefixes)
+        for (sequence, sharing) in zip((path.prefix, path.closed, path.only),
+            (reuse.prefix, reuse.closed, reuse.only)) for i in eachindex(sequence)])
+end
+
+# A shared entrance is valid only for the identical live input, operator and
+# output coordinates. Give its phase and attenuation dedicated real storage.
+function _compiled_paths_entrance_maps(paths,
+        operations::AbstractVector{<:PathOperationWorkspace{A,R}}) where {A,R}
+    groups = IdDict{A,Dict{NTuple{4,Int},Vector{Int}}}()
     offset = 0
     for path in paths
         for (i, op) in pairs(path.prefix)
             op.kind == PathLiveScreen && op.source == 2 || continue
-            push!(get!(Vector{Int}, groups, op.array), offset + i)
+            screen = operations[offset + i].screen
+            region = isnothing(screen) ? (1, 1, size(path.entrance)...) :
+                (screen.origin..., size(screen.interpolation.opd)...)
+            regions = get!(Dict{NTuple{4,Int},Vector{Int}}, groups, op.array)
+            push!(get!(Vector{Int}, regions, region), offset + i)
         end
         offset += length(path.prefix) + length(path.closed) + length(path.only)
     end
     slots = zeros(Int, length(operations))
-    maps = Tuple{A,Int,Int}[]
-    for (kernel, indices) in groups
+    maps = Tuple{A,Int,R,R}[]
+    for (kernel, regions) in groups, (region, indices) in regions
         length(indices) > 1 || continue
-        push!(maps, (kernel, indices[1], indices[2]))
+        output() = similar(kernel, real(eltype(kernel)), region[3], region[4])
+        push!(maps, (kernel, first(indices), output(), output()))
         slots[indices] .= length(maps)
     end
     return (; maps=_compiled_paths_seal(maps), slots=_compiled_paths_seal(slots))
@@ -496,9 +561,7 @@ function _prepare_compiled_paths(metadata, read_array, execution_context;
     fill!(internal, zero(Complex{T}))
     wf = Proper.WaveFront(internal, T(first(metadata["wavelengths"])), one(T), zero(T), one(T))
     ctx = Proper.RunContext(wf)
-    operations = _compiled_paths_seal([
-        _compiled_paths_operation_workspace(op, field, target, T)
-        for p in paths for seq in (p.prefix, p.closed, p.only) for op in seq])
+    operations = _compiled_paths_operations(plan, field)
     dm_size = 0
     entrance_size = 0
     for p in paths, seq in (p.prefix, p.closed, p.only), op in seq
@@ -538,7 +601,7 @@ function _prepare_compiled_paths(metadata, read_array, execution_context;
         plan, closed_sources, only_sources, coefficients, Val(batch_size))
     propagation = _compiled_paths_prepare_propagation(paths, wf, ctx)
     branch_batch = _compiled_paths_prepare_branch_batch(plan, field, propagation, image_resample)
-    entrances = _compiled_paths_entrance_maps(paths, operations, A)
+    entrances = _compiled_paths_entrance_maps(paths, operations)
     workspace = CompiledPathsWorkspace(field, prefix, prefix_fields, wf, ctx, operations, entrances,
         physical_fft, image_fft, phantom_fft,
         _compiled_paths_array(target, Complex{T}, image_size, image_size),
@@ -562,7 +625,7 @@ function _prepare_compiled_paths(metadata, read_array, execution_context;
             basis, coefficient_rows[:, 1:1], reference_visibility, channels;
             output=products.reference, summation),
     )
-    execution = _compiled_paths_prepare_execution(plan, propagation)
+    execution = _compiled_paths_prepare_execution(plan, workspace)
     owner = PreparedCompiledPaths(plan, workspace, inputs, products, execution_context, synthesis, execution)
     _prepare_compiled_paths_workspace(
         Backends.array_backend_selector(typeof(wf.field)), workspace, paths)

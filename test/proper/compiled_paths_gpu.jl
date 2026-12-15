@@ -114,6 +114,12 @@ end
             compare_compiled_input_capture(model,T)
         end
     end
+    mktempdir() do directory
+        model = compiled_paths_yaml_fixture(directory; fixture=masked_screen_fixture(; shared=true))
+        for T in (Float32, Float64)
+            compare_compiled_input_capture(model, T)
+        end
+    end
     for n in (7, 8)
         mktempdir() do directory
             model = compiled_paths_yaml_fixture(directory; fixture=compiled_paths_grouped_fixture(; n))

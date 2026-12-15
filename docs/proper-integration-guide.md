@@ -1080,6 +1080,20 @@ into the remaining branches, preserving their operation and spectral summation
 order. Prepared prefix buffers stay on the selected device; no field is reused
 across calls or wavelength anchors.
 
+When two sampled masks surround a live screen and no checkpoint needs an
+intermediate field, preparation can combine the three operations. The last
+mask defines the smallest rectangle containing every nonzero coefficient at
+field precision. Interpolation evaluates only those output rows and columns,
+using every input sample. The field update applies the first mask, OPD phase,
+optional entrance attenuation and final mask in order. It writes zero outside
+the rectangle. Normalization and diffraction still use the full grid. A fully
+opaque mask retains the ordinary evaluation.
+
+Serial interpolation and resampling operations reuse scratch of matching
+shape. Repeated entrance maps have separate storage when they must survive
+until a later wavelength uses them. Sharing requires the same interpolation
+operator and rectangle, and every invocation refreshes both real maps.
+
 The three outputs are simultaneous deterministic relative intensities:
 `fringed`, `unfringed` and `reference`. They do not implement temporal chopping,
 exposure cadence, detector noise or physical radiometry. Select an output as a

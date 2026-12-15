@@ -33,6 +33,17 @@ function substitute(run, branches)
     return merge(run, (; science=merge(run.science, (; plant))))
 end
 
+function checked_substitution(base, branches, commands, expected)
+    run = substitute(base, branches)
+    result = Clocked.check_pair!(run, commands)
+    @test result.pupils == expected.pupils && result.mirrors == expected.mirrors
+    @test result == Clocked.check_pair!(run, commands)
+    for (frame, ref) in zip(result.frames, expected.frames)
+        Clocked.compare(frame, ref; image_rtol=1e-4, flux_rtol=2e-5)
+    end
+    return run
+end
+
 function optical_exposures(root; llowfs=phase_comparison, scc=batch_comparison,
         labels=("production", "planes", "batch", "both"))
     BLAS.set_num_threads(1)
@@ -49,14 +60,7 @@ function optical_exposures(root; llowfs=phase_comparison, scc=batch_comparison,
         low_order = (; llowfs=owners.ll.prepared)
         science = (; fringed=owners.f.prepared, unfringed=owners.u.prepared)
         variants = map((low_order, science, merge(low_order, science))) do replacement
-            run = substitute(base, merge(branches, replacement))
-            result = Clocked.check_pair!(run, commands)
-            @test result.pupils == expected.pupils && result.mirrors == expected.mirrors
-            @test result == Clocked.check_pair!(run, commands)
-            for (frame, ref) in zip(result.frames, expected.frames)
-                Clocked.compare(frame, ref; image_rtol=1e-4, flux_rtol=2e-5)
-            end
-            run
+            checked_substitution(base, merge(branches, replacement), commands, expected)
         end
         Clocked.benchmark!((base, variants...), commands[2]; labels)
     end

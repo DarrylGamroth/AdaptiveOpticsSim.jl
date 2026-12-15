@@ -46,7 +46,8 @@ function anchor_batch(owner, merge)
         schedule, from_entrance = merge.prefixes[i]
         group = merge.steps[schedule.last]
         @assert from_entrance && group.kind == Ext.ExecutePropagationGroup && group.cache == 0
-        @assert path.prefix[group.index].kind == Ext.PathMultiply
+        @assert path.prefix[group.index].kind in
+            (Ext.PathMultiply, Ext.PathFourierTransform, Ext.PathTransferFunction)
         @assert all(step -> step.kind != Ext.StoreCheckpoint,
             merge.steps[schedule.first:schedule.last])
         push!(offsets, offset)
@@ -84,7 +85,8 @@ function Ext._compiled_paths_node_product!(owner, product, batch::AnchorBatch)
     shape = size(w.field)
     shift = fld(first(shape), 2)
     group = merge.steps[first(merge.prefixes)[1].last]
-    start = group.index + 1
+    masked = first(paths).prefix[group.index].kind == Ext.PathMultiply
+    start = group.index + masked
     Ext._compiled_paths_map_entrance!(owner)
     for (i, path) in enumerate(paths)
         schedule = merge.prefixes[i][1]
@@ -92,7 +94,7 @@ function Ext._compiled_paths_node_product!(owner, product, batch::AnchorBatch)
         prefix = Ext.PathSequenceExecution(schedule.first, schedule.last - 1)
         B.copyto_backend_async!(w.field, path.entrance)
         Ext._compiled_paths_execute_schedule!(owner, path.prefix, batch.offsets[i], prefix, merge.steps)
-        mask = path.prefix[group.index].array
+        mask = masked ? path.prefix[group.index].array : nothing
         edge = Ext._compiled_paths_edge(w.edge_multiplier, path.prefix[start])
         initial = w.propagation[batch.offsets[i] + start]
         Proper._propagation_pack_kernel!(backend, (16, 16))(
@@ -184,8 +186,8 @@ function measure_optics!(label, operations)
     for (operation, samples) in zip(operations, times)
         record_optics!(view(samples, :, 1), operation)
     end
-    for block in 1:8, slot in 1:2
-        i = mod1(block + slot - 1, 2)
+    for block in 1:8, slot in 1:length(operations)
+        i = mod1(block + slot - 1, length(operations))
         bytes = record_optics!(view(times[i], :, block), operations[i])
         @test bytes.host == bytes.device == 0
     end
@@ -199,7 +201,7 @@ function measure_optics!(label, operations)
     flush(stdout)
 end
 
-function compare_optics(definition, branch, probes, compare)
+function compare_optics(definition, branch, probes, compare; reference! = response!)
     target = B.compute_device(CUDA.zeros(Float32, 1))
     kind = branch == "llowfs" ? Val(:llowfs) : Val(:scc)
     cpu = IC.prepare_system(definition; simulation_graph=branch,
@@ -212,7 +214,7 @@ function compare_optics(definition, branch, probes, compare)
         trials(Proper.prepare_cuda_graph, gpu, target, kind, compare)
     end
     images = map(probes) do probe
-        reference = response!(cpu, probe)
+        reference = reference!(cpu, probe)
         fields = map(Array, planes(cpu, kind))
         baseline = response!(gpu, probe)
         results = B._with_prepared_device_execution_context(gpu.context) do
@@ -234,7 +236,7 @@ function compare_optics(definition, branch, probes, compare)
         end
         @test first(results) == baseline
         @test relative_error(last(results), baseline) < 1e-4
-        (; reference, baseline, trial=last(results))
+        (; reference, baseline, trial=last(results), variants=results)
     end
     reset_graph!(gpu)
     @test response!(gpu, first(probes)) == first(images).baseline

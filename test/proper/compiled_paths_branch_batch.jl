@@ -1,7 +1,8 @@
 # Two roots exercise cache-slot recycling. Each root has three branches:
 # the later branches reuse different closed/only checkpoints of the first.
-function compiled_paths_branch_fixture(;n=8,sign=1,dependent=false,zero_only=false)
-    fixture=compiled_paths_shared_fixture(;n)
+function compiled_paths_branch_fixture(; n=8, sign=1, dependent=false, zero_only=false,
+        masked=false)
+    fixture = masked ? masked_screen_fixture(; n, shared=true) : compiled_paths_shared_fixture(; n)
     metadata,arrays=fixture.metadata,fixture.arrays
     arrays["only_mask"]=arrays["mask"].*ComplexF64[cis(.03i+.07j) for i in 1:n,j in 1:n]
     zero_only && fill!(arrays["only_mask"],0)
@@ -50,7 +51,7 @@ function force_compiled_branch_batch(owner;image_batch=false,crop_resample=false
             name===:image_resample ? images : getfield(w,name)
     end...)
     return CP.PreparedCompiledPaths(owner.plan,workspace,owner.inputs,owner.products,owner.execution_context,owner.synthesis,
-        CP._compiled_paths_prepare_execution(owner.plan,propagation))
+        CP._compiled_paths_prepare_execution(owner.plan, workspace))
 end
 
 function check_compiled_branch_batch(array,target;captured=false)
@@ -60,7 +61,10 @@ function check_compiled_branch_batch(array,target;captured=false)
         @testset "Paired optical branches $array" begin
             for T in (Float32,Float64),n in (7,8),sign in (-1,1),dependent in (false,true),zero_only in (false,true)
                 dependent && zero_only && continue
-                fixture=compiled_paths_branch_fixture(;n,sign,dependent,zero_only)
+                # Rebuilding the schedule for batched transforms must preserve the
+                # masked update. A dense phase application cannot use a 5 × 4 map.
+                masked = n == 8 && sign == 1 && !dependent && !zero_only
+                fixture = compiled_paths_branch_fixture(; n, sign, dependent, zero_only, masked)
                 dm=array(zeros(T,n,n))
                 # Twelve sources leave a partial group of two in the forced
                 # five-plane image batch. Nontrivial Fourier coefficients expose
@@ -75,6 +79,9 @@ function check_compiled_branch_batch(array,target;captured=false)
                 reference=prepare()
                 owner=force_compiled_branch_batch(prepare();image_batch,crop_resample=image_batch)
                 w=owner.workspace;batch=w.branch_batch
+                if masked
+                    @test size(only(w.entrance_maps.maps)[3]) == (5, 4)
+                end
                 if image_batch
                     @test w.image_resample!==nothing
                     @test size(batch.resampling.temporary)==(owner.plan.image_size,n)

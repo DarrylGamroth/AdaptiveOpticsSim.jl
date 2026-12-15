@@ -123,12 +123,13 @@ function _compiled_paths_proper_resample!(w,op,tf,resample,work,first,last,::Val
     _compiled_paths_proper_pair!(w,op,tf,first,last)
     return _compiled_paths_resample!(w,resample,work)
 end
-function _compiled_paths_interpolate!(work, kernel, source, coefficients)
+function _compiled_paths_interpolate!(work, kernel, source, coefficients,
+        columns=kernel, output=work.opd)
     work.input .= source
     Backends._enqueue_mul!(work.temporary, kernel, work.input, coefficients)
-    Backends._enqueue_mul!(work.mapped, work.temporary, transpose(kernel), coefficients)
-    work.opd .= real.(work.mapped)
-    return work.opd
+    Backends._enqueue_mul!(work.mapped, work.temporary, transpose(columns), coefficients)
+    output .= real.(work.mapped)
+    return output
 end
 
 _check_propagation(::Nothing) = nothing
@@ -158,12 +159,12 @@ function _compiled_paths_execute_reference!(owner, sequence, offset, first, last
             _compiled_paths_resample!(w,op,work,false)
         elseif op.kind == PathLiveScreen
             input = op.source == 1 ? owner.inputs.dm_opd : owner.inputs.entrance_opd
-            _compiled_paths_interpolate!(work, op.array, input, _compiled_paths_mul_coefficients(w,false))
-            AdaptiveOpticsSim.Optics.apply_phase_async!(work.electric_field, work.opd)
+            _compiled_paths_interpolate!(work.dense, op.array, input, w.mul_coefficients)
+            AdaptiveOpticsSim.Optics.apply_phase_async!(work.electric_field, work.dense.opd)
             if op.source == 2
-                _compiled_paths_interpolate!(work, op.array, owner.inputs.entrance_attenuation,
-                    _compiled_paths_mul_coefficients(w,false))
-                @. w.field *= exp(-work.opd)
+                _compiled_paths_interpolate!(work.dense, op.array,
+                    owner.inputs.entrance_attenuation, w.mul_coefficients)
+                @. w.field *= exp(-work.dense.opd)
             end
         end
     end

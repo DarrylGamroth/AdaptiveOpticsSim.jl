@@ -1,0 +1,10 @@
+attempt,status,order,seconds,client_samples,other_clients,max_gap_ms,median_gpu_util_pct,median_sm_mhz,median_memory_mhz,peak_temp_c,median_watts,failed_block,failed_variant,failed_host_bytes,failed_device_bytes
+1,interrupted,bounded dense separate,32.493,130,0,306.0,0.0,1740.0,9251.0,52.84,82.35,3,dense,288,0
+2,completed,bounded dense separate,8.652,34,0,262.0,72.0,1995.0,9251.0,57.72,265.95,,,,
+3,completed,separate dense bounded,8.5,34,0,251.0,73.0,1980.0,9251.0,59.94,270.26,,,,
+4,interrupted,dense separate bounded,6.974,28,0,251.0,73.0,1980.0,9251.0,61.56,274.34000000000003,7,dense,288,0
+5,completed,dense separate bounded,8.535,34,0,251.0,71.0,1980.0,9251.0,62.75,275.4,,,,
+6,completed,bounded separate dense,8.431,34,0,251.0,73.0,1965.0,9251.0,63.91,277.13,,,,
+7,interrupted,separate bounded dense,7.281,29,0,251.0,73.0,1965.0,9251.0,64.44,278.51,7,bounded,288,0
+8,completed,separate bounded dense,8.373,33,0,251.0,74.0,1965.0,9251.0,65.22,281.77,,,,
+9,completed,dense bounded separate,8.519,34,0,251.0,72.0,1965.0,9251.0,65.5,279.29,,,,

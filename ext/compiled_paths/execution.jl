@@ -1,13 +1,25 @@
-# Refresh both real maps on every invocation, including captured replay.
-# The interpolation is real(K * X * transpose(K)), without conjugation.
+# Interpolate the real map as real(Kᵧ * X * transpose(Kₓ)), without
+# conjugation. Repeated entrances retain both maps for this invocation only.
+function _map_screen!(phase, attenuation, work, rows, columns, inputs, coefficients)
+    _compiled_paths_interpolate!(work, rows, inputs.entrance_opd, coefficients, columns, phase)
+    _compiled_paths_interpolate!(work, rows, inputs.entrance_attenuation, coefficients,
+        columns, attenuation)
+    return nothing
+end
+
 function _compiled_paths_map_entrance!(owner, check=nothing)
-    w, inputs = owner.workspace, owner.inputs
-    for (kernel, phase, attenuation) in w.entrance_maps.maps
+    w = owner.workspace
+    for (kernel, index, phase, attenuation) in w.entrance_maps.maps
         _check_propagation(check)
-        _compiled_paths_interpolate!(w.operations[phase], kernel, inputs.entrance_opd,
-            w.prepared_mul_coefficients)
-        _compiled_paths_interpolate!(w.operations[attenuation], kernel,
-            inputs.entrance_attenuation, w.prepared_mul_coefficients)
+        work = w.operations[index]
+        screen = work.screen
+        if isnothing(screen)
+            _map_screen!(phase, attenuation, work.dense, kernel, kernel, owner.inputs,
+                w.prepared_mul_coefficients)
+        else
+            _map_screen!(phase, attenuation, screen.interpolation, screen.rows,
+                screen.columns, owner.inputs, w.prepared_mul_coefficients)
+        end
     end
     return nothing
 end
@@ -17,17 +29,76 @@ function _compiled_paths_apply_entrance!(owner, op, index)
     work = w.operations[index]
     slot = w.entrance_maps.slots[index]
     if iszero(slot)
-        _compiled_paths_interpolate!(work, op.array, inputs.entrance_opd,
+        _compiled_paths_interpolate!(work.dense, op.array, inputs.entrance_opd,
             w.prepared_mul_coefficients)
-        AdaptiveOpticsSim.Optics.apply_phase_async!(work.electric_field, work.opd)
-        attenuation = _compiled_paths_interpolate!(work, op.array,
+        AdaptiveOpticsSim.Optics.apply_phase_async!(work.electric_field, work.dense.opd)
+        attenuation = _compiled_paths_interpolate!(work.dense, op.array,
             inputs.entrance_attenuation, w.prepared_mul_coefficients)
     else
-        _, phase, amplitude = w.entrance_maps.maps[slot]
-        AdaptiveOpticsSim.Optics.apply_phase_async!(work.electric_field, w.operations[phase].opd)
-        attenuation = w.operations[amplitude].opd
+        _, _, phase, attenuation = w.entrance_maps.maps[slot]
+        AdaptiveOpticsSim.Optics.apply_phase_async!(work.electric_field, phase)
     end
     @. w.field *= exp(-attenuation)
+    return nothing
+end
+
+# Keep the original order ((E * M₁) * exp(2πi W/λ)) * exp(-a) * M₂.
+# The phase screen is local. Diffraction still sees the entire field,
+# including explicit zeros outside the support of the final transmission.
+@inline function _masked_screen_sample(field, before, after, phase, attenuation,
+        origin, cycles, i, j)
+    y, x = i - origin[1] + 1, j - origin[2] + 1
+    if !(1 <= y <= size(phase, 1) && 1 <= x <= size(phase, 2))
+        return zero(eltype(field))
+    end
+    @inbounds begin
+        value = field[i, j] * before[i, j]
+        value *= cispi(cycles * phase[y, x])
+        isnothing(attenuation) || (value *= exp(-attenuation[y, x]))
+        return value * after[i, j]
+    end
+end
+
+KernelAbstractions.@kernel function _masked_screen_kernel!(field, before, after, phase,
+        attenuation, origin, cycles)
+    i, j = @index(Global, NTuple)
+    @inbounds field[i, j] = _masked_screen_sample(field, before, after, phase,
+        attenuation, origin, cycles, i, j)
+end
+
+function _apply_masked_screen!(field::Matrix, before, after, phase, attenuation, origin, cycles)
+    for j in axes(field, 2), i in axes(field, 1)
+        @inbounds field[i, j] = _masked_screen_sample(field, before, after, phase,
+            attenuation, origin, cycles, i, j)
+    end
+    return nothing
+end
+
+function _apply_masked_screen!(field, before, after, phase, attenuation, origin, cycles)
+    Backends.launch_kernel_async!(Backends.execution_style(field), _masked_screen_kernel!,
+        field, before, after, phase, attenuation, origin, cycles; ndrange=size(field))
+    return nothing
+end
+
+function _execute_masked_screen!(owner, op, index, before, after)
+    w = owner.workspace
+    screen = w.operations[index].screen
+    slot = w.entrance_maps.slots[index]
+    cycles = 2 / op.wavelength_m
+    if op.source == 1
+        phase = _compiled_paths_interpolate!(screen.interpolation, screen.rows,
+            owner.inputs.dm_opd, w.prepared_mul_coefficients, screen.columns)
+        _apply_masked_screen!(w.field, before, after, phase, nothing, screen.origin, cycles)
+    else
+        if iszero(slot)
+            phase, attenuation = screen.interpolation.opd, screen.attenuation
+            _map_screen!(phase, attenuation, screen.interpolation, screen.rows,
+                screen.columns, owner.inputs, w.prepared_mul_coefficients)
+        else
+            _, _, phase, attenuation = w.entrance_maps.maps[slot]
+        end
+        _apply_masked_screen!(w.field, before, after, phase, attenuation, screen.origin, cycles)
+    end
     return nothing
 end
 
@@ -122,9 +193,13 @@ function _compiled_paths_execute_schedule!(owner, sequence, offset, schedule, st
             _compiled_paths_filter!(w.field,w.field,op.array,w.physical_fft)
         elseif kind == ExecuteResample
             _compiled_paths_resample!(w,op,work)
+        elseif kind == ExecuteMaskedScreen
+            _execute_masked_screen!(owner, sequence[index + 1], offset + index + 1,
+                op.array, sequence[step.stop].array)
         elseif kind == ExecuteLiveDM
-            _compiled_paths_interpolate!(work,op.array,owner.inputs.dm_opd,w.prepared_mul_coefficients)
-            AdaptiveOpticsSim.Optics.apply_phase_async!(work.electric_field,work.opd)
+            _compiled_paths_interpolate!(work.dense, op.array, owner.inputs.dm_opd,
+                w.prepared_mul_coefficients)
+            AdaptiveOpticsSim.Optics.apply_phase_async!(work.electric_field, work.dense.opd)
         elseif kind == ExecuteLiveEntrance
             _compiled_paths_apply_entrance!(owner, op, offset + index)
         else

@@ -49,6 +49,24 @@ function compiled_paths_synthetic_fixture(; forward=true, from_waist=true,n=8)
     return (; metadata, arrays, n, m, lambda, dx, dz, forward, from_waist)
 end
 
+function masked_screen_fixture(; n=8, shared=false)
+    f = shared ? compiled_paths_shared_fixture(; n) : compiled_paths_synthetic_fixture(; n)
+    # Complex, nonsymmetric interpolation distinguishes transpose from adjoint.
+    f.arrays["identity"] .+= [0.013cis(0.2i - 0.5j) for i in 1:n, j in 1:n]
+    for (name, y, x) in (("pupil", 2:6, 3:6), ("mirror", 3:6, 2:5))
+        mask = zeros(ComplexF64, n, n)
+        mask[y, x] .= f.arrays["mask"][y, x]
+        f.arrays[name] = mask
+    end
+    mult(name) = Dict("kind" => "mult", "array" => name)
+    for path in f.metadata["propagations"]
+        prefix = path["prefix"]
+        path["prefix"] = [mult("edge"), prefix[1], mult("pupil"), prefix[2],
+            mult("mask"), prefix[3], mult("mirror"), prefix[4:end]...]
+    end
+    return f
+end
+
 function compiled_paths_grouped_fixture(; n=8)
     fixture=compiled_paths_synthetic_fixture(; n)
     prefix=only(fixture.metadata["propagations"])["prefix"]

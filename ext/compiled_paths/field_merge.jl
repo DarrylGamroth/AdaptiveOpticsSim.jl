@@ -55,7 +55,7 @@ function _prepare_scc_field_merge(owner)
     offset = 0
     outputs = eltype(w.closed_sources)[]
     for (path, shared) in zip(plan.paths, sharing)
-        schedule = _compiled_paths_prepare_sequence!(steps, path.prefix, w.propagation, offset, shared.prefix)
+        schedule = _compiled_paths_prepare_sequence!(steps, path.prefix, w, offset, shared.prefix)
         push!(prefixes, (schedule, shared.prefix.count == 0))
         offset += length(path.prefix) + length(path.closed) + length(path.only)
         slot = _compiled_paths_slot(path.path_index, path.anchor_index, plan.n_anchor)

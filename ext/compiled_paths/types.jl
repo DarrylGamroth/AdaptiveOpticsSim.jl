@@ -34,6 +34,7 @@ end
     ExecuteResample
     ExecuteLiveDM
     ExecuteLiveEntrance
+    ExecuteMaskedScreen
     ExecutePropagationGroup
     ExecutePropagationResample
     ExecuteCancelledResample
@@ -44,7 +45,7 @@ end
 struct PathExecutionStep
     kind::PathExecutionKind
     index::Int # operation position within its sequence
-    stop::Int  # inclusive end of a propagation group, or zero
+    stop::Int  # inclusive end of a group, or zero
     cache::Int # checkpoint slot; zero means the current field for a group
 end
 
@@ -115,11 +116,25 @@ struct CompiledPathsPlan{T,D,P,F,A,S}
     apply_pixel_mtf::Bool
 end
 
-struct PathOperationWorkspace{A,R,E}
+struct PathInterpolation{A,R}
     input::A
     temporary::A
     mapped::A
     opd::R
+end
+
+struct PathScreen{A,R}
+    rows::A
+    columns::A
+    origin::Tuple{Int,Int}
+    interpolation::PathInterpolation{A,R}
+    attenuation::R
+end
+
+struct PathOperationWorkspace{A,R,E}
+    temporary::A
+    dense::PathInterpolation{A,R}
+    screen::Union{Nothing,PathScreen{A,R}}
     electric_field::E
     identity_roll::Bool
 end

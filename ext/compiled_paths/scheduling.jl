@@ -23,11 +23,19 @@ function _compiled_paths_group_end(sequence, propagation, offset, first, last)
     return stop
 end
 
-function _compiled_paths_prepare_range!(steps, sequence, propagation, offset, first, last)
+# Plan from one workspace. A cropped entrance map is valid only for the
+# masked update that restores the full grid before the next operation.
+function _compiled_paths_prepare_range!(steps, sequence, workspace, offset, first, last)
+    propagation = workspace.propagation
     index = first
     while index <= last
         op = sequence[index]
-        if op.kind in (PathNormalize, PathMultiply, PathTransferFunction, PathFourierTransform)
+        if op.kind == PathMultiply && index + 2 <= last &&
+                !isnothing(workspace.operations[offset + index + 1].screen)
+            push!(steps, PathExecutionStep(ExecuteMaskedScreen, index, index + 2, 0))
+            index += 3
+            continue
+        elseif op.kind in (PathNormalize, PathMultiply, PathTransferFunction, PathFourierTransform)
             # The first pack can consume a normalization inside this range.
             # A checkpoint or a terminal resampler still ends the group.
             start = index + (op.kind == PathNormalize)
@@ -66,12 +74,12 @@ function _compiled_paths_prepare_range!(steps, sequence, propagation, offset, fi
     return nothing
 end
 
-function _compiled_paths_prepare_sequence!(steps, sequence, propagation, offset, sharing)
+function _compiled_paths_prepare_sequence!(steps, sequence, workspace, offset, sharing)
     start = length(steps)+1
     first = sharing.count+1
     if sharing.count > 0
         last = isempty(sharing.checkpoints) ? length(sequence) : sharing.checkpoints[1].index
-        stop = _compiled_paths_group_end(sequence, propagation, offset, first, last)
+        stop = _compiled_paths_group_end(sequence, workspace.propagation, offset, first, last)
         if stop > first
             push!(steps, PathExecutionStep(ExecutePropagationGroup, first, stop, sharing.cache_index))
             first = stop + 1
@@ -80,15 +88,15 @@ function _compiled_paths_prepare_sequence!(steps, sequence, propagation, offset,
         end
     end
     for checkpoint in sharing.checkpoints
-        _compiled_paths_prepare_range!(steps,sequence,propagation,offset,first,checkpoint.index)
+        _compiled_paths_prepare_range!(steps, sequence, workspace, offset, first, checkpoint.index)
         push!(steps,PathExecutionStep(StoreCheckpoint,0,0,checkpoint.cache_index))
         first = checkpoint.index+1
     end
-    _compiled_paths_prepare_range!(steps,sequence,propagation,offset,first,length(sequence))
+    _compiled_paths_prepare_range!(steps, sequence, workspace, offset, first, length(sequence))
     return PathSequenceExecution(start,length(steps))
 end
 
-function _compiled_paths_prepare_execution(plan, propagation)
+function _compiled_paths_prepare_execution(plan, workspace)
     steps = PathExecutionStep[]
     shared = PathSequenceExecution[]
     unshared = PathSequenceExecution[]
@@ -98,9 +106,10 @@ function _compiled_paths_prepare_execution(plan, propagation)
         for (sequence,reuse) in zip((path.prefix,path.closed,path.only),
                 (sharing.prefix,sharing.closed,sharing.only))
             start = length(steps)+1
-            _compiled_paths_prepare_range!(steps,sequence,propagation,offset,1,length(sequence))
+            _compiled_paths_prepare_range!(steps, sequence, workspace, offset, 1, length(sequence))
             push!(unshared,PathSequenceExecution(start,length(steps)))
-            push!(shared,_compiled_paths_prepare_sequence!(steps,sequence,propagation,offset,reuse))
+            push!(shared, _compiled_paths_prepare_sequence!(steps, sequence, workspace,
+                offset, reuse))
             offset += length(sequence)
         end
     end
