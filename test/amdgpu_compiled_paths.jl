@@ -12,6 +12,10 @@ const COMPILED_ARRAY=ROCArray
 const COMPILED_SYNCHRONIZE=AMDGPU.synchronize
 include("proper/compiled_paths_gpu.jl")
 
+@testset "Compiled edge storage eligibility" begin
+    check_compiled_edge_storage(AMDGPU.zeros(ComplexF32, 512, 512), COMPILED_TARGET)
+end
+
 include("proper/compiled_paths_resampling_batch.jl")
 check_compiled_image_resampling_batch(ROCArray,COMPILED_TARGET;captured=true)
 

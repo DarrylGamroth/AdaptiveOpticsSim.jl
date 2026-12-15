@@ -781,13 +781,43 @@ function run_pyramid_fft_checks(BackendArray)
         style = Backends.execution_style(stack)
         # Exercise partial tiles even when the device selects native 2-D plans.
         plans = n == 35 ? WavefrontSensors._prepare_pyramid_transpose_fft(stack) :
-            WavefrontSensors._prepare_pyramid_modulation_fft(style, stack, size(stack, 3))
+            WavefrontSensors._prepare_pyramid_modulation_fft(style, stack, size(stack, 3), n)
         fft_plan, bfft_plan, workspace = plans
         batch = (; field_stack=stack, batch_size=size(stack, 3), fft_plan, bfft_plan)
         copyto!(stack, input)
         WavefrontSensors._pyramid_fft_mask_bfft!(workspace, batch, BackendArray(mask),
             style, Backends.launch_kernel!, Backends.execute_fft_plan!)
         @test Array(stack) ≈ expected rtol = 5.0f-5
+    end
+    @testset "Pyramid forward FFT skips zero columns ($n, $columns)" for
+            (n, columns) in ((35, 16), (64, 31), (96, 32))
+        offset = (n - columns) ÷ 2
+        input = zeros(ComplexF32, n, n, 2)
+        active = view(input, :, offset .+ (1:columns), :)
+        randn!(rng, active)
+        mask = cispi.(rand(rng, Float32, n, n))
+        expected = Backends.bfft(Backends.fft(input, (1, 2)) .* mask, (1, 2))
+        stack = BackendArray(copy(input))
+        forward, backward, workspace = WavefrontSensors._prepare_pyramid_transpose_fft(
+            stack, columns)
+        @test size(workspace.forward_input) == size(active)
+        @test pointer(workspace.forward_input) == pointer(stack)
+        fill!(stack, ComplexF32(NaN, NaN))
+        fill!(workspace.field_stack, ComplexF32(NaN, NaN))
+        copyto!(workspace.forward_input, Array(active))
+        batch = (; field_stack=stack, batch_size=2, fft_plan=forward, bfft_plan=backward)
+        WavefrontSensors._pyramid_fft_mask_bfft!(workspace, batch, BackendArray(mask),
+            Backends.execution_style(stack), Backends.launch_kernel!, Backends.execute_fft_plan!)
+        @test Array(stack) ≈ expected rtol=5f-5
+        if n == 35
+            unpadded = similar(stack, columns, columns, 2)
+            _, _, resized = WavefrontSensors._resize_pyramid_modulation_fft(workspace, unpadded)
+            @test typeof(resized) === typeof(workspace)
+            @test pointer(resized.forward_input) == pointer(unpadded)
+            _, _, restored = WavefrontSensors._resize_pyramid_modulation_fft(resized, stack)
+            @test size(restored.forward_input) == size(active)
+            @test restored.padding == offset
+        end
     end
 end
 

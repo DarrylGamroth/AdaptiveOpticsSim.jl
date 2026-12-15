@@ -109,8 +109,9 @@ end
 # Fourier integration of the pupil autocorrelation evaluates the focal-plane
 # intensity without a finer FFT. The separable matrix formulation is related
 # to Soummer et al. (2007), https://doi.org/10.1364/OE.15.015935.
-struct ShackHartmannFourierIntegration{W<:AbstractMatrix}
+struct ShackHartmannFourierIntegration{W<:AbstractMatrix,N}
     weights::W
+    rows_per_thread::Val{N}
 end
 
 struct ShackHartmannFourierWorkspace{T<:AbstractFloat}
@@ -159,32 +160,43 @@ end
 
 function _sh_fourier_storage(::ScalarCPUStyle, weights::Matrix{T}, workspace) where {T}
     pixels, fft_samples = size(weights)
-    return ShackHartmannFourierIntegration(weights),
+    return ShackHartmannFourierIntegration(weights, Val(1)),
         ShackHartmannFourierWorkspace(Matrix{T}(undef, pixels, fft_samples),
             Matrix{T}(undef, pixels, pixels))
 end
 
-function _sh_fourier_storage(::AcceleratorStyle, weights, workspace)
+_sh_fourier_rows_per_thread(::AcceleratorStyle, weights) = Val(1)
+
+function _sh_fourier_storage(style::AcceleratorStyle, weights, workspace)
     # The FFT is at least as fine as the detector. The first pass can reuse
     # the native intensity stack for its pixels × fft_samples row integrals.
     size(weights, 1) <= size(workspace.intensity_stack, 1) ||
         throw(WFSPreparationError(:wfs_optics, :detector_sampling,
             "the Fourier detector grid exceeds the native intensity workspace"))
     resident = copyto!(similar(workspace.intensity_stack, size(weights)), weights)
-    return ShackHartmannFourierIntegration(resident), nothing
+    return ShackHartmannFourierIntegration(resident, _sh_fourier_rows_per_thread(style, weights)), nothing
 end
 
 # For each lenslet, integrate W |F / N|² Wᵀ. Keep signed row integrals until
 # both axes have been integrated. Only the final intensity is nonnegative.
-@kernel function sh_fourier_rows_kernel!(rows, fields, weights, mask, scale)
-    u, y, index = @index(Global, NTuple)
-    value = zero(eltype(rows))
+@inline function _accumulate_sh_rows(values::NTuple{N}, weights, offset, x, rate) where {N}
+    return ntuple(k -> @inbounds(values[k] + weights[offset + k, x] * rate), Val(N))
+end
+
+@kernel function sh_fourier_rows_kernel!(rows, fields, weights, mask, scale, ::Val{N}) where {N}
+    group, y, index = @index(Global, NTuple)
+    offset = (group - 1) * N
+    values = ntuple(_ -> zero(eltype(rows)), Val(N))
     @inbounds if mask[index]
         for x in axes(fields, 1)
-            value += weights[u, x] * _sh_cell_rate(fields[x, y, index], scale)
+            # Share one intensity sample across N rows without reordering any sum.
+            rate = _sh_cell_rate(fields[x, y, index], scale)
+            values = _accumulate_sh_rows(values, weights, offset, x, rate)
         end
     end
-    @inbounds rows[u, y, index] = value
+    @inbounds for k in 1:N
+        rows[offset + k, y, index] = values[k]
+    end
 end
 
 @kernel function sh_fourier_pixels_kernel!(spots, rate_map, rows, weights, n_sub::Int)
@@ -1216,15 +1228,15 @@ function _enqueue_sh_detector!(style, rate_map, optics, ::Nothing)
 end
 
 function _enqueue_sh_detector!(style, rate_map, optics,
-    integration::ShackHartmannFourierIntegration)
+    integration::ShackHartmannFourierIntegration{W,N}) where {W,N}
     workspace = microlens_propagation_workspace(optics.propagation)
     rows = workspace.intensity_stack
     weights = integration.weights
     pixels, pad = size(weights)
     count = size(workspace.fft_stack, 3)
     launch_kernel_async!(style, sh_fourier_rows_kernel!, rows, workspace.fft_stack,
-        weights, optics.front_end.layout.valid_mask, sh_fft_amplitude_scale(eltype(rows), pad);
-        ndrange=(pixels, pad, count))
+        weights, optics.front_end.layout.valid_mask, sh_fft_amplitude_scale(eltype(rows), pad),
+        integration.rows_per_thread; ndrange=(div(pixels, N), pad, count))
     launch_kernel_async!(style, sh_fourier_pixels_kernel!, workspace.sampled_spot_cube,
         rate_map, rows, weights, n_lenslets(optics); ndrange=(pixels, pixels, count))
     return nothing

@@ -113,6 +113,7 @@ end
 _compiled_paths_edge_cache_enabled(target, field) = false
 _prepare_compiled_paths_mul_coefficients(field, coefficients) = coefficients
 
+import Adapt
 using FixedSizeArrays: FixedSizeVector, FixedSizeVectorDefault, FixedSizeMatrixDefault
 using KernelAbstractions
 using LinearAlgebra

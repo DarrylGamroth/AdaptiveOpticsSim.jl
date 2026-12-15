@@ -57,7 +57,8 @@ end
 
 @inline function _pyramid_modulation_fft_workspace_binding(
     workspace::PyramidTransposeFFTWorkspace)
-    return (workspace.field_stack, workspace.fft_plan, workspace.bfft_plan)
+    return (workspace.field_stack, workspace.fft_plan, workspace.bfft_plan,
+        workspace.forward_input, workspace.padding)
 end
 
 @inline function _pyramid_modulation_batch_workspace_binding(

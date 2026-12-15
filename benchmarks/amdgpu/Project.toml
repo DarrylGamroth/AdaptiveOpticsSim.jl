@@ -10,7 +10,7 @@ KernelAbstractions = "63c18a36-062a-441e-b654-da1e3ab1ce7c"
 AdaptiveOpticsSim = {path = "../.."}
 
 [compat]
-AMDGPU = "2.9.2"
+AMDGPU = "2.13.1"
 AdaptiveOpticsCalibration = "0.18.1"
 AdaptiveOpticsSim = "0.4"
 BenchmarkTools = "1"

@@ -160,14 +160,17 @@ end
     batch, mask, style, launch::L, execute_fft!::F) where {L,F}
     stack = batch.field_stack
     transposed = workspace.field_stack
-    _transform_transposed!(transposed, stack, (batch.fft_plan, workspace.fft_plan),
-        style, launch, execute_fft!)
+    _transform_transposed!(transposed, workspace.forward_input,
+        (batch.fft_plan, workspace.fft_plan), style, launch, execute_fft!, workspace.padding)
     launch(style, pyramid_modulation_batch_mask_kernel!, transposed, transpose(mask),
         size(mask, 1), batch.batch_size; ndrange=size(mask))
     _transform_transposed!(stack, transposed, (workspace.bfft_plan, batch.bfft_plan),
         style, launch, execute_fft!)
     return nothing
 end
+
+_pyramid_fft_input(::NoPyramidModulationFFTWorkspace, stack) = stack
+_pyramid_fft_input(workspace::PyramidTransposeFFTWorkspace, stack) = workspace.forward_input
 
 # Both optical inputs use the same modulation weights, FFT, focal mask,
 # backward FFT and intensity integration. Only the incident field differs.
@@ -176,14 +179,15 @@ function _pyramid_modulation_batches!(out, front_end, input, resolution,
     propagation = pyramid_propagation_workspace(front_end)
     batch = propagation.modulation_batch
     stack = batch.field_stack
+    forward_input = _pyramid_fft_input(batch.fft_workspace, stack)
     offset = div(size(stack, 1) - resolution, 2)
     phases = Optics._modulation_phase_storage(front_end.modulation)
     style = execution_style(out)
     scale = pyramid_bfft_amplitude_scale(eltype(out), size(stack, 1))
     for first_point in 1:batch.batch_size:modulation_point_count(front_end.modulation)
-        launch(style, pyramid_modulation_batch_kernel!, stack, input, phases,
+        launch(style, pyramid_modulation_batch_kernel!, forward_input, input, phases,
             batch.operating_weights, propagation.phasor, offset, resolution,
-            first_point; ndrange=size(stack))
+            first_point; ndrange=size(forward_input))
         _pyramid_fft_mask_bfft!(batch.fft_workspace, batch, propagation.pyramid_mask,
             style, launch, execute_fft!)
         launch(style, pyramid_modulation_batch_intensity_kernel!, out, stack,

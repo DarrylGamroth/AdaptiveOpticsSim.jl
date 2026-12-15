@@ -12,7 +12,7 @@ using LinearAlgebra: mul!, permutedims!
 import AdaptiveOpticsSim.WavefrontSensors as WFS
 function WFS._prepare_pyramid_modulation_fft(
     ::Backends.AcceleratorStyle{CUDA.CUDABackend},
-    stack::CUDA.CuArray{ComplexF32,3}, points::Int)
+    stack::CUDA.CuArray{ComplexF32,3}, points::Int, ::Int)
     return WFS._prepare_pyramid_native_fft(stack)
 end
 

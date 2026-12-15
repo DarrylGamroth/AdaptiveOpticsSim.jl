@@ -1,4 +1,29 @@
 # Shared CPU-oracle, streamed and captured GPU checks; include from a backend selector.
+function check_compiled_edge_storage(field, target)
+    function prepare(edges...)
+        operations = map(edge -> (; kind=CP.PathTransferFunction, auxiliary=edge), edges)
+        paths = ((prefix=operations, closed=(), only=()),)
+        return CP._compiled_paths_prepare_edge_multiplier(paths, target, field)
+    end
+    indices = Int32[min(i, 514 - i) for i in 1:512]
+    quarter = reshape(Float32.(1:257^2) ./ Float32(257^2), 257, 257)
+    values = complex.(quarter[indices, indices])
+    edge = COMPILED_ARRAY(values)
+    cache = prepare(edge, edge)
+    @test first(cache) === edge
+    @test isequal(complex.(Array(last(cache))), values)
+    stored = parent(last(cache))
+    @test stored isa COMPILED_ARRAY{Float32,2}
+    @test size(stored) == size(quarter)
+    @test prepare(edge, copy(edge)) === nothing
+    @test prepare() === nothing
+    for value in (values[2, 2] + 1f0, values[2, 2] + im, complex(quarter[2, 2], -0f0))
+        changed = copy(values)
+        changed[2, 2] = value
+        @test prepare(COMPILED_ARRAY(changed)) === nothing
+    end
+end
+
 function compare_compiled_input_capture(model,::Type{T};mode="reference_ratio",grid=nothing,same_backend_gate=nothing,resample_fields=false) where {T}
     grid===nothing && (grid=(size=(8,8),axes=(1,2),
         sampling_m=(model.fixture.dx,model.fixture.dx),center_pixel=(5.0,5.0)))
@@ -24,9 +49,8 @@ function compare_compiled_input_capture(model,::Type{T};mode="reference_ratio",g
     @test mode!="reference_ratio" || Backends.compute_device(owner.reference)==COMPILED_TARGET
     retained=(field=owner.propagation.workspace.field,dm=owner.propagation.inputs.dm_opd,
         maps=owner.mapping,reference=owner.workspace.reference,flags=owner.workspace.validation.device)
-    # Direct prepared-field capture follows the lowering actually selected for
-    # this backend. The complete YAML graph below also tests ordinary backends.
-    if resample_fields && owner.propagation.workspace.propagation[5]!==nothing
+    if resample_fields
+        @test owner.propagation.workspace.propagation[5] !== nothing
         Backends._with_prepared_device_execution_context(captured.context) do
             compare_compiled_resample_fields(owner.propagation;
                 synchronize=COMPILED_SYNCHRONIZE,

@@ -1,0 +1,11 @@
+graph,frames,dispatches_per_frame,hip_graph_launches_per_frame,stream_synchronizations_per_frame,hip_memcpy_async_per_frame
+classic-fourier-control,4,60,1,1,0
+classic-fourier-final,4,56,1,1,0
+classic-wide-control,4,60,1,1,0
+classic-wide-final,4,56,1,1,0
+gpi-multi-control,4,57,1,1,0
+gpi-multi-final,4,55,1,1,0
+scc-control,4,1382,1,1,1
+scc-final,4,662,1,1,1
+scc_unfringed-control,4,1382,1,1,1
+scc_unfringed-final,4,662,1,1,1

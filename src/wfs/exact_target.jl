@@ -467,6 +467,8 @@ function _require_exact_pyramid_modulation_fft_target(
 )
     _require_exact_wfs_storage_target(workspace.field_stack, target,
         :wfs_optics, "Pyramid transposed modulation field stack")
+    _require_exact_wfs_storage_target(workspace.forward_input, target,
+        :wfs_optics, "Pyramid forward modulation input")
     return nothing
 end
 

@@ -678,10 +678,19 @@ end
             rows = fill(T(NaN), size(fields))
             spots, tile = fill(T(NaN), n_spots, 2, 2), fill(T(NaN), 4, 4)
             Backends.launch_kernel!(KA_CPU_STYLE, WavefrontSensors.sh_fourier_rows_kernel!,
-                rows, fields, weights, valid_mask, inv(T(pad)); ndrange=(2, pad, n_spots))
+                rows, fields, weights, valid_mask, inv(T(pad)), Val(1); ndrange=(2, pad, n_spots))
+            @test all(isnan, rows[3:4, :, :])
+            single_rows = copy(rows[1:2, :, :])
+            # Opposite signs expose a repeated first group or premature clipping.
+            fill!(rows, T(NaN))
+            Backends.launch_kernel!(KA_CPU_STYLE, WavefrontSensors.sh_fourier_rows_kernel!,
+                rows, fields, vcat(weights, -weights), valid_mask, inv(T(pad)), Val(2);
+                ndrange=(2, pad, n_spots))
+            @test rows[1:2, :, :] == single_rows
+            @test rows[3:4, :, :] == -single_rows
+            fill!(view(rows, 3:4, :, :), T(NaN))
             Backends.launch_kernel!(KA_CPU_STYLE, WavefrontSensors.sh_fourier_pixels_kernel!,
                 spots, tile, rows, weights, n_sub; ndrange=(2, 2, n_spots))
-            @test all(isnan, rows[3:4, :, :])
             for j in 1:n_sub, i in 1:n_sub
                 k = i + n_sub * (j - 1)
                 expected = valid_mask[i, j] ?
@@ -1372,6 +1381,18 @@ end
                             tilts[:, :, point] .* phasor[2:6, 2:6]
                     end
                     @test stack ≈ expected rtol=rtol atol=atol
+                    # Only the five illuminated columns enter the first FFT.
+                    # The phasor still uses the coordinates of the padded grid.
+                    packed = fill(Complex{T}(NaN, NaN), 8, 5, 2)
+                    Backends.launch_kernel!(KA_CPU_STYLE,
+                        WavefrontSensors.pyramid_modulation_batch_kernel!,
+                        packed, input, tilts, weights, phasor, 1, 5, first_point;
+                        ndrange=size(packed))
+                    @test packed ≈ expected[:, 2:6, :] rtol=rtol atol=atol
+                    restored = fill(Complex{T}(NaN, NaN), 8, 8, 2)
+                    Backends._transpose_fft_planes!(KA_CPU_STYLE, restored, packed,
+                        Backends.launch_kernel!, 1)
+                    @test restored ≈ permutedims(expected, (2, 1, 3)) rtol=rtol atol=atol
                     Backends.launch_kernel!(KA_CPU_STYLE, WavefrontSensors.pyramid_modulation_batch_intensity_kernel!,
                         out, stack, T(0.5), first_point; ndrange=size(out))
                     intensity = zeros(T, 8, 8)

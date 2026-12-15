@@ -45,7 +45,7 @@ end
 
 function WavefrontSensors._pyramid_modulation_batch_limit(
     ::Backends.AcceleratorStyle{CUDA.CUDABackend},
-    field::AbstractMatrix{ComplexF32}, point_count::Int, plane_bytes::Int,
+    field::AbstractMatrix{ComplexF32}, point_count::Int, plane_bytes::Int, ::Int,
 )
     default_limit = WavefrontSensors._PYRAMID_ACCELERATOR_MODULATION_BATCH_LIMIT
     _qualified_sm86_grid(field) || return default_limit
@@ -92,7 +92,7 @@ end
 # transforms only where the complete captured physical path was measured.
 function WavefrontSensors._prepare_pyramid_modulation_fft(
     ::Backends.AcceleratorStyle{CUDA.CUDABackend},
-    field_stack::CUDA.CuArray{ComplexF32,3}, point_count::Int,
+    field_stack::CUDA.CuArray{ComplexF32,3}, point_count::Int, ::Int,
 )
     if point_count == 192 && size(field_stack, 1) == 2880 &&
             _qualified_sm86_grid(field_stack)

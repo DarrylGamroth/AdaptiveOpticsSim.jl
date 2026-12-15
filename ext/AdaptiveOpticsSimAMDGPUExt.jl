@@ -36,6 +36,26 @@ Backends.backend_fill(::Type{Backends.AMDGPUBackendTag}, value, dims::Vararg{Int
 Backends.compute_device_identifier(array::AMDGPU.ROCArray) =
     AMDGPU.device_id(AMDGPU.device(array))
 
+function Optics._compiled_paths_edge_cache_enabled(
+    ::Backends.AcceleratorComputeDevice{Backends.AMDGPUBackend},
+    field::AMDGPU.ROCMatrix{ComplexF32},
+)
+    # The shared preparer also verifies that every edge uses the same
+    # real, reflection-symmetric multiplier before retaining its quadrant.
+    return size(field) == (512, 512)
+end
+
+function Optics._optical_train_cache(
+    ::Backends.AcceleratorComputeDevice{Backends.AMDGPUBackend},
+    field::AMDGPU.ROCMatrix{ComplexF32},
+)
+    side = size(field, 1)
+    side == size(field, 2) && side in (1024, 3072, 4096) || return nothing
+    # Cache fixed surfaces on the smaller grid. A single dense mask on
+    # the larger grids can exhaust the train's storage budget.
+    return (; phases=Val(:axes), masks=side == 1024)
+end
+
 function Backends._prepare_graph_rng(
     device::Backends.AcceleratorComputeDevice{Backends.AMDGPUBackend},
     seed::UInt64,
@@ -288,6 +308,8 @@ function _fft_work_bytes(stack, direction, axes)
     return bytes
 end
 
+Optics._prefer_separable_fresnel(::AMDGPU.ROCArray{ComplexF32,2}) = true
+
 function Backends._prefer_transposed_fft(values::AMDGPU.ROCArray{T,N}) where {T<:Union{ComplexF32,ComplexF64},N}
     N in (2, 3) && size(values, 1) == size(values, 2) || return false
     fft = AMDGPU.rocFFT
@@ -300,12 +322,39 @@ function Backends._prefer_transposed_fft(values::AMDGPU.ROCArray{T,N}) where {T<
         all(d -> iszero(_fft_work_bytes(values, d, (1,))), directions)
 end
 
+function WavefrontSensors._sh_fourier_rows_per_thread(
+    ::Backends.AcceleratorStyle{AMDGPU.ROCBackend}, weights::AbstractMatrix{Float32},
+)
+    # Bound the accumulator tuple and choose a divisor so no thread has a
+    # partial group. Prime widths above the bound retain one row per thread.
+    rows = size(weights, 1)
+    for n in min(rows, 16):-1:2
+        iszero(rem(rows, n)) && return Val(n)
+    end
+    return Val(1)
+end
+
+# At this size rocFFT needs no native work buffer. Two 16-plane stacks
+# use the same storage as the native 32-plane stack. Qualify the split
+# only when at least half the first-axis transforms can be omitted.
+_split_pyramid_batch(field, points, resolution) = size(field, 1) == size(field, 2) == 512 &&
+    points == 96 && resolution <= 256
+
+function WavefrontSensors._pyramid_modulation_batch_limit(
+    ::Backends.AcceleratorStyle{AMDGPU.ROCBackend},
+    field::AbstractMatrix{ComplexF32}, points::Int, ::Int, resolution::Int,
+)
+    return _split_pyramid_batch(field, points, resolution) ? 16 :
+        WavefrontSensors._PYRAMID_ACCELERATOR_MODULATION_BATCH_LIMIT
+end
+
 function WavefrontSensors._prepare_pyramid_modulation_fft(
     ::Backends.AcceleratorStyle{AMDGPU.ROCBackend},
-    stack::AMDGPU.ROCArray{ComplexF32,3}, ::Int,
+    stack::AMDGPU.ROCArray{ComplexF32,3}, points::Int, resolution::Int,
 )
-    return Backends._prefer_transposed_fft(stack) ?
-        WavefrontSensors._prepare_pyramid_transpose_fft(stack) :
+    transpose = _split_pyramid_batch(stack, points, resolution) || Backends._prefer_transposed_fft(stack)
+    return transpose ?
+        WavefrontSensors._prepare_pyramid_transpose_fft(stack, resolution) :
         WavefrontSensors._prepare_pyramid_native_fft(stack)
 end
 
@@ -363,10 +412,62 @@ function Backends._prepare_inplace_fft(plan::AbstractFFTs.ScaledPlan{Complex{T},
     return _prepare_rocfft(plan.p, plan.scale)
 end
 
+# The final contiguous inverse axis restores the field's physical amplitude.
+# Keep this handle private. AMDGPU's FFT cache key does not include the scale.
+struct ScaledROCFFTAxis{T,W}
+    handle::AMDGPU.rocFFT.rocfft_plan
+    sz::Dims{2}
+    workarea::W
+end
+
+function Optics._fresnel_backward_axis!(values::AMDGPU.ROCArray{Complex{T},2},
+        dims) where {T<:Union{Float32,Float64}}
+    scale = one(T) / length(values)
+    dims == (1,) || return scale * Backends.plan_bfft_backend!(values, dims)
+    fft = AMDGPU.rocFFT
+    fft.rocfft_setup_once()
+    ctx = AMDGPU.context()
+    precision = T === Float32 ? fft.rocfft_precision_single : fft.rocfft_precision_double
+    handle = Ref{fft.rocfft_plan}()
+    description = Ref{fft.rocfft_plan_description}()
+    fft.rocfft_plan_description_create(description)
+    try
+        fft.rocfft_plan_description_set_scale_factor(description[], scale)
+        fft.rocfft_plan_create(handle, fft.rocfft_placement_inplace,
+            fft.rocfft_transform_type_complex_inverse, precision,
+            1, Csize_t[size(values, 1)], size(values, 2), description[])
+    finally
+        fft.rocfft_plan_description_destroy(description[])
+    end
+    try
+        bytes = Ref{Csize_t}()
+        fft.rocfft_plan_get_work_buffer_size(handle[], bytes)
+        work = AMDGPU.ROCVector{Int8}(undef, Int(bytes[]))
+        plan = ScaledROCFFTAxis{T,typeof(work)}(handle[], size(values), work)
+        prepared = _prepare_rocfft(plan, nothing)
+        return finalizer(prepared) do p
+            AMDGPU.context!(() -> fft.rocfft_plan_destroy(p.plan.handle), ctx)
+        end
+    catch
+        fft.rocfft_plan_destroy(handle[])
+        rethrow()
+    end
+end
+
+function Backends.enqueue_fft_plan!(buffer::AMDGPU.ROCArray{Complex{T},2},
+        prepared::PreparedInplaceROCFFT{<:ScaledROCFFTAxis{T}}) where {T}
+    size(buffer) == prepared.plan.sz || throw(DimensionMismatch("incorrect rocFFT axis grid"))
+    return _enqueue_rocfft!(buffer, prepared)
+end
+
 function Backends.enqueue_fft_plan!(buffer::AMDGPU.ROCArray{T,N},
     prepared::PreparedInplaceROCFFT{P}) where {T,K,N,P<:AMDGPU.rocFFT.cROCFFTPlan{T,K,true,N}}
+    AMDGPU.rocFFT.assert_applicable(prepared.plan, buffer)
+    return _enqueue_rocfft!(buffer, prepared)
+end
+
+function _enqueue_rocfft!(buffer, prepared)
     fft = AMDGPU.rocFFT
-    fft.assert_applicable(prepared.plan, buffer)
     GC.@preserve buffer prepared begin
         prepared.input[] = pointer(buffer)
         if !isempty(prepared.workarea)
@@ -376,7 +477,7 @@ function Backends.enqueue_fft_plan!(buffer::AMDGPU.ROCArray{T,N},
         # A pointer acquisition may wait on another stream. Bind only after
         # those waits so rocFFT sets and uses its stream on the same OS thread.
         fft.rocfft_execution_info_set_stream(prepared.info, AMDGPU.stream())
-        fft.rocfft_execute(prepared.plan, prepared.input, C_NULL, prepared.info)
+        fft.rocfft_execute(prepared.plan.handle, prepared.input, C_NULL, prepared.info)
     end
     if !isnothing(prepared.scale)
         buffer .*= prepared.scale

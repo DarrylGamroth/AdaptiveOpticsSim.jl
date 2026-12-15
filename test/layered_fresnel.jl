@@ -68,8 +68,15 @@ function layered_fresnel_checks(storage)
                         band_limit_factor=0.5, T), zero_padding=padding)
                 transfers = only(half.state.slices).wave.transfers
                 keep = [k <= m / 4 || k >= 3m / 4 for k in 0:(m - 1)]
+                # Apply the actual operator, including any implicit coefficients.
+                function coefficients(transfer)
+                    buffer = fill!(similar(slice.wave.values), one(Complex{T}))
+                    Optics._complex_hadamard!(Backends.execution_style(buffer), buffer, transfer)
+                    return Array(buffer)
+                end
                 for k in 1:2
-                    @test Array(transfers[k]) == Array(slice.wave.transfers[k]) .* (keep .* keep')
+                    @test coefficients(transfers[k]) ==
+                        coefficients(slice.wave.transfers[k]) .* (keep .* keep')
                 end
             end
             # A flat wave must arrive undisturbed. Diffraction by the telescope

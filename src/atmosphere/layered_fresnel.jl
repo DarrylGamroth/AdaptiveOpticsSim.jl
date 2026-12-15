@@ -18,16 +18,13 @@ function _prepare_layered_wave(field, pupil, distances, model)
     values = field.values
     T = real(eltype(values))
     n = size(values, 1)
-    transfers = FixedSizeVectorDefault{Union{Nothing,typeof(values)}}(undef, length(distances))
-    for k in eachindex(distances)
-        dz = distances[k]
-        if iszero(dz)
-            transfers[k] = nothing
-        else
-            _, transfers[k] = _prepare_fresnel_transfer(field.metadata, dz; model.band_limit_factor)
-        end
+    transfers = map(distances) do dz
+        iszero(dz) && return nothing
+        return last(_prepare_fresnel_transfer(field.metadata, dz;
+            model.band_limit_factor, prototype=values))
     end
-    return _LayeredWave(values, _layer_opd_buffer(execution_style(values), values), transfers,
+    return _LayeredWave(values, _layer_opd_buffer(execution_style(values), values),
+        _fixed_size_union_vector(transfers),
         _prepare_fresnel_fft(values),
         T(2) / field.metadata.spectral.wavelength_m, div(n - size(pupil.opd, 1), 2))
 end

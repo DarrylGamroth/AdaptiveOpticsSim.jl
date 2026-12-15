@@ -30,3 +30,50 @@
         end
     end
 end
+
+@testset "Separable layered transfers preserve dense rounding and cutoff" begin
+    for n in (31, 32), band_limit_factor in (1.0, 0.625)
+        values = AMDGPU.ones(ComplexF32, n, n)
+        field = train_graph_field(values; wavelength=769.123e-9, pitch=0.015)
+        _, dense = Optics._prepare_fresnel_transfer(field.metadata, 4500.123; band_limit_factor)
+        _, compact = Optics._prepare_fresnel_transfer(field.metadata, 4500.123;
+            band_limit_factor, prototype=values)
+        @test compact.axis isa AMDGPU.ROCVector{ComplexF64}
+        @test length(compact.axis) == n
+        Optics._complex_hadamard!(Backends.execution_style(values), values, transpose(compact))
+        @test Array(values) == Array(dense)
+    end
+end
+
+@testset "Only the final Fresnel axis scales captured output" begin
+    # The same batch shape is also used by unnormalized backward transforms.
+    # A scaled handle returned to AMDGPU's cache would silently scale those too.
+    for T in (Float32, Float64)
+        n = 35
+        input = zeros(Complex{T}, n, n)
+        input[1, :] .= complex.(T.(1:n), T(-2))
+        values = AMDGPU.ROCArray(input)
+        expected = repeat(input[1:1, :], n, 1)
+        plan = Optics._fresnel_backward_axis!(values, (1,))
+        Backends.enqueue_fft_plan!(values, plan)
+        AMDGPU.synchronize()
+        graph = AMDGPU.HIP.capture() do
+            Backends.enqueue_fft_plan!(values, plan)
+        end
+        executable = AMDGPU.HIP.instantiate(graph)
+        GC.@preserve plan graph values begin
+            GC.gc(true)
+            for gain in (one(T), T(-3))
+                copyto!(values, input .* gain)
+                AMDGPU.HIP.launch(executable)
+                AMDGPU.synchronize()
+                @test Array(values) ≈ expected .* (gain / T(n^2)) rtol=8eps(T)
+            end
+        end
+        finalize(plan)
+        copyto!(values, input)
+        inverse = Backends.plan_bfft_backend!(values, (1,))
+        Backends.enqueue_fft_plan!(values, inverse)
+        @test Array(values) ≈ expected rtol=8eps(T)
+    end
+end

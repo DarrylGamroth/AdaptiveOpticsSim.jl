@@ -7,7 +7,7 @@ const PairWFS = AdaptiveOpticsSim.WavefrontSensors
 for T in (ComplexF32,ComplexF64)
     @eval PairWFS function _prepare_pyramid_modulation_fft(
         ::$(Backends.AcceleratorStyle{CUDA.CUDABackend}),
-        stack::$(CUDA.CuArray{T,3}), points::Int)
+        stack::$(CUDA.CuArray{T,3}), points::Int, ::Int)
         return _prepare_pyramid_transpose_fft(stack)
     end
 end
@@ -29,6 +29,6 @@ include("modulation_storage.jl")
     target=compute_device(stack)
     @test PairWFS._require_exact_pyramid_modulation_fft_target(workspace,target) === nothing
     wrong=PairWFS.PyramidTransposeFFTWorkspace(zeros(ComplexF32,17,17,2),
-        workspace.fft_plan,workspace.bfft_plan)
+        workspace.fft_plan,workspace.bfft_plan,workspace.forward_input,workspace.padding)
     @test_throws PairWFS.WFSPreparationError PairWFS._require_exact_pyramid_modulation_fft_target(wrong,target)
 end

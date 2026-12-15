@@ -80,22 +80,37 @@ function _warn_fresnel_sampling(params::FresnelPropagationParams, band_limit_fac
     return nothing
 end
 
-function _build_fresnel_transfer!(transfer, params::FresnelPropagationParams, band_limit_factor)
+function _fresnel_axis(prototype, params::FresnelPropagationParams, band_limit_factor)
     # H(k,l) = h(k) h(l), h(k) = exp(-iπ λ z k² / (N Δx)²).
     # Form the scale in physical parameter precision before converting it
     # to the backend's axis precision. The product is stored in field precision.
     n = params.padded_resolution
     scale = -params.wavelength * params.distance_m / (n * params.input_sampling_m)^2
-    style = execution_style(transfer)
+    style = execution_style(prototype)
     W = _fresnel_axis_type(style, scale)
-    axis = similar(transfer, Complex{W}, n)
-    T = real(eltype(transfer))
+    axis = similar(prototype, Complex{W}, n)
+    T = real(eltype(prototype))
     last_bin = band_limit_factor == 1 ? n ÷ 2 : floor(Int, band_limit_factor * T(n) / 2)
     axis .= _fresnel_axis_phase.(0:(n - 1), n, W(scale), last_bin)
-    transfer .= axis .* transpose(axis)
-    synchronize_backend!(style)
-    return transfer
+    return axis
 end
+
+# For repeated atmospheric drifts, a backend can retain h instead of H.
+# Round only the product, at the same point as the dense coefficient write.
+struct _SeparableFresnel{T,V} <: AbstractMatrix{T}
+    axis::V
+end
+
+Base.size(h::_SeparableFresnel) = (length(h.axis), length(h.axis))
+Base.@propagate_inbounds Base.getindex(h::_SeparableFresnel{T}, i::Int, j::Int) where {T} =
+    T(h.axis[i] * h.axis[j])
+
+function Adapt.adapt_structure(to, h::_SeparableFresnel{T}) where {T}
+    axis = Adapt.adapt(to, h.axis)
+    return _SeparableFresnel{T,typeof(axis)}(axis)
+end
+
+_prefer_separable_fresnel(values) = false
 
 _require_fresnel_spectrum(::_NativeFresnelFFT, scratch, plan) = nothing
 
@@ -146,7 +161,7 @@ FresnelPropagationPlan(field::ElectricField; kwargs...) =
     FresnelPropagationPlan(field.metadata; kwargs...)
 
 function _prepare_fresnel_transfer(input::OpticalPlaneMetadata, distance_m::Real;
-    band_limit_factor=1)
+    band_limit_factor=1, prototype=nothing)
     _require_propagation_grid(input, "Fresnel propagation")
     n = input.dimensions[1]
     wavelength = electric_field_wavelength(input.spectral)
@@ -161,8 +176,16 @@ function _prepare_fresnel_transfer(input::OpticalPlaneMetadata, distance_m::Real
     )
     _warn_fresnel_sampling(params, band_limit_factor)
     transfer = _with_compute_device(input.device) do
+        if _prefer_separable_fresnel(prototype)
+            axis = _fresnel_axis(prototype, params, band_limit_factor)
+            synchronize_backend!(execution_style(prototype))
+            return _SeparableFresnel{eltype(prototype),typeof(axis)}(axis)
+        end
         values = allocate_array(input.backend, input.numeric_type, n, n)
-        _build_fresnel_transfer!(values, params, band_limit_factor)
+        axis = _fresnel_axis(values, params, band_limit_factor)
+        values .= axis .* transpose(axis)
+        synchronize_backend!(execution_style(values))
+        return values
     end
     return params, transfer
 end

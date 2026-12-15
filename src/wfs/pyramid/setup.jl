@@ -33,13 +33,14 @@ end
 @kernel function pyramid_modulation_batch_kernel!(stack, input, phases, weights,
     phasor, offset::Int, resolution::Int, first_point::Int)
     i, j, k = @index(Global, NTuple)
-    x, y = i - offset, j - offset
+    column = j + div(size(phasor, 2) - size(stack, 2), 2)
+    x, y = i - offset, column - offset
     value = zero(eltype(stack))
     if 1 <= x <= resolution && 1 <= y <= resolution
         point = first_point + k - 1
         tilt = Optics._modulation_phase(phases, x, y, point)
         @inbounds value = _pyramid_modulated_sample(input, x, y, weights[point], tilt) *
-            phasor[i, j]
+            phasor[i, column]
     end
     @inbounds stack[i, j, k] = value
 end
@@ -114,10 +115,12 @@ struct NoPyramidModulationBatchWorkspace end
 struct NoPyramidModulationFFTWorkspace end
 
 """Owned transposed modulation planes and their one-dimensional FFT handles."""
-struct PyramidTransposeFFTWorkspace{C,Pf,Pb}
+struct PyramidTransposeFFTWorkspace{C,Pf,Pb,A,S}
     field_stack::C
     fft_plan::Pf
     bfft_plan::Pb
+    forward_input::A
+    padding::S
 end
 
 """Accelerator scratch and plans for one bounded modulation-point tile."""
@@ -210,17 +213,18 @@ function _pyramid_modulation_batch_size(
 end
 
 @inline _pyramid_modulation_batch_limit(::AbstractExecutionStyle, field,
-    point_count::Int, plane_bytes::Int) =
+    point_count::Int, plane_bytes::Int, resolution::Int) =
     _PYRAMID_ACCELERATOR_MODULATION_BATCH_LIMIT
 
 @inline _pyramid_modulation_batch_budget_bytes(::AbstractExecutionStyle, field,
     point_count::Int, plane_bytes::Int) =
     _PYRAMID_ACCELERATOR_MODULATION_BATCH_BUDGET_BYTES
 
-@inline function _pyramid_modulation_batch_size(field, point_count::Int)
+@inline function _pyramid_modulation_batch_size(field::AbstractMatrix, point_count::Int,
+        resolution::Int=size(field, 1))
     plane_bytes = Base.checked_mul(sizeof(eltype(field)), length(field))
     style = execution_style(field)
-    limit = _pyramid_modulation_batch_limit(style, field, point_count, plane_bytes)
+    limit = _pyramid_modulation_batch_limit(style, field, point_count, plane_bytes, resolution)
     budget_bytes = _pyramid_modulation_batch_budget_bytes(style, field,
         point_count, plane_bytes)
     return _pyramid_modulation_batch_size(point_count, plane_bytes, limit, budget_bytes)
@@ -238,22 +242,35 @@ end
         NoPyramidModulationFFTWorkspace())
 end
 
-function _prepare_pyramid_transpose_fft(field_stack)
-    pair = _plan_transposed_fft(field_stack)
-    workspace = PyramidTransposeFFTWorkspace(pair.spectrum, last(pair.forward), first(pair.backward))
+function _prepare_pyramid_transpose_fft(field_stack, columns=nothing)
+    n, pad, batch = size(field_stack)
+    isnothing(columns) || 0 < columns <= pad ||
+        throw(DimensionMismatch("invalid Pyramid pupil width"))
+    # Pack the active columns into the start of the inverse transform's buffer.
+    # The forward transpose consumes them before the inverse writes that buffer.
+    # Keep the packed layout even when resizing temporarily removes all padding.
+    padding = isnothing(columns) ? nothing : div(pad - columns, 2)
+    forward_input = isnothing(columns) ? field_stack :
+        reshape(view(field_stack, 1:(n * columns * batch)), n, columns, batch)
+    pair = _plan_transposed_fft(field_stack; forward_input)
+    workspace = PyramidTransposeFFTWorkspace(pair.spectrum, last(pair.forward),
+        first(pair.backward), forward_input, padding)
     return first(pair.forward), last(pair.backward), workspace
 end
 
 @inline _prepare_pyramid_modulation_fft(::AbstractExecutionStyle, field_stack,
-    point_count::Int) = _prepare_pyramid_native_fft(field_stack)
+    point_count::Int, resolution::Int) = _prepare_pyramid_native_fft(field_stack)
 
 # A resized propagation owner preserves its concrete FFT workspace family,
 # just as it preserves its prepared modulation batch size. Fresh preparation
 # selects the qualified backend policy again.
 @inline _resize_pyramid_modulation_fft(::NoPyramidModulationFFTWorkspace,
     field_stack) = _prepare_pyramid_native_fft(field_stack)
-@inline _resize_pyramid_modulation_fft(::PyramidTransposeFFTWorkspace,
-    field_stack) = _prepare_pyramid_transpose_fft(field_stack)
+@inline function _resize_pyramid_modulation_fft(workspace::PyramidTransposeFFTWorkspace,
+        field_stack)
+    columns = isnothing(workspace.padding) ? nothing : size(workspace.forward_input, 2)
+    return _prepare_pyramid_transpose_fft(field_stack, columns)
+end
 
 function _prepare_pyramid_modulation_batch(
     style::AcceleratorStyle, field, phase_mask, modulation,
@@ -262,14 +279,14 @@ function _prepare_pyramid_modulation_batch(
         return NoPyramidModulationBatchWorkspace()
     point_count = modulation_point_count(modulation)
     pad = size(field, 1)
-    batch_size = _pyramid_modulation_batch_size(field, point_count)
-    field_stack = similar(field, eltype(field), pad, pad, batch_size)
     resolution = _pyramid_modulation_resolution(modulation)
+    batch_size = _pyramid_modulation_batch_size(field, point_count, resolution)
+    field_stack = similar(field, eltype(field), pad, pad, batch_size)
     pupil_phase = similar(field, eltype(field), resolution, resolution)
     operating_weights = similar(field, real(eltype(field)), point_count)
     copyto!(operating_weights, collect(modulation.amplitude_weights))
     fft_plan, bfft_plan, fft_workspace = _prepare_pyramid_modulation_fft(
-        style, field_stack, point_count)
+        style, field_stack, point_count, resolution)
     return PyramidModulationBatchWorkspace(
         field_stack,
         pupil_phase,

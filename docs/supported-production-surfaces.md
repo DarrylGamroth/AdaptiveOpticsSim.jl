@@ -106,21 +106,20 @@ validation. Its tests and documented assumptions define their support status.
 
 ## Accelerator Surfaces
 
-The AMDGPU test and benchmark environments accept AMDGPU 2.x starting at
-2.9.2 and KernelAbstractions 0.10.x starting at 0.10.1. AMDGPU 2.9.2 includes the upstream
-[Julia 1.13 precompilation fix](https://github.com/JuliaGPU/AMDGPU.jl/commit/d276a5cd42bf52a869f8f414873526ee3cc999bd)
-for checked integer division, transpose matrix-vector multiplication, and
-cropped array copies. These AMDGPU environments use the CPU project's AOC range.
+The AMDGPU extension accepts AMDGPU 2.x starting at 2.13.1. Its test and
+benchmark environments use the same range, KernelAbstractions 0.10.x
+starting at 0.10.1 and the CPU project's AOC range.
 The CUDA test and benchmark projects admit CUDA 6.x starting at 6.6,
 KernelAbstractions 0.10.x starting at 0.10.3, and AdaptiveOpticsCalibration
 (AOC) 0.18.x starting at 0.18.1. Keep each resolved manifest with its
 validation or benchmark results. Rerun correctness and allocation checks
 when qualifying a new resolution.
 
-CUDA.jl 6.6 or newer within major version 6 is required. CUDA is the GPU
-performance target. AMDGPU is the portability target. Its automated release
-checks use the continuously available local ROCm device. CUDA validation
-uses the local NVIDIA device. Both targets require the following guarantees.
+CUDA.jl 6.6 or newer within major version 6 is required. CUDA is the throughput
+target. The Radeon 680M is the AMDGPU target for memory efficiency and
+portability. Its automated release checks use the local ROCm device. CUDA
+validation uses the local NVIDIA device. Both targets require the following
+guarantees.
 
 - scalar indexing disabled
 - exact device residency for inputs, plans, state, workspace, and products,
@@ -148,6 +147,14 @@ and reuses mask values across modulation planes. These implementation choices
 retain every physical tilt and both FFTs; they do not select a reduced optical
 model. Prepared factors and pupil-phase scratch remain device-resident and bound
 to captured execution. CPU and Bi-O-edge dense modulation APIs are unchanged.
+
+On AMDGPU, a transposed Pyramid FFT packs the illuminated columns into the
+existing stack for the first axis transform. The transpose restores the zero
+padding before the second axis transform. Native two-dimensional plans keep
+the full input. Float32 Shack–Hartmann Fourier integration can share an
+intensity sample across several pixel sums, each in its original order.
+The [Radeon replay measurements](../benchmarks/results/platform/2026-12-15-radeon-memory/README.md)
+also cover the prepared Proper phase and mask storage policies.
 
 `CapturedGraphExecution()` records a complete step, including delayed-link
 commits, as one CUDA or HIP graph. Every adapter must support fixed-address
