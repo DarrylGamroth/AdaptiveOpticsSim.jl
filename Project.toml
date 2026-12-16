@@ -35,6 +35,7 @@ YAML = "ddb6d928-2868-570f-bddf-ab3f9cf99eb6"
 [extensions]
 AdaptiveOpticsSimCompiledOpticsIOExt = ["YAML", "FITSIO"]
 AdaptiveOpticsSimAMDGPUExt = "AMDGPU"
+AdaptiveOpticsSimAMDGPUOpticsExt = ["AMDGPU", "Proper", "YAML"]
 AdaptiveOpticsSimAppleAccelerateExt = "AppleAccelerate"
 AdaptiveOpticsSimCUDAExt = "CUDA"
 AdaptiveOpticsSimFilterGraphAlgorithmsExt = ["FilterGraphAlgorithms", "Proper", "YAML", "FITSIO"]

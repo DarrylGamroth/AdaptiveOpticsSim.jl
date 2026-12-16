@@ -1040,6 +1040,129 @@ packages for both variants, with the source paths of AOS and Proper
 pointing to their respective revisions. Julia, BLAS and FFT each use
 one thread on CPUs 6 and 8.
 
+## Optical compilation when loading PipeWire HIL
+
+We compared local AOS `main` at `ef02683d` with the new precompile
+extension. Proper stayed on local `main` at `f4020b5`. The AOS checkout
+had unrelated untracked FFT results. Proper was clean. RTC stayed at
+`5bb10c40` in the existing
+`codex/instrument-latency` worktree, and the simulation checkout at
+`63de441` retained its local edits.
+Both input YAML checksums were unchanged. Julia 1.13.5 used registered
+AMDGPU 2.13.1, PipeWire HIL 0.6.1, YAML 0.4.18 and StringEncodings 0.3.7.
+The only change to the resolved package set was the AOS extension entry.
+CUDA and CUDACore stayed unloaded.
+
+### Cause and cache coverage
+
+Julia's invalidation trace led from all three optical calls through
+AMDGPU synchronization, eager GC and pool creation to
+`AMDGPU.memory_pool_handle_type()`. Its declared return type inserts
+a call to `convert(String, preference)` with an inferred argument type
+of `Any`. Loading YAML brings in StringEncodings, which adds a conversion
+from an encoding to a requested string type. That changes the applicable
+methods. Loading YAML alone reproduced the invalidation. Loading HIL
+afterwards required no further compilation of those calls.
+
+The [AOS extension](../../../../ext/AdaptiveOpticsSimAMDGPUOpticsExt.jl)
+caches the host calls for radius, focal length and distance steps with
+AMDGPU, Proper and YAML loaded together. It infers the default wavefront
+and context types for single-precision complex fields and double-precision
+geometry. The cache build ran with Radeon devices hidden, emitted the
+expected HIP no-device warning and added a 1.27 MiB native image.
+AMDGPU's own preference reader can still be invalidated. The extension
+restores the optical callers in the combined environment without
+changing dependencies, import order, numerical operations or GC policy.
+
+The [cache regression](optical_cache.jl) requests the public aperture, lens
+and propagation signatures in fresh Julia processes. [Probe results](hil-cache.csv)
+sum those three calls in each process. These times are separate from
+the instrument measurements.
+
+| Import order | Time (ms) | Host bytes | JIT bytes |
+| --- | ---: | ---: | ---: |
+| Proper and AMDGPU, then HIL | 1,627 → 0.14 | 121,383,840 → 17,088 | 523,094 → 0 |
+| Proper and AMDGPU, then YAML | 1,662 → 0.12 | 121,383,232 → 17,088 | 523,158 → 0 |
+| Application with HIL before AMDGPU | 1,378 → 0.16 | 105,181,296 → 17,088 | 417,067 → 0 |
+
+### CPU and Radeon measurements
+
+The [instrument measurements](hil-compilation.csv) use the same SPIDERS
+and GPI2 graphs as above on a Ryzen 7 6800H with integrated Radeon 680M.
+CPU runs used native Julia arrays and stream execution with AMDGPU
+unloaded. HIP captured both SPIDERS nodes and all 12 GPI2 nodes.
+Julia, BLAS and FFTW each used one thread with affinity to CPUs 6 and 8.
+We reversed the order of the four fresh processes for the updated build.
+
+| Graph | Backend | First build (s) | Compilation (s) | Median frame (ms) |
+| --- | --- | ---: | ---: | ---: |
+| SPIDERS | CPU | 10.55 → 8.69 | 9.09 → 7.50 | 223.82 → 203.82 |
+| SPIDERS | Radeon | 34.35 → 28.44 | 30.80 → 25.26 | 33.35 → 35.56 |
+| GPI2 | CPU | 17.36 → 19.46 | 15.09 → 17.23 | 460.59 → 415.58 |
+| GPI2 | Radeon | 34.83 → 38.93 | 31.25 → 35.05 | 52.53 → 50.98 |
+
+The build includes preparation and capture as applicable. It excludes
+imports, device initialization, configuration and the first public step.
+Each frame time is the median of 64 synchronous `step_graph!` calls
+after 64 warmups. The input staging and validation reads are outside
+the timed loop.
+
+On the updated graphs the Radeon delivered 5.73× the single-threaded
+CPU frame rate on SPIDERS and 8.15× on GPI2. The CPU finished the first
+build and first frame sooner on both graphs, taking 13.01 versus 28.77 s
+and 29.37 versus 39.24 s respectively.
+
+Cumulative host allocations during the first Radeon builds fell by
+67.1 and 97.5 MB. JIT memory fell by 5.6% and 5.8%. CPU instructions during
+the Radeon builds fell by 2.9% and 3.7%. Device allocation totals
+remained 99,348,152 and 458,438,336 bytes. The single pairs under
+varying load showed no consistent reduction in build time. Timing
+changes on the CPU and during warmed replay illustrate the variability.
+The workload runs only when Julia builds the extension cache.
+
+### Correctness and allocations
+
+Reset restored the first frame on each backend. The Radeon fields and
+images matched the original revision exactly. With identical atmospheric
+phase screens, the largest relative errors against the saved CPU reference
+were 1.34 × 10⁻⁶ for complex fields, 1.82 × 10⁻⁶ for images and 1.39 × 10⁻⁶
+for flux. CPU results matched exactly except for the GPI2 photon-rate
+image, which differed by 7.93 × 10⁻⁸ in relative norm and 2.15 × 10⁻⁸ in
+total flux between fresh processes.
+
+CPU replay used zero host bytes on SPIDERS and 24,624 per frame on
+GPI2 in both revisions. The Radeon allocated zero device bytes and
+individual timed replays allocated zero host bytes. Both original
+64-frame series and the updated GPI2 series recorded 128 host bytes
+each. The updated SPIDERS series recorded zero.
+
+In a separate trace of 192 frames per graph we recorded the AMDGPU
+eager GC statistics timestamp before and after each step. Each graph
+allocated 128 host bytes on exactly one step, coincident with a
+timestamp change. All other steps allocated zero bytes. Expiring the
+timestamp reproduced 128 bytes three times per graph. The subsequent
+step allocated zero each time. Julia's allocation profiler attributed
+six allocations to the reserved and used memory queries in
+`AMDGPU.maybe_collect`. Eager GC stayed enabled.
+
+### Reproduction
+
+Use the same SDK and resolved project as above from the AOS root.
+After changing revisions, run `Pkg.resolve()` in a copy of the project
+to refresh extension metadata. For each cache check use a fresh process
+with the corresponding project and `--startup-file=no -t1`. Run
+`optical_cache.jl` with `hil`, `yaml` and `application` in turn. Pass
+`--measure` as the second argument for the original revision.
+
+For the complete comparison copy `optical_cache.jl` and the local
+`hil-compile-20261215` drivers `measure.jl`, `pairs.sh`, `summary.py`,
+`cache.py`, `allocations.jl` and `reproduce.sh` to a fresh directory.
+Set `RUN` to that directory and export `ENVIRONMENT` and
+`PIPEWIREAO_PREFIX` for the corresponding checkout. Run
+`bash "$RUN/reproduce.sh" before` on the original revision and
+`bash "$RUN/reproduce.sh" after` on the update in the same directory.
+The driver gates `perf stat` counters around the first system build.
+
 ## Numerical checks
 
 Relative L² gates were 5 × 10⁻⁴ for fields and images and 5 × 10⁻⁵ for
