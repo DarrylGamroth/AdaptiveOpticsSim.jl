@@ -8,7 +8,7 @@ using AMDGPU: ROCArray
 Base.@noinline function detached_tables(field, mask)
     op = masked_inverse(field, mask)
     tables = map(WeakRef, (op.load, op.store, op.context))
-    return (; op.plan, op.data, op.mask), tables
+    return (; op.plan, op.data, op.source), tables
 end
 
 function check_bindings()

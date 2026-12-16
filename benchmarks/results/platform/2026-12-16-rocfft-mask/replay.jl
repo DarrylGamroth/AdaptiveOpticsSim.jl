@@ -37,7 +37,7 @@ function propagate!(p, ::Nothing, style)
         Backends.launch_kernel_async!, Backends.enqueue_fft_plan!)
 end
 
-function propagate!(p, inverse, style)
+function propagate!(p, inverse::CallbackFFT, style)
     ws, batch = p.ws, p.batch
     launch = Backends.launch_kernel_async!
     execute = Backends.enqueue_fft_plan!
@@ -48,22 +48,22 @@ function propagate!(p, inverse, style)
         (inverse, batch.bfft_plan), style, launch, execute)
 end
 
-function submit!(p, inverse)
+function submit!(p, operation)
     style = Backends.execution_style(p.out)
     input = p.ws.forward_input
     Backends.launch_kernel_async!(style, W.pyramid_modulation_batch_kernel!,
         input, p.pupil, p.phases, p.weights, p.phasor, p.ws.padding, p.width, 1;
         ndrange=size(input))
-    propagate!(p, inverse, style)
+    propagate!(p, operation, style)
     scale = W.pyramid_bfft_amplitude_scale(eltype(p.out), size(p.out, 1))
     Backends.launch_kernel_async!(style, W.pyramid_modulation_batch_intensity_kernel!,
         p.out, p.batch.field_stack, scale, 1; ndrange=size(p.out))
 end
 
-function capture(p, inverse)
-    submit!(p, inverse)
+function capture(p, operation)
+    submit!(p, operation)
     AMDGPU.synchronize()
-    graph = HIP.capture(() -> submit!(p, inverse))
+    graph = HIP.capture(() -> submit!(p, operation))
     count = Ref{Csize_t}(0)
     HIP.hipGraphGetNodes(graph, C_NULL, count)
     nodes = Vector{HIP.hipGraphNode_t}(undef, count[])
@@ -73,7 +73,7 @@ function capture(p, inverse)
         HIP.hipGraphNodeGetType(node, kind)
         @assert kind[] == HIP.hipGraphNodeTypeKernel
     end
-    return (; p, inverse, graph, executable=HIP.instantiate(graph), kernels=length(nodes))
+    return (; p, operation, graph, executable=HIP.instantiate(graph), kernels=length(nodes))
 end
 
 function replay!(g)
@@ -183,14 +183,17 @@ function measure(io, graph, name, block, times, expected_queues)
     flush(stdout)
 end
 
-function trial(checks, timing, context, T, n, width, count)
+mask_variants(p, inverse) = (nothing, inverse)
+
+function trial(variants, checks, timing, context, T, n, width, count)
     x = inputs(T, n, width, count)
     Backends._with_prepared_device_execution_context(context) do
         p = prepare(x)
-        op = masked_inverse(p.ws.field_stack, ROCArray(permutedims(x.mask)))
+        inverse = masked_inverse(p.ws.field_stack, ROCArray(permutedims(x.mask)))
+        separate, callback = variants(p, inverse)
         # Stress the gap between registration and the very first submission.
         GC.gc(true)
-        graphs = (; separate=capture(p, nothing), callback=capture(p, op))
+        graphs = (; separate=capture(p, separate), callback=capture(p, callback))
         @assert graphs.callback.kernels + 1 == graphs.separate.kernels
         validate(checks, x, graphs)
         GC.gc()
@@ -210,7 +213,10 @@ function trial(checks, timing, context, T, n, width, count)
     end
 end
 
-function main(directory)
+const cases = ((Float32, 63, 17, 3), (Float64, 63, 17, 3),
+    (Float32, 960, 240, 24), (Float64, 960, 240, 24))
+
+function main(directory, variants=mask_variants, grids=cases)
     AMDGPU.allowscalar(false)
     FFTW.set_num_threads(1)
     BLAS.set_num_threads(1)
@@ -222,12 +228,13 @@ function main(directory)
         open(joinpath(directory, "timing.csv"), "w") do timing
             println(timing, "type,side,method,block,queues,host_bytes,device_bytes,device_calls,refresh,",
                 join(("ns$i" for i in 1:8), ','))
-            trial(checks, timing, context, Float32, 63, 17, 3)
-            trial(checks, timing, context, Float64, 63, 17, 3)
-            trial(checks, timing, context, Float32, 960, 240, 24)
-            trial(checks, timing, context, Float64, 960, 240, 24)
+            for grid in grids
+                trial(variants, checks, timing, context, grid...)
+            end
         end
     end
 end
 
-main(only(ARGS))
+if abspath(PROGRAM_FILE) == @__FILE__
+    main(only(ARGS))
+end

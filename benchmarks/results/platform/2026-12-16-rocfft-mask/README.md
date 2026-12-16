@@ -98,8 +98,8 @@ a dangling-pointer defect in the early prototype without requiring a
 device fault to reproduce it. The exact faulting instruction was unavailable
 because the installed ROCm debug agent rejected gfx1035 and its firmware.
 
-`MaskedInverse` owns the FFT plan, execution info through that plan,
-device descriptor, mask and three host tables. Dispatch on this owner
+`CallbackFFT` owns the FFT plan, execution info through that plan,
+device descriptor, source array and three host tables. Dispatch on this owner
 keeps the complete binding alive through rocFFT submission. The captured
 graph retains the owner through synchronization. Initialization, warmup,
 capture and replay now share the dedicated AOS stream. The test forces GC
@@ -136,6 +136,64 @@ the cap. For an instrument comparison, use one isolated worker and record
 queue counts. If workers must coexist, check their combined queue count
 against the [observed threshold](../2026-12-16-radeon-residency/README.md).
 
+## Loading packed columns directly in the second FFT
+
+This [second experiment](padding.jl) builds on `cd92f049`. Both variants
+already apply the mask during the first inverse load. The control
+(`separate`) uses the tiled forward transpose to materialize zero columns.
+The [new load callback](load_padded.cpp) reads the first FFT's compact
+output and supplies the zeros on demand. With zero-based coordinates,
+side n, active width w and left padding p = ⌊(n − w)/2⌋, it evaluates
+
+```text
+B[y, fx, k] = A[fx, y − p, k]    if 0 ≤ y − p < w
+            = 0                  otherwise
+```
+
+The packed source aliases the final inverse destination. The forward
+FFT finishes consuming that source before the inverse writes there.
+Its output spectrum has separate storage. The callback adds index
+arithmetic, a bounds check and strided reads. It removes a full padded
+write and read, or 2n² × planes × sizeof(complex sample) logical bytes.
+At 960² × 24 this is 337.5 MiB for ComplexF32 or 675 MiB for ComplexF64.
+At 1024² × 32 it is 512 MiB for ComplexF32. Actual DRAM traffic depends
+on cache reuse and coalescing. The allocated workspace size is unchanged.
+
+Two fresh processes with the default queue policy each held five compute
+queues. The [first pass](padding-timing.csv) and [repeat](padding-repeat.csv)
+give 128 synchronized replays per method and case. Times are pooled
+median / p95 in milliseconds. Wins count paired blocks with lower
+lazy-padding medians.
+
+| Side × planes | Width | Type | Tiled | Lazy | Time reduction | Wins |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| 960 × 24 | 240 | Float32 | 37.176 / 37.918 | 33.707 / 34.267 | 9.33% | 16/16 |
+| 960 × 24 | 240 | Float64 | 83.135 / 84.664 | 77.050 / 78.944 | 7.32% | 16/16 |
+| 1024 × 32 | 480 | Float32 | 65.950 / 68.454 | 62.189 / 63.959 | 5.70% | 16/16 |
+| 63 × 3 | 17 | Float32 | 0.0508 / 0.1274 | 0.0495 / 0.1195 | 2.58% | 12/16 |
+| 63 × 3 | 17 | Float64 | 0.0834 / 0.2634 | 0.0777 / 0.2452 | 6.76% | 13/16 |
+| 64 × 3 | 17 | Float32 | 0.0429 / 0.1056 | 0.0394 / 0.0525 | 8.20% | 16/16 |
+
+The two runs gave [identical accuracy results](padding-accuracy.csv),
+including for asymmetric padding. Both methods produced exactly equal
+AMDGPU fields and images. Relative errors for fields, images and flux
+against CPU stayed below 3 × 10⁻⁷ in Float32 and 9 × 10⁻¹⁶ in Float64.
+All graphs captured as kernels only, eight for tiled and seven for lazy.
+All 1,536 replays had zero device allocations. Of 192 blocks, 188 recorded
+zero host bytes. Three lazy blocks and one tiled block recorded 128 bytes
+each with a memory-statistics refresh.
+
+After sharing the callback owner between the two experiments, all six
+lifetime checks passed again. A fresh 512-replay mask-only run reproduced
+the original [accuracy table](accuracy.csv) byte for byte. Device allocations
+stayed at zero and two of 64 blocks recorded 128 host bytes each during
+statistics refreshes.
+
+The large cases use the GPI2 and Copper batch dimensions. The
+[full simulation benchmarks](../2026-12-16-radeon-queues/README.md)
+use package code without either experimental callback. End-to-end gains
+remain unmeasured.
+
 ## Checks
 
 The CPU reference uses FFTW ComplexF64 normalized two-dimensional transforms
@@ -170,11 +228,11 @@ here=benchmarks/results/platform/2026-12-16-rocfft-mask
 export JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 JULIA_LOAD_PATH="@:@stdlib"
 export ROCM_PATH=/opt/rocm HSA_OVERRIDE_GFX_VERSION=10.3.0
 export MASK_LIBRARY="$run/load_mask.so"
-mkdir -p "$run/dedicated" "$run/capped"
+mkdir -p "$run/dedicated" "$run/capped" "$run/padding" "$run/padding-repeat"
 /opt/rocm/bin/hipcc --offload-arch=gfx1030 -O3 -ffp-contract=off -fPIC \
     -shared "$here/load_mask.cpp" -o "$MASK_LIBRARY"
 /opt/rocm/bin/hipcc --offload-arch=gfx1030 -O3 -ffp-contract=off -fPIC \
-    -shared "$here/load_mask.cpp" "$here/probe.cpp" -o "$run/with_probe.so"
+    -shared "$here/load_mask.cpp" "$here/load_padded.cpp" "$here/probe.cpp" -o "$run/with_probe.so"
 unset GPU_MAX_HW_QUEUES
 MASK_LIBRARY="$run/with_probe.so" taskset -c 2,4,6,8 julia --startup-file=no \
     --compiled-modules=existing --project="$env" "$here/bindings.jl"
@@ -184,6 +242,11 @@ GPU_MAX_HW_QUEUES=2 taskset -c 2,4,6,8 julia --startup-file=no \
     --compiled-modules=existing --project="$env" "$here/replay.jl" "$run/capped"
 cmp "$run/dedicated/accuracy.csv" "$here/accuracy.csv"
 cmp "$run/capped/accuracy.csv" "$here/accuracy.csv"
+for trial in padding padding-repeat; do
+    MASK_LIBRARY="$run/with_probe.so" taskset -c 2,4,6,8 julia --startup-file=no \
+        --compiled-modules=existing --project="$env" "$here/padding.jl" "$run/$trial"
+    cmp "$run/$trial/accuracy.csv" "$here/padding-accuracy.csv"
+done
 ```
 
 The target override and compiler architecture reflect the test host.
