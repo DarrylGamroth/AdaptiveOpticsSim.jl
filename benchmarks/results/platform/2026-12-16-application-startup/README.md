@@ -22,10 +22,8 @@ repeatedly with the same configuration.
 Configuration fell from 4.88 to 0.42 s on SPIDERS and 12.17 to 1.14 s
 on GPI2. The remaining first graph builds took 18.72 and 25.58 s,
 including 16.12 and 21.70 s of Julia compilation. Second builds in the
-same process reported zero compilation. The next candidate is to collect
-concrete graph preparation and capture callback signatures during
-qualification and test whether precompiling them saves enough time to
-justify the extra installation work.
+same process reported zero compilation. The [qualification experiment](#concrete-preparation-and-capture-signatures)
+below measures the additional benefit of caching concrete graph methods.
 
 ## What the cache contains
 
@@ -173,4 +171,116 @@ gpi2=("$apps/gpi2/generated/simulation.yaml" optical-reference science_relay sci
 "${measure[@]}" "$here/launch.jl" "$run/a/graph-startup/simulation" "$run/snapshots" check "${spiders[@]}"
 "${measure[@]}" "$here/launch.jl" "$run/b/graph-startup/simulation" "$run/snapshots" check "${gpi2[@]}"
 "${jl[@]}" --compiled-modules=existing "$here/opd_loop.jl"
+```
+
+## Concrete preparation and capture signatures
+
+The follow-up compares the committed host workload at `49daf54c` with a
+second private cache created at the end of successful RTC qualification.
+Both use the same registered dependencies, Julia version, hardware and
+input files as above. The resolved manifest had the same SHA-256 in both
+sessions. The unrelated FFT work remained untracked.
+
+| Graph | Host cache | Qualified cache | Startup reduction | First-build compilation | First-build host allocations |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| SPIDERS | 29.94 s | 16.94 s | 43.4% | 18.60 → 6.70 s | 2.18 → 1.06 GB |
+| GPI2 | 37.15 s | 26.36 s | 29.0% | 23.21 → 11.82 s | 2.57 → 1.01 GB |
+
+[Startup results](qualified-startup.csv) give the two observations per
+graph and mode. The host cache is the first prototype, so these figures
+measure the incremental improvement. The first pass ran host caches
+followed by qualified caches, SPIDERS first in both cases. The second
+pass reversed both orders. Each observation used a fresh Julia process.
+Startup includes loading both caches when present. Graph construction
+fell from 21.62 to 9.50 s on SPIDERS and 27.15 to 15.87 s on GPI2.
+The close agreement between time saved in construction and the decrease
+in compilation supports attributing most of the change to compilation.
+
+### How qualification works
+
+The installer stages [QualifiedGraphWarmup](QualifiedGraphWarmup.jl) next
+to the host workload. A fresh RTC child inventories Julia specializations
+at four dispatch boundaries before and after preparing, capturing, stepping
+and resetting the graph. These cover node tuple preparation, individual
+node preparation, device graph recording and optical train propagation.
+The child adds the keyword call for the actual graph definition and
+the capture callback's `foreach` call for the bound owner tuple in graph
+order. It uses the same selection-independent logic for both graphs.
+
+The first SPIDERS probe found 16 candidate signatures. Julia rejected
+nine partial inference results. The installer now selects dispatch tuples
+and allows the two deliberately unspecialized binding tuples of
+`_prepare_exact_node`. A rejected precompile request fails installation.
+
+The installer passes the selected Julia types through a private temporary
+file to a native package build in the same Julia installation. The file
+is deleted on return, including on failure. The second package imports the
+first so Julia can validate the dependency. The launcher requires both
+cache hits for a qualified installation. The installer uses Julia
+specialization metadata and internal extension methods. Keep this as a
+version-specific experiment until RTC has a stable way to report the
+actual preparation and capture signatures.
+
+### Cost and checks
+
+| Graph | Signatures | Host install | Qualified install | Signature build and load | Private depot |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| SPIDERS | 7 | 44.96 s | 78.79 s | 23.28 s | 11.94 → 22.94 MB |
+| GPI2 | 18 | 69.70 s | 93.03 s | 29.37 s | 15.06 → 30.99 MB |
+
+[Installation results](qualified-installation.csv) include one fresh
+install per mode. The signature interval starts after the live reset and
+covers collecting the final signatures, transferring them, building and
+loading the second cache. The initial inventory is included in live
+qualification. Use the earliest `warmup_loaded_ns` timestamp, since the
+second package build also initializes its dependency. Ordinary package
+build and live qualification times varied between installs. Subtracting
+the two full install times therefore gives a different estimate from
+timing the extra stage directly.
+
+At the mean startup savings, the observed extra installation cost paid
+back in about three launches for each graph. Paired savings ranged from
+12.01 to 13.99 s for SPIDERS and from 5.10 to 16.47 s for GPI2.
+At the smaller GPI2 saving, the extra install would take five launches
+to recover. Estimates are sensitive to host load.
+
+All eight measured runs reproduced the committed host workload's
+configuration, complex field, images and photon rate where applicable.
+Full capture, repeated reset and rebuild checks passed. First-build
+device allocations remained 99,348,152 bytes for SPIDERS and 458,438,336
+bytes for GPI2. All four qualified 64-frame blocks allocated zero host
+and device bytes. The host workload recorded 128 then 0 host bytes for
+each graph and zero device bytes. This does not establish a change in
+periodic runtime allocations. The mean of the two replay medians went
+from 34.09 to 33.52 ms and 51.65 to 50.49 ms respectively. These small
+differences are insufficient evidence of a replay speedup.
+
+The [separate fresh-process traces](qualified-trace.csv) count selected
+top-level Julia compilation records. The host workload had four on SPIDERS
+and fifteen on GPI2. The qualified caches eliminated all of those records.
+These counts include the preparation keyword call, node tuple and individual
+node preparation, device capture, the callback traversal and train field
+propagation. Some methods compile inside a caller and never appear as a
+separate record. The trace does not count HIP launches. Remaining records
+include mask resampling on SPIDERS, atmosphere advancement on GPI2 and
+AMDGPU kernel linking on both.
+
+The launcher rejected a mismatched selection and missing caches. A missing
+second cache initially triggered a Julia world-age warning when the
+launcher checked a module loaded from source. The launcher now checks
+the cache marker in the latest world. The timing pairs precede this guard
+fix. Separate checks with `--depwarn=error` cover both valid graphs and
+the three rejection cases.
+
+Use the commands below with the same shell variables and reference
+snapshots used for the host comparison. Run the fresh processes in both
+orders. For the separate compilation check add `--trace-compile=FILE`
+and `--trace-compile-timing` before the launcher in each Julia command,
+using a different file per graph and mode.
+
+```bash
+"${jl[@]}" "$here/install.jl" "$run/c" "${spiders[@]:0:2}" qualified
+"${jl[@]}" "$here/install.jl" "$run/d" "${gpi2[@]:0:2}" qualified
+"${measure[@]}" "$here/launch.jl" "$run/c/graph-startup/simulation" "$run/snapshots" check "${spiders[@]}"
+"${measure[@]}" "$here/launch.jl" "$run/d/graph-startup/simulation" "$run/snapshots" check "${gpi2[@]}"
 ```

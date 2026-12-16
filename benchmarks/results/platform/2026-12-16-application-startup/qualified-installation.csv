@@ -1,0 +1,5 @@
+graph,mode,signatures,build_load_ms,qualification_and_exit_ms,signature_cache_ms,install_ms,depot_bytes
+spiders,host,0,24138.917,20821.308,0,44960.225,11938929
+spiders,qualified,7,32538.687,22972.658,23277.552,78788.898,22943518
+gpi2,host,0,37987.616,31714.906,0,69702.522,15055428
+gpi2,qualified,18,32854.366,30810.745,29365.266,93030.377,30987163

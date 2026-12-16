@@ -2,7 +2,7 @@ module ExportedGraphWarmup
 
 using AdaptiveOpticsSim, AdaptiveOpticsSimPipeWireHIL, PipeWireAORTC, Proper, AMDGPU
 using AdaptiveOpticsSim.AlgorithmGraphs, AdaptiveOpticsSim.Backends
-using FITSIO, LinearAlgebra, TOML
+using FITSIO, LinearAlgebra, Serialization, TOML
 
 const IC = PipeWireAORTC.InstrumentConfiguration
 const compiled = Base.generating_output()
@@ -38,20 +38,78 @@ function warm(path, selection)
     return nothing
 end
 
+# Inference also records partial signatures that cannot be compiled. At
+# _prepare_exact_node the two binding tuples are deliberately @nospecialize.
+function compile_target(f, signature)
+    isdispatchtuple(signature) && return true
+    f === AlgorithmGraphs.GraphCore._prepare_exact_node || return false
+    return all(t -> isconcretetype(t) || t === Tuple, signature.parameters)
+end
+
+# Limit discovery to the preparation and capture boundaries reached during
+# this qualification. Their concrete array and owner types depend on binding.
+function graph_signatures()
+    core = AlgorithmGraphs.GraphCore
+    trains = Base.get_extension(AdaptiveOpticsSim, :AdaptiveOpticsSimProperExt)
+    boundaries = (core._prepare_exact_nodes, core._prepare_exact_node,
+        Backends._capture_prepared_device_graph, trains._propagate_train_field!)
+    signatures = Set{DataType}()
+    for f in boundaries, method in methods(f), instance in Base.specializations(method)
+        isdefined(instance, :cache) || continue
+        signature = instance.specTypes
+        signature isa DataType && compile_target(f, signature) && push!(signatures, signature)
+    end
+    return signatures
+end
+
+function compile_qualified(system, policy, previous)
+    core = AlgorithmGraphs.GraphCore
+    owners = map(node -> node.owner, values(system.graph.nodes))
+    signatures = setdiff!(graph_signatures(), previous)
+    push!(signatures, Tuple{typeof(Core.kwcall), typeof(policy),
+        typeof(prepare_algorithm_graph), typeof(system.definition)})
+    push!(signatures, Tuple{typeof(foreach), typeof(core.enqueue_captured_graph_node!),
+        typeof(owners)})
+    for signature in signatures
+        println("signature,", nameof(first(signature.parameters)))
+    end
+
+    # Only type signatures cross into the cache builder. Keep the temporary
+    # Julia serialization private to this install and this Julia executable.
+    mktempdir() do directory
+        file = joinpath(directory, "signatures")
+        serialize(file, collect(signatures))
+        withenv("AOS_QUALIFICATION_SIGNATURES" => file) do
+            qualified = Base.require(Main, :QualifiedGraphWarmup)
+            qualified.compiled || error("Julia did not build the qualified cache")
+        end
+    end
+    println("signature_count,", length(signatures))
+    return nothing
+end
+
 # GraphStartup runs this independently, even when the cache already exists.
 function qualify(args)
-    path, selection = args
+    path, selection, mode = args
     BLAS.set_num_threads(1)
     Backends.set_fft_provider_threads!(1)
     AMDGPU.allowscalar(false)
     target = Backends.compute_device(AMDGPU.zeros(Float32, 1))
-    system = IC.prepare_system(resolve(path, selection); target, execution=CapturedGraphExecution())
+    policy = (; target, execution=CapturedGraphExecution())
+    model = resolve(path, selection)
+    previous = mode == "qualified" ? graph_signatures() : nothing
+    system = IC.prepare_system(model; policy...)
     graph = system.graph
     @assert captured_graph_node_count(graph) == length(graph.nodes) > 0
     step_graph!(graph)
     reset_graph!(graph)
     AMDGPU.synchronize()
     @assert !any(k -> k.name in ("CUDA", "CUDACore"), keys(Base.loaded_modules))
+    if mode == "qualified"
+        println("signature_start_ns,", time_ns())
+        compile_qualified(system, policy, previous)
+        println("signature_end_ns,", time_ns())
+    end
     return nothing
 end
 

@@ -1,0 +1,5 @@
+graph,mode,prepare_graph,prepare_nodes,prepare_node,capture,enqueue,propagate
+spiders,host,1,1,0,0,1,1
+spiders,qualified,0,0,0,0,0,0
+gpi2,host,1,1,12,0,1,0
+gpi2,qualified,0,0,0,0,0,0

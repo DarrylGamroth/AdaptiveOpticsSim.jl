@@ -14,14 +14,22 @@ function Base.getindex(::SimulationOwner, key::String)
     throw(KeyError(key))
 end
 
-function install(directory, definition, selection)
+function stage(root, name)
+    source = mkpath(joinpath(root, name, "src"))
+    cp(joinpath(@__DIR__, name * ".jl"), joinpath(source, name * ".jl"))
+    return source
+end
+
+function install(directory, definition, selection, mode="host")
+    mode in ("host", "qualified") || error("expected host or qualified")
     ispath(directory) && error("use a fresh private staging directory")
-    owner = SimulationOwner([realpath(definition), selection])
+    owner = SimulationOwner([realpath(definition), selection, mode])
     root = joinpath(directory, Startup.DIRECTORY, owner["role"])
-    source = mkpath(joinpath(root, "ExportedGraphWarmup", "src"))
-    cp(joinpath(@__DIR__, "ExportedGraphWarmup.jl"), joinpath(source, "ExportedGraphWarmup.jl"))
+    source = stage(root, "ExportedGraphWarmup")
+    mode == "qualified" && stage(root, "QualifiedGraphWarmup")
     open(joinpath(source, "selection.toml"), "w") do io
-        TOML.print(io, Dict("path" => first(owner.arguments), "selection" => selection))
+        TOML.print(io, Dict("path" => first(owner.arguments), "selection" => selection,
+            "mode" => mode))
     end
     println("workload,", Startup.workload_directory(directory, owner))
     julia = joinpath(Sys.BINDIR, Base.julia_exename())

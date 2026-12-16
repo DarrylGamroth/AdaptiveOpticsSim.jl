@@ -1,15 +1,25 @@
 using TOML
 
+# A cache miss loads source in a newer world under --compiled-modules=existing.
+function require_cache(name, description)
+    workload = Base.require(Main, name)
+    Base.invokelatest(getproperty, workload, :compiled) ||
+        error("missing or stale $description cache")
+end
+
 # Match GraphStartup.configure_owner! for a simulation entry point.
 function load_warmup(root, definition, selection)
     pushfirst!(LOAD_PATH, root)
     push!(DEPOT_PATH, joinpath(root, "depot"))
     try
-        warmup = Base.require(Main, :ExportedGraphWarmup)
-        warmup.compiled || error("missing or stale application cache")
+        require_cache(:ExportedGraphWarmup, "application")
         spec = TOML.parsefile(joinpath(root, "ExportedGraphWarmup", "src", "selection.toml"))
         spec["path"] == realpath(definition) && spec["selection"] == selection ||
             error("application cache does not match the requested graph")
+        if get(spec, "mode", "host") == "qualified"
+            require_cache(:QualifiedGraphWarmup, "qualified graph")
+            println("qualified_cache,loaded")
+        end
     finally
         pop!(DEPOT_PATH)
         popfirst!(LOAD_PATH)
