@@ -1,0 +1,5 @@
+graph,mode,signatures,build_load_ms,qualification_and_exit_ms,signature_cache_ms,install_ms,depot_bytes
+spiders,qualified,7,34689.259,27592.309,31418.665,93700.233,22943092
+spiders,extended,12,26553.248,20336.368,23586.389,70476.005,23612329
+gpi2,qualified,18,34813.609,29893.58,26867.133,91574.323,30986833
+gpi2,extended,26,31663.28,27448.508,29689.648,88801.436,33536950

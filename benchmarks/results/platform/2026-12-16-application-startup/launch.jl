@@ -26,8 +26,10 @@ function load_warmup(root, definition, selection)
     end
 end
 
-root = popfirst!(ARGS)
-start = time_ns()
-load_warmup(root, ARGS[3], ARGS[4])
-println("warmup_ms,", (time_ns() - start) / 1e6)
-include(joinpath(@__DIR__, "..", "2026-12-15-radeon-memory", "configuration_graph.jl"))
+if abspath(PROGRAM_FILE) == @__FILE__
+    root = popfirst!(ARGS)
+    start = time_ns()
+    load_warmup(root, ARGS[3], ARGS[4])
+    println("warmup_ms,", (time_ns() - start) / 1e6)
+    include(joinpath(@__DIR__, "..", "2026-12-15-radeon-memory", "configuration_graph.jl"))
+end

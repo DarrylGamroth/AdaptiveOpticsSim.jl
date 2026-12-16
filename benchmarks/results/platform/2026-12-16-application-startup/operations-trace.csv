@@ -1,0 +1,5 @@
+graph,mode,prepare_graph,prepare_nodes,prepare_node,capture,enqueue,propagate,sampled_train,scalar_train,train_capture,grid,mask,modulation,modulation_batch,advance,acquisition
+spiders,qualified,0,0,0,0,0,0,1,0,0,1,1,0,0,0,0
+spiders,extended,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+gpi2,qualified,0,0,0,0,0,0,0,1,1,0,0,1,1,1,1
+gpi2,extended,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0

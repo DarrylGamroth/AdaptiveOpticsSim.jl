@@ -284,3 +284,135 @@ using a different file per graph and mode.
 "${measure[@]}" "$here/launch.jl" "$run/c/graph-startup/simulation" "$run/snapshots" check "${spiders[@]}"
 "${measure[@]}" "$here/launch.jl" "$run/d/graph-startup/simulation" "$run/snapshots" check "${gpi2[@]}"
 ```
+
+## Operation-specific precompilation
+
+The expanded workload adds optical train setup, mask resampling, grid
+interpolation, pyramid modulation setup, timed atmosphere advancement and
+detector acquisition preparation to the qualification inventory. The
+workload visits both positional methods and the keyword wrappers used by
+the optical train and detector. It asks Julia's `Base.isprecompilable`
+which signatures are eligible, including intentionally unspecialized
+arguments. This replaces the previous special case for the graph's
+binding tuples. The cache builder still fails on a rejected request.
+
+All changes are in the benchmark. AOS, Proper, the registered RTC and
+the simulation definitions remain unchanged. The same workload runs for
+each graph. Only new specializations seen across live qualification are
+considered for these operations. The set can include calls reached by
+inference even if Julia never separately compiles them at runtime. The
+workload only looks at the listed methods. A new node type can use the
+common graph preparation and capture coverage automatically. Its own
+dynamically dispatched operations may require additional coverage.
+
+### Radeon results
+
+| Graph | Startup | Faster pairs | Graph compilation | New JIT code | Host allocations |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| SPIDERS | 16.45 → 16.58 s | 1/4 | 6.37 → 6.33 s | 1.51 → 1.32 MB | 1,058 → 981 MB |
+| GPI2 | 23.00 → 19.86 s | 4/4 | 10.07 → 7.73 s | 2.52 → 2.00 MB | 1,014 → 828 MB |
+
+[Fresh Julia processes](operations-startup.csv) ran in four pairs per graph.
+Each pair compared the committed qualification cache with the expanded
+one. The first pass ran both baselines and then both candidates. The
+second reversed both orders. The first two SPIDERS results varied enough
+to warrant two more pairs on both graphs. These ran consecutively by
+instrument, alternating the order within each pair. All 16 untraced
+observations are included. The table uses medians across four launches per
+mode. Startup includes all imports, device initialization and the first
+synchronized frame. Graph compilation is Julia's inclusive compilation
+counter during system preparation. JIT bytes measure the increase in
+`Base.jit_total_bytes()` during that stage. Allocations are cumulative
+host bytes during that stage.
+
+SPIDERS generated 12.1% fewer JIT bytes and allocated 7.2% less during
+construction. Startup varied from 15.66 to 20.22 s at baseline and 15.13
+to 17.80 s with expanded coverage. There was no consistent startup gain.
+
+GPI2 generated 20.7% fewer JIT bytes and allocated 18.3% less. Startup
+improved in all four pairs. The first two saved 0.47 and 0.55 s. The
+last two saved 8.43 and 5.33 s as host load increased and baseline
+times rose to 28.46 and 25.81 s. The 13.7% difference between medians
+is sensitive to host conditions. It is premature to assume that size of
+improvement on an idle machine.
+
+### Installation cost
+
+| Graph | Signatures | Signature build and load | Full installation | Private depot |
+| --- | ---: | ---: | ---: | ---: |
+| SPIDERS | 7 → 12 | 31.42 → 23.59 s | 93.70 → 70.48 s | 22.94 → 23.61 MB |
+| GPI2 | 18 → 26 | 26.87 → 29.69 s | 91.57 → 88.80 s | 30.99 → 33.54 MB |
+
+The [installation measurements](operations-installation.csv) include
+building the host cache and live qualification. Each mode was installed
+once per graph. The extra storage was 0.67 MB and 2.55 MB. Timings include
+host load variation. Even the SPIDERS host cache build, before any new
+signatures were collected, varied by 8.14 s. The GPI2 signature stage took
+2.82 s longer while its full installation took 2.77 s less. These samples
+cannot establish an installation speedup or a precise break-even count.
+
+### Verification and scope
+
+Separate [Julia compiler traces](operations-trace.csv) recorded three
+selected calls on SPIDERS with the original qualification cache. These
+were the sampled train keyword wrapper, interpolation setup and mask
+resampling. GPI2 had six, covering scalar train setup, train capture setup,
+two pyramid modulation calls, atmospheric evolution and detector acquisition.
+The expanded caches eliminated all nine records. The previous graph and
+capture call sites also remained absent. Julia still compiled other code
+including AMDGPU kernel linking on both graphs.
+
+Each launch checked the configuration, complex field, requested intensity
+arrays and GPI2 photon rate against the saved baseline. All nodes were
+captured (2/2 and 12/12), with exact agreement after reset and rebuild.
+First-build device allocations stayed at 99,348,152 and 458,438,336 bytes.
+Each measurement included 64 warmups and a 64-frame block. All blocks
+allocated zero device bytes. SPIDERS allocated zero host bytes in every
+block. GPI2 recorded 128 host bytes in one of four baseline blocks and
+three of four expanded blocks, with zero in the others. The occasional
+allocation predates this experiment. The median of the four replay medians
+went from 33.09 to 33.69 ms on SPIDERS and 51.04 to 50.39 ms on GPI2.
+The differences do not establish a replay speedup.
+
+The same installer qualified REVOLT Classic's five-node production graph
+without any instrument branch. The 11 selected signatures included
+atmosphere advancement and detector acquisition. No Proper train or pyramid
+modulation signatures were requested. A fresh process loaded both caches,
+captured all five nodes and reproduced the finite, positive Shack–Hartmann
+photon-rate image exactly after reset. Its sum was 1.8371515490199149 × 10⁹.
+This checks applicability. Classic did not have a paired speed comparison.
+
+Applicability depends on the RTC simulation loader and support for full
+captured execution on AMDGPU. The same installer can serve other graphs,
+but the native cache belongs to the installed graph, dependency environment
+and Julia version. This experiment does not establish speedups for other
+graphs, controller processes, backends or hardware.
+
+### Reproduction
+
+The baseline is the qualified installer at `6b44483c` on local `main`.
+The experiment used the same checkout with just the benchmark changes
+and the pre-existing unrelated FFT directory. The Julia version, resolved
+environment, hardware, instrument input hashes, sibling checkout and
+thread settings were unchanged from the earlier comparison. The manifest
+SHA-256 was `771b5278cf377fae66e32bee678491014248ee1f0d53cd830e7dad78c5d3e170`.
+Run the preceding qualified installation commands for both versions in
+separate staging directories. Use `save` for the first baseline, then
+`check` for all subsequent runs with the same saved snapshots.
+
+The separate portability check used the following commands from the
+same shell. Classic has no scalar train field for the timing driver's
+snapshot routine, so this check uses the shared graph probe instead.
+
+```bash
+classic="$apps/revolt-classic/simulation/definition.yaml"
+"${jl[@]}" "$here/install.jl" "$run/classic" "$classic" production qualified
+"${jl[@]}" --compiled-modules=existing --depwarn=error -e '
+    include(ARGS[1])
+    load_warmup(ARGS[2], ARGS[3], ARGS[4])
+    include(ARGS[5])
+    sample_graph(1, ARGS[3], ARGS[4], Symbol(ARGS[6]))
+    @assert !any(pkg -> pkg.name in ("CUDA", "CUDACore"), keys(Base.loaded_modules))
+' -- "$here/launch.jl" "$run/classic/graph-startup/simulation" "$classic" production \
+    "$here/../2026-12-15-radeon-memory/graph.jl" shwfs_photon_rate
+```

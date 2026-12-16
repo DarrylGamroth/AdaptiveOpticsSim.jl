@@ -8,7 +8,7 @@ const IC = PipeWireAORTC.InstrumentConfiguration
 const compiled = Base.generating_output()
 
 function __init__()
-    println("warmup_loaded_ns,", time_ns())
+    Base.generating_output() || println("warmup_loaded_ns,", time_ns())
 end
 
 function resolve(path, selection)
@@ -38,12 +38,16 @@ function warm(path, selection)
     return nothing
 end
 
-# Inference also records partial signatures that cannot be compiled. At
-# _prepare_exact_node the two binding tuples are deliberately @nospecialize.
-function compile_target(f, signature)
-    isdispatchtuple(signature) && return true
-    f === AlgorithmGraphs.GraphCore._prepare_exact_node || return false
-    return all(t -> isconcretetype(t) || t === Tuple, signature.parameters)
+# Julia knows which abstract argument slots are deliberate @nospecialize
+# bindings and which belong to incomplete inference results.
+function collect_signatures!(signatures, candidates)
+    for method in candidates, instance in Base.specializations(method)
+        isdefined(instance, :cache) || continue
+        signature = instance.specTypes
+        signature isa DataType || continue
+        Base.isprecompilable(signature) && push!(signatures, signature)
+    end
+    return signatures
 end
 
 # Limit discovery to the preparation and capture boundaries reached during
@@ -51,13 +55,20 @@ end
 function graph_signatures()
     core = AlgorithmGraphs.GraphCore
     trains = Base.get_extension(AdaptiveOpticsSim, :AdaptiveOpticsSimProperExt)
-    boundaries = (core._prepare_exact_nodes, core._prepare_exact_node,
-        Backends._capture_prepared_device_graph, trains._propagate_train_field!)
+    sensors = AdaptiveOpticsSim.WavefrontSensors
+    acquire = AdaptiveOpticsSim.Detectors.prepare_detector_acquisition
     signatures = Set{DataType}()
-    for f in boundaries, method in methods(f), instance in Base.specializations(method)
-        isdefined(instance, :cache) || continue
-        signature = instance.specTypes
-        signature isa DataType && compile_target(f, signature) && push!(signatures, signature)
+    for f in (core._prepare_exact_nodes, core._prepare_exact_node,
+            Backends._capture_prepared_device_graph, trains._propagate_train_field!,
+            AdaptiveOpticsSim.Optics._prepare_optical_train, trains._resample_mask,
+            trains._prepare_grid_interpolation, trains._prepare_train_capture!,
+            sensors._prepare_pyramid_modulation, sensors._prepare_pyramid_modulation_batch,
+            AdaptiveOpticsSim.Atmospheres._advance_by_with_rng!, acquire)
+        collect_signatures!(signatures, methods(f))
+    end
+    # Keyword wrappers carry the bound train plan and the whole_train policy.
+    for f in (trains._prepare_optical_train, trains._prepare_runtime_opd_train, acquire)
+        collect_signatures!(signatures, methods(Core.kwcall, (NamedTuple, typeof(f), Vararg)))
     end
     return signatures
 end
@@ -71,7 +82,9 @@ function compile_qualified(system, policy, previous)
     push!(signatures, Tuple{typeof(foreach), typeof(core.enqueue_captured_graph_node!),
         typeof(owners)})
     for signature in signatures
-        println("signature,", nameof(first(signature.parameters)))
+        parameters = signature.parameters
+        callee = first(parameters) === typeof(Core.kwcall) ? parameters[3] : first(parameters)
+        println("signature,", nameof(callee))
     end
 
     # Only type signatures cross into the cache builder. Keep the temporary
