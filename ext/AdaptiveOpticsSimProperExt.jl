@@ -175,11 +175,16 @@ function _train_surface!(wf, step, args...)
     return nothing
 end
 
-function _train_optic!(wf, step, mask, context)
+# Geometry preparation has already sampled these masks in FFT order. The
+# authored amplitude map is in the source grid and must never be applied here.
+function _train_optic!(wf, step, mask::AbstractMatrix, context)
+    wf.field .*= mask
+    return nothing
+end
+
+function _train_optic!(wf, step, ::Nothing, context)
     if step.op === :multiply
         Proper.prop_multiply(wf, step.amplitude)
-    elseif step.op === :circular_mask || step.op === :sampled_mask
-        wf.field .*= mask
     else
         _train_surface!(wf, step, context, step.name)
     end

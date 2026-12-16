@@ -110,7 +110,10 @@ function check_prepared_train(array,target;captured=false)
         @test a.workspace.wavefront.field !== b.workspace.wavefront.field
         @test a.workspace.context.workspace.fft.scratch !== b.workspace.context.workspace.fft.scratch
         @test a.output !== b.output
-        fill!(b.output, NaN32)
+        # Order the poison write before replay, even on a separate graph stream.
+        backend._with_prepared_device_execution_context(other.context) do
+            fill!(b.output, NaN32)
+        end
         step_graph!(other)
         @test Array(b.output) ≈ expected
         reset_graph!(other)

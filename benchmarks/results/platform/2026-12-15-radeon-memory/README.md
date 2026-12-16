@@ -891,6 +891,155 @@ and FFT thread, SPIDERS `fitted-no-ghosts/llowfs` and GPI2
 `optical-reference`. The two main pairs run separately from the
 exploratory variants.
 
+## First compilation of optical operations
+
+This comparison starts at AOS `06f8a0b7` and Proper `a31961e` on their
+local `main` branches. The AOS checkout had unrelated untracked FFT
+results. The sibling Proper checkout was clean. RTC stayed at `5bb10c40` on
+`codex/instrument-latency` and the simulations at `63de441` with local
+changes. We used Julia 1.13.5, AMDGPU 2.13.1 and the Radeon 680M.
+The drivers checked that CUDA and CUDACore stayed unloaded.
+
+### Where the compiler spent time
+
+SPIDERS `fitted-no-ghosts/llowfs` used 27 steps in a prepared 1,024²
+train. GPI2 `optical-reference` used 31 steps in an ordinary 480² train.
+We sampled the first system build with Julia's CPU profiler at 3 ms
+intervals and collected compiler records with
+`--trace-compile=stderr --trace-compile-timing`. The
+SPIDERS profiles highlighted compilation of fixed surfaces and the
+prepared propagation loop. GPI2 spent time compiling the ordinary
+train warmup. We measured the individual host methods with
+[`precompile` probes](optical-operations.csv) in fresh processes.
+
+* The old sampled-mask method contained a compiled call to
+  `prop_multiply` on the original amplitude map. At runtime it used the
+  already resampled mask. Dispatch on the prepared matrix now removes
+  the unused call. Host compilation for the mask fell from 2.74 to
+  0.30 s and from 149.2 to 21.5 MB. The following explicit probe of
+  the unused map operation now compiles it for the first time. The
+  `multiply` row shows the cost of that extra probe. It is outside
+  the application path for a prepared mask.
+* Proper's AMDGPU extension precompiles the aperture, lens and propagation
+  entry points for `ComplexF32` fields and `Float64` geometry. The probes
+  for all three together fell from 3.19 to 1.68 s and from 243.4 to
+  98.6 MB. The extension image grew by 3.39 MiB. The cache build
+  succeeded with devices hidden and the expected HIP no-device warning.
+  It ran no optical kernels. Rebuilding and importing the two updated
+  extensions and their dependents took 56 s on this host.
+
+A separate import-order probe loaded Proper and AMDGPU first. The three
+signatures required zero additional JIT bytes there and after loading
+AOS. All three required recompilation after loading PipeWire HIL.
+After that recompilation, importing RTC and FITSIO required no further
+code for these signatures. The instrument driver loads HIL before Proper
+and AMDGPU. The import-order probe does not identify an individual
+invalidating method.
+
+### First optical build from a resolved instrument
+
+With package caches ready, `prepare_system` includes graph construction,
+optical preparation, warmup and capture. The timer excludes imports,
+device setup, instrument configuration and the first public frame.
+Host allocations are cumulative. JIT memory is the change in
+`Base.jit_total_bytes()`, which includes native code and associated data.
+`perf stat` counted user-space CPU instructions around this stage.
+
+The table gives medians across three fresh processes per revision.
+The [CSV](optical-compilation.csv) has the individual observations.
+The original and updated run labels are `before` and `after`, then
+`control` and `paired`, then `baseline` and `repeat`. In the latter two
+pairs we reversed the order for GPI2. The final pair began after
+the competing Radeon workload ended.
+
+| Graph | Build (s) | Compilation (s) | JIT memory (MB) | Host allocations (MB) | Instructions (billions) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| SPIDERS | 55.57 → 56.27 | 51.10 → 50.67 | 5.46 → 4.95 | 3,785 → 3,472 | 182.90 → 169.22 |
+| GPI2 | 57.69 → 68.81 | 51.16 → 55.79 | 7.09 → 6.84 | 4,109 → 3,931 | 198.86 → 193.17 |
+
+JIT memory fell 9.3% on SPIDERS and 3.6% on GPI2. Cumulative host
+allocations fell 8.3% and 4.3% respectively. Both measures fell in
+every pair. First builds did not get consistently faster. For instance,
+updated GPI2 took 68.81 and 39.30 s with nearly identical instruction counts
+(193.17 and 193.16 billion). The first updated GPI2 run also retired
+more instructions than its control (217.78 versus 198.65 billion).
+
+A second process had Radeon queues during the interleaved SPIDERS
+runs. In the final pair the host varied from about three busy logical
+CPUs to nearly all 16 according to one-second samples of `/proc/stat`.
+The observed spread prevents attribution of the time differences to
+the optical changes alone.
+
+During setup we restored the same local ROCm preference in the control
+project and rebuilt its package caches. One GPI2 control stopped before
+timing. We restored the missing `data/generated/node-defaults.json` from
+`06f8a0b7`, checked it against the working copy and reran the control.
+Only completed measurements appear in the table.
+
+We kept the profiled `tracebase` and `traceafter` runs separate. The sum
+of SPIDERS sampled-mask records fell from 4.07 to 0.28 s. The GPI2
+ordinary warmup entry grew from 5.85 to 6.12 s. Trace timings include
+profiling overhead. A zero in a trace column means no separate record
+for that method.
+
+### FFT experiments
+
+Both SPIDERS experiments stayed in the benchmark. Recording the known
+FFT boundaries in the types of the two prepared segments (`trial`) reduced
+JIT memory from 5.43 to 5.03 MB against the original code. The cost was
+another specialization for each distinct pattern of skipped FFTs. The
+original trace showed 82 method instances for the recursive continuation
+across 23 propagation entries, three of them identities. The count
+includes instances created by inference. Preventing
+inlining at just the FFT and join calls (`barrier`) used 4.95 MB, almost
+identical to the updated build. The production code keeps the existing
+grouping logic.
+
+### Validation and reproduction
+
+The declaration, settings, graph document, complex fields at the
+selected relays, both intensity images and the GPI2 photon-rate image
+matched the saved Radeon references exactly, including after reset and
+independent reconstruction. Rebuilding from the same resolved model
+generated no additional JIT memory and reported zero compilation.
+All nodes were captured (2 and 12). Device allocations during the first
+build remained 99,348,152 and 458,438,336 bytes respectively.
+
+All six updated builds allocated zero host and device bytes for 64
+consecutive replays after 64 warmup frames. The SPIDERS `before` run
+and the GPI2 `control` run each reported 128 host bytes across that
+series. Their individual timed replays reported zero. Warm reset used
+128 host bytes on GPI2 and zero on SPIDERS.
+
+The CPU optical tests passed 691 checks. The AOS Radeon optical tests
+passed 1,014 checks and Proper's Radeon prepared propagation selector
+passed 1,707. The first AOS Radeon run exposed a race in the geometry reuse
+test. The sentinel fill and replay used different streams. With a 64 MiB
+fill ahead of the sentinel on the caller's stream, the original test
+left NaNs in 100 of 100 attempts. Issuing the sentinel write on the
+graph stream passed all 100 with the backlog. Both variants passed
+another 100 attempts without the backlog. This correction affects only
+the test.
+
+Run `test/test_proper_optical_train.jl`, `test/proper/runtime_opd.jl`
+and `check_prepared_train(Array, Backends.HostComputeDevice())` from
+`test/proper/prepared_train.jl` for CPU. Use `test/amdgpu_proper_capture.jl`,
+`test/amdgpu_proper_runtime_opd.jl` and Proper's
+`test/test_prepared_propagation.jl --amdgpu` for the Radeon.
+The local `streams.jl` probe exercises both orders. The `probe.jl` and
+`cache.jl` scripts measure the individual operations and import sequence.
+
+Run the two [graph driver](graph.jl) commands below and compare the
+first `system` rows. To reproduce the interleaved counters and saved-output
+checks, copy `measure.jl`, `summarize.py` and `reproduce.sh` from the local
+`optic-compile-20261215` directory into a fresh directory. Export
+`ENVIRONMENT` and `PIPEWIREAO_PREFIX` as in the graph construction
+experiment. Run `bash "$RUN/reproduce.sh"` from the updated AOS checkout
+with `RUN` set to that directory. The script uses the same resolved
+packages for both variants, with the source paths of AOS and Proper
+pointing to their respective revisions. Julia, BLAS and FFT each use
+one thread on CPUs 6 and 8.
+
 ## Numerical checks
 
 Relative L² gates were 5 × 10⁻⁴ for fields and images and 5 × 10⁻⁵ for
