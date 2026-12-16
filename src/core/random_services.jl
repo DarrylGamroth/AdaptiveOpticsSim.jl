@@ -26,6 +26,8 @@ Explicit state owner for the package's host-side SplitMix64 random stream.
 Retain one instance per simulation concern and mutate it from one execution
 owner. The generator is deterministic for a fixed seed and does not depend on
 Julia's task-local default RNG.
+Equality and hashing use the current state. Do not advance or reseed a
+generator while it is a dictionary key or a set member.
 """
 mutable struct SplitMix64RNG <: AbstractRNG
     state::UInt64
@@ -47,6 +49,8 @@ end
 
 Base.:(==)(left::SplitMix64RNG, right::SplitMix64RNG) =
     left.state == right.state
+Base.hash(rng::SplitMix64RNG, seed::UInt) =
+    hash(rng.state, hash(SplitMix64RNG, seed))
 
 function Base.show(io::IO, rng::SplitMix64RNG)
     print(io, "SplitMix64RNG(state=0x", string(rng.state; base=16, pad=16), ")")
@@ -142,6 +146,12 @@ _poisson_draw_limit(::AbstractRNG) = typemax(Int)
 
 @inline poisson_sample(rng::AbstractRNG, λ::Real) = _poisson_sample(rng, float(λ), Int)
 @inline poisson_sample(key::_PoissonKey{T}, λ::T) where {T} = _poisson_sample(key, λ, T)
+
+# Float16 exp(-λ) rounds to zero by λ = 18, before the switch to the
+# normal approximation at 30. Widen both the threshold and the keyed draws.
+@inline poisson_sample(rng::AbstractRNG, λ::Float16) = poisson_sample(rng, Float32(λ))
+@inline poisson_sample(key::_PoissonKey{Float16}, λ::Float16) =
+    Float16(poisson_sample(_PoissonKey{Float32}(key.value), Float32(λ)))
 
 @inline function _poisson_sample(source, λ, ::Type{R}) where {R}
     λ <= zero(λ) && return zero(R)

@@ -21,6 +21,7 @@ import ..AdaptiveOpticsSim:
     InvalidConfiguration,
     NumericalConditionError,
     ScientificProfile,
+    SplitMix64RNG,
     UnsupportedAlgorithm,
     _fixed_size_union_vector,
     _scaled_kv56_scalar,

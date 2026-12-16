@@ -2,6 +2,7 @@ const _DETECTOR_STATE_TARGET_VALIDATION_FIELDS = (
     :accum_buffer,
     :latent_buffer,
     :thermal_state,
+    :rng,
     :integrated_time,
     :readout_ready,
 )
@@ -79,6 +80,7 @@ const _RAMP_READOUT_TARGET_VALIDATION_FIELDS = (
 
 const _COUNTING_DETECTOR_STATE_TARGET_VALIDATION_FIELDS = (
     :thermal_state,
+    :rng,
 )
 
 const _COUNTING_DETECTOR_WORKSPACE_TARGET_VALIDATION_FIELDS = (
@@ -420,8 +422,9 @@ end
     _validate_target(detector::Detector, target)
 
 Internal cold-path validation that every detector-owned numerical data-plane
-array occupies `target`. The detector's sampled-QE vectors are host
-configuration. `noise_buffer_host`, `batched_buffer_host`, and
+array occupies `target`. The standalone RNG is scalar host state. The
+detector's sampled-QE vectors are host configuration.
+`noise_buffer_host`, `batched_buffer_host`, and
 `output_buffer_host` are deliberate host staging buffers and are excluded.
 """
 function _validate_target(detector::Detector, target::AbstractComputeDevice)

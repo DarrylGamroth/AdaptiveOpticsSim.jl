@@ -88,7 +88,7 @@ const TEST_SUITE_SPECS = (
         fixtures=("wfs_stage_contract_fixtures.jl", "fraunhofer_intensity.jl"),
     ),
     TestSuiteSpec("atmosphere", "testsets/atmosphere.jl";
-        fixtures=("ka_cpu_style_fixture.jl", "atmosphere_axes.jl")),
+        fixtures=("ka_cpu_style_fixture.jl", "atmosphere_axes.jl", "default_streams.jl")),
     TestSuiteSpec(
         "atmosphere-direction-batch",
         "testsets/atmosphere_direction_batch.jl",
@@ -107,7 +107,7 @@ const TEST_SUITE_SPECS = (
     TestSuiteSpec(
         "detector-shared",
         "testsets/detector_shared.jl";
-        fixtures=("detector_test_fixtures.jl",),
+        fixtures=("detector_test_fixtures.jl", "default_streams.jl"),
     ),
     TestSuiteSpec(
         "detector-lifecycle",

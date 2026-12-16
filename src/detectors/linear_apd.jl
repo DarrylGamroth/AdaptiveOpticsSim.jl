@@ -77,6 +77,7 @@ struct LinearAPDDetector{N<:AbstractNoiseModel,P<:LinearAPDDetectorParams,
     B<:AbstractArrayBackend} <: AbstractDetector
     noise::N
     params::P
+    rng::SplitMix64RNG
     workspace::W
     products::R
 end
@@ -137,7 +138,7 @@ function LinearAPDDetector(;
     products = LinearAPDDetectorProducts{T,typeof(channels)}(channels)
     return LinearAPDDetector{typeof(converted_noise),typeof(params),
         typeof(workspace),typeof(products),typeof(selector)}(
-        converted_noise, params, workspace, products)
+        converted_noise, params, runtime_rng(), workspace, products)
 end
 
 channel_output(det::LinearAPDDetector) = det.products.channels
@@ -195,7 +196,7 @@ function finalize_linear_apd_capture!(det::LinearAPDDetector,
 end
 
 function capture!(det::LinearAPDDetector, photon_flux::AbstractVector;
-    rng::AbstractRNG=runtime_rng())
+    rng::AbstractRNG=det.rng)
     channels = det.products.channels
     length(photon_flux) == length(channels) ||
         throw(DimensionMismatchError(
@@ -208,7 +209,7 @@ capture!(det::LinearAPDDetector, photon_flux::AbstractVector,
     rng::AbstractRNG) = capture!(det, photon_flux; rng=rng)
 
 function capture!(det::LinearAPDDetector, photon_flux::Real;
-    rng::AbstractRNG=runtime_rng())
+    rng::AbstractRNG=det.rng)
     length(det.products.channels) == 1 || throw(DimensionMismatchError(
         "scalar linear APD capture requires SingleElementLinearAPD topology"))
     fill!(det.products.channels, photon_flux)

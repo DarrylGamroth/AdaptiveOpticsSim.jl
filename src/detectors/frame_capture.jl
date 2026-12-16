@@ -770,6 +770,11 @@ end
 
 """
     capture!(detector, photon_arrival_rate, rng)
+    capture!(detector, photon_arrival_rate; rng)
+
+Omitting `rng` advances the detector's own stream, initially seeded with zero.
+Pass a retained generator for an independent seed or to control replay.
+Explicit draws leave the detector's default stream unchanged.
 
 Legacy matrix acquisition path. Each matrix value is interpreted as a
 cell-integrated photon-arrival rate on the input optical grid. The detector
@@ -792,7 +797,7 @@ end
 
 function capture!(det::Detector, photon_arrival_rate::AbstractMatrix{T},
     src::AbstractSource;
-    rng::AbstractRNG=runtime_rng()) where {T}
+    rng::AbstractRNG=det.state.rng) where {T}
     return capture!(det, photon_arrival_rate, src, rng)
 end
 
@@ -809,7 +814,7 @@ function capture!(det::Detector, source::AbstractTemporalFrameSource, rng::Abstr
 end
 
 function capture!(det::Detector, source::AbstractTemporalFrameSource;
-    rng::AbstractRNG=runtime_rng())
+    rng::AbstractRNG=det.state.rng)
     return capture!(det, source, rng)
 end
 
@@ -865,7 +870,7 @@ function capture_incremental!(det::Detector, photon_arrival_rate::AbstractMatrix
 end
 
 function capture!(det::Detector, photon_arrival_rate::AbstractMatrix{T};
-    rng::AbstractRNG=runtime_rng(),
+    rng::AbstractRNG=det.state.rng,
     integration_duration::Union{Nothing,Real}=nothing) where {T}
     if integration_duration === nothing
         return capture!(det, photon_arrival_rate, rng)

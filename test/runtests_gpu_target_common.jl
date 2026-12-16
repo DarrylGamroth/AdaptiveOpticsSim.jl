@@ -54,6 +54,7 @@ for name in names(WavefrontSensors; all=true)
 end
 
 include("backend_optional_common.jl")
+include("default_streams.jl")
 include("layered_fresnel.jl")
 include("optical_train_graph.jl")
 include("shack_hartmann_fourier.jl")
@@ -160,6 +161,7 @@ function run_gpu_backend_target(::Type{B}) where {B<:Backends.AbstractGPUBackend
         run_captured_graph_execution_smoke(B)
         run_dependency_ordered_graph_execution_smoke(B)
         run_captured_atmosphere_replay_smoke(B)
+        test_atmosphere_stream(backend_selector(B))
         layered_fresnel_checks(Backends.gpu_backend_array_type(B))
         layered_graph_checks(Backends.gpu_backend_array_type(B))
         test_optical_train_graph(backend_selector(B))
@@ -496,6 +498,25 @@ end
 
 function run_constant_poisson_frame_checks(BackendArray)
     seed = UInt64(0x1812)
+    @testset "Float16 photon noise uses Float32 sampling" begin
+        rates = Float16[0, nextfloat(Float16(0)), 12, 17, 18, 25, 29, 30]
+        input = repeat(reshape(rates, 1, :), 8192, 1)
+        samples = BackendArray(input)
+        reference = BackendArray(Float32.(input))
+        target = compute_device(samples)
+        rng = Backends._prepare_graph_rng(target, seed)
+        baseline = Backends._prepare_graph_rng(target, seed)
+        Backends.poisson_noise!(rng, samples)
+        Backends.poisson_noise!(baseline, reference)
+        frame = Array(samples)
+        @test frame == Array(reference)
+        @test abs(mean(Float64, view(frame, :, 6)) - 25) < 6sqrt(25 / size(frame, 1))
+        @test only(Array(rng.state.draw_sequence)) == 1
+        Backends._reset_graph_rng!(rng, seed)
+        copyto!(samples, input)
+        Backends.poisson_noise!(rng, samples)
+        @test Array(samples) == frame
+    end
     @testset "Seeded Poisson frame ($T, $sensor, dark=$dark, sensor rate=$sensor_rate)" for
             T in (Float32, Float64), sensor in (:emccd, :ingaas),
             dark in (0, 1.75), sensor_rate in (0, 32)
@@ -1691,6 +1712,7 @@ function run_gpu_detector_target(::Type{B}) where {B<:Backends.AbstractGPUBacken
     @test BackendArray !== nothing
 
     @testset "$(backend_label(B)) detector hardware target" begin
+        test_detector_stream(backend_selector(B), BackendArray)
         run_constant_poisson_frame_checks(BackendArray)
         run_optional_cmos_family_checks(B, BackendArray)
         run_optional_shared_detector_ipc_checks(B, BackendArray)

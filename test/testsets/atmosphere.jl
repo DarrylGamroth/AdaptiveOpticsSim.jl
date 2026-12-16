@@ -221,6 +221,11 @@ end
     epoch_zero = advance_by!(atm, 0.0; rng=rng)
     @test epoch_time(epoch_zero) == 0.0
     @test epoch_sequence(epoch_zero) == 1
+    single = AtmosphereEpoch(epoch_zero.identity, 1.0f0, epoch_sequence(epoch_zero))
+    double = AtmosphereEpoch(epoch_zero.identity, 1.0, epoch_sequence(epoch_zero))
+    @test isequal(single, double)
+    @test hash(single, UInt(7)) == hash(double, UInt(7))
+    @test double in Set([single])
     @test all(layer -> iszero(layer.state.offset_x) &&
         iszero(layer.state.offset_y), atm.layers)
 
@@ -347,6 +352,8 @@ end
     @test atmospheric_intensity!(spectral_renderer, atm, epoch) ==
         spectral_reference
 end
+
+test_atmosphere_stream(CPUBackend())
 
 @testset "Atmosphere propagation" begin
     tel = Telescope(resolution=32, diameter=8.0, central_obstruction=0.0)

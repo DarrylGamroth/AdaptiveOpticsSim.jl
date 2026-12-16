@@ -147,7 +147,7 @@ function _build_spad_array_detector(dimensions::Tuple{Int,Int}, noise::AbstractN
     output_buffer_host === nothing || fill!(output_buffer_host,
         zero(eltype(output_buffer_host)))
     thermal_state = thermal_state_from_model(thermal, T)
-    state = CountingDetectorState{typeof(thermal_state)}(thermal_state)
+    state = CountingDetectorState(thermal_state, runtime_rng())
     workspace = CountingDetectorWorkspace{T,typeof(noise_buffer),
         typeof(host_buffer),typeof(output_buffer_host)}(
         noise_buffer, host_buffer, output_buffer_host)

@@ -1780,6 +1780,7 @@ mutable struct DetectorState{
     accum_buffer::A
     latent_buffer::A
     thermal_state::TS
+    const rng::SplitMix64RNG
     integrated_time::T
     readout_ready::Bool
 end

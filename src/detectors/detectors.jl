@@ -18,6 +18,7 @@ import ..AdaptiveOpticsSim:
     AbstractDetector,
     DimensionMismatchError,
     InvalidConfiguration,
+    SplitMix64RNG,
     UnsupportedAlgorithm,
     bin2d!,
     config_value,

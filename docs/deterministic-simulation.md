@@ -109,16 +109,25 @@ stable owner identity and explicit frame or event sequence.
 
 ## Phase Screens And Noise
 
-Phase-screen creation and evolution must receive an explicit RNG. Persisting a
-phase-screen sequence can be useful when comparing several algorithms against
-identical turbulence.
+Each standalone timed atmosphere and detector owns a stream initialized with
+`runtime_rng(0)`. Calls to `advance_by!` and `advance_to!` share the atmosphere
+stream. Direct, prepared and batched captures share the detector stream.
+Resetting an integration clears accumulated signal without rewinding noise.
+Passing an explicit RNG uses only that generator for the call.
 
-Detector noise uses the RNG supplied to its acquisition or capture operation.
+Identical owners start with identical seeds. For independent channels, pass
+distinct, retained generators as shown above. To replay an experiment,
+recreate the scientific state and start from the same seeds. Pass an explicit
+RNG to standalone phase-screen generation functions that have no state owner.
+
 `Detector(noise=NoiseNone())` is the deterministic baseline. Stochastic
 cross-backend tests should compare declared distributions or tolerances unless a
 backend-specific bitwise contract has been established.
 
 The host and device Poisson samplers share one distribution calculation.
+Float16 rates are widened to Float32 before sampling because the Float16
+probability `exp(-λ)` rounds to zero at λ = 18. Counts are converted back
+to the destination precision after sampling.
 Below a mean of 30, they count arrivals by multiplying uniforms. For means
 at or below machine epsilon, they compare the complementary probability
 with `-expm1(-λ)` so rare arrivals remain possible when `exp(-λ)` rounds

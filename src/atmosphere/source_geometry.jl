@@ -72,13 +72,21 @@ Base.:(==)(a::AtmosphereEpoch, b::AtmosphereEpoch) =
     a.identity === b.identity &&
     isequal(a.model_time, b.model_time) &&
     a.sequence == b.sequence
+Base.hash(epoch::AtmosphereEpoch, seed::UInt) =
+    hash((epoch.identity, epoch.model_time, epoch.sequence), hash(AtmosphereEpoch, seed))
 
 """Single-writer publication state for one prepared timed atmosphere."""
 mutable struct AtmosphereTimelineState{T<:AbstractFloat}
     model_time::T
     sequence::UInt64
     initialized::Bool
+    const rng::SplitMix64RNG
 end
+
+AtmosphereTimelineState{T}(time, sequence, initialized) where {T<:AbstractFloat} =
+    AtmosphereTimelineState{T}(time, sequence, initialized, runtime_rng())
+AtmosphereTimelineState(time::T, sequence::UInt64, initialized::Bool) where {T<:AbstractFloat} =
+    AtmosphereTimelineState{T}(time, sequence, initialized)
 
 """Construct unpublished single-writer timeline state for a timed atmosphere."""
 @inline new_atmosphere_timeline(::Type{T}) where {T<:AbstractFloat} =
@@ -132,14 +140,6 @@ end
 @inline evolve_initial_atmosphere!(atm::AbstractTimedAtmosphere, duration::Real,
     rng::AbstractRNG) = evolve_atmosphere!(atm, duration, rng)
 
-"""
-    advance_by!(atmosphere, elapsed_seconds; rng)
-
-Advance one shared atmosphere writer by an explicit elapsed duration and return
-the newly published epoch. The first call initializes the stochastic state;
-thereafter a zero duration returns the existing epoch without consuming RNG or
-changing its sequence.
-"""
 function _advance_by_with_rng!(atm::AbstractTimedAtmosphere,
     duration::Real, rng)
     timeline = atmosphere_timeline(atm)
@@ -169,22 +169,24 @@ function _advance_by_with_rng!(atm::AbstractTimedAtmosphere,
     return current_epoch(atm)
 end
 
+"""
+    advance_by!(atmosphere, elapsed_seconds; rng)
+
+Advance the atmosphere by an elapsed duration and return the published epoch.
+The first call initializes the stochastic state. Later zero-duration calls
+return the current epoch without drawing samples or changing its sequence.
+Omitting `rng` uses the atmosphere's own stream, initially seeded with zero.
+"""
 @inline function advance_by!(atm::AbstractTimedAtmosphere, duration::Real,
     rng::AbstractRNG)
     return _advance_by_with_rng!(atm, duration, rng)
 end
 
 function advance_by!(atm::AbstractTimedAtmosphere, duration::Real;
-    rng::AbstractRNG=runtime_rng())
+    rng::AbstractRNG=atmosphere_timeline(atm).rng)
     return advance_by!(atm, duration, rng)
 end
 
-"""
-    advance_to!(atmosphere, target_model_time; rng)
-
-Advance to an explicit absolute model time. Equal-time calls are no-ops after
-initialization. Backward targets fail before atmosphere state is mutated.
-"""
 function _advance_to_with_rng!(atm::AbstractTimedAtmosphere,
     target_time::Real, rng)
     timeline = atmosphere_timeline(atm)
@@ -195,13 +197,20 @@ function _advance_to_with_rng!(atm::AbstractTimedAtmosphere,
     return _advance_by_with_rng!(atm, target - timeline.model_time, rng)
 end
 
+"""
+    advance_to!(atmosphere, target_model_time; rng)
+
+Advance to an absolute model time using the same default stream as
+[`advance_by!`](@ref). Equal-time calls are no-ops after initialization.
+Backward targets fail before atmosphere state is mutated.
+"""
 @inline function advance_to!(atm::AbstractTimedAtmosphere,
     target_time::Real, rng::AbstractRNG)
     return _advance_to_with_rng!(atm, target_time, rng)
 end
 
 function advance_to!(atm::AbstractTimedAtmosphere, target_time::Real;
-    rng::AbstractRNG=runtime_rng())
+    rng::AbstractRNG=atmosphere_timeline(atm).rng)
     return advance_to!(atm, target_time, rng)
 end
 

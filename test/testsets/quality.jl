@@ -8,6 +8,9 @@ using Aqua
     splitmix = runtime_rng(42)
     splitmix_copy = copy(splitmix)
     @test splitmix_copy == splitmix
+    @test isequal(splitmix_copy, splitmix)
+    @test hash(splitmix_copy, UInt(7)) == hash(splitmix, UInt(7))
+    @test get(Dict(splitmix => :found), splitmix_copy, nothing) === :found
     @test rand(splitmix_copy, UInt64) == rand(splitmix, UInt64)
     Random.seed!(splitmix, 42)
     @test splitmix == runtime_rng(42)

@@ -40,6 +40,48 @@ Random.randn(::PoissonTestStream) = 1.0
     @test boundary.index == 1
 end
 
+@testset "Float16 photon counts through the inversion threshold" begin
+    rates = Float16[0, nextfloat(Float16(0)), 12, 17, 18, 25, 29, 30]
+    input = repeat(reshape(rates, 1, :), 8192, 1)
+    rng = runtime_rng(1234)
+    reference = copy(rng)
+    frame = capture!(Detector(T=Float16), input, rng)
+    @test eltype(frame) === Float16
+    @test frame == capture!(Detector(T=Float32), Float32.(input), reference)
+    @test rand(rng, UInt64) == rand(reference, UInt64)
+    for i in 3:length(rates)
+        test_detector_poisson_moments(Float64.(frame[:, i]), Float64(rates[i]))
+    end
+end
+
+test_detector_stream(CPUBackend(), Array)
+
+@testset "Prepared and batched draws continue the detector stream" begin
+    det, reference = Detector(), Detector()
+    rng = runtime_rng()
+    rate = fill(25.0, 8, 8)
+    @test capture!(det, rate) == capture!(reference, rate, rng)
+    prepared = prepare_detector_acquisition(det, detector_test_intensity_map(rate))
+    @test capture!(prepared) == capture!(reference, rate, rng)
+    cube = fill(25.0, 2, 8, 8)
+    expected = copy(cube)
+    Detectors.capture_stack!(det, cube, similar(cube))
+    Detectors.capture_stack!(reference, expected, similar(expected), rng)
+    @test cube == expected
+end
+
+@testset "Counting and APD detector streams" begin
+    for det in (SPADArrayDetector((8, 8)), MKIDArrayDetector(),
+            LinearAPDDetector(topology=LinearAPDChannelBank(64)))
+        rate = det isa LinearAPDDetector ? fill(25.0, 64) : fill(25.0, 8, 8)
+        reference = deepcopy(det)
+        rng = runtime_rng()
+        for _ in 1:2
+            @test capture!(det, rate) == capture!(reference, rate, rng)
+        end
+    end
+end
+
 @testset "Shared frame-detector behavior" begin
     cadence_free_tel = Telescope(resolution=8, diameter=1.0,
         central_obstruction=0.0)

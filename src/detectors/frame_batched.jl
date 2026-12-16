@@ -585,11 +585,6 @@ function _capture_stack_fixed!(det::Detector, cube::AbstractArray{T,3}, scratch:
     return _apply_batched_detector_pipeline!(det, cube, scratch, rng)
 end
 
-function _capture_stack_fixed!(det::Detector, cube::AbstractArray{T,3}, scratch::AbstractArray{T,3};
-    rng::AbstractRNG=runtime_rng()) where {T<:AbstractFloat}
-    return _capture_stack_fixed!(det, cube, scratch, rng)
-end
-
 function _apply_batched_detector_pipeline!(det::Detector, cube::AbstractArray{T,3}, scratch::AbstractArray{T,3},
     rng::AbstractRNG, qe=det.params.qe) where {T<:AbstractFloat}
     require_whole_capture_idle(det)
@@ -625,11 +620,6 @@ function _apply_batched_detector_pipeline!(det::Detector, cube::AbstractArray{T,
     return cube
 end
 
-function _apply_batched_detector_pipeline!(det::Detector, cube::AbstractArray{T,3}, scratch::AbstractArray{T,3};
-    rng::AbstractRNG=runtime_rng()) where {T<:AbstractFloat}
-    return _apply_batched_detector_pipeline!(det, cube, scratch, rng)
-end
-
 function _require_generalized_batched_detector_compat(det::Detector, out_cube::AbstractArray, in_cube::AbstractArray)
     ndims(in_cube) == 3 || throw(DimensionMismatchError("generalized batched detector input must be 3D"))
     ndims(out_cube) == 3 || throw(DimensionMismatchError("generalized batched detector output must be 3D"))
@@ -646,8 +636,7 @@ function _require_generalized_batched_detector_compat(det::Detector, out_cube::A
 end
 
 function _capture_stack_generalized!(det::Detector,
-    out_cube::AbstractArray{TO,3}, in_cube::AbstractArray{TI,3};
-    rng::AbstractRNG=runtime_rng(),
+    out_cube::AbstractArray{TO,3}, in_cube::AbstractArray{TI,3}, rng::AbstractRNG;
     qe=det.params.qe) where {TO,TI}
     _require_generalized_batched_detector_compat(det, out_cube, in_cube)
     require_whole_capture_idle(det)
@@ -668,9 +657,9 @@ end
 function capture_stack!(det::Detector, cube::AbstractArray{T,3}, scratch::AbstractArray{S,3},
     rng::AbstractRNG) where {T<:AbstractFloat,S<:AbstractFloat}
     if size(cube) == size(scratch)
-        return _capture_stack_fixed!(det, cube, scratch; rng=rng)
+        return _capture_stack_fixed!(det, cube, scratch, rng)
     end
-    return _capture_stack_generalized!(det, cube, scratch; rng=rng)
+    return _capture_stack_generalized!(det, cube, scratch, rng)
 end
 
 function capture_stack!(det::Detector, cube::AbstractArray{T,3}, scratch::AbstractArray{S,3},
@@ -679,7 +668,7 @@ function capture_stack!(det::Detector, cube::AbstractArray{T,3}, scratch::Abstra
         _require_batched_detector_compat(det, cube, scratch)
         return _apply_batched_detector_pipeline!(det, cube, scratch, rng, effective_qe(det, src, eltype(cube)))
     end
-    return _capture_stack_generalized!(det, cube, scratch; rng=rng,
+    return _capture_stack_generalized!(det, cube, scratch, rng;
         qe=effective_qe(det, src, eltype(det.products.frame)))
 end
 
@@ -697,35 +686,35 @@ function capture_stack_with_quantum_efficiency!(det::Detector,
 end
 
 function capture_stack!(det::Detector, cube::AbstractArray{T,3}, scratch::AbstractArray{S,3},
-    src::AbstractSource; rng::AbstractRNG=runtime_rng()) where {T<:AbstractFloat,S<:AbstractFloat}
+    src::AbstractSource; rng::AbstractRNG=det.state.rng) where {T<:AbstractFloat,S<:AbstractFloat}
     return capture_stack!(det, cube, scratch, src, rng)
 end
 
 function capture_stack!(det::Detector, cube::AbstractArray{T,3}, scratch::AbstractArray{S,3};
-    rng::AbstractRNG=runtime_rng()) where {T<:AbstractFloat,S<:AbstractFloat}
+    rng::AbstractRNG=det.state.rng) where {T<:AbstractFloat,S<:AbstractFloat}
     return capture_stack!(det, cube, scratch, rng)
 end
 
 function capture_stack!(det::Detector, out_cube::AbstractArray{TO,3}, in_cube::AbstractArray{TI,3},
     rng::AbstractRNG) where {TO,TI<:AbstractFloat}
-    return _capture_stack_generalized!(det, out_cube, in_cube; rng=rng)
+    return _capture_stack_generalized!(det, out_cube, in_cube, rng)
 end
 
 function capture_stack!(det::Detector, out_cube::AbstractArray{TO,3},
     in_cube::AbstractArray{TI,3}, src::AbstractSource,
     rng::AbstractRNG) where {TO,TI<:AbstractFloat}
-    return _capture_stack_generalized!(det, out_cube, in_cube; rng=rng,
+    return _capture_stack_generalized!(det, out_cube, in_cube, rng;
         qe=effective_qe(det, src, eltype(det.products.frame)))
 end
 
 function capture_stack!(det::Detector, out_cube::AbstractArray{TO,3}, in_cube::AbstractArray{TI,3};
-    rng::AbstractRNG=runtime_rng()) where {TO,TI<:AbstractFloat}
+    rng::AbstractRNG=det.state.rng) where {TO,TI<:AbstractFloat}
     return capture_stack!(det, out_cube, in_cube, rng)
 end
 
 function capture_stack!(det::Detector, out_cube::AbstractArray{TO,3},
     in_cube::AbstractArray{TI,3}, src::AbstractSource;
-    rng::AbstractRNG=runtime_rng()) where {TO,TI<:AbstractFloat}
+    rng::AbstractRNG=det.state.rng) where {TO,TI<:AbstractFloat}
     return capture_stack!(det, out_cube, in_cube, src, rng)
 end
 

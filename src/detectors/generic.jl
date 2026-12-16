@@ -907,6 +907,7 @@ function _build_detector(noise::AbstractNoiseModel; exposure_duration::Real, qe:
         accum_buffer,
         latent_buffer,
         thermal_state,
+        runtime_rng(),
         zero(T),
         true,
     )
