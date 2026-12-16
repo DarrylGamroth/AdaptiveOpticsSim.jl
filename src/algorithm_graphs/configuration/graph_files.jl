@@ -1520,8 +1520,9 @@ with each binding role mapped to its external name. The names must match
 [`graph_node_bindings`](@ref). Configuration keys and binding roles must not
 collide. This cold operation loads no arrays and performs no I/O.
 """
-function graph_node_configuration(factory, config::NamedTuple,
-    binding_names::NamedTuple=NamedTuple())
+Base.@nospecializeinfer function graph_node_configuration(
+    factory, @nospecialize(config::NamedTuple), binding_names::NamedTuple=NamedTuple(),
+)
     declared = map(keys(binding_names)) do role
         _file_identifier(String(role), "node binding role")
         hasproperty(config, role) && throw(_file_error(
@@ -1742,11 +1743,13 @@ function _parse_file_parameter(
     return sparse_parameter(destination, values)
 end
 
+# Build the final tuple directly. Collecting a generator first compiles a
+# succession of wider temporary arrays for heterogeneous graph nodes.
 function _parse_entries(entries, parse_entry)
-    return Tuple(
-        parse_entry(entry, Int(index))
-        for (index, entry) in pairs(entries)
-    )
+    return ntuple(length(entries)) do i
+        index = firstindex(entries) + (i - 1)
+        parse_entry(entries[index], Int(index))
+    end
 end
 
 function _read_algorithm_graph(path)

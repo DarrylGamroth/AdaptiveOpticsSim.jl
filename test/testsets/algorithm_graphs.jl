@@ -2401,6 +2401,17 @@ end
         factories.pixel_mtf, Base.structdiff(config, NamedTuple{(:transfer,)}))
     @test_throws AlgorithmGraphError AOG.graph_node_bindings(
         factories.pixel_mtf, merge(config, (; unknown=true)))
+
+    # A live OPD between two masks must still enforce the scalar train
+    # restriction and preserve the first occurrence of each calibration.
+    mask = (; op="sampled_mask", amplitude="stop")
+    steps = (mask, (; op="add_opd"), merge(mask, (; phase="phase_map")))
+    train = (; resolution=8, diameter_m=0.008, wavelength_um=1.55, steps,
+        stop="transmission", phase_map="retardance")
+    factory = factories.proper_optical_train_f32
+    @test AOG.graph_node_bindings(factory, train) == (:transmission, :retardance)
+    @test_throws AlgorithmGraphError AOG.graph_node_bindings(
+        factory, merge(train, (; output_sampling_m=1e-5)))
 end
 
 @testset "YAML graph files compile to native graph definitions" begin

@@ -688,27 +688,31 @@ end
 # is insufficient to establish that the old configuration is still valid.
 _prepare_with_reuse(previous, args...) = prepare_graph_node(args...)
 
-function _prepare_exact_node(
+Base.@nospecializeinfer function _prepare_exact_node(
     node::_AdmittedGraphNode{Name,Node},
     outputs::NamedTuple,
-    bindings::Tuple,
-    parameter_bindings::Tuple,
+    @nospecialize(bindings::Tuple),
+    @nospecialize(parameter_bindings::Tuple),
     target::AbstractComputeDevice,
+    context,
     previous,
 ) where {Name,Node}
     ports = values(node.ports)
     inputs = _bind_ports(Name, _data_input_contracts(ports), bindings, :input)
     parameters = _bind_ports(Name, _parameter_contracts(ports), parameter_bindings, :parameter)
-    owner = _prepare_with_reuse(
-        previous,
-        Node,
-        node.config,
-        node.props,
-        inputs,
-        outputs,
-        parameters,
-        target,
-    )
+    # Only this node's buffers belong in its device context callback.
+    owner = _with_prepared_device_execution_context(context) do
+        _prepare_with_reuse(
+            previous,
+            Node,
+            node.config,
+            node.props,
+            inputs,
+            outputs,
+            parameters,
+            target,
+        )
+    end
     return PreparedGraphNode{
         Name,
         typeof(owner),
@@ -723,8 +727,6 @@ function _prepare_exact_node(
     )
 end
 
-# Select a single node before entering its device context. The closure must
-# not capture the remaining graph or specialize on its topological order.
 function _prepare_exact_nodes(
     order, nodes, outputs, bindings, parameter_bindings, target, contexts, previous,
 )
@@ -733,9 +735,7 @@ function _prepare_exact_nodes(
         node = getproperty(nodes, name)
         output = getproperty(outputs, name)
         source = hasproperty(previous, name) ? getproperty(previous, name).owner : nothing
-        _with_prepared_device_execution_context(contexts[i]) do
-            _prepare_exact_node(node, output, bindings, parameter_bindings, target, source)
-        end
+        _prepare_exact_node(node, output, bindings, parameter_bindings, target, contexts[i], source)
     end
 end
 

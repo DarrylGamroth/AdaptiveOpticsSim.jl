@@ -29,7 +29,7 @@ import .GraphCore:
     AlgorithmPortReference, PreparedGraphNode, _GraphPortFormat,
     _boundary_name, _node_name, _node_type, _port_direction, _port_name, _port_role,
     _require_unique_names, _validate_link_binding, _prepare_output_nodes, _prepare_with_reuse,
-    _requires_graph_capture, _capture_safe_node_count, enqueue_captured_graph_node!,
+    _requires_graph_capture, enqueue_captured_graph_node!,
     _preflight_captured_graph_node!, _enqueue_captured_graph_node_status!,
     _complete_captured_graph_node!, _reset_nodes!,
     _PreparedCapturedGraphExecution, _PreparedStreamGraphExecution,

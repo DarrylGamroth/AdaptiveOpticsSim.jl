@@ -104,7 +104,10 @@ Base.@nospecializeinfer function _prepare_train_execution(@nospecialize(owner), 
     return execution
 end
 
-function _prepare_train_execution(owner, target, cache::Union{Val{:planes},Val{:axes}};
+# The lowering loop is cold. Specialize the optical operations on each step,
+# then seal the resulting segments in a concrete tuple for execution.
+Base.@nospecializeinfer function _prepare_train_execution(@nospecialize(owner), target,
+        cache::Union{Val{:planes},Val{:axes}};
         cache_masks=cache === Val(:planes), cache_limit=128 * 1024 * 1024)
     cache_limit >= 0 || throw(AOG.AlgorithmGraphError("prepared train cache budget must be nonnegative"))
     plan, w = owner.plan, owner.workspace
@@ -121,7 +124,8 @@ function _prepare_train_execution(owner, target, cache::Union{Val{:planes},Val{:
     cache_bytes = 0
     # Bound retained acceleration storage for other configurable trains. The
     # numerical fallback remains available when this cold resource budget is exceeded.
-    for (index, step) in enumerate(plan.steps)
+    for index in 1:length(plan.steps)
+        step = getfield(plan.steps, index)
         if step.op === :add_opd
             screen = TrainRuntimeOPD{index}()
             fuse = !isempty(propagation) && _fuse_grid_interpolation(Backends.execution_style(wf.field))

@@ -768,6 +768,129 @@ inputs. For separate traces run `stages.jl` with
 `--trace-compile=stderr --trace-compile-timing`, the definition path,
 graph name, `amd` and the saved input file. CUDA remained unloaded.
 
+## Graph construction and capture compilation
+
+The [graph build measurements](graph-build.csv) start at AOS `cdf105e1`
+on `main` in the existing AdaptiveOpticsSim.jl checkout. Only the unrelated
+untracked FFT results were present. We kept RTC at `5bb10c40`, Proper at
+`a31961e` and the same simulation inputs at `63de441` with local changes.
+Julia 1.13.5 used AMDGPU 2.13.1 on the Radeon 680M. CUDA stayed unloaded.
+
+### First build from a resolved instrument
+
+Each row compares two fresh processes with package caches already built.
+The timed call to `prepare_system` includes graph loading, preparation,
+warmup and capture. Imports, device initialization, instrument configuration
+and the first public frame are timed separately. The `before` and `final`
+runs reverse instrument order. User instructions and cycles come from
+`perf stat` enabled only around `prepare_system`. Host bytes include
+temporary compiler allocations.
+
+| Instrument | Build (s) | Julia compilation (s) | Host allocations (MB) | User instructions (billions) |
+| --- | ---: | ---: | ---: | ---: |
+| SPIDERS | 37.10 → 47.43 | 33.45 → 43.12 | 4,088 → 3,789 | 185.75 → 182.97 |
+| GPI2 | 64.92 → 63.44 | 47.45 → 57.50 | 4,117 → 4,113 | 237.15 → 198.74 |
+
+SPIDERS allocated 299 MB less on the host (7.3%). GPI2 used 16.2%
+fewer user instructions with little change in host bytes. Timings were
+mixed on this shared machine. The one-minute load average at process
+start ranged from 10.5 to 20.9. The change did not demonstrate a faster
+first build across both instruments. Rebuilding from the same model
+reported zero compilation in both revisions. The new rebuilds took
+1.34 s for SPIDERS and 0.86 s for GPI2.
+
+### What compiled
+
+The baseline traces showed compilation of graph configuration methods,
+temporary arrays for heterogeneous nodes, optical train lowering and the
+frame callback. Graph loading now builds its tuple directly. A single
+pass checks the optical steps and collects distinct mask roles in order.
+The preparation loops limit specialization on configuration and binding
+types. Each device callback receives the local bindings for its node.
+Execution still uses concrete prepared segments.
+
+Capture checks every node before warmup, then records the ordered owners
+and delayed links. Node labels and their port descriptions stay outside
+the frame callback. The same callback runs for warmup and capture. The
+recorded device graph and its buffers still belong to one preparation.
+
+The separate `baseline` and `tracefinal` runs use
+`--trace-compile=stderr --trace-compile-timing`. During the build,
+the number of records for `graph_node_configuration` fell from 4 to 2
+for SPIDERS and from 18 to 1 for GPI2. Records for collecting and
+widening arrays of GraphCore types fell from 6 to 0 and from 12 to 6.
+Total records fell from 452 to 442 and from 645 to 626. Counts describe
+specializations seen by the tracer. The count gives each record equal weight.
+
+The sum of trace entries from `_prepare_graph_execution` up to the
+`PreparedAlgorithmGraph` constructor grew from 9.23 to 10.58 s for
+SPIDERS and from 8.28 to 9.32 s for GPI2. This interval includes
+downstream compilation. For example, SPIDERS spent 5.31 s compiling
+`_propagate_train_field!` separately in the new trace. Counting only
+the capture entry point would miss that cost.
+
+### Changing only node names
+
+After each final trace we compared host compilation for the old capture
+method (copied under a private name) and the new one in the same process.
+Both were warmed on the original node types. We then used `precompile`
+with three fresh sets of node names, alternating method order. Owner
+types, bindings, context and link types stayed fixed.
+
+| Instrument | Median compilation (ms) | Median host bytes |
+| --- | ---: | ---: |
+| SPIDERS | 1,615 → 151 | 3,275,768 → 500,048 |
+| GPI2 | 903 → 183 | 16,946,032 → 5,190,864 |
+
+This measures the extra host compilation for a renamed layout. It excludes
+device recording and does not predict the first build of a new owner type.
+
+### Exploratory variants
+
+The CSV retains two exploratory variants. A dynamic enqueue loop
+(`pilot`, run with local method replacements) increased GPI2 host
+allocations to 4,193 MB. A separate call per owner with the named node
+tuple still in the callback (`after`, `repeat`, and traced `updated`)
+left the callback dependent on node names. The two untraced GPI2
+builds of this variant took 45.54 and 73.06 s. A second process had
+Radeon queues during the exploratory trials. These samples are excluded
+from the main pair.
+
+### Checks and reproduction
+
+The declaration, settings, graph document, sampled complex fields,
+intensities and GPI2 photon rates matched the saved baseline exactly.
+We checked five reset and replay cycles and a fresh build in each
+process. Both revisions captured all nodes (2 for SPIDERS, 12 for GPI2),
+retained the same device allocation totals (99,348,152 and 458,438,336
+bytes per build) and used zero host and device bytes during warmed
+replay. Warm reset used zero host bytes for SPIDERS and 128 for GPI2.
+After 64 warmup frames, another 64 consecutive frames on the updated
+graphs also allocated zero bytes on host and device. Median frame times
+were 37.08 ms and 56.80 ms respectively. Reset restored the first frame.
+
+The CPU `algorithm-graphs` selector passed 2,530 checks. These include
+mask role order across live OPD steps and rejection of incompatible
+output sampling. CPU optical trains, sampled masks and runtime OPD
+passed a further 691 checks. The Radeon graph checks passed 104 assertions, including
+changed inputs, delayed publication and reset. The Radeon Proper capture
+and runtime OPD tests passed another 1,014 assertions.
+
+To repeat the first-build timing, use the [graph driver](graph.jl)
+commands in the reproduction section below and compare the first
+`system` row. For the additional measurements and saved-output checks,
+the local `graph-build-20261215` directory contains the drivers, traces
+and logs. Copy `reproduce.sh`, `measure.jl`, `bench.jl`, `finalbench.jl`,
+`layout-v2.jl` and `results.py` into a fresh directory. Export
+`ENVIRONMENT` pointing to the same resolved project as the preceding
+experiment and `PIPEWIREAO_PREFIX` pointing to the local SDK. From the
+AOS root run `bash "$RUN/reproduce.sh" before` at the baseline and
+`bash "$RUN/reproduce.sh" after` with the changes, using the same
+directory for `RUN`. The script uses CPUs 6 and 8, one Julia, BLAS
+and FFT thread, SPIDERS `fitted-no-ghosts/llowfs` and GPI2
+`optical-reference`. The two main pairs run separately from the
+exploratory variants.
+
 ## Numerical checks
 
 Relative L² gates were 5 × 10⁻⁴ for fields and images and 5 × 10⁻⁵ for

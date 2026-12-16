@@ -105,11 +105,9 @@ function _prepare_graph_execution(
     )
 end
 
-@inline _capture_safe_node_count(::Tuple{}) = 0
+@inline _capture_owner(node, ::GraphNodeCaptureSafe) = node.owner
 
-@inline _require_capture_safe_node(node, ::GraphNodeCaptureSafe) = 1
-
-@noinline function _require_capture_safe_node(
+@noinline function _capture_owner(
     node,
     ::GraphNodeCaptureUnsupported,
 )
@@ -117,22 +115,6 @@ end
         "captured graph execution requires every node to be capture-safe; " *
         "node $(_node_name(node)) with owner $(typeof(node.owner)) is unsupported",
     ))
-end
-
-@inline function _capture_safe_node_count(nodes::Tuple)
-    node = first(nodes)
-    return _require_capture_safe_node(
-        node,
-        graph_node_capture_capability(node.owner),
-    ) + _capture_safe_node_count(Base.tail(nodes))
-end
-
-@inline _enqueue_captured_nodes!(::Tuple{}) = nothing
-
-@inline function _enqueue_captured_nodes!(nodes::Tuple)
-    enqueue_captured_graph_node!(first(nodes).owner)
-    _enqueue_captured_nodes!(Base.tail(nodes))
-    return nothing
 end
 
 @inline _preflight_captured_nodes!(::Tuple{}) = nothing
@@ -167,27 +149,33 @@ function _prepare_graph_execution(
     context,
     preparation::_GraphExecutionPreparation,
 )
-    count = _capture_safe_node_count(nodes)
-    count > 0 || throw(AlgorithmGraphError(
+    isempty(nodes) && throw(AlgorithmGraphError(
         "captured graph execution requires at least one capture-safe node",
     ))
+    # Admit every node before submitting any work. Only the owners and
+    # delayed links participate in recording, independent of node names.
+    owners = map(nodes) do node
+        _capture_owner(node, graph_node_capture_capability(node.owner))
+    end
+    captured = _capture_frame(owners, delayed_links, delayed_values, context)
+    return _PreparedCapturedGraphExecution(captured, length(owners))
+end
 
-    # Compile the complete frame once, including publication of delayed
-    # links. Keep the same call boundary during warmup and device capture.
+@noinline function _capture_frame(owners, delayed_links, delayed_values, context)
+    # Warm up exactly the callback that will be recorded.
     @noinline function enqueue_frame!()
-        _enqueue_captured_nodes!(nodes)
+        foreach(enqueue_captured_graph_node!, owners)
         _commit_delayed_links!(delayed_links, delayed_values)
         return nothing
     end
 
     enqueue_frame!()
     _synchronize_context!(context)
-    _reset_nodes!(nodes)
+    foreach(reset_graph_node!, owners)
     _reset_delayed_links!(delayed_links, delayed_values)
     _synchronize_context!(context)
 
-    captured = _capture_prepared_device_graph(enqueue_frame!, context)
-    return _PreparedCapturedGraphExecution(captured, count)
+    return _capture_prepared_device_graph(enqueue_frame!, context)
 end
 
 @inline graph_execution_policy(graph::PreparedAlgorithmGraph) =

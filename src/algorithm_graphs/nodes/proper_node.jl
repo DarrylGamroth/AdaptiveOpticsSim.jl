@@ -43,49 +43,42 @@ function _proper_channel_configs(config::NamedTuple)
     return channels
 end
 
-function _proper_has_runtime_opd(config::NamedTuple)
+# Check the authored steps once, without compiling a validation loop for each
+# combination of surface types and binding names.
+Base.@nospecializeinfer function _validate_train_steps(@nospecialize(config::NamedTuple))
     hasproperty(config, :steps) || throw(AlgorithmGraphError("Proper optical train config is missing steps"))
-    count = 0
-    for train in (config, _proper_channel_configs(config)...)
-        for step in _file_tuple(train.steps, "steps")
-            step isa NamedTuple || throw(AlgorithmGraphError("step must be a mapping"))
-            hasproperty(step, :op) || throw(AlgorithmGraphError("optical step is missing op"))
-            _file_string(step.op, "optical step op") == "add_opd" || continue
-            count += 1
-            count <= 64 || throw(AlgorithmGraphError("Proper optical train admits at most 64 runtime OPD inputs"))
+    roles = Symbol[]
+    opd_count = 0
+    trains = (config, _proper_channel_configs(config)...)
+    for train in trains, step in _file_tuple(train.steps, "steps")
+        step isa NamedTuple || throw(AlgorithmGraphError("step must be a mapping"))
+        hasproperty(step, :op) || throw(AlgorithmGraphError("optical step is missing op"))
+        op = _file_string(step.op, "optical step op")
+        if op == "add_opd"
+            opd_count += 1
+            opd_count <= 64 || throw(AlgorithmGraphError("Proper optical train admits at most 64 runtime OPD inputs"))
+        elseif op == "sampled_mask"
+            hasproperty(step, :amplitude) || throw(AlgorithmGraphError("sampled mask is missing amplitude role"))
+            for key in (:amplitude, :phase, :opd)
+                hasproperty(step, key) || continue
+                role = _file_identifier(getproperty(step, key), "sampled mask $key role")
+                role in _PROPER_CONFIG_FIELDS && throw(AlgorithmGraphError("sampled mask role '$role' collides with optical train configuration"))
+                role in roles || push!(roles, role)
+            end
         end
     end
-    if count > 0 || hasproperty(config, :pupil_grid)
+    if opd_count > 0 || hasproperty(config, :pupil_grid)
         length(config.steps) <= _PROPER_MAX_SAMPLED_STEPS ||
             throw(AlgorithmGraphError("runtime OPD steps and pupil_grid admit at most $_PROPER_MAX_SAMPLED_STEPS total optical steps"))
         (hasproperty(config, :channels) || hasproperty(config, :output_sampling_m)) &&
             throw(AlgorithmGraphError("runtime OPD steps and pupil_grid require a scalar train without channels or output_sampling_m"))
     end
-    return count > 0
-end
-
-function _proper_mask_roles(config::NamedTuple)
-    hasproperty(config, :steps) || throw(AlgorithmGraphError("Proper optical train config is missing steps"))
-    roles = Symbol[]
-    trains = (config, _proper_channel_configs(config)...)
-    for train in trains, step in _file_tuple(train.steps, "steps")
-        step isa NamedTuple || throw(AlgorithmGraphError("step must be a mapping"))
-        hasproperty(step, :op) || throw(AlgorithmGraphError("optical step is missing op"))
-        _file_string(step.op, "optical step op") == "sampled_mask" || continue
-        hasproperty(step, :amplitude) || throw(AlgorithmGraphError("sampled mask is missing amplitude role"))
-        for key in (:amplitude, :phase, :opd)
-            hasproperty(step, key) || continue
-            role = _file_identifier(getproperty(step, key), "sampled mask $key role")
-            role in _PROPER_CONFIG_FIELDS && throw(AlgorithmGraphError("sampled mask role '$role' collides with optical train configuration"))
-            role in roles || push!(roles, role)
-        end
-    end
     return Tuple(roles)
 end
 
-function graph_node_bindings(::ProperOpticalTrainNodeFactory, config::NamedTuple)
-    _proper_has_runtime_opd(config)
-    roles = _proper_mask_roles(config)
+Base.@nospecializeinfer function graph_node_bindings(::ProperOpticalTrainNodeFactory,
+        @nospecialize(config::NamedTuple))
+    roles = _validate_train_steps(config)
     _require_named_fields(config, (_PROPER_CONFIG_FIELDS..., roles...),
         (:resolution, :diameter_m, :wavelength_um, :steps, roles...), "Proper optical train config")
     names = map(roles) do role
