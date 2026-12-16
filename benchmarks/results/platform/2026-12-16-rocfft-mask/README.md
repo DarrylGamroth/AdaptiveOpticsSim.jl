@@ -22,7 +22,7 @@ medians. Raw samples are in nanoseconds.
 
 For 960² the median fell 7.49% in Float32 and 6.27% in Float64.
 The small Float32 case had no consistent advantage. These measurements
-apply to the isolated batch. Full instrument speedups remain unmeasured.
+apply to the isolated batch. The [full graph experiment](full/README.md) combines masking and lazy padding.
 
 All eight captured graphs per process replayed successfully. Each control
 had nine kernel nodes and each callback had eight. The two methods produced
@@ -191,8 +191,8 @@ statistics refreshes.
 
 The large cases use the GPI2 and Copper batch dimensions. The
 [full simulation benchmarks](../2026-12-16-radeon-queues/README.md)
-use package code without either experimental callback. End-to-end gains
-remain unmeasured.
+use package code without either experimental callback. The [paired graph
+comparison](full/README.md) measures their combined effect on both instruments.
 
 ## Checks
 

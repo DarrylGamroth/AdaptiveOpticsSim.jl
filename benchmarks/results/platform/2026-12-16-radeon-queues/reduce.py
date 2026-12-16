@@ -4,6 +4,8 @@ import sys
 from pathlib import Path
 from statistics import median, quantiles
 
+from worker import telemetry
+
 root, output = map(Path, sys.argv[1:])
 labels = ("classic", "copper", "gpi2", "spiders", "cal2-scc", "cal2-scc_unfringed",
           "cal2-llowfs")
@@ -12,22 +14,6 @@ labels = ("classic", "copper", "gpi2", "spiders", "cal2-scc", "cal2-scc_unfringe
 def load(path):
     with path.open() as f:
         return list(csv.reader(f))
-
-
-def telemetry(samples, start, end):
-    active = [row for row in samples if start <= int(row[1]) <= end]
-    assert active, (start, end)
-    queues = set()
-    for row in active:
-        pid, *_ = row
-        owners = [q.split(":") for q in row[-1].split(";")]
-        assert len(owners) == 1 and owners[0][0] == pid, owners
-        queues.add(int(owners[0][1]))
-    assert len(queues) == 1 and min(queues) > 0, queues
-    return (queues.pop(), len(active), median(int(x[3]) for x in active) / 1e6,
-            median(int(x[4]) for x in active) / 1000,
-            max(int(x[6]) for x in active), max(int(x[7]) for x in active),
-            int(active[-1][8]) - int(active[0][8]))
 
 
 def summarize(mode, label, samples, blocks):

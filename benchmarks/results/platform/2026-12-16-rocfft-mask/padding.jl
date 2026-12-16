@@ -37,4 +37,7 @@ function propagate!(p, op::PaddedTransform, style)
         (op.inverse, batch.bfft_plan), style, Backends.launch_kernel_async!, execute)
 end
 
-main(only(ARGS), padding_variants, (cases..., (Float32, 64, 17, 3), (Float32, 1024, 480, 32)))
+if abspath(PROGRAM_FILE) == @__FILE__
+    main(only(ARGS), padding_variants,
+        (cases..., (Float32, 64, 17, 3), (Float32, 1024, 480, 32)))
+end
