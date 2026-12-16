@@ -1450,6 +1450,137 @@ compare_graph check ../adaptive-optics-simulations/gpi2/generated/simulation.yam
     optical-reference science_relay science_relay_intensity photon_rate
 ```
 
+## First-build compilation and mask preparation
+
+The [measurements](first-build.csv) compare local main at `f5f2ef6d` with
+four cumulative changes in `27f6ddb7` on 16 December 2026. This checkout at
+`~/workspaces/codex/AdaptiveOpticsSim.jl` started with one unrelated
+untracked FFT benchmark directory. No simulation definitions were edited.
+
+* `optical` precompiles host calls for entrance, propagation, fixed
+  multipliers and intensity readout. The signatures depend on field and
+  geometry types. They do not encode an entire prescription.
+* `capture` limits inference on the heterogeneous node and owner tuples in
+  capture setup. The pilot loaded these two methods in memory after imports.
+  The later runs used the source changes. The frame callback still receives
+  the concrete owners. Warmup and recording use that same callback.
+* `nodes` adds host preparation signatures for a single moving layer, a
+  modulated pyramid and an EMCCD with photon and readout noise. The workload
+  constructs declarations without allocating device buffers or running kernels.
+* `final` also converts mask data directly into private storage, scales
+  optical path differences in that storage and shifts Fourier indices instead
+  of two full complex planes. A single host buffer receives successive
+  fixed multipliers during preparation. Each surface still needs a transfer
+  for the host symmetry check.
+
+Both pairs compare baseline → updated. In the first pair SPIDERS ran
+before GPI2. The repeat ran the updated version first, then the registered
+0.4.5 release with the same source and dependency trees as the baseline,
+with GPI2 first. The repeat driver added three more blocks of 64 steps
+after the existing reset check, followed by another reset and comparison.
+The CSV labels this pair `base2` and `final2`. Compare within each pair
+because the driver's compiled harness and host load varied.
+
+| Graph and run | First build (s) | Compilation (s) | First build (MB) | Rebuild (MB) | Startup (s) | Warm frame (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| SPIDERS 1 | 22.76 → 20.25 | 20.07 → 17.76 | 3305 → 2500 | 1073 → 610 | 31.35 → 32.63 | 32.67 → 32.76 |
+| SPIDERS 2 | 24.38 → 22.01 | 21.39 → 19.50 | 3476 → 2667 | 1073 → 610 | 35.25 → 32.84 | 32.74 → 32.73 |
+| GPI2 1 | 30.69 → 26.46 | 27.46 → 23.09 | 3727 → 2923 | 128 → 128 | 44.15 → 40.46 | 51.09 → 50.49 |
+| GPI2 2 | 35.13 → 27.02 | 31.32 → 23.56 | 3898 → 3089 | 128 → 128 | 56.23 → 41.64 | 50.94 → 50.90 |
+
+The most repeatable changes were allocation reductions. First builds
+used about 0.80 GB fewer host bytes per graph. SPIDERS rebuilds saved
+463 MB (43%). GPI2 rebuilds still allocated 128 MB. Reconfiguration and
+rebuilding produced no additional compilation. The warm replay timings
+show no clear speedup. Imports and declaration times varied enough to
+reverse the SPIDERS startup comparison in the first pair. Two trials on a
+shared machine cannot establish a fixed wall-time saving.
+
+All runs captured 2/2 and 12/12 nodes, respectively. Each updated run compared
+the resolved model, complex relay field, image and, for GPI2, photon
+rate with the serialized reference. All matched exactly, including after
+reset and rebuild. Device allocations during construction stayed at
+99,348,152 and 458,438,336 bytes. All warmed blocks used zero device
+bytes. Host allocations were 0 or 128 bytes per block. GPI2 showed the
+same sequence of 128, 0, 0 and 128 bytes on both versions in the repeat.
+
+### Measurement boundaries
+
+Use the two `compare_graph` commands above with the same saved reference,
+one fresh process per graph, Julia 1.13.5, AMDGPU 2.13.1, GPUToolbox 3.10.0,
+Proper 0.4.7, PipeWireAORTC 0.9.1, AdaptiveOpticsSimPipeWireHIL 0.6.1 and
+AdaptiveOpticsCalibration 0.18.1. The simulation checkout was at
+`63de4419` with unrelated edits outside the two generated input trees.
+The Radeon 680M used local ROCm. Julia, BLAS and FFTs used one thread each,
+with CPUs 6 and 8 allowed. The resolver and runtime excluded CUDA and
+CUDACore. Julia 1.10.14 LTS is outside the project's Julia 1.13 requirement.
+
+The driver measures configuration separately. The system interval covers
+preparation from the resolved model through warmup and device recording.
+Julia's compilation counter includes downstream calls. It cannot isolate
+the time spent in the HIP capture API. The startup column adds imports,
+device initialization, configuration, system construction and first frame.
+It excludes explicit GC between stages and verification readback.
+Allocation counts measure cumulative bytes. Peak live memory was not measured.
+`Profile.Allocs` sampled a separate SPIDERS rebuild after the timed blocks.
+The large allocations identified mask resampling, host copies of the live
+field, input conversion and the instrument artifact loader. The comparison
+uses whole-stage counters. The samples only locate allocation sites.
+
+### Remaining compiler work
+
+Separate fresh processes ran the same driver with
+`--trace-compile=stderr --trace-compile-timing` on the final source.
+The table shows selected first-build records, including compilation of
+the traversal of the concrete owner tuple in the capture callback. Each
+record can include downstream compilation. The timings measure host
+compilation and cannot isolate HIP recording or kernel execution.
+
+| Graph | Build records | Optical operation | Preparing the node tuple | Capture callback traversal |
+| --- | ---: | --- | ---: | ---: |
+| SPIDERS | 376 | Prepared train field propagation, 3.29 s | 2.71 s | 1.12 s |
+| GPI2 | 563 | Science relay preparation, 2.56 s | 0.82 s | 4.58 s |
+
+The first configuration emitted 257 and 503 records, respectively.
+Neither reconfiguration nor a second build produced a compiler record.
+The two graphs captured all nodes, reproduced their first frames after
+reset and rebuild, and matched the untraced intensity and photon-rate sums.
+
+### Cost of precompilation
+
+Rebuilding the AOS caches and importing the benchmark packages took 102.63 s
+at baseline, 130.55 s after the first three changes and 125.58 s with all
+four changes. The final difference was **22.95 s**. These single wall-clock
+observations include Julia startup, invalidated dependent extensions and the
+AMDGPU availability check. Dependencies were installed and cached. The two
+AMDGPU extension shared libraries together grew from about 1.54 to 13.60 MB.
+This cost applies to cache rebuilds. Ordinary imports in a fresh process
+with a valid cache are included in each CSV row separately.
+
+To repeat that comparison, use the same dependency depot and clean AOS
+package images for each revision. Use the local PipeWire SDK and ROCm
+settings above. The cache measurement ran this command before the driver.
+
+```bash
+time OPENBLAS_NUM_THREADS=1 taskset -c 6,8 julia --startup-file=no -t1 \
+    --project="$ENVIRONMENT" -e '
+    using AdaptiveOpticsSim, AdaptiveOpticsSimPipeWireHIL, PipeWireAORTC
+    using Proper, AMDGPU, FITSIO
+    @assert AMDGPU.functional()
+    @assert !any(k -> k.name in ("CUDA", "CUDACore"), keys(Base.loaded_modules))'
+```
+
+### Correctness checks
+
+The CPU `algorithm-graphs` selector passed 2,530 checks. Optical train,
+runtime OPD, prepared train and shared-prefix tests passed 1,042 on the
+CPU. The independent Fourier sum covers even and odd rectangular masks
+with fractional centers. The tests also check that conversion preserves
+the original OPD and that overwriting temporary host samples cannot change
+a retained multiplier. On the Radeon, capture, grouped execution and delayed
+publication passed 104 checks and Proper capture and OPD passed 1,016.
+These tests use simulation inputs and do not exercise live hardware.
+
 ## Numerical checks
 
 Relative L² gates were 5 × 10⁻⁴ for fields and images and 5 × 10⁻⁵ for
