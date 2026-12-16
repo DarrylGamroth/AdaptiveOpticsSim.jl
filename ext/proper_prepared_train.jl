@@ -76,8 +76,7 @@ function _reflected_multiplier(values, target)
     return view(compact, rows, columns)
 end
 
-function _prepare_train_multiplier(field, target)
-    values = Backends.host_array(field)
+function _prepare_train_multiplier(field, target, values)
     # A real transmission needs only one component per sample. Keep a
     # complex mask if even one imaginary component differs from +0.
     real_only = all(z -> isequal(imag(z), zero(real(z))), values)
@@ -121,6 +120,7 @@ Base.@nospecializeinfer function _prepare_train_execution(@nospecialize(owner), 
     multipliers = ()
     pending = ()
     segments = ()
+    host_field = nothing
     cache_bytes = 0
     # Bound retained acceleration storage for other configurable trains. The
     # numerical fallback remains available when this cold resource budget is exceeded.
@@ -170,7 +170,14 @@ Base.@nospecializeinfer function _prepare_train_execution(@nospecialize(owner), 
             _restore_wavefront_geometry!(wf, owner.surfaces[index])
             fill!(wf.field, one(eltype(wf.field)))
             _train_optic!(wf, step, w.masks[index], context)
-            mask = _prepare_train_multiplier(wf.field, target)
+            # Inspect each fixed surface in the same host buffer. Every
+            # retained multiplier owns its storage before the next overwrite.
+            if isnothing(host_field)
+                host_field = Backends.host_array(wf.field)
+            elseif host_field !== wf.field
+                copyto!(host_field, wf.field)
+            end
+            mask = _prepare_train_multiplier(wf.field, target, host_field)
             pending = (pending..., mask)
             cache_bytes += sizeof(parent(mask))
         end

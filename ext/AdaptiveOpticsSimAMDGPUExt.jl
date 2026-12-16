@@ -1,6 +1,7 @@
 module AdaptiveOpticsSimAMDGPUExt
 
 import AdaptiveOpticsSim
+import AdaptiveOpticsSim.AlgorithmGraphs as AOG
 import AdaptiveOpticsSim: Backends, Calibration, Optics, Tomography,
     WavefrontSensors
 using AMDGPU
@@ -722,6 +723,37 @@ function roc_svd(A::AMDGPU.ROCArray{T,2}) where {T<:AbstractFloat}
     F = copy(A)
     U, S, Vt = AMDGPU.rocSOLVER.gesvd!('S', 'S', F)
     return (; U, S, Vt, s_host=Calibration.singular_values_host(S))
+end
+
+# Compile host preparation by buffer type. The declarations below contain
+# only scalar settings. No device, FFT plan or live graph is needed.
+if Base.generating_output()
+    let plane = Base.promote_op(AMDGPU.ROCMatrix{Float32}, UndefInitializer, Int, Int)
+        if isconcretetype(plane)
+            target = Backends.AcceleratorComputeDevice{Backends.AMDGPUBackend,Int}
+            atmosphere = AOG.multilayer_atmosphere_opd_node(:screen;
+                resolution=32, telescope_diameter_m=1, r0=0.15,
+                reference_wavelength_m=5e-7, fractional_cn2=(1.0,), wind_speed=(5.0,),
+                wind_direction_deg=(0.0,), altitude=(0.0,), layer_ids=(:ground,),
+                atmosphere_step=0.001, rng_seed=1, atmosphere_opd_schema="opd")
+            pyramid = AOG.pyramid_rate_node(:sensor; resolution=32,
+                telescope_diameter_m=1, pupil_samples=8, source_wavelength_m=5e-7,
+                source_photon_irradiance_m2_s=1, opd_schema="opd", photon_rate_schema="rate")
+            detector = AOG.emccd_acquisition_node(:camera; rows=32, columns=32,
+                normalized_pupil_sampling=1/8, wavelength_m=5e-7, exposure_duration_s=0.001,
+                quantum_efficiency=0.8, rng_seed=2, readout_noise=true, readout_noise_e=1,
+                photon_rate_schema="rate", frame_schema="frame")
+            rate = NamedTuple{(:photon_rate,),Tuple{plane}}
+            for (node, inputs, outputs) in (
+                (atmosphere, NamedTuple{(),Tuple{}}, NamedTuple{(:atmosphere_opd,),Tuple{plane}}),
+                (pyramid, NamedTuple{(:opd,),Tuple{plane}}, rate),
+                (detector, rate, NamedTuple{(:frame,),Tuple{plane}}),
+            )
+                precompile(AOG.prepare_graph_node, (Type{AOG._node_type(node)},
+                    typeof(node.config), typeof(node.props), inputs, outputs, typeof((;)), target))
+            end
+        end
+    end
 end
 
 end

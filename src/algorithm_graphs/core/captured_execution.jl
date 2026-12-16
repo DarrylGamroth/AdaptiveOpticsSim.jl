@@ -141,9 +141,11 @@ end
     return nothing
 end
 
-function _prepare_graph_execution(
+# Admission and capture setup can share code across different node tuples.
+# The frame callback still specializes on its concrete bound owners.
+Base.@nospecializeinfer function _prepare_graph_execution(
     ::CapturedGraphExecution,
-    nodes::Tuple,
+    @nospecialize(nodes::Tuple),
     delayed_links::Tuple,
     delayed_values::Tuple,
     context,
@@ -161,7 +163,9 @@ function _prepare_graph_execution(
     return _PreparedCapturedGraphExecution(captured, length(owners))
 end
 
-@noinline function _capture_frame(owners, delayed_links, delayed_values, context)
+Base.@nospecializeinfer function _capture_frame(
+    @nospecialize(owners::Tuple), delayed_links, delayed_values, context,
+)
     # Warm up exactly the callback that will be recorded.
     @noinline function enqueue_frame!()
         foreach(enqueue_captured_graph_node!, owners)

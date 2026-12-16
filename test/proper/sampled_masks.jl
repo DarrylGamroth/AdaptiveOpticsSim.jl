@@ -194,9 +194,11 @@ end
         sampling_m=(0.001,0.001),center_pixel=(5.0,5.0),outside_amplitude=1.0,outside_phase_rad=0.0)
     amplitude = ones(8,8)
     opd = [2e-7*cos(2pi*(i-1)/8)*sin(2pi*(j-1)/8) for i in 1:8,j in 1:8]
+    original_opd = copy(opd)
     for T in (Float32,Float64), wavelength in (1.55,1.7)
         config = merge(base,(wavelength_um=wavelength,steps=(step,),transmission="a",fpm_opd="d"))
         g = train_graph(config;T,opd=zeros(T,8,8),amplitude=ones(T,8,8),bindings=(a=amplitude,d=opd))
+        @test opd == original_opd
         mask = centered_train_mask(g, 1)
         @test mask ≈ cis.(T(2pi)/(T(wavelength)*T(1e-6)) .* T.(opd))
         @test AlgorithmGraphs.graph_node_bindings(proper_optical_train_node_factory(),config) == (:a,:d)
@@ -228,27 +230,30 @@ end
     end
     # Independent explicit Fourier-series sum, including a rectangular grid,
     # unequal source pitches and fractional optical-axis registration.
-    amplitude = [0.5+0.1sin(i+2j) for i in 1:6,j in 1:8]
-    phase = [0.4cos(2i-j) for i in 1:6,j in 1:8]
     spectral_step = (op="sampled_mask",name="band-limited",amplitude="transmission",phase="retardance",
         resampling="band_limited",sampling_m=(0.0012,0.0009),center_pixel=(3.25,5.4),
         outside_amplitude=0.2,outside_phase_rad=0.3)
     outside = 0.2cis(0.3)
-    for T in (Float32,Float64)
+    # Odd dimensions distinguish fftshift from ifftshift on both axes.
+    for T in (Float32,Float64), (rows, cols) in ((6, 8), (7, 9))
+        amplitude = [0.5+0.1sin(i+2j) for i in 1:rows,j in 1:cols]
+        phase = [0.4cos(2i-j) for i in 1:rows,j in 1:cols]
+        cy, cx = fld(rows, 2) + 1, fld(cols, 2) + 1
         config = merge(base,(steps=(spectral_step,),transmission="a",retardance="p"))
         graph = train_graph(config;T,opd=zeros(T,8,8),amplitude=ones(T,8,8),bindings=(a=amplitude,p=phase))
         actual = centered_train_mask(graph, 1)
         expected = fill(outside,8,8)
         for j in 1:8,i in 1:8
-            y = (i-5)*0.001+(3.25-4)*0.0012
-            x = (j-5)*0.001+(5.4-5)*0.0009
-            abs(y) <= 6*0.0012/2 && abs(x) <= 8*0.0009/2 || continue
-            for l in -4:3,k in -3:2
-                fy,fx = k/(6*0.0012),l/(8*0.0009)
+            y = (i-5)*0.001+(3.25-cy)*0.0012
+            x = (j-5)*0.001+(5.4-cx)*0.0009
+            abs(y) <= rows*0.0012/2 && abs(x) <= cols*0.0009/2 || continue
+            for l in (1-cx):(cols-cx), k in (1-cy):(rows-cy)
+                fy,fx = k/(rows*0.0012),l/(cols*0.0009)
                 cutoff = 0.9/(2*0.001)
                 abs(fy) < 1.5cutoff && abs(fx) < 1.5cutoff || continue
                 coefficient = sum((amplitude[a,b]*cis(phase[a,b])-outside)*
-                    cis(-2pi*(k*(a-4)/6+l*(b-5)/8)) for a in 1:6,b in 1:8)/(6*8)
+                    cis(-2pi*(k*(a-cy)/rows+l*(b-cx)/cols))
+                    for a in 1:rows,b in 1:cols)/(rows*cols)
                 expected[i,j] += coefficient*exp(-((fy^2+fx^2)/cutoff^2)^20)*cis(2pi*(y*fy+x*fx))
             end
         end

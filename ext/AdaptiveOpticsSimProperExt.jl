@@ -82,9 +82,10 @@ Base.@nospecializeinfer function _train_step(step::NamedTuple, ::Type{T},
                 throw(AOG.AlgorithmGraphError("sampled mask wavelength must be finite and positive"))
             # Reduce the angle in Float64. Rounding a many-wave phase to T
             # before cis can rotate the mask even at an exact integer wave.
-            converted = (2pi / wavelength_m) .* opd
-            all(x -> isfinite(T(x)), converted) || throw(AOG.AlgorithmGraphError("sampled mask OPD phase is not representable"))
-            FixedSizeMatrixDefault{Float64}(converted)
+            # The snapshot is private. Reuse it for the phase in radians.
+            opd .*= 2pi / wavelength_m
+            all(x -> isfinite(T(x)), opd) || throw(AOG.AlgorithmGraphError("sampled mask OPD phase is not representable"))
+            opd
         elseif hasproperty(step, :phase)
             phase_role = AOG._file_identifier(step.phase, "sampled mask phase role")
             _mask_snapshot(AOG._require_binding(bindings,
@@ -157,7 +158,9 @@ function _mask_snapshot(array, ::Type{T}, quantity) where {T}
         throw(AOG.AlgorithmGraphError("sampled mask amplitude must be in [0,1]"))
     all(x -> isfinite(T(x)), host) || throw(AOG.AlgorithmGraphError("sampled mask $quantity is not representable"))
     S = quantity === :amplitude ? T : Float64
-    return FixedSizeMatrixDefault{S}(S.(host))
+    snapshot = FixedSizeMatrixDefault{S}(undef, size(host))
+    snapshot .= S.(host)
+    return snapshot
 end
 
 function _train_surface!(wf, step, args...)
@@ -329,14 +332,17 @@ end
 function _band_limited_mask(step, n, sampling)
     T = eltype(step.amplitude)
     rows, columns = size(step.amplitude)
-    source = [_mask_sample(step, i, j)-step.outside for i in 1:rows, j in 1:columns]
-    spectrum = fftshift(fft(ifftshift(source)))
+    # Shift the index vectors instead of copying two full complex planes.
+    # Form the input in FFT order and gather the retained bins in centered order.
+    source = [_mask_sample(step, i, j)-step.outside
+        for i in ifftshift(1:rows), j in ifftshift(1:columns)]
+    spectrum = fft(source)
     fy = ((0:rows-1) .- fld(rows,2)) ./ (rows*step.sampling_m[1])
     fx = ((0:columns-1) .- fld(columns,2)) ./ (columns*step.sampling_m[2])
     cutoff = 0.9/(2sampling)
     iy = findall(f -> abs(f) < 1.5*cutoff, fy)
     ix = findall(f -> abs(f) < 1.5*cutoff, fx)
-    filtered = spectrum[iy,ix]
+    filtered = spectrum[fftshift(1:rows)[iy], fftshift(1:columns)[ix]]
     for j in eachindex(ix), i in eachindex(iy)
         radial = (fy[iy[i]]^2+fx[ix[j]]^2)/cutoff^2
         filtered[i,j] *= exp(-(radial^20))
