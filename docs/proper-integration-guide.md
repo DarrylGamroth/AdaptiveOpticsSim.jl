@@ -47,7 +47,7 @@ input/output precision. An application constructing nodes directly can call
 `proper_optical_train_node_factory(; T=Float64)(name, config, (;))`. Without
 `using Proper`, construction raises `AlgorithmGraphError`.
 
-The scalar train requires Proper 0.4.6 or later in the 0.4 series. Both
+The scalar train requires Proper 0.4.7 or later in the 0.4 series. Both
 precisions use Float64 for wavelength, axial position, waist location,
 native sampling and quadratic phase coefficients. A short distance to a
 waist is a difference of two absolute positions. Rounding those positions

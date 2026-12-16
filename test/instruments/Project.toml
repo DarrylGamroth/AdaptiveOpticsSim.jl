@@ -15,6 +15,6 @@ AdaptiveOpticsSim = {path = "../.."}
 AdaptiveOpticsSim = "0.4"
 CUDA = "6.6"
 PipeWireAORTC = "0.7.44"
-Proper = "0.4.5"
+Proper = "0.4.7"
 YAML = "0.4.17"
 julia = "1.13"

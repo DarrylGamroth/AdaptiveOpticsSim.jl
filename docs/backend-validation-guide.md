@@ -538,7 +538,7 @@ latency as though they were the same metric.
 Use a sibling `adaptive-optics-simulations` checkout with its prepared
 instruments and calibration data. Install the project registry. PipeWireAORTC
 0.7.46 supports AOS 0.4 and AOC 0.18. The optical trains require Proper
-0.4.6 or later in the 0.4 series.
+0.4.7 or later in the 0.4 series.
 Instantiate the instrument project once. The scripts run offline
 on one Julia thread. They use the instrument compiler directly and need no
 live RTC, HIL adapter or camera.
