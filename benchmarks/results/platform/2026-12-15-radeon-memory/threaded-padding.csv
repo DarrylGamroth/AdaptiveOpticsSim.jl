@@ -1,0 +1,5 @@
+run,requested_padding,confirmed_on_rebuild,graph,backend,julia_threads,fft_threads,nodes,captured,steps,median_ms,mean_ms,p95_ms,max_ms,first_block_ms,second_block_ms,third_block_ms,fourth_block_ms,cpu_over_wall,alloc_bytes,device_bytes,gc_ms,compile_ms,field_relative,image_relative,flux_relative
+paired16,yes,True,llowfs,cpu,16,16,2,0,64,162.84081,163.94208,175.92056,203.80261,162.84081,162.49922,167.53222,161.61856,3.51778,17735680,0,0.0,0.0,0.0,0.0,0.0
+paired16,no,False,llowfs,cpu,16,16,2,0,64,211.62847,211.47821,222.50565,230.3758,206.57188,211.02244,215.37534,212.75093,5.99713,17735680,0,0.0,0.0,0.0,0.0,0.0
+paired4,no,False,llowfs,cpu,4,4,2,0,64,535.03492,532.55206,632.92025,680.98364,535.64209,527.36408,547.29402,519.69245,2.07531,5160960,0,0.0,0.0,0.0,0.0,0.0
+paired4,yes,True,llowfs,cpu,4,4,2,0,64,200.46062,199.92061,217.37758,223.5112,202.76965,200.70297,199.12757,198.78761,1.64752,5160960,0,0.0,0.0,0.0,0.0,0.0

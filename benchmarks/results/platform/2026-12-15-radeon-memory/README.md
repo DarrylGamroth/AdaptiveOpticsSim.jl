@@ -1163,6 +1163,293 @@ Set `RUN` to that directory and export `ENVIRONMENT` and
 `bash "$RUN/reproduce.sh" after` on the update in the same directory.
 The driver gates `perf stat` counters around the first system build.
 
+## Multithreaded CPU and Radeon replay
+
+On this Ryzen 7 6800H the fastest CPU settings differed by graph.
+The fastest standard SPIDERS CPU run took 205.00 ms with 16 Julia
+threads and 16 FFT workers. A single thread took 221.25 ms and used
+zero host bytes per frame. GPI2 ran fastest with eight Julia threads
+and eight FFT workers at 258.85 ms, down from 443.32 ms with one thread.
+The Radeon 680M delivered 6.16× the fastest standard CPU frame rate on
+SPIDERS and 5.09× on GPI2.
+
+| Graph | Fastest standard CPU median / p95 (ms) | Radeon median / p95 (ms) |
+| --- | ---: | ---: |
+| SPIDERS | 205.00 / 216.80 | 33.28 / 34.98 |
+| GPI2 | 258.85 / 281.36 | 50.82 / 51.96 |
+
+The [standard frame measurements](threaded-replay.csv) use SPIDERS
+`fitted-no-ghosts/llowfs` and GPI2 `optical-reference`. Each cell is
+the median time in milliseconds per synchronous `step_graph!` call.
+Each graph has a one-worker FFTW control and a run with as many
+FFTW workers as Julia threads. FFTW.jl schedules those workers
+on the Julia thread pool. BLAS and GC each use one thread.
+
+| Julia threads | SPIDERS, one FFT worker | SPIDERS, matching | GPI2, one FFT worker | GPI2, matching |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 221.25 | 221.25 | 443.32 | 443.32 |
+| 2 | 229.91 | 719.96 | 446.87 | 515.29 |
+| 4 | 217.49 | 448.99 | 442.74 | 347.44 |
+| 6 | 232.80 | 382.95 | 466.12 | 271.55 |
+| 8 | 220.70 | 422.30 | 435.75 | 258.85 |
+| 16 | 230.17 | 205.00 | 464.97 | 303.17 |
+
+The fastest CPU runs allocated 277,120 host bytes per frame on SPIDERS
+and 592,944 on GPI2. Keeping FFTW at one worker held those figures
+at 0 and 24,624 bytes for every Julia pool size. Both Radeon graphs
+reported zero host and device allocations across their timed blocks.
+The periodic AMDGPU memory statistics refresh described above can
+still allocate. No measured block reported compilation.
+
+### FFT layout check
+
+Proper's dense FFT plans keep the worker count selected during planning.
+The 1,024² SPIDERS relay is eligible for the padded single-thread
+`ComplexF32` FFT path. The 480² GPI2 relay uses dense plans. Changing
+the FFT worker count therefore also changes the SPIDERS memory layout.
+
+An [isolated FFT comparison](fft-layouts.csv) held the worker count
+fixed. For a single 1,024² forward transform with four workers the
+median fell from 21.03 ms to 5.84 ms with 24 extra rows of storage,
+including both copies. The 480² transform went from 0.92 to 1.37 ms.
+The [test](fft_layouts.jl) alternated dense and padded transforms
+over 24 samples each after four warmups. It compared against a
+ComplexF64 transform with relative field errors below 1.64 × 10⁻⁷.
+The four-worker plans allocated 4,032 host bytes per transform in
+both layouts. Julia's allocation profiler found FFTW.jl's
+`spawnloop` on 60 of 68 allocation stacks at each grid size.
+
+A separate [SPIDERS graph experiment](threaded-padding.csv) let
+Proper select padded plans at the requested worker count. We used a
+temporary copy of Proper at `f4020b5`, keeping its grid, precision,
+planner and FFT decomposition checks. The production defaults are
+unchanged. Results below are paired within a process.
+
+| Julia and FFT threads | Dense median / p95 (ms) | Padded median / p95 (ms) | Host bytes/frame in either layout |
+| ---: | ---: | ---: | ---: |
+| 4 | 535.03 / 632.92 | 200.46 / 217.38 | 80,640 |
+| 16 | 211.63 / 222.51 | 162.84 / 175.92 | 277,120 |
+
+We ran dense first at four workers and padded first at sixteen.
+The dense four-worker median varied between runs (448.99 and
+535.03 ms). The comparison supports testing multithreaded padding
+on eligible grids. It does not establish a portable speedup or
+a reason to pad the 480² grid.
+
+To reproduce this experiment in a disposable copy of Proper, change
+the single-worker eligibility condition in `src/core/workspace.jl`
+to also accept `get(ENV, "AOS_TRIAL_PADDING", "no") == "yes"`.
+In the padded planner, pass `FFTW.get_num_threads()` to
+`FFTW.set_num_threads` in place of the constant 1. Run the SPIDERS
+portion of the replay below with the same worker count twice per
+process, setting the environment switch before each graph build.
+For each setting we confirmed the layout on a separate rebuild after
+the first frame, when the CPU has bound its plans. All four runs
+matched the one-thread reference exactly.
+
+### Method and reproducibility
+
+AOS `40cabdf0` and Proper `f4020b5` ran on their local `main` checkouts.
+Only the unrelated untracked FFT pair results were present in AOS.
+We used the preceding RTC worktree, instrument inputs and resolved
+project with Julia 1.13.5, FFTW.jl 1.10.0 and AMDGPU 2.13.1. The
+[benchmark](threaded_replay.jl) loads AMDGPU only for the Radeon run.
+Neither CUDA nor CUDACore loaded. HIP captured both SPIDERS
+nodes and all 12 GPI2 nodes.
+
+The process order was one and four Julia threads, Radeon, then
+eight, two, six and sixteen threads. For the two FFT settings within
+a process we reversed their order between SPIDERS and GPI2.
+The eight physical cores each have two logical CPUs. The 16-thread
+run used both hardware threads on each core. We ran one benchmark
+process at a time. The six-core test omitted cores 0 and 1, since
+one-second samples of `/proc/stat` showed sustained competing load
+on logical CPU 2 (core 1).
+These were single process runs on a shared host. Differences of a
+few percent are too small to rank the one-worker SPIDERS results.
+
+Each graph was rebuilt after selecting the FFT thread count. We
+excluded preparation, first step, warmup, reset, input staging and
+validation reads. After one warmup block we measured four blocks
+of 16 frames, starting each from reset with the same saved phase
+screens. Every call waits for completion before the next starts.
+The CSV reports the median across 64 frames, each block median,
+the 61st ordered sample as p95, the maximum and the ratio of process
+CPU time to elapsed time. Host and device bytes are totals across
+all 64 frames. Only one frame was in progress at a time.
+
+We compared the complex relay field, intensity images and GPI2 photon
+rates at frames 1 and 16 against one CPU thread with identical phase
+screens. The maximum relative errors for field, image and total flux
+were 0, 9.44 × 10⁻⁸ and 5.65 × 10⁻⁸ on CPU and 1.36 × 10⁻⁶, 1.86 × 10⁻⁶
+and 1.44 × 10⁻⁶ on the Radeon. Each block reproduced the warmed
+sixteenth frame exactly. Reset restored the first frame exactly.
+
+Use the same offline instrument project, SDK and ROCm settings as
+above. Run from the AOS root, with `HERE` pointing to this directory,
+`ENVIRONMENT` to the project and `REF` to an empty scratch directory.
+The first run saves the reference inputs and outputs.
+
+```bash
+export OPENBLAS_NUM_THREADS=1
+run_replay() {
+    local cpus=$1 threads=$2
+    shift 2
+    taskset -c "$cpus" julia --startup-file=no --project="$ENVIRONMENT" \
+        --threads="$threads" --gcthreads=1 "$HERE/threaded_replay.jl" "$REF" "$@"
+}
+run_replay 6 1 cpu 1
+run_replay 4,6,8,10 4 cpu 4 1
+run_replay 6,8 1 amd 1
+run_replay 0,2,4,6,8,10,12,14 8 cpu 1 8
+run_replay 6,8 2 cpu 1 2
+run_replay 4,6,8,10,12,14 6 cpu 6 1
+run_replay 0-15 16 cpu 16 1
+taskset -c 4,6,8,10 julia --startup-file=no --project="$ENVIRONMENT" \
+    --threads=4 --gcthreads=1 "$HERE/fft_layouts.jl"
+```
+
+## Optical document conversion and graph construction
+
+We measured changes to AOS `main` at `40cabdf0` and RTC
+`codex/instrument-latency` at `5bb10c40` in its existing
+`instrument-latency/pipewireao-rtc` worktree. Proper stayed at
+`f4020b5`. The same two instrument definitions came from the simulation
+checkout at `63de441` with its existing edits. The AOS checkout had
+uncommitted CPU comparison results and the older FFT pair results.
+The RTC checkout started clean. No generated files changed.
+
+### Configuration
+
+RTC's two optical preparation paths now make an independent mutable
+document using the normalization pass of the RTC decoder. The optical
+generator supplies string keys, vectors, strings, integers and finite
+floating-point numbers. Serialization at the external JSON boundary
+is unchanged. In AOS the provenance check compares decoded graph and
+execution mappings directly. File generation and exported component
+graphs retain their ordering. Validation still checks paths, hashes,
+source sets and the full generated content against the authored inputs.
+
+In a GPI2 configuration trace, the baseline generated 327 compilation
+records that referenced `Base.ImmutableDict`. Two additional records
+compiled a JSON writer. Neither group appeared in the updated configuration
+trace. Total configuration records fell from 886 to 503 on GPI2 and
+remained at 257 on SPIDERS.
+The first conversion experiment called the normalizer directly. It
+cut GPI2 configuration allocations from 1,426 MB to 924 MB but raised
+SPIDERS from 477 MB to 536 MB. A separate function now limits type
+inference across the boundary with the generated prescription.
+
+### Graph build and capture
+
+Julia 1.13.5's length-based `ntuple` collects temporary arrays for
+lengths above ten. GPI2 has twelve nodes with different concrete types.
+We map over tuples of entry indices and pair each node with its
+execution context in topological order. RTC maps its mirror names and
+descriptions from the same tuple of keys. The optical train computes
+its runtime OPD input positions once per prescription, including after
+a split at a shared relay. Port admission, input validation and sampling
+reuse those positions. The captured frame callback is unchanged.
+
+First-build host allocations include compilation. MB and kB are decimal.
+The figures below compare the untraced `base` and `final` processes
+per graph, with configuration and graph build measured separately.
+
+| Graph | Configuration MB | Configuration JIT kB | Build MB | Build JIT kB |
+| --- | ---: | ---: | ---: | ---: |
+| SPIDERS | 477 → 480 | 1,195 → 1,190 | 3,405 → 3,470 | 4,674 → 4,524 |
+| GPI2 | 1,426 → 874 | 3,393 → 2,294 | 3,834 → 3,892 | 6,446 → 6,270 |
+
+GPI2 used 38.7% fewer host bytes and 32.4% less JIT memory during
+configuration. SPIDERS configuration remained within 1% of baseline.
+Graph builds produced 3.2% and 2.7% less JIT code, respectively, at
+the cost of 1.9% and 1.5% more cumulative host allocations. Graph build
+trace counts fell from 405 to 397 and 605 to 597. The subset involving
+temporary collection fell from 5 to 3 and 11 to 3. A separate `limits`
+trial restricted inference on the parser and exact node preparation
+arguments in memory. It raised build allocations another 19 and 10 MB.
+We omitted those additional restrictions.
+
+The elapsed times below show baseline, updated and repeat runs in that
+order. The first updated runs started at a one-minute load average of
+32 and 27 on a host with 16 logical CPUs. The repeats started at 6 and
+9, versus 5 for the baseline. The CPU activity samples during the first
+updated runs include intervals with every logical CPU busy. These
+measurements establish no consistent improvement in elapsed build time.
+
+| Graph | Configuration (s) | Graph build (s) | Warmed frame median (ms) |
+| --- | ---: | ---: | ---: |
+| SPIDERS | 5.29 → 9.88 → 5.61 | 28.09 → 47.72 → 31.67 | 33.12 → 35.76 → 35.80 |
+| GPI2 | 15.77 → 19.97 → 13.76 | 35.45 → 64.04 → 50.43 | 52.16 → 50.28 → 51.65 |
+
+The baseline ran GPI2 first. The two updated comparisons ran SPIDERS
+first. The repeat used the accompanying driver with unused counter
+and prescription diagnostics removed. The CSV retains all runs.
+
+### Method
+
+The [measurements](configuration-graph.csv) use fresh processes on the
+Radeon 680M with the HIL environment described above, Julia 1.13.5,
+AMDGPU 2.13.1, one Julia thread, one BLAS thread and one FFT worker.
+Package caches were built before timing. The [driver](configuration_graph.jl)
+uses the same `declaration_for` and `build_system` as the earlier
+[graph benchmark](graph.jl). Configuration includes YAML loading,
+settings and graph resolution. Building the resolved model includes
+admission, preparation, warmup and capture. Each stage records elapsed
+time, Julia compilation time, process CPU time, host allocation bytes
+and the change in Julia's JIT memory counter. Time spent importing,
+initializing the device and running the first public frame is separate.
+
+The `trace` rows use `--trace-compile=stderr --trace-compile-timing`
+in separate processes. Counts include all precompile records between
+the stage markers. The graph collection count selects `collect_to!`,
+`collect_to_with_first!` and `grow_to!` for graph file entries, exact
+node preparation, runtime OPD ports and RTC optical extension methods.
+`traceconfig` precedes the graph changes and the separate RTC
+normalizer function.
+
+Every run captured both SPIDERS nodes or all 12 GPI2 nodes. The resolved
+configuration, complex relay fields, intensity images and GPI2 photon
+rates matched the serialized baseline exactly. Five resets, a new
+graph from the same model and a reset after sustained replay reproduced
+the first frame. Reconfiguring and rebuilding each reported zero
+compilation. Graph build device allocations were unchanged at
+99,348,152 and 458,438,336 bytes. After 64 warmups, each timed block
+of 64 synchronous frames reported zero device bytes and either 0 or
+128 host bytes, consistent with the periodic AMDGPU refresh discussed
+above. CUDA and CUDACore stayed unloaded. Julia 1.10 LTS is outside
+both projects' compatibility ranges.
+
+All 5,490 checks passed on Julia 1.13.5. The AOS `algorithm-graphs`
+selector passed 2,530 checks, including a 12-node document in reverse
+dependency order with ten consumers. ZEMAX and component provenance
+passed 491 checks, including nested edits with recomputed receipt
+hashes. The host optical train and shared prefix tests passed 1,034.
+On AMDGPU the graph capture, grouped and delayed publication checks
+passed 104, the Proper capture and sampled OPD checks passed 1,016,
+and RTC's `test/captured_optical_preparation.jl` passed 315 with
+`PIPEWIREAORTC_TEST_BACKEND=amdgpu`. These are simulator tests.
+They did not exercise live PipeWire hardware.
+
+To repeat, set `HERE` to this directory at the updated revision,
+`ENVIRONMENT` to the matching instrument project for each checkout and
+`REF` to the same initially empty scratch directory. Run at the AOS
+root with the SDK and ROCm environment above. Use `save` on the
+baseline and `check` for subsequent runs.
+
+```bash
+compare_graph() {
+    local mode=$1
+    shift
+    OPENBLAS_NUM_THREADS=1 taskset -c 6,8 julia --startup-file=no -t1 \
+        --project="$ENVIRONMENT" "$HERE/configuration_graph.jl" "$REF" "$mode" "$@"
+}
+compare_graph check ../adaptive-optics-simulations/spiders/generated/fitted-no-ghosts/definition.yaml \
+    llowfs llowfs intensity
+compare_graph check ../adaptive-optics-simulations/gpi2/generated/simulation.yaml \
+    optical-reference science_relay science_relay_intensity photon_rate
+```
+
 ## Numerical checks
 
 Relative L² gates were 5 × 10⁻⁴ for fields and images and 5 × 10⁻⁵ for
