@@ -49,7 +49,7 @@ include("zemax_components.jl")
         # without opening a prescription or generating optical assets.
         precompile(Zemax.validate_provenance, (String, mapping))
         precompile(component_preparation_inputs,
-            (String, String, String, mapping, mapping, Bool))
+            (typeof(identity), String, String, String, mapping, mapping, Bool))
     end
 end
 

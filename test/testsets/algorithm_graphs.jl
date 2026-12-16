@@ -642,15 +642,19 @@ end
 end
 
 @testset "graph files preserve identities with dependency ordering" begin
+    # Exercise a heterogeneous graph beyond the short-tuple constructor.
+    sinks = ntuple(i -> Symbol(:sink, i), 10)
     document = Dict("schema_version" => 1, "name" => "scrambled",
-        "nodes" => [Dict("name" => "sink", "type" => "test_sink", "config" => Dict()),
+        "nodes" => [map(name -> Dict("name" => string(name),
+                "type" => "test_sink", "config" => Dict()), sinks)...,
             Dict("name" => "response", "type" => "second_order_response_f32",
                 "config" => Dict("natural_frequency_hz" => 40, "damping_ratio" => 1,
                     "sample_period_s" => 0.001, "count" => 2,
                     "schema" => "test.graph.signal.f32/1")),
             Dict("name" => "source", "type" => "test_source", "config" => Dict())],
         "links" => [Dict("source" => "source.output", "destination" => "response.input"),
-            Dict("source" => "response.output", "destination" => "sink.input")],
+            map(name -> Dict("source" => "response.output",
+                "destination" => "$name.input"), sinks)...],
         "outputs" => [Dict("name" => "position", "source" => "response.output")])
     node_types = merge(builtin_graph_node_types(), (
         test_source=(name, config, props) -> algorithm_node(name, GraphTestSourceDeclaration,
@@ -659,10 +663,11 @@ end
             GraphTestSinkConfiguration(2)),))
     definition = load_algorithm_graph(document; node_types)
     graph = prepare_algorithm_graph(definition)
-    @test AOG.GraphCore._node_names(definition.nodes) == (:sink, :response, :source)
-    @test keys(graph.nodes) == (:source, :response, :sink)
+    @test AOG.GraphCore._node_names(definition.nodes) == (sinks..., :response, :source)
+    @test keys(graph.nodes) == (:source, :response, sinks...)
     step_graph!(graph)
-    @test prepared_graph_node(graph, :sink).sum ≈ sum(graph_output(graph, :position))
+    total = sum(graph_output(graph, :position))
+    @test all(name -> prepared_graph_node(graph, name).sum ≈ total, sinks)
     @test all(>(0), graph_output(graph, :position))
 end
 

@@ -47,19 +47,25 @@ end
 _entrance_pupil_grid(config, ::Type, p) =
     throw(AOG.AlgorithmGraphError("pupil_grid must be a mapping"))
 
-function _validate_runtime_opd_inputs(steps)
+Base.@nospecializeinfer function _runtime_opd_indices(@nospecialize(steps::Tuple))
     inputs = Symbol[]
-    for step in steps
+    indices = Int[]
+    for index in eachindex(steps)
+        step = getfield(steps, index)
         step.op === :add_opd || continue
         step.input in inputs && throw(AOG.AlgorithmGraphError("duplicate runtime OPD input '$(step.input)'"))
         push!(inputs, step.input)
+        push!(indices, index)
     end
-    return nothing
+    return NamedTuple{Tuple(inputs)}(Tuple(indices))
 end
 
-function _runtime_opd_ports(::Type{T}, steps) where {T}
-    return Tuple(AOG.graph_port_contract(step.input, :input, :data, T,
-        step.size, step.schema, :column_major) for step in steps if step.op === :add_opd)
+function _runtime_opd_ports(::Type{T}, plan) where {T}
+    return map(values(plan.opd_indices)) do index
+        step = plan.steps[index]
+        AOG.graph_port_contract(step.input, :input, :data, T,
+            step.size, step.schema, :column_major)
+    end
 end
 
 # Separable bilinear interpolation of real scalar samples. Index zero denotes an
@@ -150,11 +156,10 @@ Base.@nospecializeinfer function _prepare_runtime_opd_train(
     _require_sampled_train_target(target)
     length(plan.steps) <= AOG._PROPER_MAX_SAMPLED_STEPS ||
         throw(AOG.AlgorithmGraphError("sampled scalar train exceeds the total optical step limit"))
-    roles = Tuple(step.input for step in plan.steps if step.op === :add_opd)
-    keys(inputs) == (:pupil_opd, :pupil_amplitude, roles...) ||
+    keys(inputs) == (:pupil_opd, :pupil_amplitude, keys(plan.opd_indices)...) ||
         throw(AOG.AlgorithmGraphError("runtime OPD input roles do not match the train"))
-    for step in plan.steps
-        step.op === :add_opd || continue
+    for index in values(plan.opd_indices)
+        step = getfield(plan.steps, index)
         array = getproperty(inputs, step.input)
         eltype(array) === T && size(array) == step.size &&
             !Base.has_offset_axes(array) && Backends.compute_device(array) == target ||
@@ -164,9 +169,8 @@ Base.@nospecializeinfer function _prepare_runtime_opd_train(
     # Sample each OPD on its incident plane, before that optical step is applied.
     interpolation = Vector{Union{Nothing,BilinearInterpolationPlan}}(nothing, length(plan.steps))
     opd_inputs = Vector{Union{Nothing,AbstractMatrix}}(nothing, length(plan.steps))
-    for index in eachindex(interpolation)
+    for index in values(plan.opd_indices)
         step = getfield(plan.steps, index)
-        step.op === :add_opd || continue
         sampling = train.surfaces[index].sampling_m
         grid = _bilinear_interpolation_plan(step, plan.resolution, sampling, step.outside_opd_m)
         interpolation[index] = _prepare_grid_interpolation(grid, target)

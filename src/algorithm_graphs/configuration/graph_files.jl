@@ -1743,11 +1743,10 @@ function _parse_file_parameter(
     return sparse_parameter(destination, values)
 end
 
-# Build the final tuple directly. Collecting a generator first compiles a
-# succession of wider temporary arrays for heterogeneous graph nodes.
+# Map over the indices as a tuple. Length-based ntuple falls back to
+# collecting a widening array for larger heterogeneous graphs.
 function _parse_entries(entries, parse_entry)
-    return ntuple(length(entries)) do i
-        index = firstindex(entries) + (i - 1)
+    return map(Tuple(eachindex(entries))) do index
         parse_entry(entries[index], Int(index))
     end
 end

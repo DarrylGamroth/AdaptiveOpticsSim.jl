@@ -231,8 +231,15 @@ end
         # Provenance still checks both files, but should not build a second
         # ordered copy of either snapshot just to compare the graph documents.
         ext = Base.get_extension(AdaptiveOpticsSim, :AdaptiveOpticsSimYAMLExt)
-        frozen = ext.preparation_inputs(root; frozen=true)
+        frozen = ext.preparation_inputs(root; frozen=true, materialize=identity)
         @test isnothing(frozen.catalog) && isnothing(frozen.resolved)
+        # Only the private validation pass keeps the decoded mappings.
+        exported = ZCOMP.execution_graphs(root)
+        for (path, decoded, _) in frozen.graphs
+            name = splitext(basename(path))[1]
+            @test decoded == exported[name] == graph
+            @test exported[name] isa Base.ImmutableDict
+        end
         @test all(read(joinpath(root, path)) == bytes for (path, bytes) in authored)
         generated = ["generated/production.yaml", "generated/optical-reference.yaml", "generated/simulation.yaml",
             "generated/optics/resolved.yaml", "generated/optics/glasses.yaml", "generated/optics/provenance.yaml"]
@@ -264,7 +271,11 @@ end
         # or a changed execution definition: both must match authored content.
         for (relative, key) in (("generated/production.yaml", "graphs"), ("generated/simulation.yaml", "execution"))
             document = YAML.load_file(joinpath(root, relative))
-            document["unexpected"] = "tampered"
+            if key == "graphs"
+                only(document["nodes"])["component"] = "relay_copy"
+            else
+                document["defaults"]["resolution"] += 1
+            end
             component_yaml(joinpath(root, relative), document)
             @test_throws ArgumentError ZCOMP.validate_provenance(root)
             rewritten = deepcopy(receipt)

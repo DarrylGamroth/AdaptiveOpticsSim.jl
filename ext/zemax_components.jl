@@ -114,7 +114,7 @@ end
 
 # Authored graphs stay symbolic. RTC expands settings, profiles, responses and
 # component imports after loading these exact raw copies.
-function component_preparation_inputs(root, definition_path, instrument_path,
+function component_preparation_inputs(materialize, root, definition_path, instrument_path,
         definition, instrument, frozen)
     reference = component_prescription(root, instrument)
     source_path = physical_reference(root, reference)
@@ -189,7 +189,7 @@ function component_preparation_inputs(root, definition_path, instrument_path,
         graph isa AbstractDict || throw(ArgumentError("authored graph must be a mapping or root-relative YAML path"))
         relative = "generated/$name.yaml"
         graph_paths[name] = relative
-        (relative, ordered(graph), Dict{String,Matrix{Float64}}())
+        (relative, materialize(graph), Dict{String,Matrix{Float64}}())
     end
     # Explicit file bindings are also immutable preparation inputs.
     for binding in values(get(definition, "bindings", Dict()))
@@ -211,7 +211,7 @@ function component_preparation_inputs(root, definition_path, instrument_path,
         Dict{String,Union{Int,typeof(catalogs)}}("schema_version" => 2, "recipes" => catalogs)
     return (; root, catalog, sources, base_sources=sources, variant_paths=Set{String}(),
         graphs, glass_path, resolved_path, resolved=frozen ? nothing : resolved,
-        execution_path, execution=ordered(execution), write_catalog=!frozen)
+        execution_path, execution=materialize(execution), write_catalog=!frozen)
 end
 
 function component_screen_length(value::Real)

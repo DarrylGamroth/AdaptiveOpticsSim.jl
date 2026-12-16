@@ -730,12 +730,11 @@ end
 function _prepare_exact_nodes(
     order, nodes, outputs, bindings, parameter_bindings, target, contexts, previous,
 )
-    return ntuple(length(order)) do i
-        name = order[i]
+    return map(order, contexts) do name, context
         node = getproperty(nodes, name)
         output = getproperty(outputs, name)
         source = hasproperty(previous, name) ? getproperty(previous, name).owner : nothing
-        _prepare_exact_node(node, output, bindings, parameter_bindings, target, contexts[i], source)
+        _prepare_exact_node(node, output, bindings, parameter_bindings, target, context, source)
     end
 end
 

@@ -195,7 +195,7 @@ struct OpticalTrainNode{T} end
 
 # Keep the prescription and reference surfaces in Float64. T controls field,
 # FFT, mask and output storage, independently of the distance to a waist.
-struct OpticalTrainPlan{T,S,G,Q}
+struct OpticalTrainPlan{T,S,G,Q,I<:NamedTuple}
     field_type::Type{T}
     steps::S
     resolution::Int
@@ -205,6 +205,14 @@ struct OpticalTrainPlan{T,S,G,Q}
     schemas::NTuple{3,String}
     pupil_grid::G
     output_quantity::Q
+    opd_indices::I
+end
+
+# A shared train can be split at a relay. Index OPD inputs relative to the
+# resulting prescription so each input still samples its incident surface.
+function OpticalTrainPlan(T, steps, n, p, diameter, wavelength, schemas, grid, quantity)
+    return OpticalTrainPlan(T, steps, n, p, diameter, wavelength, schemas, grid, quantity,
+        _runtime_opd_indices(steps))
 end
 
 # Authoring data can have a new tuple type after every structural change.
@@ -222,7 +230,6 @@ Base.@nospecializeinfer function AOG._proper_optical_train_node(::Type{T}, name:
         normalized[index] = _train_step(step, T, config, bindings)
     end
     steps = Tuple(normalized)
-    _validate_runtime_opd_inputs(steps)
     n = AOG._file_integer(config.resolution, "resolution")
     iseven(n) || throw(AOG.AlgorithmGraphError("Proper optical train resolution must be even for centered propagation"))
     p = hasproperty(config, :pupil_resolution) ?
@@ -259,7 +266,7 @@ function AOG.graph_node_ports(::Type{OpticalTrainNode{T}}, plan::OpticalTrainPla
     ports = (AOG.graph_port_contract(:pupil_opd, :input, :data, T, pupil, plan.schemas[1], :column_major),
         AOG.graph_port_contract(:pupil_amplitude, :input, :data, T, pupil, plan.schemas[2], :column_major),
         AOG.graph_port_contract(:output, :output, :data, _output_type(T, plan.output_quantity), output, plan.schemas[3], :column_major))
-    return (ports..., _runtime_opd_ports(T, plan.steps)...)
+    return (ports..., _runtime_opd_ports(T, plan)...)
 end
 
 struct OpticalTrainWorkspace{W,C,A,M,E}
@@ -408,7 +415,7 @@ end
 Base.@nospecializeinfer function _prepare_train_owner(@nospecialize(plan::OpticalTrainPlan),
         @nospecialize(inputs), @nospecialize(outputs), target, @nospecialize(geometry);
         whole_train=true)
-    owner = if plan.pupil_grid !== nothing || any(step -> step.op === :add_opd, plan.steps)
+    owner = if plan.pupil_grid !== nothing || !isempty(plan.opd_indices)
         _prepare_runtime_opd_train(plan, inputs, outputs, target, geometry; whole_train)
     else
         _prepare_optical_train(plan, inputs, outputs, target, geometry; whole_train)

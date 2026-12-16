@@ -333,13 +333,14 @@ function preparation_variants(definition, model)
     end
 end
 
-function preparation_inputs(root; catalog_dir=nothing, frozen=false, settings=Dict())
+function preparation_inputs(root; catalog_dir=nothing, frozen=false, settings=Dict(),
+        materialize=ordered)
     root = realpath(root)
     (; definition_path, instrument_path, definition, instrument, recipe_path) = preparation_source(root)
     if recipe_path === nothing
         catalog_dir === nothing || throw(ArgumentError(
             "component recipes declare explicit hashed catalogs; catalog_dir is only for standalone preparation"))
-        return component_preparation_inputs(root, definition_path, instrument_path,
+        return component_preparation_inputs(materialize, root, definition_path, instrument_path,
             definition, instrument, frozen)
     end
     definition["defaults"] = selected_settings(definition["defaults"], settings)
@@ -452,7 +453,7 @@ function preparation_inputs(root; catalog_dir=nothing, frozen=false, settings=Di
     validate_optical_outputs(root, sources, outputs; regenerated, catalog_paths)
     variant_paths = Set("generated/$(variant.name).yaml" for variant in variants)
     return (; root, catalog, sources, base_sources, variant_paths, graphs, glass_path, resolved_path, resolved,
-        execution_path, execution=ordered(execution), write_catalog=catalog_dir !== nothing)
+        execution_path, execution=materialize(execution), write_catalog=catalog_dir !== nothing)
 end
 
 function validate_optical_outputs(root, sources, outputs; regenerated=String[], catalog_paths=String[])
@@ -538,7 +539,9 @@ function Zemax.validate_provenance(root, receipt)
 end
 
 function validate_optical_provenance(root, receipt)
-    inputs = preparation_inputs(root; frozen=true)
+    # Compare decoded mappings directly. Ordering is for exported documents,
+    # and would specialize equality on every nested combination of field types.
+    inputs = preparation_inputs(root; frozen=true, materialize=identity)
     root = inputs.root
     model_fields(receipt, ("schema_version", "sources", "graphs", "execution"), "optical provenance")
     receipt["schema_version"] === 1 || throw(ArgumentError("unsupported optical provenance"))
