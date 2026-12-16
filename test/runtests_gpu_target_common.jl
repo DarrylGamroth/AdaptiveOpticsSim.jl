@@ -1712,6 +1712,7 @@ function run_gpu_detector_target(::Type{B}) where {B<:Backends.AbstractGPUBacken
     @test BackendArray !== nothing
 
     @testset "$(backend_label(B)) detector hardware target" begin
+        test_uniform_conversion(BackendArray)
         test_detector_stream(backend_selector(B), BackendArray)
         run_constant_poisson_frame_checks(BackendArray)
         run_optional_cmos_family_checks(B, BackendArray)

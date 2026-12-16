@@ -1,0 +1,13 @@
+backend,engine,operation,seed,n,changed
+cuda,splitmix32,uniform,0,524294,5322
+cuda,splitmix32,uniform,18364758544493064720,524294,5591
+cuda,scaled,uniform,0,524294,0
+cuda,scaled,uniform,18364758544493064720,524294,0
+cuda,splitmix32,photons_1.75,0,524294,0
+cuda,splitmix32,photons_1.75,18364758544493064720,524294,0
+cuda,scaled,photons_1.75,0,524294,0
+cuda,scaled,photons_1.75,18364758544493064720,524294,0
+cuda,splitmix32,photons_25.0,0,524294,0
+cuda,splitmix32,photons_25.0,18364758544493064720,524294,0
+cuda,scaled,photons_25.0,0,524294,0
+cuda,scaled,photons_25.0,18364758544493064720,524294,0

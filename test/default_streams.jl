@@ -1,3 +1,24 @@
+function test_uniform_conversion(BackendArray)
+    @testset "Seeded Float32 uniform rounding" begin
+        # Probe both tie directions, the first retained bit, and both clamps.
+        # Using only the top 32 bits loses the distinction just above a tie.
+        words = UInt64[0, typemax(UInt64)]
+        for x in (eps(Float32), 0.5f0, nextfloat(0.5f0))
+            midpoint = (Float64(x) + Float64(nextfloat(x))) / 2
+            tie = UInt64(ldexp(midpoint, 64))
+            append!(words, (tie - 1, tie, tie + 2047, tie + 2048))
+        end
+        expected = map(words) do word
+            u = Float32(ldexp(Float64(word >>> 11), -53))
+            clamp(u, eps(Float32), prevfloat(1f0))
+        end
+        actual = map(BackendArray(words)) do word
+            AdaptiveOpticsSim.uniform01(Float32, word)
+        end
+        @test Array(actual) == expected
+    end
+end
+
 function test_detector_stream(backend, BackendArray)
     @testset "Standalone detector stream ($backend)" begin
         rate = BackendArray(fill(25f0, 16, 16))

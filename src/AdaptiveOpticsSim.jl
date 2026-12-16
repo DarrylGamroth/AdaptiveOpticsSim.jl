@@ -23,6 +23,7 @@ const PROJECT_STATUS = :in_development
 
 include("core/errors.jl")
 include("core/profiles.jl")
+include("core/splitmix64.jl")
 include("core/random_services.jl")
 include("backends/backends.jl")
 include("core/utils.jl")

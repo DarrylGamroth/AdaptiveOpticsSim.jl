@@ -54,6 +54,7 @@ end
     end
 end
 
+test_uniform_conversion(Array)
 test_detector_stream(CPUBackend(), Array)
 
 @testset "Prepared and batched draws continue the detector stream" begin
