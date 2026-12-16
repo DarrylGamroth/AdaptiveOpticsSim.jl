@@ -45,7 +45,7 @@ function propagate!(p, inverse, style)
         (batch.fft_plan, ws.fft_plan), style, launch, execute, ws.padding)
     # The first inverse axis reads M(fx, fy) F(fx, fy) in (fy, fx) storage.
     Backends._transform_transposed!(batch.field_stack, ws.field_stack,
-        (inverse.plan, batch.bfft_plan), style, launch, execute)
+        (inverse, batch.bfft_plan), style, launch, execute)
 end
 
 function submit!(p, inverse)
@@ -185,14 +185,13 @@ end
 
 function trial(checks, timing, context, T, n, width, count)
     x = inputs(T, n, width, count)
-    p = prepare(x)
-    op = masked_inverse(p.ws.field_stack, ROCArray(permutedims(x.mask)))
-    # Capture on the preparation stream. Only the instantiated graphs
-    # and their resident bindings cross to the AOS execution stream.
-    graphs = (; separate=capture(p, nothing), callback=capture(p, op))
-    @assert graphs.callback.kernels + 1 == graphs.separate.kernels
-    AMDGPU.synchronize()
     Backends._with_prepared_device_execution_context(context) do
+        p = prepare(x)
+        op = masked_inverse(p.ws.field_stack, ROCArray(permutedims(x.mask)))
+        # Stress the gap between registration and the very first submission.
+        GC.gc(true)
+        graphs = (; separate=capture(p, nothing), callback=capture(p, op))
+        @assert graphs.callback.kernels + 1 == graphs.separate.kernels
         validate(checks, x, graphs)
         GC.gc()
         times = zeros(Int, 8)

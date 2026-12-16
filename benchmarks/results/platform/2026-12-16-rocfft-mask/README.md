@@ -5,7 +5,7 @@ the AOS transposed FFT implementation with synthetic inputs, including a
 960² grid, 240 active columns and 24 modulation points. It excludes other
 simulation graph nodes, readback, preparation and controller work.
 
-## Results
+## Original results at `d9ad35f3`
 
 Two sequential fresh Julia processes completed all cases with five KFD
 compute queues. The table pools the [first run](timing.csv) and [repeat](repeat.csv).
@@ -65,19 +65,76 @@ during preparation. The plan, callback descriptor, device mask and buffers
 remain live through replay. Loading the library and copying callback pointers
 are outside capture.
 
-The first uncaptured callback execution on a separate HIP stream sometimes
-failed with hipErrorIllegalAddress. Warming on the preparation stream and
-resubmitting on the execution stream passed once but failed in a fresh Julia
-process. That failure occurred in the pre-capture synchronization. It
-prevented capture from starting in the failing configuration.
+### Callback table lifetime
 
-The current prototype retains both callback pointer tables and their data
-for the graph lifetime. It warms and captures on the preparation stream,
-synchronizes once, then launches the instantiated graphs on the dedicated
-AOS execution stream. These changes were tested together. They do not
-identify the cause of the original error. This is a benchmark-only path.
-Direct callback submission on arbitrary streams needs investigation before
-production use.
+An early prototype kept the device mask and descriptor but dropped the
+one-element host pointer tables after registration. It intermittently hit
+`hipErrorIllegalAddress` at the synchronization following first submission
+on a dedicated HIP stream. This happened before capture began. Commit
+`d9ad35f3` both retained the tables and moved initialization and capture to
+the preparation stream.
+
+The [lifetime regression](bindings.jl) isolates the two ownership questions.
+It reproduces the early lifetime with weak references. After a forced full
+GC all three tables had been collected while the plan and device arrays
+were still live. The test never submits that detached plan.
+
+The second part registers once and changes one host entry at a time using
+valid, live replacements from [probe.cpp](probe.cpp). A unit impulse has
+a constant unnormalized inverse. All outputs were exact across three
+planes on the dedicated stream.
+
+| Host table changed after registration | Expected and observed value |
+| --- | ---: |
+| Original mask | 2 |
+| Data address pointing to the other mask | 3 |
+| Load address pointing to an identity load | 1 |
+| Store address pointing to a negating store | −2 |
+| Original entries restored | 2 |
+
+Thus rocFFT 1.0.36 reads all three tables after registration. Julia may
+collect a table while native code still holds its address. This establishes
+a dangling-pointer defect in the early prototype without requiring a
+device fault to reproduce it. The exact faulting instruction was unavailable
+because the installed ROCm debug agent rejected gfx1035 and its firmware.
+
+`MaskedInverse` owns the FFT plan, execution info through that plan,
+device descriptor, mask and three host tables. Dispatch on this owner
+keeps the complete binding alive through rocFFT submission. The captured
+graph retains the owner through synchronization. Initialization, warmup,
+capture and replay now share the dedicated AOS stream. The test forces GC
+after registration and again after capture. No submission on a preparation
+stream is needed. The original load-only error 901 is a separate limitation.
+Both callbacks remain bound in this benchmark.
+
+### Dedicated-stream checks after the lifetime fix
+
+All six callback binding checks passed on the Radeon. The committed
+prototype's retained tables also worked when only the capture location
+was changed in a diagnostic run. The follow-up gives those tables an
+explicit owner and tests the first submission after a full GC.
+
+Two fresh processes ran sequentially. One used the default HIP queue
+limit and one used `GPU_MAX_HW_QUEUES=2`. Each row below shows the
+separate and fused median milliseconds for the 960² batch with 24 points,
+64 synchronized replays per method and precision.
+
+| Run | KFD compute queues | Float32 separate → fused | Float64 separate → fused |
+| --- | ---: | ---: | ---: |
+| [Default](dedicated.csv) | 5 | 45.162 → 42.034 | 110.284 → 105.635 |
+| [Capped](capped.csv) | 3 | 43.631 → 40.442 | 104.981 → 101.295 |
+
+Both runs reproduced [the original accuracy file](accuracy.csv) byte for
+byte, including all kernel counts, CPU errors and exact agreement with the
+separate kernel. No device allocations occurred across 1,024 timed replays.
+Of 128 blocks, 122 had zero host allocations. Three blocks per method
+recorded 128 host bytes each, all coincident with memory-statistics refreshes.
+
+The host was busy and the queue settings ran sequentially. These runs
+validate both settings. They cannot establish a performance effect from
+the cap. For an instrument comparison, use one isolated worker and record
+queue counts. If workers must coexist, check their combined queue count
+against the [observed threshold](../2026-12-16-radeon-residency/README.md).
 
 ## Checks
 
@@ -98,7 +155,8 @@ all of them to be kernels. A final comparison follows timing.
 
 ## Reproduction
 
-AOS main at `76c95384` in AdaptiveOpticsSim.jl. The unrelated FFT-pairs
+AOS main in AdaptiveOpticsSim.jl at `76c95384` before the prototype and
+`d9ad35f3` before the dedicated-stream follow-up. The unrelated FFT-pairs
 directory was untracked. The only changes here are benchmark files. This
 uses Julia 1.13.5, AMDGPU.jl 2.13.1, FFTW.jl 1.10.0, KernelAbstractions.jl
 0.10.9 and local ROCm 7.2.1 on Radeon 680M. The AOS Julia minimum excludes
@@ -112,15 +170,20 @@ here=benchmarks/results/platform/2026-12-16-rocfft-mask
 export JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 JULIA_LOAD_PATH="@:@stdlib"
 export ROCM_PATH=/opt/rocm HSA_OVERRIDE_GFX_VERSION=10.3.0
 export MASK_LIBRARY="$run/load_mask.so"
-mkdir -p "$run/first" "$run/repeat"
+mkdir -p "$run/dedicated" "$run/capped"
 /opt/rocm/bin/hipcc --offload-arch=gfx1030 -O3 -ffp-contract=off -fPIC \
     -shared "$here/load_mask.cpp" -o "$MASK_LIBRARY"
-for output in first repeat
-do
-    taskset -c 2,4,6,8 julia --startup-file=no --compiled-modules=existing \
-        --project="$env" "$here/replay.jl" "$run/$output"
-done
-cmp "$run/first/accuracy.csv" "$run/repeat/accuracy.csv"
+/opt/rocm/bin/hipcc --offload-arch=gfx1030 -O3 -ffp-contract=off -fPIC \
+    -shared "$here/load_mask.cpp" "$here/probe.cpp" -o "$run/with_probe.so"
+unset GPU_MAX_HW_QUEUES
+MASK_LIBRARY="$run/with_probe.so" taskset -c 2,4,6,8 julia --startup-file=no \
+    --compiled-modules=existing --project="$env" "$here/bindings.jl"
+taskset -c 2,4,6,8 julia --startup-file=no --compiled-modules=existing \
+    --project="$env" "$here/replay.jl" "$run/dedicated"
+GPU_MAX_HW_QUEUES=2 taskset -c 2,4,6,8 julia --startup-file=no \
+    --compiled-modules=existing --project="$env" "$here/replay.jl" "$run/capped"
+cmp "$run/dedicated/accuracy.csv" "$here/accuracy.csv"
+cmp "$run/capped/accuracy.csv" "$here/accuracy.csv"
 ```
 
 The target override and compiler architecture reflect the test host.
