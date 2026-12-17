@@ -150,11 +150,13 @@ weights once each. It lists packed input and intensity views separately.
 The total includes FFT work areas where the provider exposes them. It
 excludes the other sensor buffers and driver allocations.
 
-CPU and accelerator Pyramid propagation store two complex vectors per tilt.
+Pyramid and Bi-O-edge store two complex vectors per tilt on CPU and GPU.
 For N samples per pupil axis and P modulation points this takes 2NP complex
 values. Each frame evaluates the OPD phase once per pupil sample and wavelength.
 Every tilt still receives its own forward and inverse diffraction. The detector
-integrates the weighted intensities. Bi-O-edge keeps its dense modulation storage.
+integrates the weighted intensities. Bi-O-edge shares the incident field and
+forward transform across four amplitude masks, then applies any laser guide
+star profile to each branch separately.
 
 A single-source Pyramid rate node prepares only the FFT plans and buffers used
 by its propagation path. With `prepare_algorithm_graph(...; reuse=previous)`,

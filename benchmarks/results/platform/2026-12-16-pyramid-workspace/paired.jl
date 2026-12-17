@@ -17,7 +17,7 @@ function W._prepare_pyramid_modulation_batch(style::Backends.AcceleratorStyle{AM
     # Reproduce bce21210 for centered AMDGPU fields outside the 512² exception.
     @assert mask.psf_centering && size(field, 1) != 512
     points = W.modulation_point_count(modulation)
-    width = W._pyramid_modulation_resolution(modulation)
+    width = W._modulation_resolution(modulation)
     n = size(field, 1)
     count = W._pyramid_modulation_batch_size(points, sizeof(field))
     stack = similar(field, eltype(field), n, n, count)

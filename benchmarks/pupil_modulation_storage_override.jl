@@ -14,7 +14,7 @@ struct ComputedPupilModulation{P,C,O,V}
     amplitude_weights::V
 end
 PupilStorageOptics.modulation_point_count(m::ComputedPupilModulation) = size(m.offsets,2)
-PupilStorageWFS._pyramid_modulation_resolution(m::ComputedPupilModulation) = length(m.coordinates)
+PupilStorageWFS._modulation_resolution(m::ComputedPupilModulation) = length(m.coordinates)
 PupilStorageOptics._modulation_phase_storage(m::ComputedPupilModulation) = (m.coordinates,m.offsets)
 @inline function PupilStorageOptics._modulation_phase(storage::Tuple{C,O},i,j,p) where {
     C<:AbstractVector{<:Real}, O<:AbstractMatrix{<:Real}}

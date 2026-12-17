@@ -138,8 +138,6 @@ end
     wfs.acquisition.products
 @inline bi_o_edge_amplitude_mask(wfs::BiOEdgeWFS) =
     wfs.front_end.amplitude_mask
-@inline bi_o_edge_operating_modulation(wfs::BiOEdgeWFS) =
-    wfs.front_end.modulation
 
 """
     BiOEdgeWFS(tel; ...)
@@ -237,7 +235,7 @@ function _prepare_bi_o_edge_diffractive_storage(backend, ::Type{T}, tel,
         1, UInt(0))
     propagation = PreparedBiOEdgePropagation(
         propagation_plan, propagation_workspace)
-    prepared_modulation = prepare_focal_plane_modulation(operating_policy,
+    prepared_modulation = Optics.prepare_separable_focal_plane_modulation(operating_policy,
         tel.params.resolution, field, T)
     front_end = BiOEdgeOpticalFrontEnd(amplitude_mask, prepared_modulation,
         propagation, pupil_samples, binning, nothing)

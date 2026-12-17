@@ -81,12 +81,6 @@ abstract type AbstractPyramidModulationPropagationStrategy end
 struct PyramidPupilTiltStrategy <:
        AbstractPyramidModulationPropagationStrategy end
 
-@inline _pyramid_modulation_resolution(modulation::PreparedFocalPlaneModulation) =
-    size(modulation.phases, 1)
-@inline _pyramid_modulation_resolution(
-    modulation::Optics.PreparedSeparableFocalPlaneModulation) =
-    size(modulation.axis_1_factors, 1)
-
 @inline function _prepare_pyramid_modulation(::PyramidPupilTiltStrategy,
     policy, resolution, field, ::Type{T}) where {T}
     return _prepare_pyramid_modulation(execution_style(field), policy,
@@ -466,7 +460,7 @@ _pyramid_geometry(::Nothing, plan, resolution, pad) = nothing
 function _pyramid_geometry(previous::PyramidOpticalFrontEnd, plan, resolution, pad)
     # GraphCore already checks the exact target and completion of the donor.
     previous.propagation.plan === plan || return nothing
-    _pyramid_modulation_resolution(previous.modulation) == resolution || return nothing
+    _modulation_resolution(previous.modulation) == resolution || return nothing
     ws = pyramid_propagation_workspace(previous)
     size(ws.pyramid_mask) == (pad, pad) || return nothing
     return (; ws.pyramid_mask, ws.phasor)

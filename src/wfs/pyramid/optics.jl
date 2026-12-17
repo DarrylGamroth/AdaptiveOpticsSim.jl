@@ -1,48 +1,3 @@
-# For a single wavelength the OPD phase is independent of the tilt.
-# Keep it in the active pupil region until all points have been integrated.
-function _pyramid_pupil_phase!(ws, opd, opd_to_cycles)
-    n = size(opd, 1)
-    active = div(size(ws.field, 1) - n, 2) .+ (1:n)
-    phase = view(ws.field, active, active)
-    @. phase = cispi(opd_to_cycles * opd)
-    return phase
-end
-
-# Eₖ = √flux √wₖ A exp(i tiltₖ) exp(2πi OPD/λ). The weight is applied
-# once to amplitude so each intensity contributes wₖ |E|².
-@inline function _pyramid_modulated_pupil_field!(out, amplitude, phase,
-    modulation::PreparedFocalPlaneModulation, point, amplitude_scale)
-    weight = modulation.amplitude_weights[point]
-    @views @. out = amplitude_scale * weight * amplitude *
-        modulation.phases[:, :, point] * phase
-    return out
-end
-
-@inline function _pyramid_modulated_pupil_field!(out, amplitude, phase,
-    modulation::Optics.PreparedSeparableFocalPlaneModulation, point, amplitude_scale)
-    weight = modulation.amplitude_weights[point]
-    axis_1 = view(modulation.axis_1_factors, :, point)
-    axis_2 = transpose(view(modulation.axis_2_factors, :, point))
-    @. out = amplitude_scale * weight * amplitude * (axis_1 * axis_2) * phase
-    return out
-end
-
-@inline function _pyramid_modulated_electric_field!(out, field,
-    modulation::PreparedFocalPlaneModulation, point)
-    weight = modulation.amplitude_weights[point]
-    @views @. out = weight * field * modulation.phases[:, :, point]
-    return out
-end
-
-@inline function _pyramid_modulated_electric_field!(out, field,
-    modulation::Optics.PreparedSeparableFocalPlaneModulation, point)
-    weight = modulation.amplitude_weights[point]
-    axis_1 = view(modulation.axis_1_factors, :, point)
-    axis_2 = transpose(view(modulation.axis_2_factors, :, point))
-    @. out = weight * field * (axis_1 * axis_2)
-    return out
-end
-
 function build_pyramid_phasor!(phasor::AbstractMatrix{Complex{T}}) where {T<:AbstractFloat}
     _build_pyramid_phasor!(execution_style(phasor), phasor)
     return phasor
@@ -235,9 +190,9 @@ function _pyramid_pupil_intensity!(out, front_end, pupil, modulation,
         return _pyramid_modulation_batches!(out, front_end, input, resolution, launch, execute_fft!)
     end
 
-    phase = _pyramid_pupil_phase!(_pyramid_point_storage(propagation), pupil.opd, opd_to_cycles)
+    phase = _pupil_phase!(_pyramid_point_storage(propagation), pupil.opd, opd_to_cycles)
     return _pyramid_points!(out, front_end, resolution, modulation) do dest, point
-        _pyramid_modulated_pupil_field!(dest, pupil.amplitude, phase, modulation,
+        _modulated_pupil_field!(dest, pupil.amplitude, phase, modulation,
             point, amplitude_scale)
     end
 end
@@ -253,10 +208,9 @@ function pyramid_intensity_core!(out::AbstractMatrix{T}, wfs::PyramidWFS,
     modulation::Union{PreparedFocalPlaneModulation,
         Optics.PreparedSeparableFocalPlaneModulation}) where {T<:AbstractFloat}
     prepare_pyramid_sampling!(wfs, pupil)
-    amplitude_scale = sqrt(T(photon_irradiance(src) *
-        (_pupil_diameter_m(pupil) / _pupil_resolution(pupil))^2))
+    amplitude_scale, cycles = _square_pupil_scales(pupil, src, T)
     return _pyramid_pupil_intensity!(out, wfs.front_end, pupil, modulation,
-        amplitude_scale, T(2) / wavelength(src), launch_kernel!, execute_fft_plan!)
+        amplitude_scale, cycles, launch_kernel!, execute_fft_plan!)
 end
 
 function pyramid_intensity!(out::AbstractMatrix{T}, wfs::PyramidWFS, pupil::PupilFunction, src::AbstractSource) where {T<:AbstractFloat}
@@ -286,15 +240,14 @@ function pyramid_modulation_frame!(out::AbstractMatrix{T}, wfs::PyramidWFS, pupi
     end
     active = div(pad - n, 2) .+ (1:n)
     modulated = view(propagation.pupil_field, active, active)
-    phase = _pyramid_pupil_phase!(propagation, pupil.opd, T(2) / wavelength(src))
     modulation = pyramid_operating_modulation(wfs)
-    amp_scale = sqrt(T(photon_irradiance(src) *
-        (_pupil_diameter_m(pupil) / _pupil_resolution(pupil))^2))
+    amp_scale, cycles = _square_pupil_scales(pupil, src, T)
+    phase = _pupil_phase!(propagation, pupil.opd, cycles)
     amplitude = pupil.amplitude
 
     fill!(out, zero(T))
     for p in 1:modulation_point_count(modulation)
-        _pyramid_modulated_pupil_field!(modulated, amplitude, phase,
+        _modulated_pupil_field!(modulated, amplitude, phase,
             modulation, p, amp_scale)
         centered = wfs.front_end.phase_mask.psf_centering
         _pyramid_forward!(propagation, modulated, active, centered)

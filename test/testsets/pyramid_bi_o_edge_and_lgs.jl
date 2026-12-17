@@ -1,3 +1,6 @@
+include(joinpath(@__DIR__, "..", "bi_o_edge_modulation.jl"))
+check_edge_modulation(CPUBackend())
+
 test_grouped_sources(CPUBackend())
 
 @testset "Pyramid centering-factor precision" begin

@@ -129,7 +129,7 @@ end
 function _prepare_pyramid_modulation_batch(style::AcceleratorStyle, field,
         phase_mask, modulation, ::PyramidPupilTiltStrategy)
     phase_mask.psf_centering || return NoPyramidModulationBatchWorkspace()
-    resolution = _pyramid_modulation_resolution(modulation)
+    resolution = _modulation_resolution(modulation)
     points = modulation_point_count(modulation)
     choice = _pyramid_batch_selection(style, field, points, resolution)
     phase = similar(field, resolution, resolution)

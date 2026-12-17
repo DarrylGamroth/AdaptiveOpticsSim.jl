@@ -155,7 +155,7 @@ function prepare_wfs_optics(front_end::PyramidOpticalFrontEnd,
     input.metadata.dimensions == (resolution, resolution) ||
         throw(WFSPreparationError(:wfs_optics, :shape,
             "pyramid pupil input must be square"))
-    _pyramid_modulation_resolution(front_end.modulation) == resolution ||
+    _modulation_resolution(front_end.modulation) == resolution ||
         throw(WFSPreparationError(:wfs_optics, :shape,
             "pyramid modulation was prepared for another pupil resolution"))
     expected = pyramid_output_dimensions(front_end, resolution)
@@ -243,12 +243,9 @@ end
 function _pyramid_native_rate!(front_end::PyramidOpticalFrontEnd, input::PupilFunction,
     launch::L, execute_fft!::F) where {L,F}
     out = pyramid_propagation_workspace(front_end).intensity
-    T = eltype(out)
-    source = front_end.source
-    amplitude_scale = sqrt(T(photon_irradiance(source)) *
-        T(input.metadata.sampling[1] * input.metadata.sampling[2]))
+    amplitude_scale, cycles = _pupil_scales(input, front_end.source, eltype(out))
     return _pyramid_pupil_intensity!(out, front_end, input, front_end.modulation,
-        amplitude_scale, T(2) / T(wavelength(source)), launch, execute_fft!)
+        amplitude_scale, cycles, launch, execute_fft!)
 end
 
 function _pyramid_native_rate!(front_end::PyramidOpticalFrontEnd, input::ElectricField,
@@ -262,7 +259,7 @@ function _pyramid_native_rate!(front_end::PyramidOpticalFrontEnd, input::Electri
     end
 
     return _pyramid_points!(out, front_end, resolution, front_end.modulation) do dest, point
-        _pyramid_modulated_electric_field!(dest, input.values, front_end.modulation, point)
+        _modulated_electric_field!(dest, input.values, front_end.modulation, point)
     end
 end
 
@@ -301,11 +298,7 @@ function enqueue_wfs_optical_products!(
         plan.front_end,
         input.metadata.dimensions[1],
     )
-    style = execution_style(output.values)
-    launch_kernel_async!(style, bin2d_kernel!, output.values, native, factor,
-        size(output.values, 1), size(output.values, 2);
-        ndrange=size(output.values))
-    return output
+    return _enqueue_binned_rate!(output, native, factor)
 end
 
 function validate_wfs_optics_binding(output::IntensityMap,

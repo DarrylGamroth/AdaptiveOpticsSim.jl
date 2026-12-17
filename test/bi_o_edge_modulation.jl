@@ -1,0 +1,100 @@
+# Compute each tilt explicitly on the host with a dense phase and a full FFT.
+# Keep the four masks distinct so a swapped tile or a stale spectrum is visible.
+function dense_edge_reference(field, policy, masks, centered)
+    fftw = AdaptiveOpticsSim.FFTW
+    T = real(eltype(field))
+    n = size(field, 1)
+    pad = size(masks, 1)
+    active = div(pad - n, 2) .+ (1:n)
+    dense = Optics.prepare_focal_plane_modulation(policy, n, zeros(T, n, n), T)
+    center = Complex{T}[cispi((pad - 1) * (i + j - 2) / pad) for i in 1:pad, j in 1:pad]
+    result = zeros(T, 2pad, 2pad)
+    for point in axes(dense.phases, 3)
+        plane = zeros(Complex{T}, pad, pad)
+        plane[active, active] .= field .* dense.phases[:, :, point]
+        spectrum = centered ? fftw.fft(plane .* center) : fftw.fftshift(fftw.fft(plane))
+        for (k, (row, col)) in enumerate(((0, 0), (0, pad), (pad, 0), (pad, pad)))
+            image = abs2.(fftw.ifft(spectrum .* masks[:, :, k]))
+            result[row .+ (1:pad), col .+ (1:pad)] .+= dense.amplitude_weights[point]^2 .* image
+        end
+    end
+    return result
+end
+
+function edge_replay!(graph, context)
+    Backends._with_prepared_device_execution_context(context) do
+        Backends._launch_prepared_device_graph!(graph, context)
+        Backends._synchronize_context_blocking!(context)
+    end
+    return nothing
+end
+
+function check_edge_replay(rate, input, plan, stats, expected, cleared, rtol)
+    storage = input isa PupilFunction ? input.opd : input.values
+    original = Array(storage)
+    style = Backends.execution_style(storage)
+    Backends.synchronize_backend!(style)
+    context = Backends._prepare_device_execution_context(rate.values)
+    graph = Backends._with_prepared_device_execution_context(context) do
+        WavefrontSensors.enqueue_wfs_optical_products!(rate, input, plan)
+        Backends._synchronize_context_blocking!(context)
+        Backends._capture_prepared_device_graph(context) do
+            WavefrontSensors.enqueue_wfs_optical_products!(rate, input, plan)
+        end
+    end
+    for (values, reference) in ((zero(original), cleared), (original, expected))
+        copyto!(storage, values)
+        fill!(rate.values, NaN)
+        Backends.synchronize_backend!(style)
+        edge_replay!(graph, context)
+        actual = Array(rate.values)
+        @test all(isfinite, actual)
+        @test actual ≈ reference rtol=rtol
+    end
+    calls = stats.alloc_count
+    @test (@allocated edge_replay!(graph, context)) == 0
+    @test stats.alloc_count == calls
+end
+
+function check_edge_modulation(backend, stats=nothing)
+    @testset "Bi-O-edge weighted tilts ($T, centered=$centered)" for
+            T in (Float32, Float64), centered in (true, false)
+        n = 8
+        tel = Telescope(; resolution=n, diameter=T(n), T, backend)
+        source = Source(; band=:custom, wavelength=T(0.75e-6), photon_irradiance=T(4), T)
+        pupil = PupilFunction(tel; T, backend)
+        opd = T[1e-8 * (i^2 - j) for i in 1:n, j in 1:n]
+        copyto!(pupil.opd, opd)
+        incident = 2 .* Array(pupil.amplitude) .* cispi.(T(2) / T(0.75e-6) .* opd)
+        field = ElectricField(pupil, source; T)
+        copyto!(field.values, incident)
+        path = ((1.3, 0.7, 0.0), (-0.4, 1.1, 2.0), (-0.9, -0.5, 1.0))
+        sensor = BiOEdgeWFS(tel; pupil_samples=n, psf_centering=centered,
+            user_modulation_path=path, T, backend)
+        modulation = sensor.front_end.modulation
+        @test modulation isa Optics.PreparedSeparableFocalPlaneModulation
+        ws = sensor.front_end.propagation.workspace
+        masks = Array(ws.bi_o_edge_masks)
+        expected = dense_edge_reference(incident, modulation.policy, masks, centered)
+        rtol = T === Float32 ? 3e-5 : 2e-12
+        for (input, src) in ((pupil, source), (field, nothing))
+            front = BiOEdgeOpticalFrontEnd(sensor, src)
+            rate = photon_rate_map(front, input)
+            plan = prepare_wfs_optics(front, input, rate)
+            fill!(rate.values, NaN)
+            form_wfs_optical_products!(rate, input, plan)
+            actual = Array(rate.values)
+            @test actual ≈ expected rtol=rtol
+            @test sum(actual) ≈ sum(expected) rtol=rtol
+            if isnothing(stats)
+                @test (@allocated form_wfs_optical_products!(rate, input, plan)) == 0
+            elseif centered
+                # Zero OPD retains the aperture. Zero field removes all light.
+                cleared = input isa PupilFunction ?
+                    dense_edge_reference(2 .* Array(pupil.amplitude), modulation.policy,
+                        masks, centered) : zero(expected)
+                check_edge_replay(rate, input, plan, stats, expected, cleared, rtol)
+            end
+        end
+    end
+end

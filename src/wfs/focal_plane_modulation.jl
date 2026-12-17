@@ -38,6 +38,70 @@ function calibration_modulation_policy(
         phase_offset_rad)
 end
 
+@inline _modulation_resolution(modulation::PreparedFocalPlaneModulation) =
+    size(modulation.phases, 1)
+@inline _modulation_resolution(
+    modulation::Optics.PreparedSeparableFocalPlaneModulation) =
+    size(modulation.axis_1_factors, 1)
+
+# For a single wavelength the OPD phase is independent of the tilt.
+# Keep it in the active pupil region until all points have been integrated.
+function _pupil_phase!(ws, opd, opd_to_cycles)
+    n = size(opd, 1)
+    active = div(size(ws.field, 1) - n, 2) .+ (1:n)
+    phase = view(ws.field, active, active)
+    @. phase = cispi(opd_to_cycles * opd)
+    return phase
+end
+
+@inline _modulation_tilt(m::PreparedFocalPlaneModulation, point) =
+    view(m.phases, :, :, point)
+
+# exp(i(kₓx + kᵧy)) is an outer product. Fuse it into the field write.
+@inline function _modulation_tilt(m::Optics.PreparedSeparableFocalPlaneModulation, point)
+    x = view(m.axis_1_factors, :, point)
+    y = view(m.axis_2_factors, :, point)
+    return Base.broadcasted(*, x, transpose(y))
+end
+
+# Prepared rates use metric cell area and the plan's numeric precision.
+@inline function _pupil_scales(input, source, ::Type{T}) where {T}
+    amplitude_scale = sqrt(T(photon_irradiance(source)) * T(_pupil_cell_area(input)))
+    return amplitude_scale, T(2) / T(wavelength(source))
+end
+
+# Standalone sensors use a square pupil and convert the rate after scaling.
+@inline function _square_pupil_scales(pupil, source, ::Type{T}) where {T}
+    pitch = _pupil_diameter_m(pupil) / _pupil_resolution(pupil)
+    return sqrt(T(photon_irradiance(source) * pitch^2)), T(2) / wavelength(source)
+end
+
+# Eₖ = √flux √wₖ A exp(i tiltₖ) exp(2πi OPD/λ). Apply √wₖ once so
+# the corresponding intensity contributes wₖ |E|².
+@inline function _modulated_pupil_field!(out, amplitude, phase, modulation, point,
+        amplitude_scale)
+    weight = modulation.amplitude_weights[point]
+    tilt = _modulation_tilt(modulation, point)
+    @. out = amplitude_scale * weight * amplitude * tilt * phase
+    return out
+end
+
+# An incident electric field already contains its amplitude and OPD phase.
+@inline function _modulated_electric_field!(out, field, modulation, point)
+    weight = modulation.amplitude_weights[point]
+    tilt = _modulation_tilt(modulation, point)
+    @. out = weight * field * tilt
+    return out
+end
+
+function _enqueue_binned_rate!(output, native, factor)
+    style = execution_style(output.values)
+    launch_kernel_async!(style, bin2d_kernel!, output.values, native, factor,
+        size(output.values, 1), size(output.values, 2);
+        ndrange=size(output.values))
+    return output
+end
+
 @inline _modulated_input_storage(input::PupilFunction) = input.opd
 @inline _modulated_input_storage(input::ElectricField) = input.values
 

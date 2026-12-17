@@ -155,7 +155,6 @@ import ..Optics:
     modulation_offset,
     modulation_point_count,
     photon_irradiance,
-    prepare_focal_plane_modulation,
     pupil_mask,
     pupil_amplitude,
     pupil_reflectivity,

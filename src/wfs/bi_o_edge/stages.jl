@@ -130,7 +130,7 @@ function prepare_wfs_optics(front_end::BiOEdgeOpticalFrontEnd,
     input.metadata.dimensions == (resolution, resolution) ||
         throw(WFSPreparationError(:wfs_optics, :shape,
             "Bi-O-edge pupil input must be square"))
-    size(front_end.modulation.phases, 1) == resolution ||
+    _modulation_resolution(front_end.modulation) == resolution ||
         throw(WFSPreparationError(:wfs_optics, :shape,
             "Bi-O-edge modulation was prepared for another pupil resolution"))
     expected = bi_o_edge_output_dimensions(front_end, resolution)
@@ -215,51 +215,18 @@ function prepare_bi_o_edge_optical_bundle(front_end, input, output, source)
         "Bi-O-edge product bundles require a spectral or path-expanded source"))
 end
 
-function _bi_o_edge_native_rate!(front_end::BiOEdgeOpticalFrontEnd,
-    input::PupilFunction, lgs_model::AbstractPreparedFourPupilLGS)
-    propagation = bi_o_edge_propagation_workspace(front_end)
-    source = front_end.source
-    resolution = size(input.opd, 1)
-    pad = size(propagation.field, 1)
-    offset = div(pad - resolution, 2)
-    T = eltype(propagation.intensity)
-    amplitude_scale = sqrt(T(photon_irradiance(source)) *
-        T(input.metadata.sampling[1] * input.metadata.sampling[2]))
-    opd_to_cycles = T(2) / T(wavelength(source))
-    fill!(propagation.intensity, zero(T))
-    @inbounds for point in 1:modulation_point_count(front_end.modulation)
-        fill!(propagation.field, zero(eltype(propagation.field)))
-        weight = front_end.modulation.amplitude_weights[point]
-        @views @. propagation.field[offset+1:offset+resolution,
-            offset+1:offset+resolution] = amplitude_scale * weight *
-            input.amplitude * front_end.modulation.phases[:, :, point] *
-            cispi(opd_to_cycles * input.opd)
-        copyto!(propagation.focal_field, propagation.field)
-        accumulate_bi_o_edge_masked_pupils!(propagation.intensity, front_end,
-            lgs_model)
-    end
-    return propagation.intensity
+function _bi_o_edge_native_rate!(front_end, input::PupilFunction, lgs, execute!::E) where {E}
+    out = bi_o_edge_propagation_workspace(front_end).intensity
+    scale, cycles = _pupil_scales(input, front_end.source, eltype(out))
+    return _bi_o_edge_pupil_intensity!(out, front_end, input, scale, cycles, lgs, execute!)
 end
 
-function _bi_o_edge_native_rate!(front_end::BiOEdgeOpticalFrontEnd,
-    input::ElectricField, lgs_model::AbstractPreparedFourPupilLGS)
-    propagation = bi_o_edge_propagation_workspace(front_end)
-    resolution = size(input.values, 1)
-    pad = size(propagation.field, 1)
-    offset = div(pad - resolution, 2)
-    T = eltype(propagation.intensity)
-    fill!(propagation.intensity, zero(T))
-    @inbounds for point in 1:modulation_point_count(front_end.modulation)
-        fill!(propagation.field, zero(eltype(propagation.field)))
-        weight = front_end.modulation.amplitude_weights[point]
-        @views @. propagation.field[offset+1:offset+resolution,
-            offset+1:offset+resolution] = weight * input.values *
-            front_end.modulation.phases[:, :, point]
-        copyto!(propagation.focal_field, propagation.field)
-        accumulate_bi_o_edge_masked_pupils!(propagation.intensity, front_end,
-            lgs_model)
+function _bi_o_edge_native_rate!(front_end, input::ElectricField, lgs, execute!::E) where {E}
+    out = bi_o_edge_propagation_workspace(front_end).intensity
+    return _bi_o_edge_points!(out, front_end, size(input.values, 1),
+            lgs, execute!) do dest, point
+        _modulated_electric_field!(dest, input.values, front_end.modulation, point)
     end
-    return propagation.intensity
 end
 
 function form_wfs_optical_products!(output::IntensityMap,
@@ -267,11 +234,24 @@ function form_wfs_optical_products!(output::IntensityMap,
     plan::PreparedBiOEdgeOptics)
     validate_wfs_optics_binding(output, input, plan)
     native = _bi_o_edge_native_rate!(plan.front_end, input,
-        plan.plan.lgs_model)
+        plan.plan.lgs_model, execute_fft_plan!)
     factor = bi_o_edge_output_sampling_factor(plan.front_end,
         input.metadata.dimensions[1])
     bin2d!(output.values, native, factor)
     return output
+end
+
+function enqueue_wfs_optical_products!(output::IntensityMap,
+        input::Union{PupilFunction,ElectricField}, plan::PreparedBiOEdgeOptics)
+    # The explicit spectrum shift and LGS convolution use synchronous kernels.
+    plan.front_end.amplitude_mask.psf_centering &&
+        plan.plan.lgs_model isa NoPreparedFourPupilLGS ||
+        throw(WFSPreparationError(:wfs_optics, :capture,
+            "Bi-O-edge capture requires a centered PSF without LGS blur"))
+    native = _bi_o_edge_native_rate!(plan.front_end, input,
+        plan.plan.lgs_model, enqueue_fft_plan!)
+    factor = bi_o_edge_output_sampling_factor(plan.front_end, input.metadata.dimensions[1])
+    return _enqueue_binned_rate!(output, native, factor)
 end
 
 function validate_wfs_optics_binding(output::IntensityMap,

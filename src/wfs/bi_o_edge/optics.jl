@@ -1,112 +1,85 @@
-function _bi_o_edge_spectrum!(propagation, centered)
-    if centered
-        phase = Optics._CenteringPhasor(propagation.phasor)
-        propagation.focal_field .*= phase
-    end
-    execute_fft_plan!(propagation.focal_field, propagation.fft_plan)
-    centered && return propagation.focal_field
-    fftshift2d!(propagation.fft_buffer, propagation.focal_field)
-    return propagation.fft_buffer
+# Without LGS blur the intensity can go directly into the detector tile.
+@inline function _accumulate_bi_o_edge!(tile, ws, ::NoPreparedFourPupilLGS, buffer)
+    @. tile += abs2(ws.pupil_field)
+    return nothing
 end
 
-function accumulate_bi_o_edge_masked_pupils!(out::AbstractMatrix,
-    front_end::BiOEdgeOpticalFrontEnd)
-    return accumulate_bi_o_edge_masked_pupils!(out, front_end,
-        NoPreparedFourPupilLGS())
+function _accumulate_bi_o_edge!(tile, ws, lgs, buffer)
+    @. ws.temp = abs2(ws.pupil_field)
+    _apply_bi_o_edge_profile!(ws, lgs, buffer)
+    tile .+= ws.temp
+    return nothing
 end
 
-function accumulate_bi_o_edge_masked_pupils!(out::AbstractMatrix,
-    front_end::BiOEdgeOpticalFrontEnd,
-    lgs_model::AbstractPreparedFourPupilLGS)
-    propagation = bi_o_edge_propagation_workspace(front_end)
-    pad = size(propagation.field, 1)
-    focal_source = _bi_o_edge_spectrum!(propagation, front_end.amplitude_mask.psf_centering)
-    @inbounds for branch in 1:4
-        @views @. propagation.pupil_field = focal_source *
-            propagation.bi_o_edge_masks[:, :, branch]
-        execute_fft_plan!(propagation.pupil_field, propagation.ifft_plan)
-        @. propagation.temp = abs2(propagation.pupil_field)
-        lgs_fft_buffer = front_end.amplitude_mask.psf_centering ?
-            propagation.fft_buffer : propagation.focal_field
-        apply_prepared_four_pupil_lgs!(lgs_model, propagation.temp,
-            propagation.scratch, lgs_fft_buffer, propagation.fft_plan,
-            propagation.pupil_field, propagation.ifft_plan)
-        axis_1_offset = branch in (3, 4) ? pad : 0
-        axis_2_offset = branch in (2, 4) ? pad : 0
-        @views out[axis_1_offset+1:axis_1_offset+pad,
-            axis_2_offset+1:axis_2_offset+pad] .+= propagation.temp
+function _apply_bi_o_edge_profile!(ws, lgs::AbstractPreparedFourPupilLGS, buffer)
+    return apply_prepared_four_pupil_lgs!(lgs, ws.temp, ws.scratch,
+        buffer, ws.fft_plan, ws.pupil_field, ws.ifft_plan)
+end
+
+function _apply_bi_o_edge_profile!(ws, lgs::NamedTuple, buffer)
+    return apply_bi_o_edge_sodium_layer_profile!(lgs.style, lgs.wfs, lgs.src,
+        buffer, ws.pupil_field)
+end
+
+# Share Fₖ = fft(Eₖ) across the four masks. Each detector quadrant receives
+# Σₖ |ifft(Mᵦ Fₖ)|², with any LGS blur applied before accumulation.
+function _bi_o_edge_points!(modulate!::F, out, front_end, resolution,
+        lgs, execute!::E) where {F,E}
+    ws = bi_o_edge_propagation_workspace(front_end)
+    centered = front_end.amplitude_mask.psf_centering
+    pad = size(ws.focal_field, 1)
+    active = div(pad - resolution, 2) .+ (1:resolution)
+    pupil = view(ws.focal_field, active, active)
+    spectrum = centered ? ws.focal_field : ws.fft_buffer
+    # The other FFT buffer is free for convolution until the next tilt.
+    buffer = centered ? ws.fft_buffer : ws.focal_field
+    fill!(out, zero(eltype(out)))
+    for point in 1:modulation_point_count(front_end.modulation)
+        fill!(ws.focal_field, zero(eltype(ws.focal_field)))
+        modulate!(pupil, point)
+        if centered
+            pupil .*= view(Optics._CenteringPhasor(ws.phasor), active, active)
+        end
+        execute!(ws.focal_field, ws.fft_plan)
+        centered || fftshift2d!(spectrum, ws.focal_field)
+        for branch in 1:4
+            @views @. ws.pupil_field = spectrum * ws.bi_o_edge_masks[:, :, branch]
+            execute!(ws.pupil_field, ws.ifft_plan)
+            rows = (branch > 2 ? pad : 0) .+ (1:pad)
+            cols = (iseven(branch) ? pad : 0) .+ (1:pad)
+            _accumulate_bi_o_edge!(view(out, rows, cols), ws, lgs, buffer)
+        end
     end
     return out
 end
 
-function bi_o_edge_intensity_core!(out::AbstractMatrix{T}, wfs::BiOEdgeWFS, pupil::PupilFunction,
-    src::AbstractSource; apply_lgs::Bool=false) where {T<:AbstractFloat}
-    return bi_o_edge_intensity_core!(out, wfs, pupil, src,
-        bi_o_edge_operating_modulation(wfs); apply_lgs)
+function _bi_o_edge_pupil_intensity!(out, front_end, pupil, scale, cycles, lgs,
+        execute!::E) where {E}
+    ws = bi_o_edge_propagation_workspace(front_end)
+    phase = _pupil_phase!(ws, pupil.opd, cycles)
+    modulation = front_end.modulation
+    return _bi_o_edge_points!(out, front_end, size(pupil.opd, 1),
+            lgs, execute!) do dest, point
+        _modulated_pupil_field!(dest, pupil.amplitude, phase, modulation, point, scale)
+    end
 end
 
-function bi_o_edge_intensity_core!(out::AbstractMatrix{T}, wfs::BiOEdgeWFS,
-    pupil::PupilFunction, src::AbstractSource,
-    modulation::PreparedFocalPlaneModulation;
-    apply_lgs::Bool=false) where {T<:AbstractFloat}
+function bi_o_edge_intensity!(out::AbstractMatrix{T}, wfs::BiOEdgeWFS,
+        pupil::PupilFunction, src::AbstractSource) where {T<:AbstractFloat}
     require_leaf_source(src, "Bi-O-edge WFS")
     prepare_bi_o_edge_sampling!(wfs, pupil)
-    propagation = bi_o_edge_propagation_workspace(wfs)
-    n = _pupil_resolution(pupil)
-    pad = size(propagation.field, 1)
-    ox = div(pad - n, 2)
-    oy = div(pad - n, 2)
-    opd_to_cycles = T(2) / wavelength(src)
-    amp_scale = sqrt(T(photon_irradiance(src) *
-        (_pupil_diameter_m(pupil) / _pupil_resolution(pupil))^2))
-    amplitude = pupil.amplitude
-
-    fill!(out, zero(T))
-    profile_style = apply_lgs ? sodium_layer_profile_style(src) :
-        NoSodiumLayerProfileStyle()
-    apply_lgs && ensure_bi_o_edge_lgs_kernel!(profile_style, wfs, pupil, src)
-
-    @inbounds for p in 1:modulation_point_count(modulation)
-        fill!(propagation.field, zero(eltype(propagation.field)))
-        amplitude_weight = modulation.amplitude_weights[p]
-        @views @. propagation.field[ox+1:ox+n, oy+1:oy+n] =
-            amp_scale * amplitude_weight * amplitude *
-            modulation.phases[:, :, p] * cispi(opd_to_cycles * pupil.opd)
-        copyto!(propagation.focal_field, propagation.field)
-        if !apply_lgs
-            accumulate_bi_o_edge_masked_pupils!(out, wfs.front_end)
-            continue
-        end
-        focal_source = _bi_o_edge_spectrum!(propagation,
-            wfs.front_end.amplitude_mask.psf_centering)
-        lgs_fft_buffer = wfs.front_end.amplitude_mask.psf_centering ?
-            propagation.fft_buffer : propagation.focal_field
-        lgs_ifft_buffer = propagation.pupil_field
-        @inbounds for k in 1:4
-            @views @. propagation.pupil_field = focal_source *
-                propagation.bi_o_edge_masks[:, :, k]
-            execute_fft_plan!(propagation.pupil_field, propagation.ifft_plan)
-            @. propagation.temp = abs2(propagation.pupil_field)
-            if apply_lgs
-                apply_bi_o_edge_sodium_layer_profile!(profile_style, wfs, src,
-                    lgs_fft_buffer, lgs_ifft_buffer)
-            end
-            oxq = k in (3, 4) ? pad : 0
-            oyq = k in (2, 4) ? pad : 0
-            @views out[oxq+1:oxq+pad, oyq+1:oyq+pad] .+= propagation.temp
-        end
-    end
-    return out
+    scale, cycles = _square_pupil_scales(pupil, src, T)
+    lgs = _bi_o_edge_profile(wfs, pupil, src)
+    return _bi_o_edge_pupil_intensity!(out, wfs.front_end, pupil, scale,
+        cycles, lgs, execute_fft_plan!)
 end
 
-function bi_o_edge_intensity!(out::AbstractMatrix{T}, wfs::BiOEdgeWFS, pupil::PupilFunction,
-    src::AbstractSource) where {T<:AbstractFloat}
-    return bi_o_edge_intensity_core!(out, wfs, pupil, src; apply_lgs=false)
-end
+_bi_o_edge_profile(wfs, pupil, src) = NoPreparedFourPupilLGS()
 
-function bi_o_edge_intensity!(out::AbstractMatrix{T}, wfs::BiOEdgeWFS, pupil::PupilFunction,
-    src::LGSSource) where {T<:AbstractFloat}
-    return bi_o_edge_intensity_core!(out, wfs, pupil, src; apply_lgs=true)
+function _bi_o_edge_profile(wfs, pupil, src::LGSSource)
+    style = sodium_layer_profile_style(src)
+    ensure_bi_o_edge_lgs_kernel!(style, wfs, pupil, src)
+    return (; style, wfs, src)
 end
 
 function apply_lgs_elongation!(::NoSodiumLayerProfileStyle,
