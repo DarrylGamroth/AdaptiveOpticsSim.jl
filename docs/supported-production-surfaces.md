@@ -166,6 +166,11 @@ physical axis order. `pyramid_focal_mask` can therefore return a borrowed
 device code and callback tables through capture and replay. The tiled
 transpose and separate mask kernel remain available when HIPRTC is absent
 or the plans are ineligible. Native two-dimensional plans keep the full input.
+For intensity-only propagation on eligible stacks of at least 8 MiB,
+a private final inverse axis writes normalized squared magnitudes into
+the consumed spectrum buffer. The usual reduction adds the real planes
+in modulation order. Explicit complex-field transforms retain their
+original inverse and output. Smaller stacks use the complex path.
 See the [Radeon graph comparison](../benchmarks/results/platform/2026-12-16-rocfft-mask/full/README.md).
 Float32 Shack–Hartmann Fourier integration can share an
 intensity sample across several pixel sums, each in its original order.

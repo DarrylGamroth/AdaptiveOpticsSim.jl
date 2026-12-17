@@ -273,6 +273,66 @@ A GPU-ready scientific method must:
 CPU fallback is not implicit. If an algorithm is not supported on a target,
 throw a structured preparation error.
 
+### Choosing an execution strategy
+
+Keep one scientific contract per operation. A graph describes quantities,
+dependencies and timing. A prepared operator chooses how to compute its
+products. The graph scheduler owns ordering, capture and completion. A new
+instrument should compose existing operators without teaching the scheduler
+about its optics.
+
+1. Define what callers can observe. Include units, axes, normalization,
+   numerical tolerances, update order, random draws, reset and completion.
+   An approximation that changes those guarantees needs an explicit model
+   choice and its own validation.
+2. Share the equation. Start with an array-generic implementation. Extract
+   scalar arithmetic when a column-major CPU loop and a parallel kernel
+   need different traversal. Keep portable GPU kernels together. Use a
+   vendor extension for library bindings, layouts and device-specific work.
+3. Choose during preparation. Dispatch on the requested product, model and
+   execution style. Use traits for independent capabilities such as an
+   admissible layout. Keep the chosen executor and buffers concrete. Keep
+   ordinary dimensions and calibration values as data unless specializing
+   on them has a measured benefit that justifies compilation cost.
+4. Prove when an intermediate is dead. Fuse or reuse storage only after
+   accounting for other branches, delayed readers, public products, aliases
+   and asynchronous completion. A shared relay must still execute once.
+   Captured code must retain all referenced storage and handle bindings.
+
+For example, the [Pyramid intensity consumer](../src/wfs/pyramid/optics.jl)
+can finish an inverse FFT with either a complex field or normalized real
+intensity planes. Both feed the same ordered reduction. Only the intensity
+consumer can authorize discarding phase. A branch that needs a complex
+field retains the ordinary inverse. This decision belongs to the operator
+even when two different graphs exercise it.
+
+### Using profiles to choose defaults
+
+Start with an end-to-end baseline and a specific hypothesis. Separate
+configuration, compilation, FFT planning and capture from steady execution.
+Use the same inputs, thread settings, precision and completion boundary.
+
+| Target | First measurements | Example decision |
+| --- | --- | --- |
+| CPU | Sample a warmed call with Julia's profiler. Use `Profile.Allocs` and inspect inference at allocating call sites. Check strides, contiguous traversal, FFT threading and scratch reuse. | [Mixed train traversal](../benchmarks/results/platform/2026-12-16-pyramid-traffic/review.md#cpu-graph-measurements) removed allocations. Similar timing changes in the control left the speedup uncertain. |
+| CUDA | Trace a synchronized exposure with Nsight Systems. Distinguish submissions, device kernels, host waits and transfers. Use kernel counters where available to test a suspected bottleneck. | [Clocked replay](../benchmarks/results/platform/2026-12-14-clocked-replay/README.md) cut submissions from 42 to 8 with little change in median time. |
+| AMDGPU | Inspect the HIP graph and trace device work. Record queue occupancy across processes, clock variation, scratch capacity and host/device allocations. Separate driver refreshes from per-step costs. | [Radeon queue residency](../benchmarks/results/platform/2026-12-16-radeon-residency/README.md) isolated a slowdown caused by other resident queues. [Intensity stores](../benchmarks/results/platform/2026-12-16-pyramid-traffic/README.md#integrated-store) benefited large stacks but lost on small ones. |
+
+Use an isolated operator to test the hypothesis, then alternate the ordinary
+and candidate implementations in representative graphs. Include small,
+boundary and large cases, a changed live input, and a workload outside the
+one that motivated the change. Compare intermediate scientific quantities
+against an independent reference, then verify graph outputs, reset,
+capture, allocations, median and tail latency. Report traffic estimates
+separately from measured hardware counters.
+
+Prefer a reusable selection rule based on the product and resource costs,
+such as stack bytes or FFT work area. Keep hardware-specific exceptions
+narrow and link them to measurements. Retain a portable strategy for
+unqualified cases. If no stable advantage survives paired graph measurements,
+keep the experiment in the benchmarks. Run tuning offline so capture and
+replay never choose a different strategy mid-run.
+
 ## Optical And Atmosphere Extensions
 
 New physical optics belong in `Optics`. Use explicit plane metadata,

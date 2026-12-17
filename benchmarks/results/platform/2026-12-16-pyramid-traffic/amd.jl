@@ -127,7 +127,15 @@ context = Backends._prepare_device_execution_context(device)
 open(first(ARGS), "w") do io
     println(io, "type,side,method,block,queues,host_bytes,device_bytes,device_calls,refresh,",
         join(("ns$i" for i in 1:8), ','))
-    for grid in ((96, 31, 3), (960, 240, 24), (1024, 480, 32))
+    grids = if "--shapes" in ARGS
+        ((128, 63, 64), (192, 90, 32), (256, 120, 16), (512, 240, 4), (1024, 480, 1))
+    elseif "--sizes" in ARGS
+        ((128, 63, 8), (256, 120, 16), (384, 180, 16), (512, 240, 16),
+            (640, 300, 16), (768, 360, 16))
+    else
+        ((96, 31, 3), (960, 240, 24), (1024, 480, 32))
+    end
+    for grid in grids
         Backends._with_prepared_device_execution_context(context) do
             run_case(io, grid..., "--compact" in ARGS)
         end

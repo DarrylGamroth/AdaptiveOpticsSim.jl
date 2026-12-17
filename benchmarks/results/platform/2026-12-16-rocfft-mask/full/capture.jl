@@ -1,4 +1,4 @@
-# Only the control is recaptured. The candidate is the package's own graph.
+# Recapture benchmark controls with either the tiled or complex FFT path.
 import AdaptiveOpticsSim, AMDGPU
 using AdaptiveOpticsSim: Backends, Optics, WavefrontSensors
 using AdaptiveOpticsSim.AlgorithmGraphs
@@ -14,15 +14,25 @@ struct TiledRate{O}
     owner::O
 end
 
-function W._pyramid_fft_mask_bfft!(ws::AMD.ROCPyramidFFT,
+struct ComplexRate{O}
+    owner::O
+end
+
+function W._pyramid_intensity_input!(ws::AMD.ROCPyramidFFT,
+        batch, mask, style, launch, ::ComplexRate)
+    W._pyramid_fft_mask_bfft!(ws, batch, mask, style, launch, Backends.enqueue_fft_plan!)
+    return batch.field_stack
+end
+
+function W._pyramid_intensity_input!(ws::AMD.ROCPyramidFFT,
         batch, mask, style, launch, ::TiledRate)
-    return W._pyramid_fft_mask_bfft!(ws.tiled, batch, mask, style, launch,
+    return W._pyramid_intensity_input!(ws.tiled, batch, mask, style, launch,
         Backends.enqueue_fft_plan!)
 end
 
 # The package's enqueuer fixes the FFT function. Supply the benchmark
 # transform to the same native-rate calculation and preserve output sampling.
-AG.enqueue_captured_graph_node!(node::TiledRate) =
+AG.enqueue_captured_graph_node!(node::Union{TiledRate,ComplexRate}) =
     enqueue_rate!(node.owner, Backends.launch_kernel_async!, node)
 
 function enqueue_rate!(owner, launch, execute!)
@@ -37,7 +47,7 @@ function enqueue_rate!(owner, launch, execute!)
     return nothing
 end
 
-AG.reset_graph_node!(node::TiledRate) = AG.reset_graph_node!(node.owner)
+AG.reset_graph_node!(node::Union{TiledRate,ComplexRate}) = AG.reset_graph_node!(node.owner)
 
 function pyramid_owner(graph)
     return only(node.owner for node in values(graph.nodes) if node.owner isa AG._PyramidRateOwner)

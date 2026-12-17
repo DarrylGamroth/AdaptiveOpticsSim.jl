@@ -87,6 +87,12 @@
 # - Parametrize structs by numeric type and array backend.
 # - Avoid scalar indexing on GPU; minimize host-device transfers.
 # - Use AbstractFFTs for FFT portability and KernelAbstractions for kernels.
+# - Keep scientific operations composable. Share equations and select concrete
+#   execution strategies during preparation from product and backend needs.
+#   Keep instrument names out of dispatch and tuning rules.
+# - Before changing performance defaults, profile the operator and verify the
+#   effect in paired graph replays. See docs/extension-guide.md under
+#   "Choosing an execution strategy" and "Using profiles to choose defaults".
 #
 # Determinism and validation:
 # - Centralize RNG state in an explicit single-writer state or prepared owner;

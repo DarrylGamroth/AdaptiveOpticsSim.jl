@@ -1,7 +1,15 @@
+struct PyramidIntensityStore{P,B}
+    inverse::P
+    planes::AMDGPU.ROCArray{Float32,3,B}
+    load::Base.RefValue{Ptr{Cvoid}}
+    store::Base.RefValue{Ptr{Cvoid}}
+    destination::Base.RefValue{Ptr{Cvoid}}
+end
+
 # rocFFT reads the function and data pointer tables again at execution.
 # The owner keeps both the host tables and their device code alive through
 # capture and replay. The source arrays belong to the Pyramid workspace.
-struct PyramidCallbacks{P}
+struct PyramidCallbacks{P,B}
     forward::P
     backward::P
     code::AMDGPU.HIP.HIPModule
@@ -10,6 +18,7 @@ struct PyramidCallbacks{P}
     store::Base.RefValue{Ptr{Cvoid}}
     columns::Base.RefValue{Ptr{Cvoid}}
     mask::Base.RefValue{Ptr{Cvoid}}
+    intensity::Union{Nothing,PyramidIntensityStore{P,B}}
 end
 
 struct ROCPyramidFFT{W,C}
@@ -20,7 +29,30 @@ end
 Base.include_dependency(joinpath(@__DIR__, "pyramid.hip"))
 const PYRAMID_SOURCE = read(joinpath(@__DIR__, "pyramid.hip"), String)
 
-function _pyramid_callbacks(ws)
+# Recycle the first half of the consumed complex spectrum. A separate
+# private axis keeps ordinary complex inverse transforms unchanged.
+function _pyramid_intensity_store(spectrum, load, store)
+    # The measured crossover depends on total stack traffic, including
+    # the modulation count. Require at least 8 MiB of complex samples.
+    sizeof(spectrum) >= 8 * 1024^2 || return nothing
+    fft = AMDGPU.rocFFT
+    axis = _pyramid_axis(spectrum, fft.rocfft_transform_type_complex_inverse)
+    planes = reshape(view(reinterpret(Float32, vec(spectrum)), 1:length(spectrum)),
+        size(spectrum))
+    binding = PyramidIntensityStore(axis, planes, Ref(load), Ref(store),
+        Ref{Ptr{Cvoid}}(pointer(planes)))
+    # rocFFT requires a paired load callback during graph capture. The
+    # identity load uses the input pointer and ignores its data argument.
+    fft.rocfft_execution_info_set_load_callback(axis.info,
+        binding.load, binding.destination, 0)
+    fft.rocfft_execution_info_set_store_callback(axis.info,
+        binding.store, binding.destination, 0)
+    return binding
+end
+
+function _pyramid_callbacks(
+        ws::WavefrontSensors.PyramidTransposeFFTWorkspace{AMDGPU.ROCArray{ComplexF32,3,B}},
+    ) where {B}
     # Limit the optimization to padded, scratch-free axes. Callback indices
     # are UInt32 and cover all planes in the stack.
     n, width, _ = size(ws.forward_input)
@@ -34,19 +66,20 @@ function _pyramid_callbacks(ws)
         "-ffp-contract=off"]
     try
         code = _compile_hip(PYRAMID_SOURCE, options)
-        functions = Ref{NTuple{3,Ptr{Cvoid}}}()
+        functions = Ref{NTuple{5,Ptr{Cvoid}}}()
         GC.@preserve code begin
             table, bytes = hip.module_global(code, "pyramid_callbacks")
-            bytes == sizeof(NTuple{3,Ptr{Cvoid}}) || error("Invalid rocFFT callback table")
+            bytes == sizeof(NTuple{5,Ptr{Cvoid}}) || error("Invalid rocFFT callback table")
             hip.hipMemcpyDtoH(functions, table, bytes)
         end
-        load_pad, load_mask, store = functions[]
+        load_pad, load_mask, store, load_value, store_intensity = functions[]
         C_NULL in functions[] && error("Missing rocFFT callback address")
         forward = _pyramid_axis(ws.field_stack, fft.rocfft_transform_type_complex_forward)
         backward = _pyramid_axis(ws.field_stack, fft.rocfft_transform_type_complex_inverse)
-        bindings = PyramidCallbacks(forward, backward, code,
+        intensity = _pyramid_intensity_store(ws.field_stack, load_value, store_intensity)
+        bindings = PyramidCallbacks{typeof(forward),B}(forward, backward, code,
             Ref(load_pad), Ref(load_mask), Ref(store),
-            Ref{Ptr{Cvoid}}(pointer(ws.forward_input)), Ref{Ptr{Cvoid}}(C_NULL))
+            Ref{Ptr{Cvoid}}(pointer(ws.forward_input)), Ref{Ptr{Cvoid}}(C_NULL), intensity)
         fft.rocfft_execution_info_set_load_callback(forward.info,
             bindings.load_columns, bindings.columns, 0)
         fft.rocfft_execution_info_set_store_callback(forward.info,
@@ -69,11 +102,19 @@ function _pyramid_axis(values, direction)
     return _private_rocfft_axis(values, handle)
 end
 
+# Reuse the rocFFT pointer tables on the ordinary outer axes as well.
+# Calling the raw plans allocates a host vector on every streamed FFT.
+function _pyramid_axis_plans(first_axis, last_axis, workspace)
+    forward = Backends._prepare_inplace_fft(first_axis)
+    backward = Backends._prepare_inplace_fft(last_axis)
+    return forward, backward, workspace
+end
+
 function _prepare_roc_pyramid_fft(stack::AMDGPU.ROCArray{ComplexF32,3}, width)
     first_axis, last_axis, ws = WavefrontSensors._prepare_pyramid_transpose_fft(stack, width)
     callbacks = _pyramid_callbacks(ws)
     workspace = ROCPyramidFFT{typeof(ws),typeof(callbacks)}(ws, callbacks)
-    return first_axis, last_axis, workspace
+    return _pyramid_axis_plans(first_axis, last_axis, workspace)
 end
 
 # Keep the original concrete workspace type even when a resize removes
@@ -82,7 +123,7 @@ function WavefrontSensors._resize_pyramid_modulation_fft(workspace::ROCPyramidFF
         stack) where {W,C}
     a, b, tiled = WavefrontSensors._resize_pyramid_modulation_fft(workspace.tiled, stack)
     callbacks = C === Nothing ? nothing : _pyramid_callbacks(tiled)
-    return a, b, ROCPyramidFFT{W,C}(tiled, callbacks)
+    return _pyramid_axis_plans(a, b, ROCPyramidFFT{W,C}(tiled, callbacks))
 end
 
 WavefrontSensors._pyramid_mask_storage(::ROCPyramidFFT, field) = transpose(similar(field))
@@ -99,10 +140,23 @@ end
 
 function WavefrontSensors._pyramid_fft_mask_bfft!(workspace::ROCPyramidFFT, batch,
         mask, style, launch::L, execute_fft!::F) where {L,F}
+    _roc_pyramid_fft!(workspace, batch, mask, style, launch, execute_fft!, nothing)
+    return nothing
+end
+
+function WavefrontSensors._pyramid_intensity_input!(workspace::ROCPyramidFFT, batch,
+        mask, style, launch::L, execute_fft!::F) where {L,F}
+    callbacks = workspace.callbacks
+    store = isnothing(callbacks) ? nothing : callbacks.intensity
+    return _roc_pyramid_fft!(workspace, batch, mask, style, launch, execute_fft!, store)
+end
+
+function _roc_pyramid_fft!(workspace, batch, mask, style, launch::L, execute_fft!::F,
+        store) where {L,F}
     ws, callbacks = workspace.tiled, workspace.callbacks
     if isnothing(callbacks) || !(mask isa Transpose{ComplexF32,<:AMDGPU.ROCArray})
-        return WavefrontSensors._pyramid_fft_mask_bfft!(ws, batch, mask, style,
-            launch, execute_fft!)
+        WavefrontSensors._pyramid_fft_mask_bfft!(ws, batch, mask, style, launch, execute_fft!)
+        return batch.field_stack
     end
 
     size(mask) == size(ws.field_stack)[1:2] || throw(DimensionMismatch("Pyramid FFT mask"))
@@ -123,8 +177,9 @@ function WavefrontSensors._pyramid_fft_mask_bfft!(workspace::ROCPyramidFFT, batc
         end
         execute_fft!(ws.forward_input, batch.fft_plan)
         execute_fft!(ws.field_stack, callbacks.forward)
+        inverse = isnothing(store) ? batch.bfft_plan : store.inverse
         Backends._transform_transposed!(batch.field_stack, ws.field_stack,
-            (callbacks.backward, batch.bfft_plan), style, launch, execute_fft!)
+            (callbacks.backward, inverse), style, launch, execute_fft!)
     end
-    return nothing
+    return isnothing(store) ? batch.field_stack : store.planes
 end

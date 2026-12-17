@@ -56,6 +56,9 @@ end
     end
 end
 
+@inline _pyramid_point_intensity(field::Complex, scale) = Optics._scaled_abs2(field, scale)
+@inline _pyramid_point_intensity(intensity::Real, scale) = intensity
+
 @kernel function pyramid_modulation_batch_intensity_kernel!(out, stack,
     amplitude_scale, first_point::Int)
     i, j = @index(Global, NTuple)
@@ -63,7 +66,7 @@ end
     # initial write, so a previous frame cannot contribute to this one.
     batch_intensity = zero(eltype(out))
     @inbounds for k in axes(stack, 3)
-        batch_intensity += Optics._scaled_abs2(stack[i, j, k], amplitude_scale)
+        batch_intensity += _pyramid_point_intensity(stack[i, j, k], amplitude_scale)
     end
     @inbounds begin
         previous = first_point == 1 ? zero(eltype(out)) : out[i, j]

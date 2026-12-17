@@ -122,6 +122,12 @@ interface. The extension owns all callback code and pointer tables.
 The original prototype used the opposite arrangement, with a custom
 candidate adapter and the unmodified package as control.
 
+Since the [intensity store](../../2026-12-16-pyramid-traffic/README.md#integrated-store)
+was added, the default driver explicitly selects complex output on both
+sides to isolate the two load callbacks. Pass `--intensity` before the
+application roots to compare the complex control against ordinary captured
+execution with the integrated store.
+
 The [driver](replay.jl) reads the configured GPI2 optical reference graph
 including its science relay and the REVOLT Copper production graph. Both
 use Float32, a time-varying atmosphere and zero mirror commands. There is

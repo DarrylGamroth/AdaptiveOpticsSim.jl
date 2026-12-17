@@ -27,10 +27,27 @@ __device__ void store_result(float2 *output, size_t offset, float2 value, void *
     output[offset] = value;
 }
 
+// The second inverse axis consumes the complex stack. The transposed
+// spectrum is now free for one real intensity per point. Scale before
+// squaring to match the range of the ordinary electric-field calculation.
+__device__ float2 load_value(float2 *input, size_t offset, void *, void *) {
+    return input[offset];
+}
+
+__device__ void store_intensity(float2 *, size_t offset, float2 z, void *data, void *) {
+    const float scale = 1.0f / (float(SIDE) * float(SIDE));
+    const float re = z.x * scale, im = z.y * scale;
+    static_cast<float *>(data)[offset] = re * re + im * im;
+}
+
 struct Callbacks {
     decltype(&load_padded) forward;
     decltype(&load_masked) backward;
     decltype(&store_result) store;
+    decltype(&load_value) load;
+    decltype(&store_intensity) intensity;
 };
 
-extern "C" __device__ Callbacks pyramid_callbacks = {load_padded, load_masked, store_result};
+extern "C" __device__ Callbacks pyramid_callbacks = {
+    load_padded, load_masked, store_result, load_value, store_intensity
+};

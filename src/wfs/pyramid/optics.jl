@@ -185,6 +185,14 @@ end
 _pyramid_fft_input(::NoPyramidModulationFFTWorkspace, stack) = stack
 _pyramid_fft_input(workspace::PyramidTransposeFFTWorkspace, stack) = workspace.forward_input
 
+# Only this consumer can discard the final complex field. An FFT backend
+# can instead return normalized intensity planes in the consumed scratch.
+@inline function _pyramid_intensity_input!(workspace, batch, mask, style,
+        launch::L, execute_fft!::F) where {L,F}
+    _pyramid_fft_mask_bfft!(workspace, batch, mask, style, launch, execute_fft!)
+    return batch.field_stack
+end
+
 # Both optical inputs use the same modulation weights, FFT, focal mask,
 # backward FFT and intensity integration. Only the incident field differs.
 function _pyramid_modulation_batches!(out, front_end, input, resolution,
@@ -202,9 +210,9 @@ function _pyramid_modulation_batches!(out, front_end, input, resolution,
         launch(style, pyramid_modulation_batch_kernel!, forward_input, input, phases,
             batch.operating_weights, phasor, offset, resolution,
             first_point; ndrange=size(forward_input))
-        _pyramid_fft_mask_bfft!(batch.fft_workspace, batch, propagation.pyramid_mask,
-            style, launch, execute_fft!)
-        launch(style, pyramid_modulation_batch_intensity_kernel!, out, stack,
+        planes = _pyramid_intensity_input!(batch.fft_workspace, batch,
+            propagation.pyramid_mask, style, launch, execute_fft!)
+        launch(style, pyramid_modulation_batch_intensity_kernel!, out, planes,
             scale, first_point; ndrange=size(out))
     end
     return out

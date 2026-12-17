@@ -138,7 +138,7 @@ function trial(timing, checks, root, target)
     println("Preparing ", root)
     flush(stdout)
     control = recapture(configured_graph(root, target))
-    combined = configured_graph(root, target)
+    combined = recapture(configured_graph(root, target), ComplexRate)
     compare!(timing, checks, basename(root), (; control, combined))
 end
 

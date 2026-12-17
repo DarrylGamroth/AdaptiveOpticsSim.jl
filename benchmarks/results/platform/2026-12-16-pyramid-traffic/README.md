@@ -73,9 +73,9 @@ All methods used five compute queues. Times are pooled medians in ms.
 
 The transposed store lost all six pairs on the 1024² grid despite eliminating
 one kernel. The intensity store won all six pairs on both large grids.
-These results do not identify the hardware cause. Both stores remain
-benchmark-only. The intensity store changes which intermediate survives,
-so it is restricted to the [full-graph intensity experiment](#full-graph-intensity-store) and its isolated counterpart.
+These results do not identify the hardware cause. The transpose remains
+benchmark-only. The [integrated intensity store](#integrated-store) is
+restricted to consumers that can discard the complex field.
 
 Before and after timing the driver halves and restores the input, poisons
 destinations and checks the result. The transpose preserves complex fields
@@ -122,9 +122,8 @@ All 384 replays were device-allocation free. Two blocks had 128 host
 bytes each during refreshes. Compact phases won two and three of four
 pairs on the large grids. The small case is sensitive to launch latency
 and showed a slowdown. The rationale for compact storage is the reduction
-in resident coefficients and reuse of one centering equation. The clearest
-remaining performance candidate is the intensity store. It won all ten
-paired blocks per large grid across both experiments.
+in resident coefficients and reuse of one centering equation. The intensity
+store won all ten paired blocks per large grid across both experiments.
 
 ## Reproduction and checks
 
@@ -168,7 +167,7 @@ sensor replay and Fresnel FFTs. CUDA was reviewed from source only.
 
 ## Full-graph intensity store
 
-The [paired replay](full.jl) uses the integrated mask and lazy padding
+The prototype at `a044b8fc` used the integrated mask and lazy padding
 callbacks on both sides. The candidate binds an intensity store on the last
 inverse transform, writing real planes into the consumed transposed
 spectrum. The reduction visits the same planes in the same order. The
@@ -198,15 +197,113 @@ initial frames. Against an independent ComplexF64 FFTW calculation at step
 162 the largest relative errors across graphs were 4.87 × 10⁻⁷ for the
 control field, 2.54 × 10⁻⁷ for the common image and 1.29 × 10⁻⁸ for flux.
 
-The direct store remains benchmark-only. Both applications use a single
-large batch and consume intensity only. The small-grid regression above
-and loss of the final complex field rule out replacing the general inverse
-transform unconditionally. A production path would need separate selection
-at the intensity consumer and coverage of partial final batches and resize.
+## Integrated store
+
+The follow-up started on local main at `a044b8fc` in the original checkout.
+Only the unrelated FFT-pairs directory was untracked. The application
+revision, input hashes, Julia environment and device settings above were
+unchanged. No CUDA runtime was loaded.
+
+The [size sweep](sizes.csv) compared the prototype to the complex control.
+At 128² × 8 the candidate won one of six pairs (0.166 vs 0.158 ms).
+At 256² × 16 it won every pair (1.491 vs 1.661 ms), as it did at 384²,
+512², 640² and 768² with 16 planes. The [shape sweep](shapes.csv)
+compared 128² × 64, 192² × 32, 256² × 16, 512² × 4 and 1024² × 1.
+The store won 29 of 30 pairs. Both sweeps use the isolated driver and
+the same six orders as the original experiment.
+
+The production threshold is 8 MiB per complex stack, or 2²⁰ ComplexF32
+samples. This is the smallest tested winning stack size. Performance
+between 1 and 8 MiB is unmeasured. The criterion uses total bytes and
+the existing callback eligibility checks. It does not identify an
+instrument. The planner chooses an exact divisor of the point count,
+so later batches contain as many planes as the first.
+
+The [integrated replay](full.jl) recaptures the complex control alone.
+The package prepares, captures and resets the ordinary candidate. The
+same 308 hashes, individual intensity checks, independent FFTW reference
+and alternating timing protocol apply.
+
+| Graph | Control median / p95 | Integrated median / p95 | Median reduction | Paired wins |
+| --- | ---: | ---: | ---: | ---: |
+| GPI2 | 42.72 / 44.25 ms | 40.61 / 42.59 ms | 4.95% | 16/16 |
+| Copper | 63.99 / 68.33 ms | 59.96 / 63.76 ms | 6.30% | 16/16 |
+
+The [first integrated timing blocks](integrated.csv) recorded five queues and
+zero device allocations across 512 measured replays. 62 of 64 eight-step
+blocks allocated zero host bytes. Two integrated blocks, GPI2 block 11
+and Copper block 7, each recorded 128 host bytes coincident with a driver
+statistics refresh. Eager GC remained enabled. The evidence does not
+establish zero host allocations across refreshes.
+
+The complete captures retained all logical nodes and the kernel counts
+above. Both resets passed. All graph products and native images were
+byte-identical to the complex control. Every stored plane matched its
+normalized squared magnitude exactly at steps 1 and 162. The complete
+hash file matched the previous reference and the CPU relative errors
+were unchanged. The quoted timing improvements are local Radeon 680M
+results. No physical bandwidth counters were used.
+
+### Streamed execution
+
+An [isolated check](allocations.jl) used 16 planes, 97 active columns, a
+unit input and a transparent mask. Each 64-batch block included a final
+synchronization. Before preparing the outer FFT axes, the 128² complex
+path allocated 8,192 host bytes per streamed block. The 256² intensity
+path allocated 4,096. Sampled allocation stacks identified
+`AMDGPU.rocFFT.unsafe_execute!` constructing a pointer vector once per
+ordinary FFT call. The direct store already used a private prepared plan
+for its final axis.
+
+Both outer axes now reuse the existing prepared execution wrapper, including
+after resize. At each size, 64 streamed submissions and 64 captured
+replays each measured zero host and device bytes. Total flux agreed with
+the illuminated area times the number of points. This probe saw no
+statistics refresh.
+
+### Full graphs with prepared outer axes
+
+The [final run](prepared.csv) compared the control and direct store with
+both using prepared outer axes. It repeated the same 16 pairs per graph.
+
+| Graph | Control median / p95 | Direct store median / p95 | Median reduction | Paired wins |
+| --- | ---: | ---: | ---: | ---: |
+| GPI2 | 44.54 / 46.37 ms | 43.32 / 45.23 ms | 2.74% | 16/16 |
+| Copper | 69.21 / 73.89 ms | 65.57 / 70.83 ms | 5.26% | 16/16 |
+
+Both paths were slower than in the first run. Minimum block clock readings
+were 1,544 MHz here and 2,183 MHz previously. The shared host and clock
+variation limit comparisons between runs. Copper had isolated long frames,
+with maxima of 121.64 ms for the control and 138.53 ms for the direct
+store. The median improvement does not imply a worst-case latency bound.
+
+All 308 hashes, normalized planes, reset checks and CPU errors were unchanged.
+The complete captures still had 241 and 27 HIP kernels. All 512 timed
+steps allocated zero device bytes. Of 64 blocks, 61 allocated zero host
+bytes. The remaining three direct-store blocks (GPI2 block 10 and Copper
+blocks 1 and 10) recorded 128 host bytes each during statistics refreshes.
+
+The final CPU selectors above passed 2,873 checks. On AMDGPU the
+[callback tests](../../../../test/amdgpu/pyramid_fft.jl), Pyramid FFT
+checks, fractional shifts, gain camera and captured WFS replay passed
+89 checks. The new cases exercise resize across the threshold, a changed
+asymmetric mask after capture, high gain where squaring before scaling
+would overflow, first-write and later-batch accumulation, complex-field
+preservation and warmed streamed allocations. The allocation check uses
+qualified module calls. A local module alias captured in the test closure
+caused dynamic dispatch and 320 bytes of boxing in the test harness.
 
 Use the same environment and paths as above with a fresh run directory.
+The isolated sweeps used this version of the driver against the extension
+at `a044b8fc`. Use the integrated checkout for the graph comparison.
 
 ```bash
+taskset -c 2,4,6,8 julia --startup-file=no --compiled-modules=existing \
+    --project="$env" "$here/amd.jl" "$run/sizes.csv" --sizes
+taskset -c 2,4,6,8 julia --startup-file=no --compiled-modules=existing \
+    --project="$env" "$here/amd.jl" "$run/shapes.csv" --shapes
+taskset -c 2,4,6,8 julia --startup-file=no --compiled-modules=existing \
+    --project="$env" "$here/allocations.jl"
 python3 -B "$previous/run.py" "$env" "$run/store" --intensity "$apps/gpi2" "$apps/revolt-copper"
 python3 -B "$previous/report.py" "$run" "$run/store"
 cmp "$run/parity.csv" "$previous/parity.csv"
