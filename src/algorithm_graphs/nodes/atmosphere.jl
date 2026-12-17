@@ -298,7 +298,7 @@ function _prepare_multilayer_atmosphere_opd(config::MultiLayerAtmosphereOPDNodeC
     )
     renderer = prepare_atmosphere_renderer(atmosphere, telescope, config.source)
     pupil = PupilFunction(telescope, output)
-    rng = _prepare_graph_rng(target, config.rng_seed)
+    rng = Backends._prepare_counter_rng(target, config.rng_seed)
     advance_by!(atmosphere, zero(T), rng)
     prepared_rejection = _prepare_spatial_ao_rejection(rejection, atmosphere)
     _apply_spatial_ao_rejection!(prepared_rejection)

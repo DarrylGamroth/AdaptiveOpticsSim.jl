@@ -2,7 +2,7 @@ const _RANDOM_DOMAIN_NORMAL = UInt64(0x6e6f726d616c5f31)
 const _RANDOM_DOMAIN_UNIFORM = UInt64(0x756e69666f726d31)
 const _RANDOM_DOMAIN_POISSON = UInt64(0x706f6973736f6e31)
 
-"""Run-immutable seed for an accelerator graph owner's random stream."""
+"""Run-immutable seed for a graph owner's random stream."""
 struct _CounterRandomPlan
     seed::UInt64
 end
@@ -13,7 +13,7 @@ mutable struct _CounterRandomState{A<:AbstractVector{UInt64}}
 end
 
 """
-Internal array-only RNG for prepared accelerator graph owners.
+Internal array-only RNG for prepared graph owners.
 
 The scientific seed is an immutable plan value. The evolving draw sequence is
 device-resident state, so replaying a captured accelerator graph advances the
@@ -56,6 +56,10 @@ end
 
 @inline function _counter_normal_sample(::Type{T}, seed, draw_sequence, index) where {T<:AbstractFloat}
     draw_key = _counter_draw_key(seed, @inbounds(draw_sequence[1]), _RANDOM_DOMAIN_NORMAL)
+    return _counter_normal_sample(T, draw_key, index)
+end
+
+@inline function _counter_normal_sample(::Type{T}, draw_key, index) where {T<:AbstractFloat}
     element_key = _counter_element_key(draw_key, index)
     return normal01(T, element_key, element_key + _SPLITMIX64_INCREMENT)
 end
@@ -122,11 +126,11 @@ function _prepare_graph_rng(
     return runtime_rng(seed)
 end
 
-function _prepare_counter_rng(
-    device::AcceleratorComputeDevice,
-    seed::UInt64,
-)
-    draw_sequence = allocate_device_array(device, UInt64, 1)
+_counter_storage(::HostComputeDevice) = FixedSizeVector{UInt64,Vector{UInt64}}(undef, 1)
+_counter_storage(device::AcceleratorComputeDevice) = allocate_device_array(device, UInt64, 1)
+
+function _prepare_counter_rng(device::AbstractComputeDevice, seed::UInt64)
+    draw_sequence = _counter_storage(device)
     fill!(draw_sequence, UInt64(0))
     state = _CounterRandomState(draw_sequence)
     return _PreparedCounterRNG(_CounterRandomPlan(seed), state)
@@ -321,6 +325,20 @@ end
 
 function randn_backend!(rng::AbstractRNG, out::AbstractArray)
     _randn_backend!(execution_style(out), rng, out)
+    return out
+end
+
+# Address the same column-major samples as the accelerator fill. Each
+# nonempty real or imaginary plane consumes one draw, regardless of size.
+function _randn_backend!(::ScalarCPUStyle, rng::_PreparedCounterRNG,
+        out::AbstractArray{T}) where {T<:AbstractFloat}
+    isempty(out) && return out
+    sequence = rng.state.draw_sequence
+    sequence[1] += UInt64(1)
+    key = _counter_draw_key(rng.plan.seed, sequence[1], _RANDOM_DOMAIN_NORMAL)
+    @inbounds for (index, i) in enumerate(eachindex(out))
+        out[i] = _counter_normal_sample(T, key, index)
+    end
     return out
 end
 

@@ -66,13 +66,22 @@ presentation must separately honor the product's declared coordinate system.
 A stochastic native graph node owns one prepared RNG and its immutable reset
 seed. For example, atmosphere and detector node configurations declare
 `rng_seed`. Preparation creates the stream, `step_graph!` is its only writer,
-and `reset_graph!` restores the configured seed and state. CPU graph owners
-retain an explicit `SplitMix64RNG`.
+and `reset_graph!` restores the configured seed and state.
 
-CUDA and AMDGPU graph owners instead use one internal array-only counter stream.
-Its seed is a run-immutable plan value and its draw sequence is persistent state
-stored on the selected device. Each array fill advances that sequence on the
-prepared accelerator stream, then derives samples with stable SplitMix64
+Finite multilayer atmosphere and spatial AO residual nodes use the same
+array counter stream on CPU, CUDA and AMDGPU. For a fixed seed, layer order,
+grid and precision, each native layer draws its real and imaginary planes
+in order. Optional low-frequency screens follow all native layers. Moving
+the screens consumes no further draws. Previously saved CPU graph screens
+will change for the same seed. FFT libraries and transcendental functions
+can introduce small differences between backends.
+Standalone atmosphere calls still honor the supplied RNG.
+
+CPU detector nodes retain an explicit `SplitMix64RNG`. CUDA and AMDGPU
+detectors use the same array counter mechanism as the atmosphere.
+The counter seed stays fixed and the draw sequence lives on the selected
+device. Each nonempty array fill advances that sequence once and derives
+samples with stable SplitMix64
 domains for normal, uniform, and Poisson draws. Element and sub-draw indices
 are explicit, so a recorded random-fill graph produces a new field on every
 replay. Reset restores the device draw sequence without replacing its storage.
@@ -91,8 +100,8 @@ configuration are therefore sufficient to identify the intended streams.
 
 The current graph runtime is serial and single-writer. Accelerator array fills
 are addressed by a node-local draw sequence, random domain, element, and
-sub-draw. CPU draws advance their node-local SplitMix64 state. If future
-execution replicates or distributes a stochastic owner, it will also need a
+sub-draw. CPU detector draws advance their node-local SplitMix64 state.
+If execution replicates or distributes a stochastic owner, it will also need a
 stable owner identity and explicit frame or event sequence.
 
 ## Deterministic Configuration

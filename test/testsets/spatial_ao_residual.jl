@@ -134,14 +134,15 @@ end
     owner = SpatialAOGraphs.prepared_graph_node(residual, Val(:residual))
     @test raw_owner.rejection === nothing
     @test typeof(owner).name === typeof(raw_owner).name
-    @test owner.rng == raw_owner.rng
+    draw_position(node) = (node.rng.plan.seed, only(node.rng.state.draw_sequence))
+    @test draw_position(owner) == draw_position(raw_owner) == (17, 4)
     screen_snapshot = map(copy, owner.rejection.screens)
     @test any(screen_snapshot[i] != raw_owner.atmosphere.layers[i].generator.state.phase_rad
         for i in eachindex(screen_snapshot))
     for _ in 1:3
         step_graph!(raw)
         @test @inferred(step_graph!(residual)) === residual
-        @test owner.rng == raw_owner.rng
+        @test draw_position(owner) == draw_position(raw_owner) == (17, 4)
         @test epoch_time(current_epoch(owner.atmosphere)) ==
             epoch_time(current_epoch(raw_owner.atmosphere))
         @test epoch_sequence(current_epoch(owner.atmosphere)) ==
@@ -164,7 +165,7 @@ end
     @test owner.rejection.screens == screen_snapshot # not cumulatively filtered
     @test epoch_time(current_epoch(owner.atmosphere)) == 0
     reset_graph!(raw)
-    @test owner.rng == raw_owner.rng
+    @test draw_position(owner) == draw_position(raw_owner) == (17, 4)
     for _ in 1:3
         step_graph!(residual)
     end

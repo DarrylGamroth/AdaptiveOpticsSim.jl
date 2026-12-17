@@ -1055,34 +1055,45 @@ function run_captured_atmosphere_replay_smoke(
 ) where {B<:Backends.AbstractGPUBackendTag}
     BackendArray = Backends.gpu_backend_array_type(B)
     target = compute_device(BackendArray(zeros(Float32, 1)))
-    native_frame, native_draws = _check_captured_atmosphere_replay(target, false)
-    completed_frame, completed_native_draws =
-        _check_captured_atmosphere_replay(target, true)
-    @test completed_native_draws == native_draws
-    @test completed_frame != native_frame
+    @testset "Seeded atmosphere replay ($T)" for T in (Float32, Float64)
+        native_frame, native_draws = _check_captured_atmosphere_replay(target, false, T)
+        completed_frame, completed_native_draws =
+            _check_captured_atmosphere_replay(target, true, T)
+        @test completed_native_draws == native_draws
+        @test completed_frame != native_frame
+    end
     return nothing
 end
 
-function _check_captured_atmosphere_replay(target, low_frequency_completion)
-    atmosphere_step = 0.001f0
+function check_screen_draws(host, device)
+    tolerance = 8eps(eltype(host.noise_re))
+    @test Array(device.noise_re) ≈ host.noise_re rtol=tolerance
+    @test Array(device.noise_im) ≈ host.noise_im rtol=tolerance
+    @test Array(device.phase_rad) ≈ host.phase_rad rtol=160eps(eltype(host.phase_rad))
+end
+
+function _check_captured_atmosphere_replay(target, low_frequency_completion, T)
+    atmosphere_step = T(0.001)
+    tolerance = 160eps(T)
     node = multilayer_atmosphere_opd_node(
         :atmosphere;
         resolution=16,
-        telescope_diameter_m=1.22f0,
-        r0=0.15f0,
-        reference_wavelength_m=500.0f-9,
-        L0=30.0f0,
-        fractional_cn2=(0.7f0, 0.3f0),
-        wind_speed=(5.0f0, 9.0f0),
-        wind_direction_deg=(0.0f0, 90.0f0),
-        altitude=(0.0f0, 5000.0f0),
+        telescope_diameter_m=1.22,
+        r0=0.15,
+        reference_wavelength_m=500e-9,
+        L0=30.0,
+        fractional_cn2=(0.7, 0.3),
+        wind_speed=(5.0, 9.0),
+        wind_direction_deg=(0.0, 90.0),
+        altitude=(0.0, 5000.0),
         layer_ids=(:ground, :high),
         low_frequency_completion,
-        source_separation_arcsec=8.0f0,
-        source_position_angle_deg=35.0f0,
+        source_separation_arcsec=8.0,
+        source_position_angle_deg=35.0,
         atmosphere_step,
         rng_seed=UInt64(0x1701),
-        atmosphere_opd_schema="test.graph.captured-atmosphere-opd-m.f32/1",
+        atmosphere_opd_schema="test.graph.captured-atmosphere-opd-m.$T/1",
+        T,
     )
     definition = algorithm_graph(
         (node,);
@@ -1092,6 +1103,7 @@ function _check_captured_atmosphere_replay(target, low_frequency_completion)
             :atmosphere => :atmosphere_opd,
         ),),
     )
+    cpu_graph = prepare_algorithm_graph(definition)
     stream_graph = prepare_algorithm_graph(
         definition;
         target,
@@ -1104,8 +1116,20 @@ function _check_captured_atmosphere_replay(target, low_frequency_completion)
     )
     @test captured_graph_node_count(captured_graph) == 1
 
+    # Compare the coefficients before the FFT as well as the advected OPD.
+    # Equal seeds must select the same realization on every backend.
+    cpu = AlgorithmGraphs.prepared_graph_node(cpu_graph, Val(:atmosphere))
+    gpu = AlgorithmGraphs.prepared_graph_node(captured_graph, Val(:atmosphere))
+    for (host, device) in zip(cpu.atmosphere.layers, gpu.atmosphere.layers)
+        check_screen_draws(host.generator.state, device.generator.state)
+        if low_frequency_completion
+            check_screen_draws(host.low_frequency.state, device.low_frequency.state)
+        end
+    end
+
     first_captured_frame = nothing
     for frame_index in 1:3
+        step_graph!(cpu_graph)
         step_graph!(stream_graph)
         step_graph!(captured_graph)
         stream_frame = Array(graph_output(
@@ -1116,38 +1140,34 @@ function _check_captured_atmosphere_replay(target, low_frequency_completion)
             captured_graph,
             Val(:atmosphere_opd),
         ))
-        @test captured_frame ≈ stream_frame rtol = 2.0f-5 atol = 1.0f-12
+        @test captured_frame ≈ graph_output(cpu_graph, Val(:atmosphere_opd)) rtol=tolerance
+        @test captured_frame ≈ stream_frame rtol=tolerance
         if frame_index == 1
             first_captured_frame = captured_frame
         else
             @test captured_frame != first_captured_frame
         end
-        owner = AlgorithmGraphs.prepared_graph_node(
-            captured_graph,
-            Val(:atmosphere),
-        )
-        epoch = current_epoch(owner.atmosphere)
+        epoch = current_epoch(gpu.atmosphere)
         @test epoch_sequence(epoch) == UInt64(frame_index + 1)
-        @test epoch_time(epoch) ≈ Float32(frame_index) * atmosphere_step
+        @test epoch_time(epoch) ≈ T(frame_index) * atmosphere_step
     end
-    allocation_owner = AlgorithmGraphs.prepared_graph_node(
-        captured_graph,
-        Val(:atmosphere),
-    )
     if low_frequency_completion
-        for layer in allocation_owner.atmosphere.layers
+        for layer in gpu.atmosphere.layers
             @test compute_device(layer.low_frequency.state.phase_rad) == target
         end
-        for offsets in (allocation_owner.replay.state.offset_x, allocation_owner.replay.state.offset_y)
+        for offsets in (gpu.replay.state.offset_x, gpu.replay.state.offset_y)
             host_offsets = Array(offsets)
             @test host_offsets[1:2:end] == host_offsets[2:2:end]
         end
     end
-    AlgorithmGraphs._preflight_captured_graph_node!(allocation_owner)
-    _captured_atmosphere_completion_allocations(allocation_owner)
-    AlgorithmGraphs._preflight_captured_graph_node!(allocation_owner)
-    @test _captured_atmosphere_completion_allocations(allocation_owner) == 0
+    AlgorithmGraphs._preflight_captured_graph_node!(gpu)
+    _captured_atmosphere_completion_allocations(gpu)
+    AlgorithmGraphs._preflight_captured_graph_node!(gpu)
+    @test _captured_atmosphere_completion_allocations(gpu) == 0
 
+    reset_graph!(cpu_graph)
+    step_graph!(cpu_graph)
+    @test first_captured_frame ≈ graph_output(cpu_graph, Val(:atmosphere_opd)) rtol=tolerance
     reset_graph!(stream_graph)
     reset_graph!(captured_graph)
     @test all(iszero, Array(graph_output(
@@ -1157,10 +1177,10 @@ function _check_captured_atmosphere_replay(target, low_frequency_completion)
     step_graph!(stream_graph)
     step_graph!(captured_graph)
     @test Array(graph_output(captured_graph, Val(:atmosphere_opd))) ≈
-        Array(graph_output(stream_graph, Val(:atmosphere_opd))) rtol = 2.0f-5 atol = 1.0f-12
+        Array(graph_output(stream_graph, Val(:atmosphere_opd))) rtol=tolerance
     @test Array(graph_output(captured_graph, Val(:atmosphere_opd))) ==
         first_captured_frame
-    native_draws = map(allocation_owner.atmosphere.layers) do layer
+    native_draws = map(gpu.atmosphere.layers) do layer
         state = layer.generator.state
         (Array(state.noise_re), Array(state.noise_im))
     end
