@@ -445,8 +445,8 @@ end
 end
 
 @inline function AlgorithmGraphs.enqueue_graph_node!(
-    owner::AlgorithmGraphs._PupilOPDCompositionOwner{<:CUDA.CuArray,<:CUDA.CuArray,<:CUDA.CuArray},
-)
+    owner::AlgorithmGraphs._PupilOPDCompositionOwner{U,<:CUDA.CuArray,<:CUDA.CuArray},
+) where {U}
     values = Base.Broadcast.instantiate(
         Base.broadcasted(+, owner.uncompensated_opd, owner.surface_opd),
     )

@@ -204,6 +204,13 @@ Gaussian DM, pupil-OPD composition, diffractive Shack-Hartmann optics, physical
 Pyramid modulation, and the built-in CCD, CMOS, and EMCCD complete-frame detector
 nodes.
 
+For a chain of same-grid pupil-OPD additions, a private partial sum can be
+evaluated at the next addition's `uncompensated_opd` input. Each sample
+retains the declared addition order, including cancellation between large
+terms. Exposing a partial sum as a graph output, sharing it across consumers
+or adding a delayed link retains its buffer. Explicit grouped streams retain
+all such buffers. These choices preserve the declared graph node count.
+
 Dense and measured influence-matrix DM nodes also admit captured execution
 with built-in linear-static, clipping, and actuator-health stages or their
 static compositions. Preparation retains multiplication coefficients for

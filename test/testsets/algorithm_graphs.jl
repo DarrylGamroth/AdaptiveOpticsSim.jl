@@ -1,3 +1,8 @@
+include(joinpath(@__DIR__, "..", "opd_composition.jl"))
+@testset "Lazy pupil OPD composition" begin
+    check_opd_composition(Array)
+end
+
 using YAML
 
 const AOG = AdaptiveOpticsSim.AlgorithmGraphs

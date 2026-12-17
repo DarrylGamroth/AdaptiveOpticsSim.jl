@@ -248,18 +248,38 @@ function _allocate_node_outputs(node::_AdmittedGraphNode, target)
     return _named_tuple(_port_names(contracts), buffers, "algorithm output port")
 end
 
-@inline _allocate_all_node_outputs(::Tuple{}, target) = ()
-@inline function _allocate_all_node_outputs(nodes::Tuple, target)
-    return (
-        _allocate_node_outputs(first(nodes), target),
-        _allocate_all_node_outputs(Base.tail(nodes), target)...,
-    )
+# Only the producing adapter knows whether an expression is safe to evaluate
+# at its consumer. Keep the graph topology, port validation and node names.
+abstract type AbstractDeferredOutput end
+_deferred_outputs(Node, name, definition) = nothing
+
+Base.@nospecializeinfer function _sole_direct_consumer(
+    @nospecialize(definition::AlgorithmGraphDefinition), source,
+)
+    any(o -> o.source === source, definition.outputs) && return nothing
+    any(d -> d.source === source, definition.delayed_links) && return nothing
+    destination = nothing
+    for edge in definition.links
+        edge.source === source || continue
+        isnothing(destination) || return nothing
+        destination = edge.destination
+    end
+    return destination
 end
 
-function _prepared_node_outputs(nodes::NamedTuple, target)
-    groups = _allocate_all_node_outputs(values(nodes), target)
+function _prepared_node_outputs(nodes::NamedTuple, target, definition, execution)
+    groups = map(values(nodes)) do node
+        # Preserve explicit lane assignments and synchronization boundaries.
+        if !(execution isa GroupedStreamGraphExecution)
+            deferred = _deferred_outputs(_node_type(node), _node_name(node), definition)
+            isnothing(deferred) || return deferred
+        end
+        return _allocate_node_outputs(node, target)
+    end
     return NamedTuple{keys(nodes)}(groups)
 end
+
+_node_type(::_AdmittedGraphNode{Name,Node}) where {Name,Node} = Node
 
 function _endpoint_output(
     node_outputs::NamedTuple,
@@ -383,7 +403,9 @@ end
     direct = first(links)
     format = _validated_link_format(nodes, direct, "direct")
     source_values = _endpoint_output(node_outputs, direct.source)
-    _validate_graph_buffer(target, format, source_values)
+    # Deferred links have a validated format but no physical buffer.
+    source_values isa AbstractDeferredOutput ||
+        _validate_graph_buffer(target, format, source_values)
     _validate_direct_links!(
         nodes,
         node_outputs,
@@ -508,12 +530,16 @@ Base.@nospecializeinfer function _bound_value(
     @nospecialize(bindings::Tuple), node::Symbol, port::Symbol, role::Symbol,
 )
     for binding in bindings
-        _binding_key(binding) == (node, port) && return binding.values
+        _binding_key(binding) == (node, port) || continue
+        value = binding.values
+        return value isa AbstractDeferredOutput ? _resolve_input(value, bindings) : value
     end
     message = role === :input ? "frame-data input $node => $port is unconnected" :
         "sparse parameter $node => $port is unbound"
     throw(AlgorithmGraphError(message))
 end
+
+function _resolve_input end
 
 function _bind_ports(node, contracts, bindings, role)
     names = _port_names(contracts)
@@ -815,7 +841,7 @@ function _prepare_algorithm_graph(
     admitted_nodes = _admitted_graph_nodes(definition)
     _validate_parameters!(admitted_nodes, definition.parameters, target)
 
-    node_outputs = _prepared_node_outputs(admitted_nodes, target)
+    node_outputs = _prepared_node_outputs(admitted_nodes, target, definition, execution)
     prepared_inputs = _prepared_graph_inputs(definition, admitted_nodes, target)
     _validate_direct_links!(
         admitted_nodes,
@@ -909,7 +935,7 @@ end
     prepare_algorithm_graph(definition; reuse=nothing, target=HostComputeDevice(), execution=nothing)
 
 Admit every node's fixed ports, validate all exact formats and connections,
-allocate intermediate and delayed storage, then prepare every node against its
+allocate required intermediate and delayed storage, then prepare every node against its
 exact frame-data buffers and startup sparse parameters in one concrete
 single-writer graph owner. Direct dependencies determine a fixed topological
 order, with declaration order breaking ties among ready nodes; direct cycles
