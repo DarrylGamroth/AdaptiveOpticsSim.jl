@@ -52,6 +52,7 @@ import ..Backends:
     backend_maximum_value,
     begin_kernel_phase,
     compute_device,
+    copyto_backend_async!,
     enqueue_fft_plan!,
     execute_fft_plan!,
     execution_style,

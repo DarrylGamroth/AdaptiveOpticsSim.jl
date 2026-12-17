@@ -432,15 +432,8 @@ end
 
 @inline grouped_staging_buffer(wfs::BiOEdgeWFS, out::AbstractMatrix) = bi_o_edge_propagation_workspace(wfs).intensity
 
-function accumulate_bi_o_edge_asterism_intensity!(::ScalarCPUStyle, wfs::BiOEdgeWFS, pupil::PupilFunction, ast::Asterism)
-    count = length(ast.sources)
-    stack = grouped_stack_view(ensure_bi_o_edge_asterism_stack!(wfs, count), count)
-    intensity = bi_o_edge_propagation_workspace(wfs).intensity
-    return accumulate_grouped_sources!(ScalarCPUStyle(), wfs, intensity,
-        stack, ast.sources, bi_o_edge_intensity!, wfs, pupil)
-end
-
-function accumulate_bi_o_edge_asterism_intensity!(style::AcceleratorStyle, wfs::BiOEdgeWFS, pupil::PupilFunction, ast::Asterism)
+function accumulate_bi_o_edge_asterism_intensity!(style::AbstractExecutionStyle,
+    wfs::BiOEdgeWFS, pupil::PupilFunction, ast::Asterism)
     count = length(ast.sources)
     stack = grouped_stack_view(ensure_bi_o_edge_asterism_stack!(wfs, count), count)
     intensity = bi_o_edge_propagation_workspace(wfs).intensity

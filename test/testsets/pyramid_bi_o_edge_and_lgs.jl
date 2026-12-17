@@ -1,3 +1,5 @@
+test_grouped_sources(CPUBackend())
+
 @testset "Pyramid centering-factor precision" begin
     for T in (Float32, Float64), n in (8, 31, 512, 1024)
         phasor = Matrix{Complex{T}}(undef, n, n)

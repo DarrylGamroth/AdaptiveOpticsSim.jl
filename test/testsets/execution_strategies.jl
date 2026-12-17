@@ -8,8 +8,7 @@ import KernelAbstractions
                 (Detectors.DetectorDirectStrategy, Detectors.DetectorHostMirrorStrategy,
                  Detectors.DetectorEnqueuedNoise)),
             (WavefrontSensors.AbstractGroupedAccumulationStrategy,
-                (WavefrontSensors.GroupedDirectAccumulateStrategy,
-                 WavefrontSensors.GroupedStackReduceStrategy,
+                (WavefrontSensors.GroupedStackReduceStrategy,
                  WavefrontSensors.GroupedStaged2DStrategy)),
             (WavefrontSensors.AbstractPyramidModulationPropagationStrategy,
                 (WavefrontSensors.PyramidPupilTiltStrategy,)))

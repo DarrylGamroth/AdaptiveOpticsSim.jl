@@ -507,47 +507,18 @@ end
         @test size(AdaptiveOpticsSim.WavefrontSensors.grouped_stack_view(stack, 2), 3) == 2
         grouped_tel = Telescope(resolution=8, diameter=8.0, central_obstruction=0.0)
         grouped_wfs = ShackHartmannWFS(grouped_tel; n_lenslets=2, n_pix_subap=2)
-        grouped_sources = [1.0, 2.0, 3.0]
-        function fill_grouped_stage!(dest, scale, value)
-            fill!(dest, scale * value)
-            return dest
+        for style in (SCALAR_CPU_STYLE, KA_CPU_STYLE),
+                strategy in (WavefrontSensors.GroupedStackReduceStrategy(),
+                    WavefrontSensors.GroupedStaged2DStrategy())
+            image = zeros(2, 5)
+            out = similar(image)
+            planes = similar(out, 2, 5, 4)
+            weights = (3, 1, 5)
+            check_grouped_storage!(image, out, planes, weights) do
+                WavefrontSensors.accumulate_grouped_sources!(strategy, style,
+                    grouped_wfs, out, planes, weights, grouped_test_render!, image)
+            end
         end
-        scalar_accum = zeros(Float64, 2, 2)
-        scalar_stack = zeros(Float64, 2, 2, length(grouped_sources))
-        AdaptiveOpticsSim.WavefrontSensors.accumulate_grouped_sources!(
-            AdaptiveOpticsSim.WavefrontSensors.GroupedStackReduceStrategy(),
-            SCALAR_CPU_STYLE, grouped_wfs,
-            scalar_accum, scalar_stack, grouped_sources, fill_grouped_stage!, 2.0)
-        @test scalar_accum == fill(12.0, 2, 2)
-        ka_accum = zeros(Float64, 2, 2)
-        ka_stack = zeros(Float64, 2, 2, length(grouped_sources))
-        AdaptiveOpticsSim.WavefrontSensors.accumulate_grouped_sources!(
-            AdaptiveOpticsSim.WavefrontSensors.GroupedStackReduceStrategy(),
-            KA_CPU_STYLE, grouped_wfs,
-            ka_accum, ka_stack, grouped_sources, fill_grouped_stage!, 2.0)
-        @test ka_accum == scalar_accum
-        staged_scalar = zeros(Float64, 2, 2)
-        staged_scalar_stack = zeros(Float64, 2, 2, length(grouped_sources))
-        AdaptiveOpticsSim.WavefrontSensors.accumulate_grouped_sources!(
-            AdaptiveOpticsSim.WavefrontSensors.GroupedStaged2DStrategy(),
-            SCALAR_CPU_STYLE, grouped_wfs,
-            staged_scalar, staged_scalar_stack, grouped_sources, fill_grouped_stage!, 3.0)
-        @test staged_scalar == fill(18.0, 2, 2)
-        staged_ka = zeros(Float64, 2, 2)
-        staged_ka_stack = zeros(Float64, 2, 2, length(grouped_sources))
-        AdaptiveOpticsSim.WavefrontSensors.accumulate_grouped_sources!(
-            AdaptiveOpticsSim.WavefrontSensors.GroupedStaged2DStrategy(),
-            KA_CPU_STYLE, grouped_wfs,
-            staged_ka, staged_ka_stack, grouped_sources, fill_grouped_stage!, 3.0)
-        @test staged_ka == staged_scalar
-        dispatch_accum = zeros(Float64, 2, 2)
-        dispatch_stack = zeros(Float64, 2, 2, length(grouped_sources))
-        @test AdaptiveOpticsSim.WavefrontSensors.grouped_accumulation_strategy(KA_CPU_STYLE, grouped_wfs) isa
-            AdaptiveOpticsSim.WavefrontSensors.GroupedStackReduceStrategy
-        AdaptiveOpticsSim.WavefrontSensors.accumulate_grouped_sources!(
-            KA_CPU_STYLE, grouped_wfs, dispatch_accum, dispatch_stack,
-            grouped_sources, fill_grouped_stage!, 1.0)
-        @test dispatch_accum == fill(6.0, 2, 2)
 
         mask = Bool[1 0; 1 1]
         values = [1.0 2.0; 3.0 4.0]

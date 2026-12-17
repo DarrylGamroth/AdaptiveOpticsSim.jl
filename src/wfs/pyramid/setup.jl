@@ -540,15 +540,8 @@ end
 
 @inline grouped_staging_buffer(wfs::PyramidWFS, out::AbstractMatrix) = pyramid_propagation_workspace(wfs).intensity
 
-function accumulate_pyramid_asterism_intensity!(::ScalarCPUStyle, wfs::PyramidWFS, pupil::PupilFunction, ast::Asterism)
-    count = length(ast.sources)
-    stack = grouped_stack_view(ensure_pyramid_asterism_stack!(wfs, count), count)
-    intensity = pyramid_propagation_workspace(wfs).intensity
-    return accumulate_grouped_sources!(ScalarCPUStyle(), wfs, intensity,
-        stack, ast.sources, pyramid_intensity!, wfs, pupil)
-end
-
-function accumulate_pyramid_asterism_intensity!(style::AcceleratorStyle, wfs::PyramidWFS, pupil::PupilFunction, ast::Asterism)
+function accumulate_pyramid_asterism_intensity!(style::AbstractExecutionStyle,
+    wfs::PyramidWFS, pupil::PupilFunction, ast::Asterism)
     count = length(ast.sources)
     stack = grouped_stack_view(ensure_pyramid_asterism_stack!(wfs, count), count)
     intensity = pyramid_propagation_workspace(wfs).intensity
@@ -585,18 +578,8 @@ accumulate_pyramid_spectral_intensity!(style::AbstractExecutionStyle,
     wfs::PyramidWFS, pupil::PupilFunction, src::SpectralSource) =
     accumulate_pyramid_spectral_intensity!(style, wfs, pupil, src, nothing)
 
-function accumulate_pyramid_extended_intensity!(::ScalarCPUStyle, out::AbstractMatrix, wfs::PyramidWFS,
-    pupil::PupilFunction, src::ExtendedSource)
-    ast = extended_source_asterism(src)
-    if length(ast.sources) == 1
-        return pyramid_intensity!(out, wfs, pupil, ast.sources[1])
-    end
-    count = length(ast.sources)
-    stack = grouped_stack_view(ensure_pyramid_asterism_stack!(wfs, count), count)
-    return accumulate_grouped_sources!(ScalarCPUStyle(), wfs, out, stack, ast.sources, pyramid_intensity!, wfs, pupil)
-end
-
-function accumulate_pyramid_extended_intensity!(style::AcceleratorStyle, out::AbstractMatrix, wfs::PyramidWFS,
+function accumulate_pyramid_extended_intensity!(style::AbstractExecutionStyle,
+    out::AbstractMatrix, wfs::PyramidWFS,
     pupil::PupilFunction, src::ExtendedSource)
     ast = extended_source_asterism(src)
     if length(ast.sources) == 1

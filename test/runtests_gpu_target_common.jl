@@ -59,6 +59,7 @@ include("layered_fresnel.jl")
 include("optical_train_graph.jl")
 include("shack_hartmann_fourier.jl")
 include("lift_convolution.jl")
+include("grouped_sources.jl")
 include("physical_replay.jl")
 include(normpath(joinpath(@__DIR__, "..", "benchmarks", "support", "revolt_like_hil_common.jl")))
 include(normpath(joinpath(@__DIR__, "..", "scripts", "gpu_builder_contract.jl")))
@@ -155,6 +156,9 @@ function require_backend_target!(::Type{B}) where {B<:Backends.AbstractGPUBacken
     return nothing
 end
 
+grouped_allocation_stats(::Type{Backends.CUDABackendTag}) = CUDA.CUDACore.alloc_stats
+grouped_allocation_stats(::Type{Backends.AMDGPUBackendTag}) = AMDGPU.alloc_stats
+
 function run_gpu_backend_target(::Type{B}) where {B<:Backends.AbstractGPUBackendTag}
     require_backend_target!(B)
     @testset "$(backend_label(B)) hardware target" begin
@@ -167,6 +171,7 @@ function run_gpu_backend_target(::Type{B}) where {B<:Backends.AbstractGPUBackend
         layered_graph_checks(Backends.gpu_backend_array_type(B))
         test_optical_train_graph(backend_selector(B))
         run_captured_wfs_replay_smoke(B)
+        test_grouped_sources(backend_selector(B), grouped_allocation_stats(B))
         run_pyramid_fft_checks(Backends.gpu_backend_array_type(B))
         run_shack_hartmann_sampling_parity(B)
         test_sh_fourier_sampling(Backends.gpu_backend_array_type(B))

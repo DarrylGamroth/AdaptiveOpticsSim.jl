@@ -37,7 +37,7 @@ const DETECTOR_TEST_SUITE_NAMES = (
 # `Pkg.test()` remains the deterministic composition gate.
 const TEST_SUITE_SPECS = (
     TestSuiteSpec("ka-cpu", "ka_cpu_matrix.jl";
-        fixtures=("ka_cpu_style_fixture.jl", "atmosphere_axes.jl")),
+        fixtures=("ka_cpu_style_fixture.jl", "atmosphere_axes.jl", "grouped_sources.jl")),
     TestSuiteSpec("tomography", "tomography.jl"),
     TestSuiteSpec("quality", "testsets/quality.jl"),
     TestSuiteSpec(
@@ -204,7 +204,7 @@ const TEST_SUITE_SPECS = (
     TestSuiteSpec(
         "wfs-pyramid-bi-o-edge",
         "testsets/pyramid_bi_o_edge_and_lgs.jl",
-        fixtures=("ka_cpu_style_fixture.jl", "sodium_layer_profile_wfs.jl"),
+        fixtures=("ka_cpu_style_fixture.jl", "sodium_layer_profile_wfs.jl", "grouped_sources.jl"),
     ),
     TestSuiteSpec(
         "wfs-zernike-curvature",

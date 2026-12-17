@@ -2,7 +2,6 @@
 abstract type AbstractGroupedAccumulationStrategy end
 
 struct GroupedStackReduceStrategy <: AbstractGroupedAccumulationStrategy end
-struct GroupedDirectAccumulateStrategy <: AbstractGroupedAccumulationStrategy end
 struct GroupedStaged2DStrategy <: AbstractGroupedAccumulationStrategy end
 
 @kernel function reduce_grouped_stack_kernel!(out, stack, count::Int, n1::Int, n2::Int)
@@ -34,7 +33,7 @@ end
 
 @inline grouped_accumulation_strategy(::Type{<:AbstractExecutionStyle}, ::Type{<:AbstractWFS}) = GroupedStackReduceStrategy()
 
-function reduce_grouped_stack!(::ScalarCPUStyle, out::AbstractMatrix, stack::AbstractArray{T,3}, count::Int) where {T}
+function _enqueue_grouped_reduction!(::ScalarCPUStyle, out, stack, count)
     fill!(out, zero(eltype(out)))
     @inbounds for idx in 1:count
         out .+= @view(stack[:, :, idx])
@@ -42,8 +41,16 @@ function reduce_grouped_stack!(::ScalarCPUStyle, out::AbstractMatrix, stack::Abs
     return out
 end
 
-function reduce_grouped_stack!(style::AcceleratorStyle, out::AbstractMatrix, stack::AbstractArray{T,3}, count::Int) where {T}
-    launch_kernel!(style, reduce_grouped_stack_kernel!, out, stack, count, size(out, 1), size(out, 2); ndrange=size(out))
+function _enqueue_grouped_reduction!(style::AcceleratorStyle, out, stack, count)
+    launch_kernel_async!(style, reduce_grouped_stack_kernel!, out, stack, count,
+        size(out, 1), size(out, 2); ndrange=size(out))
+    return out
+end
+
+function reduce_grouped_stack!(style::AbstractExecutionStyle, out::AbstractMatrix,
+        stack::AbstractArray{T,3}, count::Int) where {T}
+    _enqueue_grouped_reduction!(style, out, stack, count)
+    synchronize_backend!(style)
     return out
 end
 
@@ -53,51 +60,38 @@ function reduce_grouped_blocks!(style::AcceleratorStyle, out::AbstractArray{T,3}
     return out
 end
 
-@inline function accumulate_grouped_sources!(::GroupedStackReduceStrategy, ::ScalarCPUStyle, wfs::AbstractWFS,
-    out::AbstractMatrix, stack::AbstractArray{T,3}, sources, render!, args...) where {T}
-    count = length(sources)
-    @inbounds for idx in eachindex(sources)
-        render!(@view(stack[:, :, idx]), args..., sources[idx])
-    end
-    return reduce_grouped_stack!(ScalarCPUStyle(), out, stack, count)
-end
-
-@inline function accumulate_grouped_sources!(::GroupedStackReduceStrategy, style::AcceleratorStyle, wfs::AbstractWFS,
-    out::AbstractMatrix, stack::AbstractArray{T,3}, sources, render!, args...) where {T}
-    count = length(sources)
-    @inbounds for idx in eachindex(sources)
-        render!(@view(stack[:, :, idx]), args..., sources[idx])
-    end
-    return reduce_grouped_stack!(style, out, stack, count)
-end
-
-@inline function accumulate_grouped_sources!(style::S, wfs::W, out::AbstractMatrix,
-    stack::AbstractArray{T,3}, sources, render!, args...) where {S<:AbstractExecutionStyle,W<:AbstractWFS,T}
+@inline function accumulate_grouped_sources!(style::AbstractExecutionStyle,
+        wfs::AbstractWFS, out, stack, sources, render!, args...)
     strategy = grouped_accumulation_strategy(style, wfs)
-    return accumulate_grouped_sources!(
-        strategy, style, wfs, out, stack, sources, render!, args...)
+    return accumulate_grouped_sources!(strategy, style, wfs, out, stack,
+        sources, render!, args...)
+end
+
+@inline function accumulate_grouped_sources!(strategy::AbstractGroupedAccumulationStrategy,
+        style::AbstractExecutionStyle, wfs::AbstractWFS, out::AbstractMatrix,
+        stack::AbstractArray{T,3}, sources, render!, args...) where {T}
+    _render_grouped_sources!(strategy, wfs, out, stack, sources, render!, args...)
+    return reduce_grouped_stack!(style, out, stack, length(sources))
+end
+
+@inline function _render_grouped_sources!(::GroupedStackReduceStrategy, wfs, out,
+        stack, sources, render!, args...)
+    @inbounds for idx in eachindex(sources)
+        render!(@view(stack[:, :, idx]), args..., sources[idx])
+    end
+    return stack
 end
 
 @inline grouped_staging_buffer(wfs::AbstractWFS, out::AbstractMatrix) = out
 
-@inline function accumulate_grouped_sources!(::GroupedStaged2DStrategy, ::ScalarCPUStyle, wfs::W,
-    out::AbstractMatrix, stack::AbstractArray{T,3}, sources, render!, args...) where {W<:AbstractWFS,T}
-    count = length(sources)
+@inline function _render_grouped_sources!(::GroupedStaged2DStrategy, wfs, out,
+        stack, sources, render!, args...)
     stage = grouped_staging_buffer(wfs, out)
     @inbounds for idx in eachindex(sources)
         render!(stage, args..., sources[idx])
-        copyto!(@view(stack[:, :, idx]), stage)
+        # The next render reuses stage on this stream. A synchronous HIP
+        # copy here would invalidate capture before the reduction.
+        copyto_backend_async!(@view(stack[:, :, idx]), stage)
     end
-    return reduce_grouped_stack!(ScalarCPUStyle(), out, stack, count)
-end
-
-@inline function accumulate_grouped_sources!(::GroupedStaged2DStrategy, style::AcceleratorStyle, wfs::W,
-    out::AbstractMatrix, stack::AbstractArray{T,3}, sources, render!, args...) where {W<:AbstractWFS,T}
-    count = length(sources)
-    stage = grouped_staging_buffer(wfs, out)
-    @inbounds for idx in eachindex(sources)
-        render!(stage, args..., sources[idx])
-        copyto!(@view(stack[:, :, idx]), stage)
-    end
-    return reduce_grouped_stack!(style, out, stack, count)
+    return stack
 end
