@@ -26,6 +26,44 @@ struct ROCPyramidFFT{W,C}
     callbacks::Union{Nothing,C}
 end
 
+struct PackedPyramidFFT end
+
+function WavefrontSensors._pyramid_batch_policy(
+        style::Backends.AcceleratorStyle{AMDGPU.ROCBackend},
+        field::AMDGPU.ROCMatrix{ComplexF32}, points, plane_bytes, resolution)
+    # Two 16-plane stacks replace the native 32-plane stack at the measured
+    # crossover. Require at least half the first-axis transforms to be dead.
+    split = size(field) == (512, 512) && points == 96 && resolution <= 256
+    limit = split ? 16 : WavefrontSensors._PYRAMID_ACCELERATOR_MODULATION_BATCH_LIMIT
+    budget = WavefrontSensors._PYRAMID_ACCELERATOR_MODULATION_BATCH_BUDGET_BYTES
+    return (; limit, budget, fft=split ? PackedPyramidFFT() : style)
+end
+
+function WavefrontSensors._pyramid_fft_layout(
+        style::Backends.AcceleratorStyle{AMDGPU.ROCBackend},
+        field::AMDGPU.ROCMatrix{ComplexF32}, count, stack_bytes)
+    dims = (size(field)..., count)
+    return _prefer_transposed_fft(dims, eltype(field), stack_bytes) ? PackedPyramidFFT() : style
+end
+
+WavefrontSensors._prepare_pyramid_modulation_fft(::PackedPyramidFFT, stack, points, width) =
+    _prepare_roc_pyramid_fft(stack, width)
+
+WavefrontSensors._pyramid_fft_work_bytes(plan::Union{PreparedInplaceROCFFT,
+    AMDGPU.rocFFT.ROCFFTPlan}) = sizeof(plan.workarea)
+
+function WavefrontSensors._pyramid_fft_storage(ws::ROCPyramidFFT)
+    tiled = WavefrontSensors._pyramid_fft_storage(ws.tiled)
+    cb = ws.callbacks
+    isnothing(cb) && return tiled
+    # The intensity planes alias the consumed spectrum. Only the private
+    # callback plans can add storage beyond the tiled implementation.
+    plans = (tiled.plans..., cb.forward, cb.backward)
+    isnothing(cb.intensity) && return (; tiled..., callbacks=:mask, plans)
+    return (; tiled..., callbacks=:intensity, intensity_bytes=sizeof(cb.intensity.planes),
+        plans=(plans..., cb.intensity.inverse))
+end
+
 Base.include_dependency(joinpath(@__DIR__, "pyramid.hip"))
 const PYRAMID_SOURCE = read(joinpath(@__DIR__, "pyramid.hip"), String)
 

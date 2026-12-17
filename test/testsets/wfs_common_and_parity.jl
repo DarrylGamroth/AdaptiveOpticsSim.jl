@@ -38,6 +38,33 @@ struct CommonContractWFS <: WavefrontSensors.AbstractWFS end
     @test @allocated(measurement_storage(measurement)) == 0
 end
 
+@testset "Pyramid batch limits and owned storage" begin
+    W = WavefrontSensors
+    field = zeros(ComplexF32, 32, 32)
+    style = Backends.ScalarCPUStyle()
+    choice = W._pyramid_batch_selection(style, field, 37, 12)
+    @test choice.count == 1
+    @test choice.stack_bytes == sizeof(field)
+    @test_throws InvalidConfiguration W._pyramid_batch_selection(style, field, 37, 33)
+
+    # Exercise retained FFT families on the host without allocating a large stack.
+    for columns in (nothing, 12)
+        stack = zeros(ComplexF32, 32, 32, 2)
+        fft, bfft, workspace = W._prepare_pyramid_transpose_fft(stack, columns)
+        batch = W.PyramidModulationBatchWorkspace(stack, zeros(ComplexF32, 12, 12),
+            ones(Float32, 6), fft, bfft, 2, workspace)
+        resized = W._resize_pyramid_modulation_batch(batch, similar(field, 35, 35))
+        @test typeof(resized) === typeof(batch)
+        @test resized.pupil_phase === batch.pupil_phase
+        @test resized.operating_weights === batch.operating_weights
+        @test pointer(resized.fft_workspace.forward_input) == pointer(resized.field_stack)
+        @test resized.fft_workspace.field_stack !== workspace.field_stack
+        bytes = W._pyramid_batch_storage(resized)
+        @test bytes.owned_bytes == 2 * 35^2 * 2 * 8 + 12^2 * 8 + 6 * 4
+        @test isnothing(bytes.work_bytes) && isnothing(bytes.total_bytes)
+    end
+end
+
 @testset "WFS convention controls" begin
     tel = Telescope(resolution=32, diameter=8.0, central_obstruction=0.0)
     pupil = PupilFunction(tel)

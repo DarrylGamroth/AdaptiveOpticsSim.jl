@@ -16,10 +16,17 @@ function trial_store(timing, checks, root, target)
     flush(stdout)
     # Recapture only the control. The candidate uses production dispatch.
     control = recapture(configured_graph(root, target), ComplexRate)
-    combined = configured_graph(root, target)
+    prepared = @timed configured_graph(root, target)
+    combined = prepared.value
     batch = pyramid_owner(combined).prepared.workspace.modulation_batch
     store = batch.fft_workspace.callbacks.intensity
     @assert !isnothing(store)
+    println(basename(root), " second graph preparation ", prepared.time, " s, ",
+        prepared.bytes, " host bytes, ", prepared.compile_time, " s compilation")
+    @show size(batch.field_stack) size(batch.pupil_phase)
+    if isdefined(W, :_pyramid_batch_storage)
+        @show W._pyramid_batch_storage(batch)
+    end
     compare!(timing, checks, basename(root), (; control, combined), store)
 end
 

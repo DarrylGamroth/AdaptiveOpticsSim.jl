@@ -284,8 +284,8 @@ end
 # Query rocFFT at preparation without allocating the candidate work buffers.
 # create_plan returns an uncached handle and its required byte count. Only
 # the selected layout gets Julia plans and persistent device storage.
-function _fft_work_bytes(stack, direction, axes)
-    handle, bytes = AMDGPU.rocFFT.create_plan(direction, size(stack), eltype(stack), true, axes)
+function _fft_work_bytes(dims, T, direction, axes)
+    handle, bytes = AMDGPU.rocFFT.create_plan(direction, dims, T, true, axes)
     AMDGPU.rocFFT.rocfft_plan_destroy(handle)
     return bytes
 end
@@ -294,14 +294,18 @@ Optics._prefer_separable_fresnel(::AMDGPU.ROCArray{ComplexF32,2}) = true
 
 function Backends._prefer_transposed_fft(values::AMDGPU.ROCArray{T,N}) where {T<:Union{ComplexF32,ComplexF64},N}
     N in (2, 3) && size(values, 1) == size(values, 2) || return false
+    return _prefer_transposed_fft(size(values), T, sizeof(values))
+end
+
+function _prefer_transposed_fft(dims, T, stack_bytes)
     fft = AMDGPU.rocFFT
     isdefined(fft, :create_plan) || return false
     fft.rocfft_setup_once()
     directions = (fft.rocfft_transform_type_complex_forward, fft.rocfft_transform_type_complex_inverse)
     # One transposed buffer replaces the full-plane work buffers of both
     # native plans. Query on the actual device before allocating any of them.
-    return all(d -> _fft_work_bytes(values, d, (1, 2)) >= sizeof(values), directions) &&
-        all(d -> iszero(_fft_work_bytes(values, d, (1,))), directions)
+    return all(d -> _fft_work_bytes(dims, T, d, (1, 2)) >= stack_bytes, directions) &&
+        all(d -> iszero(_fft_work_bytes(dims, T, d, (1,))), directions)
 end
 
 function WavefrontSensors._sh_fourier_rows_per_thread(
@@ -314,30 +318,6 @@ function WavefrontSensors._sh_fourier_rows_per_thread(
         iszero(rem(rows, n)) && return Val(n)
     end
     return Val(1)
-end
-
-# At this size rocFFT needs no native work buffer. Two 16-plane stacks
-# use the same storage as the native 32-plane stack. Qualify the split
-# only when at least half the first-axis transforms can be omitted.
-_split_pyramid_batch(field, points, resolution) = size(field, 1) == size(field, 2) == 512 &&
-    points == 96 && resolution <= 256
-
-function WavefrontSensors._pyramid_modulation_batch_limit(
-    ::Backends.AcceleratorStyle{AMDGPU.ROCBackend},
-    field::AbstractMatrix{ComplexF32}, points::Int, ::Int, resolution::Int,
-)
-    return _split_pyramid_batch(field, points, resolution) ? 16 :
-        WavefrontSensors._PYRAMID_ACCELERATOR_MODULATION_BATCH_LIMIT
-end
-
-function WavefrontSensors._prepare_pyramid_modulation_fft(
-    ::Backends.AcceleratorStyle{AMDGPU.ROCBackend},
-    stack::AMDGPU.ROCArray{ComplexF32,3}, points::Int, resolution::Int,
-)
-    transpose = _split_pyramid_batch(stack, points, resolution) || Backends._prefer_transposed_fft(stack)
-    return transpose ?
-        _prepare_roc_pyramid_fft(stack, resolution) :
-        WavefrontSensors._prepare_pyramid_native_fft(stack)
 end
 
 function Backends.execute_fft_plan!(buffer::AMDGPU.ROCArray, plan::AMDGPU.rocFFT.ROCFFTPlan)

@@ -803,8 +803,15 @@ function run_pyramid_fft_checks(BackendArray)
         stack = BackendArray(input)
         style = Backends.execution_style(stack)
         # Exercise partial tiles even when the device selects native 2-D plans.
-        plans = n == 35 ? WavefrontSensors._prepare_pyramid_transpose_fft(stack) :
-            WavefrontSensors._prepare_pyramid_modulation_fft(style, stack, size(stack, 3), n)
+        plans = if n == 35
+            WavefrontSensors._prepare_pyramid_transpose_fft(stack)
+        else
+            choice = WavefrontSensors._pyramid_batch_selection(style,
+                similar(stack, n, n), size(stack, 3), n)
+            @test choice.stack_bytes == sizeof(stack)
+            WavefrontSensors._prepare_pyramid_modulation_fft(
+                choice.fft, stack, size(stack, 3), n)
+        end
         fft_plan, bfft_plan, workspace = plans
         batch = (; field_stack=stack, batch_size=size(stack, 3), fft_plan, bfft_plan)
         copyto!(stack, input)

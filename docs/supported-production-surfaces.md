@@ -138,9 +138,18 @@ The qualified fine `(FFT side, points)` pairs `(2880, 192)` and `(3072, 256)`
 use sixteen-point tiles and a 1536 MiB main field-stack bound. The 2880 case
 also retains transposed frequency planes between axis FFTs; its additional
 transposed stack is outside that bound. FFT layout and tile size are selected
-at preparation. Resizing retains the prepared layout family; fresh preparation
-applies the backend policy again. The [fine FFT investigation](../benchmarks/results/platform/2026-10-22-fft-layout/README.md)
+at preparation. Resizing retains the prepared layout family and divisor.
+If the new grid cannot accommodate that batch, preparation throws
+`InvalidConfiguration` before replacing the live buffers. Prepare a new
+sensor to select a different batch. The [fine FFT investigation](../benchmarks/results/platform/2026-10-22-fft-layout/README.md)
 records timing, direct workspace storage, calibration and closed-loop parity.
+
+The [batch workspace report](../benchmarks/results/platform/2026-12-16-pyramid-workspace/README.md)
+counts the field stack, any transposed spectrum, pupil phase and operating
+weights once each. It lists packed input and intensity views separately.
+The total includes FFT work areas where the provider exposes them. It
+excludes the other sensor buffers and driver allocations.
+
 Accelerator Pyramid propagation stores each physical pupil tilt as two separable
 complex factor arrays, computes the common OPD phasor once per pupil propagation,
 and reuses mask values across modulation planes. These implementation choices

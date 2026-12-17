@@ -156,3 +156,85 @@ end
         Backends.launch_kernel!, Backends.execute_fft_plan!)
     @test Array(stack) ≈ n^2 .* expected rtol=5e-6
 end
+
+@testset "Pyramid batch selection and resize on AMDGPU" begin
+    W = WavefrontSensors
+    ext = Base.get_extension(AdaptiveOpticsSim, :AdaptiveOpticsSimAMDGPUExt)
+    field = AMDGPU.zeros(ComplexF32, 512, 512)
+    style = Backends.execution_style(field)
+    split = W._pyramid_batch_selection(style, field, 96, 256)
+    @test split.count == 16
+    @test split.fft isa ext.PackedPyramidFFT
+    @test W._pyramid_batch_selection(style, field, 96, 257).count == 32
+    @test W._pyramid_batch_selection(style, field, 97, 256).count == 1
+    batch = W._pyramid_batch_workspace(field, split, similar(field, 256, 256),
+        AMDGPU.ones(Float32, 96))
+    ws = batch.fft_workspace
+    bytes = W._pyramid_batch_storage(batch)
+    @test bytes.layout === :transposed
+    @test bytes.views.packed_bytes == 512 * 256 * 16 * 8
+    @test bytes.stack_bytes == bytes.spectrum_bytes == split.stack_bytes
+    @test bytes.owned_bytes == 2 * 512^2 * 16 * 8 + 256^2 * 8 + 96 * 4
+    @test bytes.total_bytes == bytes.owned_bytes + bytes.work_bytes
+    @test pointer(ws.tiled.forward_input) == pointer(batch.field_stack)
+    if !isnothing(ws.callbacks)
+        @test bytes.callbacks === :intensity
+        @test bytes.views.intensity_bytes == 512^2 * 16 * 4
+        @test pointer(ws.callbacks.intensity.planes) == pointer(ws.tiled.field_stack)
+    end
+
+    # Removing padding disables callbacks. Restoring it must bind the new stack.
+    small = W._resize_pyramid_modulation_batch(batch, similar(field, 256, 256))
+    @test W._pyramid_batch_storage(small).layout === :transposed
+    @test W._pyramid_batch_storage(small).callbacks === :none
+    restored = W._resize_pyramid_modulation_batch(small, field)
+    @test W._pyramid_batch_storage(restored) == bytes
+    @test restored.pupil_phase === batch.pupil_phase
+    @test restored.operating_weights === batch.operating_weights
+    @test pointer(restored.fft_workspace.tiled.forward_input) == pointer(restored.field_stack)
+
+    tel = Telescope(; resolution=16, diameter=8, T=Float32, backend=AMDGPUBackend())
+    pupil = PupilFunction(tel)
+    sensor = PyramidWFS(tel; pupil_samples=4, modulation_points=32, T=Float32)
+    propagation = W.pyramid_propagation_workspace(sensor)
+    original = propagation.modulation_batch
+    binding = W._pyramid_modulation_batch_workspace_binding(original)
+    old_field, revision = propagation.field, propagation.revision
+    source = Source(; band=:I, magnitude=0, T=Float32)
+    image = similar(propagation.intensity)
+    W.pyramid_intensity!(image, sensor, pupil, source)
+    reference = Array(image)
+    @test sum(reference) > 0
+    @test original.batch_size == 32
+    # 32 planes just exceed the 256 MiB main-stack budget on the larger grid.
+    @test_throws InvalidConfiguration W.ensure_pyramid_buffers!(sensor, 1025, pupil)
+    @test propagation.field === old_field
+    @test propagation.revision == revision
+    @test W._pyramid_modulation_batch_workspace_binding(propagation.modulation_batch) === binding
+    W.ensure_pyramid_buffers!(sensor, 48, pupil)
+    updated = propagation.modulation_batch
+    @test propagation.revision == revision + 1
+    @test updated.pupil_phase === original.pupil_phase
+    @test size(updated.field_stack) == (48, 48, 32)
+    storage = W._pyramid_batch_storage(updated)
+    @test storage.layout === :native
+    @test storage.work_bytes == sizeof(updated.fft_plan.workarea) +
+        sizeof(updated.bfft_plan.workarea)
+    @test storage.total_bytes == storage.owned_bytes + storage.work_bytes
+
+    # Return to the original sampling through the ordinary optical entry point.
+    fill!(image, Float32(NaN))
+    W.pyramid_intensity!(image, sensor, pupil, source)
+    @test propagation.revision == revision + 2
+    @test Array(image) ≈ reference rtol=5f-6
+
+    # A native 2-D plan can retain nonzero work areas even when both
+    # transposed axes need none. Check the provider's actual allocations.
+    stack = AMDGPU.zeros(ComplexF32, 480, 480, 2)
+    forward, backward, native = W._prepare_pyramid_native_fft(stack)
+    direct = W.PyramidModulationBatchWorkspace(stack, similar(field, 16, 16),
+        AMDGPU.ones(Float32, 2), forward, backward, 2, native)
+    work = sizeof(forward.workarea) + sizeof(backward.workarea)
+    @test W._pyramid_batch_storage(direct).total_bytes ==
+        sizeof(stack) + 16^2 * 8 + 2 * 4 + work
+end
