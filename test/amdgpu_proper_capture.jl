@@ -8,6 +8,9 @@ AMDGPU.allowscalar(false)
 BLAS.set_num_threads(1)
 Backends.set_fft_provider_threads!(1)
 
+include("proper/camera_pixels.jl")
+check_camera_pixels(AMDGPU.ROCArray)
+
 function amdgpu_proper_definition(config, opd, amplitude; bindings=(;))
     node = proper_optical_train_node_factory(T=eltype(opd))(:optics, config, (;), bindings)
     return algorithm_graph((node,); name=:amdgpu_proper_capture,

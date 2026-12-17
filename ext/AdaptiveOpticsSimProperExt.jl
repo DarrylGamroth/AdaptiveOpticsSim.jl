@@ -281,13 +281,14 @@ struct OpticalTrainWorkspace{W,C,A,M,E}
     execution::E
 end
 
-struct OpticalTrainOwner{P,W,D,A,O,S}
+struct OpticalTrainOwner{P,W,D,A,O,S,F}
     plan::P
     workspace::W
     pupil_opd::D
     pupil_amplitude::A
     output::O
     surfaces::S
+    finish::F
 end
 
 _scalar_train(owner::OpticalTrainOwner) = owner
@@ -457,13 +458,14 @@ Base.@nospecializeinfer function _prepare_optical_train(
     end
     workspace = OpticalTrainWorkspace(wavefront, context, padded_opd, padded_amplitude,
         geometry.masks, nothing)
-    owner = OpticalTrainOwner(plan, workspace, inputs.pupil_opd, inputs.pupil_amplitude, outputs.output, geometry.surfaces)
+    owner = OpticalTrainOwner(plan, workspace, inputs.pupil_opd, inputs.pupil_amplitude,
+        outputs.output, geometry.surfaces, plan.output_quantity)
     execution = whole_train ? _prepare_train_execution(owner, target) : nothing
     if execution !== nothing
         workspace = OpticalTrainWorkspace(wavefront,context,padded_opd,padded_amplitude,
             geometry.masks,execution)
-        owner = OpticalTrainOwner(plan,workspace,inputs.pupil_opd,inputs.pupil_amplitude,
-            outputs.output,geometry.surfaces)
+        owner = OpticalTrainOwner(plan, workspace, inputs.pupil_opd, inputs.pupil_amplitude,
+            outputs.output, geometry.surfaces, plan.output_quantity)
     end
     return owner
 end
@@ -545,7 +547,7 @@ end
 function _step_train_execution!(owner, execution)
     train = _scalar_train(owner)
     _propagate_train_field!(owner, execution)
-    _finish_optical_train!(train.workspace.wavefront, train.output, train.plan.output_quantity)
+    _finish_optical_train!(train.workspace.wavefront, train.output, train.finish)
     return nothing
 end
 
@@ -576,6 +578,7 @@ include("proper_field_response.jl")
 include("proper_opd.jl")
 include("proper_spectrum.jl")
 include("proper_shared_prefix.jl")
+include("proper_pixels.jl")
 include("proper_prepared_train.jl")
 include("compiled_paths.jl")
 include("compiled_paths_node.jl")

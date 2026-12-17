@@ -157,6 +157,7 @@ struct _PixelIntegrationValidation{D,H,C}
     device::D
     host::H
     context::C
+    checked_on_write::Bool
 end
 
 struct _PixelIntegrationOwner{P,I,O,V}
@@ -187,7 +188,8 @@ function _pixel_integration_validation(target::AcceleratorComputeDevice)
     # device-to-host copy without a new allocation or a scalar device read.
     host = FixedSizeVector{UInt32,Vector{UInt32}}(undef, 1)
     fill!(host, UInt32(0))
-    return _PixelIntegrationValidation(device, host, Backends._current_device_execution_context(device))
+    context = Backends._current_device_execution_context(device)
+    return _PixelIntegrationValidation(device, host, context, false)
 end
 
 function prepare_graph_node(::Type{PixelIntegrationNode{T}}, config::PixelIntegrationNodeConfig,
@@ -207,49 +209,67 @@ function prepare_graph_node(::Type{PixelIntegrationNode{T}}, config::PixelIntegr
         _pixel_integration_validation(target))
 end
 
+# I[row, column] = Σ input[y, x] Δy Δx. Keep the source row innermost
+# and the multiplication order identical on the host and device.
+@inline function _integrated_flux(input, row, column, row_offsets, row_indices,
+        row_weights, column_offsets, column_indices, column_weights)
+    flux = zero(eltype(input))
+    @inbounds for x in column_offsets[column]:(column_offsets[column + 1] - 1),
+            y in row_offsets[row]:(row_offsets[row + 1] - 1)
+        flux += input[row_indices[y], column_indices[x]] * row_weights[y] * column_weights[x]
+    end
+    return flux
+end
+
+@inline _valid_pixel_flux(x) = isfinite(x) & (x >= zero(x))
+
 function _integrate_pixels!(::ScalarCPUStyle, owner::_PixelIntegrationOwner)
     input, output = owner.input, owner.output
-    all(x -> isfinite(x) && x >= 0, input) || throw(AlgorithmGraphError(
-        "pixel integration requires finite nonnegative cell-integrated flux"))
+    # Validate even cropped cells before mutating the destination. Reducing
+    # booleans allows SIMD without reassociating the floating-point sum.
+    valid = true
+    @inbounds @simd for i in eachindex(input)
+        valid &= _valid_pixel_flux(input[i])
+    end
+    _check_pixel_flux(valid)
     rows, columns = owner.plan.rows, owner.plan.columns
     for column in axes(output, 2), row in axes(output, 1)
-        flux = zero(eltype(output))
-        for x in columns.offsets[column]:(columns.offsets[column+1]-1),
-                y in rows.offsets[row]:(rows.offsets[row+1]-1)
-            flux += input[rows.indices[y],columns.indices[x]] * rows.weights[y] * columns.weights[x]
-        end
-        output[row,column] = flux
+        output[row, column] = _integrated_flux(input, row, column,
+            rows.offsets, rows.indices, rows.weights,
+            columns.offsets, columns.indices, columns.weights)
     end
     return nothing
+end
+
+@inline function _record_pixel_flux!(failure, value)
+    if !_valid_pixel_flux(value)
+        KernelAbstractions.@atomic failure[1] = UInt32(1)
+    end
+    return value
 end
 
 @kernel function _validate_pixel_integration_kernel!(failure, input)
     index = @index(Global, Linear)
     if index <= length(input)
-        value = input[index]
-        if !isfinite(value) || value < 0
-            KernelAbstractions.@atomic failure[1] = UInt32(1)
-        end
+        _record_pixel_flux!(failure, input[index])
     end
 end
 
 @kernel function _pixel_integration_kernel!(output, input, row_offsets, row_indices,
         row_weights, column_offsets, column_indices, column_weights)
     row, column = @index(Global, NTuple)
-    if row <= size(output,1) && column <= size(output,2)
-        flux = zero(eltype(output))
-        for x in column_offsets[column]:(column_offsets[column+1]-1),
-                y in row_offsets[row]:(row_offsets[row+1]-1)
-            flux += input[row_indices[y],column_indices[x]] * row_weights[y] * column_weights[x]
-        end
-        output[row,column] = flux
+    if row <= size(output, 1) && column <= size(output, 2)
+        output[row, column] = _integrated_flux(input, row, column, row_offsets,
+            row_indices, row_weights, column_offsets, column_indices, column_weights)
     end
 end
 
-function _enqueue_pixel_integration!(style::AcceleratorStyle, owner)
-    fill!(owner.validation.device, UInt32(0))
-    launch_kernel_async!(style, _validate_pixel_integration_kernel!,
-        owner.validation.device, owner.input; ndrange=length(owner.input))
+function _enqueue_pixel_integration!(style::AcceleratorStyle, owner, checked_on_write=false)
+    if !checked_on_write
+        fill!(owner.validation.device, UInt32(0))
+        launch_kernel_async!(style, _validate_pixel_integration_kernel!,
+            owner.validation.device, owner.input; ndrange=length(owner.input))
+    end
     rows, columns = owner.plan.rows, owner.plan.columns
     launch_kernel_async!(style, _pixel_integration_kernel!, owner.output, owner.input,
         rows.offsets, rows.indices, rows.weights,
@@ -277,7 +297,8 @@ end
 step_graph_node!(owner::_PixelIntegrationOwner) =
     _integrate_pixels!(execution_style(owner.output), owner)
 enqueue_captured_graph_node!(owner::_PixelIntegrationOwner) =
-    _enqueue_pixel_integration!(execution_style(owner.output), owner)
+    _enqueue_pixel_integration!(execution_style(owner.output), owner,
+        owner.validation.checked_on_write)
 function _enqueue_captured_graph_node_status!(owner::_PixelIntegrationOwner, context)
     validation = owner.validation
     Backends._copy_prepared_device_buffer!(context, parent(validation.host), validation.device)

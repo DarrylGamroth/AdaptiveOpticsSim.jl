@@ -385,7 +385,7 @@ function _enqueue_shared_train!(owner)
         _restore_wavefront_geometry!(train.workspace.wavefront, owner.geometry)
         Backends.copyto_backend_async!(train.workspace.wavefront.field, source)
         _enqueue_train_suffix!(branch, branch.owner, check)
-        _finish_optical_train!(train.workspace.wavefront, train.output, train.plan.output_quantity)
+        _finish_optical_train!(train.workspace.wavefront, train.output, train.finish)
     end
     return nothing
 end

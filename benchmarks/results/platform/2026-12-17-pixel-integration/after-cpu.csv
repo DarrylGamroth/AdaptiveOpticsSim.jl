@@ -1,0 +1,33 @@
+revision,device,graph,stage,block,host_bytes,device_calls,refresh,ns
+after,cpu,spiders-llowfs,graph,1,0,0,false,176273534 181768485 174675199 179542640
+after,cpu,spiders-llowfs,graph,2,0,0,false,174276447 173981472 181882157 174948931
+after,cpu,spiders-llowfs,graph,3,0,0,false,178332633 173779581 178297144 176169263
+after,cpu,spiders-llowfs,graph,4,0,0,false,175677078 179215030 182714519 183889578
+after,cpu,spiders-llowfs,terminal,1,0,0,false,1878301 1587665 1564421 1466157 1457300
+after,cpu,spiders-llowfs,terminal,2,0,0,false,1429187 1428776 1449485 1448533 1513957
+after,cpu,spiders-llowfs,terminal,3,0,0,false,1559403 1480053 1492136 1463521 1429227
+after,cpu,spiders-llowfs,terminal,4,0,0,false,1496544 1516661 1463101 1444186 1427574
+after,cpu,cal2-scc,graph,1,0,0,false,9248106492
+after,cpu,cal2-scc,graph,2,0,0,false,9439368136
+after,cpu,cal2-scc,graph,3,0,0,false,9710402537
+after,cpu,cal2-scc,graph,4,0,0,false,10318227911
+after,cpu,cal2-scc,terminal,1,0,0,false,25042762 23833790 28162374 20332921 18562314
+after,cpu,cal2-scc,terminal,2,0,0,false,18638065 18769153 18334055 18273682 18396152
+after,cpu,cal2-scc,terminal,3,0,0,false,18479137 18620613 18482133 18553728 19136493
+after,cpu,cal2-scc,terminal,4,0,0,false,18666831 18762289 18299920 18786315 18396021
+after,cpu,cal2-llowfs,graph,1,0,0,false,12593718789
+after,cpu,cal2-llowfs,graph,2,0,0,false,12502657286
+after,cpu,cal2-llowfs,graph,3,0,0,false,12470914761
+after,cpu,cal2-llowfs,graph,4,0,0,false,12706207558
+after,cpu,cal2-llowfs,terminal,1,0,0,false,31348770 32075716 31493081 31550589 31552002
+after,cpu,cal2-llowfs,terminal,2,0,0,false,31717482 31875048 31713936 31809184 31941663
+after,cpu,cal2-llowfs,terminal,3,0,0,false,31947545 31956882 32626068 32219404 32272274
+after,cpu,cal2-llowfs,terminal,4,0,0,false,32199067 31962512 32196472 31800528 31869648
+after,cpu,cal2-scc_unfringed,graph,1,0,0,false,9610565403
+after,cpu,cal2-scc_unfringed,graph,2,0,0,false,9650746866
+after,cpu,cal2-scc_unfringed,graph,3,0,0,false,9759904925
+after,cpu,cal2-scc_unfringed,graph,4,0,0,false,9584587327
+after,cpu,cal2-scc_unfringed,terminal,1,0,0,false,17908292 17740809 17996099 17901289 17758121
+after,cpu,cal2-scc_unfringed,terminal,2,0,0,false,17756668 17791344 17783659 17818644 17737623
+after,cpu,cal2-scc_unfringed,terminal,3,0,0,false,17804688 17681647 17790132 17896260 17812583
+after,cpu,cal2-scc_unfringed,terminal,4,0,0,false,17707977 17741640 17848902 17937147 17652614
