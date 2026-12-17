@@ -90,6 +90,45 @@ function geometry_restore_bytes(restore!, wf, geometry)
     return @allocated restore!(wf, geometry)
 end
 
+function check_lazy_phase_reuse(array)
+    ext = Base.get_extension(AdaptiveOpticsSim, :AdaptiveOpticsSimProperExt)
+    if isdefined(Proper, :PhaseAxes)
+        @testset "Lazy quadratic phases survive workspace reuse on $array" begin
+            for n in (17, 18), kind in (:ptp, :wts, :stw)
+                input = array(ComplexF32[cispi((2i - 3j) / n) for i in 1:n, j in 1:n])
+                wf = Proper.WaveFront(copy(input), 1.57e-6, 4.11e-5, 0.01, 1.0)
+                ctx = Proper.RunContext(wf)
+                eager = Proper.prepare_propagation(wf, -0.013, ctx; kind)
+                lazy = ext._prepare_train_propagation(wf, -0.013, ctx, kind, Val(:axes))
+                @test !isnothing(lazy)
+                @test sum(ext._phase_bytes, (lazy.before, lazy.transfer, lazy.after)) ==
+                    2 * (fld(n, 2) + 1) * sizeof(ComplexF32)
+                out = similar(input)
+                Proper.propagate!(out, eager, input)
+                eager_field = Array(out)
+                fill!(out, ComplexF32(NaN, NaN))
+                Proper.propagate!(out, lazy, input)
+                expected = Array(out)
+                # The folded coefficients agree exactly when materialized. The
+                # inline complex products in propagation can round differently.
+                @test expected ≈ eager_field rtol=4eps(Float32)
+                phase(p) = kind === :ptp ? p.transfer : kind === :wts ? p.before : p.after
+                quadrant = similar(phase(eager))
+                quadrant .= phase(lazy)
+                @test Array(quadrant) == Array(phase(eager))
+                # A retained view into either preparation buffer would now read NaNs.
+                ws = Proper.qphase_workspace(ctx)
+                for buffer in (eager.before, eager.transfer, eager.after, ws.xphase, ws.yphase,
+                        eager.field, out)
+                    isempty(buffer) || fill!(buffer, ComplexF32(NaN, NaN))
+                end
+                Proper.propagate!(out, lazy, input)
+                @test Array(out) == expected
+            end
+        end
+    end
+end
+
 function check_prepared_train(array,target;captured=false)
     ext=Base.get_extension(AdaptiveOpticsSim,:AdaptiveOpticsSimProperExt)
     backend=AdaptiveOpticsSim.Backends
@@ -164,31 +203,7 @@ function check_prepared_train(array,target;captured=false)
             end
         end
     end
-    if isdefined(Proper, :PhaseAxes)
-        @testset "Lazy quadratic phases survive workspace reuse on $array" begin
-            for n in (17, 18), kind in (:ptp, :wts, :stw)
-                input = array(ComplexF32[cispi((2i - 3j) / n) for i in 1:n, j in 1:n])
-                wf = Proper.WaveFront(copy(input), 1.57e-6, 4.11e-5, 0.01, 1.0)
-                ctx = Proper.RunContext(wf)
-                eager = Proper.prepare_propagation(wf, -0.013, ctx; kind)
-                lazy = ext._prepare_train_propagation(wf, -0.013, ctx, kind, Val(:axes))
-                @test !isnothing(lazy)
-                @test sum(ext._phase_bytes, (lazy.before, lazy.transfer, lazy.after)) ==
-                    2 * (fld(n, 2) + 1) * sizeof(ComplexF32)
-                out = similar(input)
-                Proper.propagate!(out, eager, input)
-                expected = Array(out)
-                # A retained view into either preparation buffer would now read NaNs.
-                ws = Proper.qphase_workspace(ctx)
-                for buffer in (eager.before, eager.transfer, eager.after, ws.xphase, ws.yphase,
-                        eager.field, out)
-                    isempty(buffer) || fill!(buffer, ComplexF32(NaN, NaN))
-                end
-                Proper.propagate!(out, lazy, input)
-                @test Array(out) == expected
-            end
-        end
-    end
+    check_lazy_phase_reuse(array)
     @testset "Short focus after a long relay on $array" begin
         reference, pitch = focused_relay(Array, backend.HostComputeDevice(), Float64,
             StreamGraphExecution())
