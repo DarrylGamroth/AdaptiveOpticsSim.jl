@@ -54,8 +54,8 @@ function force_prepared_train(owner, target, cache; cache_masks)
     end
     workspace=ext.OpticalTrainWorkspace(w.wavefront,w.context,w.padded_opd,w.padded_amplitude,
         w.masks,execution)
-    replacement=ext.OpticalTrainOwner(train.plan,workspace,train.pupil_opd,train.pupil_amplitude,
-        train.output,train.surfaces)
+    replacement = ext.OpticalTrainOwner(train.plan, workspace, train.pupil_opd,
+        train.pupil_amplitude, train.output, train.surfaces, train.finish)
     return ext.RuntimeOPDTrainOwner(replacement,owner.interpolation,owner.inputs,owner.entrance)
 end
 
