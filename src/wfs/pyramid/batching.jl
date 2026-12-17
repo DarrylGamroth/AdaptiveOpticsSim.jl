@@ -54,13 +54,21 @@ end
 
 _pyramid_fft_layout(fft, field, count, stack_bytes) = fft
 
+# A capacity query may probe neighboring rectangular shapes. Only preparing
+# a propagation workspace requires a square FFT grid and provider plans.
+function _pyramid_batch_capacity(style, field, points, resolution)
+    plane_bytes = Base.checked_mul(sizeof(eltype(field)), length(field))
+    policy = _pyramid_batch_policy(style, field, points, plane_bytes, resolution)
+    count = _pyramid_modulation_batch_size(points, plane_bytes, policy.limit, policy.budget)
+    return (; count, plane_bytes, policy.fft)
+end
+
 function _pyramid_batch_selection(style, field, points, resolution, previous=nothing)
     n, m = size(field)
     0 < resolution <= n == m || throw(InvalidConfiguration(
         "Pyramid modulation requires a square grid at least as wide as the pupil"))
-    plane_bytes = Base.checked_mul(sizeof(eltype(field)), length(field))
-    policy = _pyramid_batch_policy(style, field, points, plane_bytes, resolution)
-    count = _pyramid_modulation_batch_size(points, plane_bytes, policy.limit, policy.budget)
+    capacity = _pyramid_batch_capacity(style, field, points, resolution)
+    count = capacity.count
     if !isnothing(previous)
         # Keep the accumulation order and concrete workspace family on resize.
         # A smaller retained divisor is valid even if the cap grew.
@@ -69,15 +77,15 @@ function _pyramid_batch_selection(style, field, points, resolution, previous=not
                 "Pyramid batch exceeds the new grid limits; prepare a new sensor"))
         count = previous.batch_size
     end
-    stack_bytes = Base.checked_mul(count, plane_bytes)
+    stack_bytes = Base.checked_mul(count, capacity.plane_bytes)
     fft = isnothing(previous) ?
-        _pyramid_fft_layout(policy.fft, field, count, stack_bytes) : previous
+        _pyramid_fft_layout(capacity.fft, field, count, stack_bytes) : previous
     return (; count, stack_bytes, fft)
 end
 
 function _pyramid_modulation_batch_size(field::AbstractMatrix, points::Int,
         resolution::Int=size(field, 1))
-    return _pyramid_batch_selection(execution_style(field), field, points, resolution).count
+    return _pyramid_batch_capacity(execution_style(field), field, points, resolution).count
 end
 
 @inline function _prepare_pyramid_modulation_batch(

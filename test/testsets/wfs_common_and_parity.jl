@@ -46,6 +46,9 @@ end
     @test choice.count == 1
     @test choice.stack_bytes == sizeof(field)
     @test_throws InvalidConfiguration W._pyramid_batch_selection(style, field, 37, 33)
+    rectangular = similar(field, 32, 31)
+    @test W._pyramid_modulation_batch_size(rectangular, 8) == 8
+    @test_throws InvalidConfiguration W._pyramid_batch_selection(style, rectangular, 8, 12)
 
     # Exercise retained FFT families on the host without allocating a large stack.
     for columns in (nothing, 12)
