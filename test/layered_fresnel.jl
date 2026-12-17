@@ -16,7 +16,69 @@ function drift_reference(field, sampling, wavelength, distance)
     return adjoint(transform) * (spectrum .* phase) * conj(transform) / n^2
 end
 
+# Odd sampling avoids a receiver centering ramp. Unit photon rate per cell
+# makes each expected field independent of the prepared source coefficients.
+function atmospheric_spectrum_checks(storage)
+    T = Float32
+    n, dx, λ = 9, T(1 / 64), T(2.0^-20)
+    target = Backends.compute_device(storage(zeros(T, 1)))
+    backend = Backends.compute_device_backend(target)
+    tel = Telescope(; resolution=n, diameter=n * dx, T, backend)
+    pupil = PupilFunction(tel)
+    source = Source(; band=:custom, wavelength=λ, photon_irradiance=inv(dx^2), T)
+    spectrum = with_spectrum(source, SpectralBundle(T[λ, 1.5λ], T[0.25, 0.75]))
+    phase(k, i, j) = k == 1 ? 0.13sinpi(2j/n) : 0.41cospi(6i/n)
+    samples(k) = [phase(k, i, j) for i in 1:n, j in 1:n]
+    fractions = T[0.25, 0.75]
+    @testset "Atmospheric products ($layers, $model, height $height)" for
+            layers in (MultiLayerAtmosphere, InfiniteMultiLayerAtmosphere),
+            (model, height) in ((GeometricAtmosphericPropagation(; T), 256),
+                (LayeredFresnelAtmosphericPropagation(; T), 0),
+                (LayeredFresnelAtmosphericPropagation(; T), 256))
+        atm = layers(tel; r0=0.2, reference_wavelength_m=λ, fractional_cn2=fractions,
+            wind_speed=zeros(T, 2), wind_direction_deg=zeros(T, 2), altitude=T[0, height], T)
+        rng = Backends._prepare_graph_rng(target, UInt64(21))
+        epoch = advance_by!(atm, zero(T), rng)
+        for (k, layer) in enumerate(atm.layers)
+            screen = layers === MultiLayerAtmosphere ?
+                layer.generator.state.phase_rad : layer.screen.state.phase_rad
+            offset = (size(screen, 1) - n) ÷ 2
+            copyto!(screen, T[phase(k, i-offset, j-offset) / sqrt(fractions[k])
+                for i in axes(screen, 1), j in axes(screen, 2)])
+        end
+        function reference(ratio)
+            incident = cis.(samples(2) ./ ratio)
+            if model isa LayeredFresnelAtmosphericPropagation && height > 0
+                incident = drift_reference(incident, dx, λ * ratio, height)
+            end
+            return Array(pupil.amplitude) .* incident .* cis.(samples(1) ./ ratio)
+        end
+        expected = reference(1.0)
+        weighted = 0.25 .* abs2.(expected) .+ 0.75 .* abs2.(reference(1.5))
+        mono = AtmosphericFieldPropagation(atm, pupil, source; model)
+        multi = AtmosphericFieldPropagation(atm, pupil, spectrum; model)
+        dest = ElectricField(pupil, source)
+        fill!(dest.values, ComplexF32(NaN))
+        @test propagate_atmosphere_field!(dest, mono, atm, epoch) === dest
+        @test Array(dest.values) ≈ expected rtol=2e-5
+        @test Array(atmospheric_intensity!(mono, atm, epoch)) ≈ abs2.(expected) rtol=2e-5
+        out = fill!(similar(pupil.opd), T(NaN))
+        @test atmospheric_intensity!(out, multi, atm, epoch) === out
+        @test Array(out) ≈ weighted rtol=2e-5
+        @test sum(Array(out)) ≈ sum(weighted) rtol=2e-5
+
+        # Reject stale epochs before the first write to either destination.
+        advance_by!(atm, T(0.001), rng)
+        fill!(out, T(-1))
+        fill!(dest.values, zero(ComplexF32))
+        @test_throws AtmosphereEpochError atmospheric_intensity!(out, multi, atm, epoch)
+        @test_throws AtmosphereEpochError propagate_atmosphere_field!(dest, mono, atm, epoch)
+        @test all(==(-1), Array(out)) && all(iszero, Array(dest.values))
+    end
+end
+
 function layered_fresnel_checks(storage)
+    atmospheric_spectrum_checks(storage)
     target = Backends.compute_device(storage(zeros(Float32, 1)))
     backend = Backends.compute_device_backend(target)
     @testset "Layered Fresnel field ($T, $n samples, padding $padding)" for

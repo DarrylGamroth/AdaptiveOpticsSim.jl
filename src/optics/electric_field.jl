@@ -638,29 +638,11 @@ function _intensity_async!(style::AcceleratorStyle, out::AbstractMatrix{T},
     return out
 end
 
-function _accumulate_field_intensity!(out::AbstractMatrix{T}, field::ElectricField) where {T<:AbstractFloat}
-    size(out) == size(field.values) ||
-        throw(DimensionMismatchError("intensity output must match ElectricField size"))
-    require_same_backend(out, field)
-    _accumulate_intensity!(execution_style(out), out, field.values)
-    return out
-end
-
 function _accumulate_field_intensity_async!(out::AbstractMatrix{T}, field::ElectricField) where {T<:AbstractFloat}
     size(out) == size(field.values) ||
         throw(DimensionMismatchError("intensity output must match ElectricField size"))
     require_same_backend(out, field)
     _accumulate_intensity_async!(execution_style(out), out, field.values)
-    return out
-end
-
-function _accumulate_intensity!(::ScalarCPUStyle, out::AbstractMatrix{T}, field_values::AbstractMatrix{Complex{T}}) where {T<:AbstractFloat}
-    @. out += abs2(field_values)
-    return out
-end
-
-function _accumulate_intensity!(style::AcceleratorStyle, out::AbstractMatrix{T}, field_values::AbstractMatrix{Complex{T}}) where {T<:AbstractFloat}
-    launch_kernel!(style, accumulate_abs2_kernel!, out, field_values, size(out, 1), size(out, 2); ndrange=size(out))
     return out
 end
 

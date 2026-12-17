@@ -2,11 +2,6 @@ import KernelAbstractions
 
 @testset "Execution strategies are stateless selectors" begin
     for (family, strategies) in (
-            (Atmospheres.AbstractAtmosphericFieldExecutionStrategy,
-                (Atmospheres.GeometricFieldSynchronousStrategy,
-                 Atmospheres.GeometricFieldAsyncStrategy,
-                 Atmospheres.LayeredFresnelFieldSynchronousStrategy,
-                 Atmospheres.LayeredFresnelFieldAsyncStrategy)),
             (Backends.AbstractReductionExecutionStrategy,
                 (Backends.DirectReductionStrategy, Backends.HostMirrorReductionStrategy)),
             (Detectors.AbstractDetectorExecutionStrategy,
@@ -28,15 +23,6 @@ end
 @testset "Execution strategy inference" begin
     scalar = Backends.ScalarCPUStyle()
     accelerated = Backends.AcceleratorStyle(KernelAbstractions.CPU())
-
-    @test @inferred(Atmospheres.atmospheric_field_execution_strategy(
-        scalar,
-        Atmospheres.GeometricAtmosphericPropagation(),
-    )) isa Atmospheres.GeometricFieldSynchronousStrategy
-    @test @inferred(Atmospheres.atmospheric_field_execution_strategy(
-        accelerated,
-        Atmospheres.LayeredFresnelAtmosphericPropagation(),
-    )) isa Atmospheres.LayeredFresnelFieldAsyncStrategy
 
     values = zeros(2, 2)
     @test @inferred(Backends.reduction_execution_strategy(

@@ -327,22 +327,20 @@ end
 
 function extract_shifted_screen!(out::AbstractMatrix{T}, screen::AbstractMatrix{T},
     offset_x::T, offset_y::T, output_scale::T, footprint_scale::T=one(T)) where {T<:AbstractFloat}
-    n = size(out, 1)
-    size(out, 2) == n || throw(DimensionMismatchError("output must be square"))
-    m = _screen_period(screen)
-    m >= n || throw(DimensionMismatchError("screen resolution must be at least as large as the pupil resolution"))
-    footprint_scale > zero(T) || throw(InvalidConfiguration("footprint_scale must be positive"))
-
-    start_x, start_y = _screen_origin(n, m, footprint_scale, offset_x, offset_y)
-    _extract_shifted_screen!(execution_style(out), out, screen, start_x, start_y, footprint_scale, output_scale, n, m)
+    extract_shifted_screen_async!(out, screen, offset_x, offset_y, output_scale,
+        footprint_scale; allow_repetition=false)
+    synchronize_backend!(execution_style(out))
     return out
 end
 
 function extract_shifted_screen_async!(out::AbstractMatrix{T}, screen::AbstractMatrix{T},
-    offset_x::T, offset_y::T, output_scale::T, footprint_scale::T=one(T)) where {T<:AbstractFloat}
+    offset_x::T, offset_y::T, output_scale::T, footprint_scale::T=one(T);
+    allow_repetition=true) where {T<:AbstractFloat}
     n = size(out, 1)
     size(out, 2) == n || throw(DimensionMismatchError("output must be square"))
     m = _screen_period(screen)
+    allow_repetition || m >= n || throw(DimensionMismatchError(
+        "screen resolution must be at least as large as the pupil resolution"))
     footprint_scale > zero(T) || throw(InvalidConfiguration("footprint_scale must be positive"))
     start_x, start_y = _screen_origin(n, m, footprint_scale, offset_x, offset_y)
     _extract_shifted_screen_async!(execution_style(out), out, screen, start_x, start_y, footprint_scale, output_scale, n, m)

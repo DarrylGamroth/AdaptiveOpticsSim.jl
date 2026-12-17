@@ -2805,14 +2805,6 @@ function run_optional_atmospheric_field_plan_checks(tel, pupil, src, backend)
         model=LayeredFresnelAtmosphericPropagation(T=T),
         zero_padding=1,
         T=T)
-    @test AdaptiveOpticsSim.Atmospheres.atmospheric_field_execution_strategy(
-        AdaptiveOpticsSim.Backends.execution_style(first(geom_prop.state.slices).field.values),
-        geom_prop.params.model,
-    ) isa AdaptiveOpticsSim.Atmospheres.GeometricFieldAsyncStrategy
-    @test AdaptiveOpticsSim.Atmospheres.atmospheric_field_execution_strategy(
-        AdaptiveOpticsSim.Backends.execution_style(first(fresnel_prop.state.slices).field.values),
-        fresnel_prop.params.model,
-    ) isa AdaptiveOpticsSim.Atmospheres.LayeredFresnelFieldAsyncStrategy
     epoch = advance_by!(atm, T(1e-3); rng=MersenneTwister(12))
     # Propagate an unmasked plane wave. The aperture and centering ramp
     # belong to the receiver and must not diffract through the atmosphere.

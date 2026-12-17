@@ -1,14 +1,6 @@
 """Internal model trait for atmosphere-coupled complex-field propagation."""
 abstract type AbstractAtmosphericFieldModel end
 
-"""Internal zero-size strategy for atmosphere-field synchronization behavior."""
-abstract type AbstractAtmosphericFieldExecutionStrategy end
-
-struct GeometricFieldSynchronousStrategy <: AbstractAtmosphericFieldExecutionStrategy end
-struct GeometricFieldAsyncStrategy <: AbstractAtmosphericFieldExecutionStrategy end
-struct LayeredFresnelFieldSynchronousStrategy <: AbstractAtmosphericFieldExecutionStrategy end
-struct LayeredFresnelFieldAsyncStrategy <: AbstractAtmosphericFieldExecutionStrategy end
-
 struct GeometricAtmosphericPropagation{T<:AbstractFloat} <: AbstractAtmosphericFieldModel
     chromatic_reference_wavelength::Union{Nothing,T}
 end
@@ -65,18 +57,6 @@ struct AtmosphericFieldPropagation{P<:AtmosphericFieldPropagationParams,S<:Atmos
     params::P
     state::S
 end
-
-@inline atmospheric_field_execution_strategy(style::AbstractExecutionStyle, model::AbstractAtmosphericFieldModel) =
-    atmospheric_field_execution_strategy(typeof(style), typeof(model))
-
-@inline atmospheric_field_execution_strategy(::Type{<:ScalarCPUStyle}, ::Type{<:GeometricAtmosphericPropagation}) =
-    GeometricFieldSynchronousStrategy()
-@inline atmospheric_field_execution_strategy(::Type{<:AcceleratorStyle}, ::Type{<:GeometricAtmosphericPropagation}) =
-    GeometricFieldAsyncStrategy()
-@inline atmospheric_field_execution_strategy(::Type{<:ScalarCPUStyle}, ::Type{<:LayeredFresnelAtmosphericPropagation}) =
-    LayeredFresnelFieldSynchronousStrategy()
-@inline atmospheric_field_execution_strategy(::Type{<:AcceleratorStyle}, ::Type{<:LayeredFresnelAtmosphericPropagation}) =
-    LayeredFresnelFieldAsyncStrategy()
 
 function GeometricAtmosphericPropagation(; chromatic_reference_wavelength=nothing, T::Type{<:AbstractFloat}=Float64)
     ref = isnothing(chromatic_reference_wavelength) ? nothing :
@@ -250,39 +230,22 @@ function _build_layer_contexts(atm, input::PupilFunction, src::AbstractSource,
     return contexts
 end
 
-function _propagate_slice!(::GeometricFieldSynchronousStrategy,
-    slice::AtmosphericFieldSlice{T}, prop::AtmosphericFieldPropagation,
-    atm::AbstractTimedAtmosphere) where {T<:AbstractFloat}
-    field = _propagate_slice!(GeometricFieldAsyncStrategy(), slice, prop, atm)
-    synchronize_backend!(execution_style(field.values))
-    return field
-end
-
-function _propagate_slice!(::GeometricFieldAsyncStrategy,
-    slice::AtmosphericFieldSlice{T}, prop::AtmosphericFieldPropagation,
-    atm::AbstractTimedAtmosphere) where {T<:AbstractFloat}
-    fill_electric_field_async!(slice.field, slice.wavefront,
-        slice.formation_plan)
-    @inbounds for idx in prop.params.layer_order
-        layer = atm.layers[idx]
-        render_layer!(slice.phase_buffer, layer, slice.contexts[idx])
-        apply_phase_async!(slice.field, slice.phase_buffer,
-            slice.formation_plan; units=:opd)
+# The prepared wave determines the optical path. Zero drift needs only
+# geometric phase, even when the requested model is layered Fresnel.
+function _enqueue_slice!(slice::AtmosphericFieldSlice, prop, atm)
+    field = slice.field
+    fill_electric_field_async!(field, slice.wavefront, slice.formation_plan)
+    if isnothing(slice.wave)
+        @inbounds for idx in prop.params.layer_order
+            _render_layer_async!(slice.phase_buffer, atm.layers[idx], slice.contexts[idx])
+            apply_phase_async!(field, slice.phase_buffer, slice.formation_plan; units=:opd)
+        end
+    else
+        incident = _enqueue_layered_wave!(slice.wave, prop.params.layer_order,
+            (atm, slice.contexts))
+        _complex_hadamard_async!(execution_style(field.values), field.values, incident)
     end
-    return slice.field
-end
-
-function _propagate_slice!(
-    ::Union{LayeredFresnelFieldSynchronousStrategy,LayeredFresnelFieldAsyncStrategy},
-    slice::AtmosphericFieldSlice{T}, prop::AtmosphericFieldPropagation,
-    atm::AbstractTimedAtmosphere) where {T<:AbstractFloat}
-    isnothing(slice.wave) && return _propagate_slice!(GeometricFieldSynchronousStrategy(),
-        slice, prop, atm)
-    incident = _enqueue_layered_wave!(slice.wave, prop.params.layer_order,
-        (atm, slice.contexts))
-    fill_electric_field_async!(slice.field, slice.wavefront, slice.formation_plan)
-    _complex_hadamard!(execution_style(slice.field.values), slice.field.values, incident)
-    return slice.field
+    return field
 end
 
 function _validate_field_epoch(prop::AtmosphericFieldPropagation,
@@ -299,33 +262,49 @@ function _validate_field_epoch(prop::AtmosphericFieldPropagation,
     return epoch
 end
 
-function propagate_atmosphere_field!(prop::AtmosphericFieldPropagation,
-    atm::AbstractTimedAtmosphere, epoch::AtmosphereEpoch)
+function _monochromatic_slice(prop, atm, epoch)
     _validate_field_epoch(prop, atm, epoch)
     length(prop.state.slices) == 1 || throw(InvalidConfiguration(
         "monochromatic atmosphere propagation requires a monochromatic workspace"))
-    slice = prop.state.slices[1]
-    strategy = atmospheric_field_execution_strategy(execution_style(slice.field.values),
-        prop.params.model)
-    return _propagate_slice!(strategy, slice, prop, atm)
+    return only(prop.state.slices)
+end
+
+_finish_field!(field, ::GeometricAtmosphericPropagation) = field
+
+function _finish_field!(field, ::LayeredFresnelAtmosphericPropagation)
+    synchronize_backend!(execution_style(field.values))
+    return field
+end
+
+"""
+    propagate_atmosphere_field!([field,] prop, atm, epoch)
+
+Form the monochromatic field for the current atmosphere epoch. The result
+uses the prepared field unless a destination is supplied. Geometric fields
+are ordered on the current accelerator stream. Layered Fresnel fields are
+complete on return, including when all layer distances are zero.
+"""
+function propagate_atmosphere_field!(prop::AtmosphericFieldPropagation,
+    atm::AbstractTimedAtmosphere, epoch::AtmosphereEpoch)
+    slice = _monochromatic_slice(prop, atm, epoch)
+    field = _enqueue_slice!(slice, prop, atm)
+    return _finish_field!(field, prop.params.model)
 end
 
 function propagate_atmosphere_field!(field::ElectricField,
     prop::AtmosphericFieldPropagation, atm::AbstractTimedAtmosphere,
     epoch::AtmosphereEpoch)
-    _validate_field_epoch(prop, atm, epoch)
-    length(prop.state.slices) == 1 || throw(InvalidConfiguration(
-        "monochromatic atmosphere propagation requires a monochromatic workspace"))
-    prepared = prop.state.slices[1].field
+    slice = _monochromatic_slice(prop, atm, epoch)
+    prepared = slice.field
     size(field.values) == size(prepared.values) ||
         throw(DimensionMismatchError("ElectricField size must match propagated atmosphere field size"))
     field.metadata == prepared.metadata || throw(InvalidConfiguration(
         "ElectricField metadata must match propagated atmosphere field metadata"))
     validate_plane_storage(field.metadata, field.values;
         label="atmospheric ElectricField destination")
-    propagated = propagate_atmosphere_field!(prop, atm, epoch)
-    copyto!(field.values, propagated.values)
-    return field
+    _enqueue_slice!(slice, prop, atm)
+    copyto!(field.values, prepared.values)
+    return _finish_field!(field, prop.params.model)
 end
 
 function _validate_atmospheric_intensity_destination(out::AbstractMatrix{T},
@@ -343,42 +322,26 @@ function _validate_atmospheric_intensity_destination(out::AbstractMatrix{T},
     return out
 end
 
+"""
+    atmospheric_intensity!([out,] prop, atm, epoch)
+
+Sum the intensities of the prepared wavelengths in source order and wait
+for the output to be complete. Without `out`, reuse the prepared image.
+"""
 function atmospheric_intensity!(out::AbstractMatrix{T},
     prop::AtmosphericFieldPropagation, atm::AbstractTimedAtmosphere,
     epoch::AtmosphereEpoch) where {T<:AbstractFloat}
     _validate_field_epoch(prop, atm, epoch)
     _validate_atmospheric_intensity_destination(out, prop)
-    if length(prop.state.slices) == 1
-        slice = prop.state.slices[1]
-        strategy = atmospheric_field_execution_strategy(execution_style(slice.field.values),
-            prop.params.model)
-        _propagate_slice!(strategy, slice, prop, atm)
-        intensity!(out, slice.field)
-        return out
+    # Each source already includes its spectral weight in the photon rate.
+    # I = Σ |Eλ|². Overwrite with the first term to avoid a separate clear.
+    slices = prop.state.slices
+    intensity_async!(out, _enqueue_slice!(first(slices), prop, atm))
+    @inbounds for i in 2:length(slices)
+        field = _enqueue_slice!(slices[i], prop, atm)
+        _accumulate_field_intensity_async!(out, field)
     end
-    return _spectral_atmospheric_intensity!(execution_style(out), out, prop,
-        atm)
-end
-
-@inline _field_intensity_accumulator(
-    ::Union{GeometricFieldSynchronousStrategy,LayeredFresnelFieldSynchronousStrategy},
-) = _accumulate_field_intensity!
-
-@inline _field_intensity_accumulator(
-    ::Union{GeometricFieldAsyncStrategy,LayeredFresnelFieldAsyncStrategy},
-) = _accumulate_field_intensity_async!
-
-function _spectral_atmospheric_intensity!(style::AbstractExecutionStyle, out::AbstractMatrix{T},
-    prop::AtmosphericFieldPropagation{<:AtmosphericFieldPropagationParams{T}},
-    atm::AbstractTimedAtmosphere) where {T<:AbstractFloat}
-    fill!(out, zero(T))
-    strategy = atmospheric_field_execution_strategy(style, prop.params.model)
-    accumulate! = _field_intensity_accumulator(strategy)
-    @inbounds for slice in prop.state.slices
-        _propagate_slice!(strategy, slice, prop, atm)
-        accumulate!(out, slice.field)
-    end
-    synchronize_backend!(style)
+    synchronize_backend!(execution_style(out))
     return out
 end
 

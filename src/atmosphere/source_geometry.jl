@@ -287,6 +287,10 @@ end
     render_layer!(out, layer, ctx.shift_x, ctx.shift_y,
         ctx.footprint_scale)
 
+# Moving layers already enqueue their samples. Other layer types can provide
+# a stream-ordered implementation without changing standalone rendering.
+_render_layer_async!(out, layer, ctx) = render_layer!(out, layer, ctx)
+
 @inline render_layer_accumulate!(out::AbstractMatrix{T},
     layer::AbstractAtmosphereLayer,
     ctx::LayerRenderContext{T}) where {T<:AbstractFloat} =

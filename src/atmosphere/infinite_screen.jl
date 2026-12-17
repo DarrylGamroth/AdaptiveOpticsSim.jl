@@ -452,13 +452,16 @@ end
 
 function render_layer!(out::AbstractMatrix{T}, layer::InfiniteAtmosphereLayer,
     shift_x::T, shift_y::T, footprint_scale::T) where {T<:AbstractFloat}
-    opd_scale = _layer_opd_scale(layer, T)
-    extract_shifted_screen!(out, layer.screen.state.phase_rad,
-        layer.state.offset_x - shift_x,
-        layer.state.offset_y - shift_y,
-        opd_scale,
-        footprint_scale)
+    _render_layer_async!(out, layer, LayerRenderContext(shift_x, shift_y, footprint_scale))
+    synchronize_backend!(execution_style(out))
     return out
+end
+
+function _render_layer_async!(out::AbstractMatrix{T}, layer::InfiniteAtmosphereLayer,
+    ctx::LayerRenderContext{T}) where {T<:AbstractFloat}
+    return extract_shifted_screen_async!(out, layer.screen.state.phase_rad,
+        layer.state.offset_x - ctx.shift_x, layer.state.offset_y - ctx.shift_y,
+        _layer_opd_scale(layer, T), ctx.footprint_scale; allow_repetition=false)
 end
 
 function render_layer_accumulate!(out::AbstractMatrix{T}, layer::InfiniteAtmosphereLayer, tel::Telescope,

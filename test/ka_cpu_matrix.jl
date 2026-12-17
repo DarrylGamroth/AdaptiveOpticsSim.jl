@@ -929,10 +929,11 @@ end
         mark_ka_cpu_kernel!(:direct_imaging_batch_intensity_kernel!)
         @test ka_batch_intensity == scalar_batch_intensity
 
-        AdaptiveOpticsSim.Optics._accumulate_intensity!(SCALAR_CPU_STYLE,
+        AdaptiveOpticsSim.Optics._accumulate_intensity_async!(SCALAR_CPU_STYLE,
             scalar_intensity, scalar_ef.values)
-        AdaptiveOpticsSim.Optics._accumulate_intensity!(KA_CPU_STYLE,
+        AdaptiveOpticsSim.Optics._accumulate_intensity_async!(KA_CPU_STYLE,
             ka_intensity, ka_ef.values)
+        KernelAbstractions.synchronize(KA_CPU_STYLE.backend)
         mark_ka_cpu_kernel!(:accumulate_abs2_kernel!)
         @test ka_cpu_close(ka_intensity, scalar_intensity)
 
