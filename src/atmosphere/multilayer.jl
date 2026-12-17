@@ -7,6 +7,12 @@
     return 1 <= wrapped <= period ? wrapped : mod1(i, period)
 end
 
+@inline function _bilinear_sample(screen, ix0, ix1, iy0, iy1, fx, fy)
+    wx, wy = one(fx) - fx, one(fy) - fy
+    @inbounds return wy * (wx * screen[ix0, iy0] + fx * screen[ix1, iy0]) +
+        fy * (wx * screen[ix0, iy1] + fx * screen[ix1, iy1])
+end
+
 # Native pupil and screen arrays use [x,y], matching their plane orientation.
 # Sampling is center + cone_scale * pupil_position - wind_offset + source_shift.
 @inline function _moving_screen_sample(screen, start_x::T, start_y::T, footprint_scale,
@@ -16,31 +22,23 @@ end
     x0 = unsafe_trunc(Int, floor(x))
     y0 = unsafe_trunc(Int, floor(y))
     fx, fy = x - T(x0), y - T(y0)
-    wx, wy = one(T) - fx, one(T) - fy
     # With a full-screen footprint, Float32 rounding can put the final
     # sample at 2m exactly. Wrap the base index before taking its neighbor.
     ix0, iy0 = _periodic_sample_index(x0, m), _periodic_sample_index(y0, m)
     ix1, iy1 = wrap_upper_index(ix0 + 1, m), wrap_upper_index(iy0 + 1, m)
-    @inbounds return wy * (wx * screen[ix0, iy0] + fx * screen[ix1, iy0]) +
-        fy * (wx * screen[ix0, iy1] + fx * screen[ix1, iy1])
+    return _bilinear_sample(screen, ix0, ix1, iy0, iy1, fx, fy)
 end
 
-@kernel function moving_layer_extract_kernel!(out, screen, start_x, start_y,
-    footprint_scale, output_scale, n::Int, m::Int)
-    i, j = @index(Global, NTuple)
-    if i <= n && j <= n
-        @inbounds out[i, j] = output_scale *
-            _moving_screen_sample(screen, start_x, start_y, footprint_scale, i, j, m)
-    end
+@inline function _add_screen_sample!(out, value, i, j)
+    @inbounds out[i, j] += value
+    return nothing
 end
 
-@kernel function moving_layer_accumulate_kernel!(out, screen, start_x, start_y,
-    footprint_scale, output_scale, n::Int, m::Int)
+@kernel function moving_layer_sample_kernel!(out, screen, start_x, start_y,
+    footprint_scale, output_scale, m::Int, write!)
     i, j = @index(Global, NTuple)
-    if i <= n && j <= n
-        @inbounds out[i, j] += output_scale *
-            _moving_screen_sample(screen, start_x, start_y, footprint_scale, i, j, m)
-    end
+    value = _moving_screen_sample(screen, start_x, start_y, footprint_scale, i, j, m)
+    @inbounds write!(out, output_scale * value, i, j)
 end
 
 # Add native and low-frequency samples in screen order, in metres of OPD.
@@ -335,11 +333,6 @@ function extract_shifted_screen!(out::AbstractMatrix{T}, screen::AbstractMatrix{
     m >= n || throw(DimensionMismatchError("screen resolution must be at least as large as the pupil resolution"))
     footprint_scale > zero(T) || throw(InvalidConfiguration("footprint_scale must be positive"))
 
-    # This sampling/extraction helper is shared infrastructure for moving-screen
-    # atmosphere models. The current finite backend uses periodic wraparound in
-    # `_extract_shifted_screen!`; the planned infinite backend will reuse the
-    # same extraction interface after updating its persistent buffer via
-    # boundary injection instead of wraparound.
     start_x, start_y = _screen_origin(n, m, footprint_scale, offset_x, offset_y)
     _extract_shifted_screen!(execution_style(out), out, screen, start_x, start_y, footprint_scale, output_scale, n, m)
     return out
@@ -356,43 +349,43 @@ function extract_shifted_screen_async!(out::AbstractMatrix{T}, screen::AbstractM
     return out
 end
 
-function _extract_shifted_screen!(::ScalarCPUStyle, out::AbstractMatrix{T}, screen::AbstractMatrix{T},
-    start_x::T, start_y::T, footprint_scale::T, output_scale::T, n::Int, m::Int) where {T<:AbstractFloat}
-    # Finite moving-screen backend: move a periodic canvas under the pupil with
-    # bilinear subpixel interpolation.
+# Keep the CPU column loop outside the contiguous x traversal. Device
+# kernels normalize the origin before launch and wrap each sample in place.
+function _sample_shifted_screen!(write!::F, launch!, ::ScalarCPUStyle, out, screen,
+        start_x::T, start_y::T, footprint_scale, output_scale, n, m) where {F,T}
     @inbounds for j in 1:n
         y = start_y + footprint_scale * T(j - 1)
         y0 = floor(Int, y)
         fy = y - T(y0)
-        wy0 = one(T) - fy
-        iy0 = wrap_index(y0, m)
-        iy1 = wrap_index(y0 + 1, m)
-
+        iy0, iy1 = wrap_index(y0, m), wrap_index(y0 + 1, m)
         for i in 1:n
             x = start_x + footprint_scale * T(i - 1)
             x0 = floor(Int, x)
             fx = x - T(x0)
-            wx0 = one(T) - fx
-            ix0 = wrap_index(x0, m)
-            ix1 = wrap_index(x0 + 1, m)
-
-            v00 = screen[ix0, iy0]
-            v01 = screen[ix1, iy0]
-            v10 = screen[ix0, iy1]
-            v11 = screen[ix1, iy1]
-            out[i, j] = output_scale * (wy0 * (wx0 * v00 + fx * v01) + fy * (wx0 * v10 + fx * v11))
+            ix0, ix1 = wrap_index(x0, m), wrap_index(x0 + 1, m)
+            value = _bilinear_sample(screen, ix0, ix1, iy0, iy1, fx, fy)
+            write!(out, output_scale * value, i, j)
         end
     end
     return out
 end
 
-function _extract_shifted_screen!(style::AcceleratorStyle, out::AbstractMatrix{T}, screen::AbstractMatrix{T},
-    start_x::T, start_y::T, footprint_scale::T, output_scale::T, n::Int, m::Int) where {T<:AbstractFloat}
-    start_x_wrapped = normalize_start_coordinate(start_x, m)
-    start_y_wrapped = normalize_start_coordinate(start_y, m)
-    launch_kernel!(style, moving_layer_extract_kernel!, out, screen, start_x_wrapped, start_y_wrapped, footprint_scale, output_scale, n, m; ndrange=size(out))
+function _sample_shifted_screen!(write!::F, launch!::L, style::AcceleratorStyle,
+        out, screen, start_x, start_y, footprint_scale, output_scale, n, m) where {F,L}
+    launch!(style, moving_layer_sample_kernel!, out, screen,
+        normalize_start_coordinate(start_x, m), normalize_start_coordinate(start_y, m),
+        footprint_scale, output_scale, m, write!; ndrange=(n, n))
     return out
 end
+
+@inline _extract_shifted_screen!(style, args...) =
+    _sample_shifted_screen!(setindex!, launch_kernel!, style, args...)
+@inline _extract_shifted_screen_async!(style, args...) =
+    _sample_shifted_screen!(setindex!, launch_kernel_async!, style, args...)
+@inline _accumulate_shifted_screen!(style, args...) =
+    _sample_shifted_screen!(_add_screen_sample!, launch_kernel!, style, args...)
+@inline _accumulate_shifted_screen_async!(style::AbstractExecutionStyle, args...) =
+    _sample_shifted_screen!(_add_screen_sample!, launch_kernel_async!, style, args...)
 
 function accumulate_shifted_screen!(out::AbstractMatrix{T}, screen::AbstractMatrix{T},
     offset_x::T, offset_y::T, output_scale::T, footprint_scale::T=one(T)) where {T<:AbstractFloat}
@@ -403,75 +396,6 @@ function accumulate_shifted_screen!(out::AbstractMatrix{T}, screen::AbstractMatr
     footprint_scale > zero(T) || throw(InvalidConfiguration("footprint_scale must be positive"))
     start_x, start_y = _screen_origin(n, m, footprint_scale, offset_x, offset_y)
     _accumulate_shifted_screen!(execution_style(out), out, screen, start_x, start_y, footprint_scale, output_scale, n, m)
-    return out
-end
-
-@inline function _extract_shifted_screen_async!(::ScalarCPUStyle, out::AbstractMatrix{T}, screen::AbstractMatrix{T},
-    start_x::T, start_y::T, footprint_scale::T, output_scale::T, n::Int, m::Int) where {T<:AbstractFloat}
-    return _extract_shifted_screen!(ScalarCPUStyle(), out, screen, start_x, start_y, footprint_scale, output_scale, n, m)
-end
-
-function _extract_shifted_screen_async!(style::AcceleratorStyle, out::AbstractMatrix{T}, screen::AbstractMatrix{T},
-    start_x::T, start_y::T, footprint_scale::T, output_scale::T, n::Int, m::Int) where {T<:AbstractFloat}
-    start_x_wrapped = normalize_start_coordinate(start_x, m)
-    start_y_wrapped = normalize_start_coordinate(start_y, m)
-    launch_kernel_async!(style, moving_layer_extract_kernel!, out, screen, start_x_wrapped, start_y_wrapped, footprint_scale, output_scale, n, m; ndrange=size(out))
-    return out
-end
-
-function _accumulate_shifted_screen!(::ScalarCPUStyle, out::AbstractMatrix{T}, screen::AbstractMatrix{T},
-    start_x::T, start_y::T, footprint_scale::T, output_scale::T, n::Int, m::Int) where {T<:AbstractFloat}
-    @inbounds for j in 1:n
-        y = start_y + footprint_scale * T(j - 1)
-        y0 = floor(Int, y)
-        fy = y - T(y0)
-        wy0 = one(T) - fy
-        iy0 = wrap_index(y0, m)
-        iy1 = wrap_index(y0 + 1, m)
-
-        for i in 1:n
-            x = start_x + footprint_scale * T(i - 1)
-            x0 = floor(Int, x)
-            fx = x - T(x0)
-            wx0 = one(T) - fx
-            ix0 = wrap_index(x0, m)
-            ix1 = wrap_index(x0 + 1, m)
-
-            v00 = screen[ix0, iy0]
-            v01 = screen[ix1, iy0]
-            v10 = screen[ix0, iy1]
-            v11 = screen[ix1, iy1]
-            out[i, j] += output_scale * (wy0 * (wx0 * v00 + fx * v01) + fy * (wx0 * v10 + fx * v11))
-        end
-    end
-    return out
-end
-
-function _accumulate_shifted_screen!(style::AcceleratorStyle, out::AbstractMatrix{T}, screen::AbstractMatrix{T},
-    start_x::T, start_y::T, footprint_scale::T, output_scale::T, n::Int, m::Int) where {T<:AbstractFloat}
-    start_x_wrapped = normalize_start_coordinate(start_x, m)
-    start_y_wrapped = normalize_start_coordinate(start_y, m)
-    launch_kernel!(style, moving_layer_accumulate_kernel!, out, screen, start_x_wrapped, start_y_wrapped, footprint_scale, output_scale, n, m; ndrange=size(out))
-    return out
-end
-
-@inline function _accumulate_shifted_screen_async!(::ScalarCPUStyle,
-    out::AbstractMatrix{T}, screen::AbstractMatrix{T}, start_x::T,
-    start_y::T, footprint_scale::T, output_scale::T, n::Int,
-    m::Int) where {T<:AbstractFloat}
-    return _accumulate_shifted_screen!(ScalarCPUStyle(), out, screen,
-        start_x, start_y, footprint_scale, output_scale, n, m)
-end
-
-function _accumulate_shifted_screen_async!(style::AcceleratorStyle,
-    out::AbstractMatrix{T}, screen::AbstractMatrix{T}, start_x::T,
-    start_y::T, footprint_scale::T, output_scale::T, n::Int,
-    m::Int) where {T<:AbstractFloat}
-    start_x_wrapped = normalize_start_coordinate(start_x, m)
-    start_y_wrapped = normalize_start_coordinate(start_y, m)
-    launch_kernel_async!(style, moving_layer_accumulate_kernel!, out, screen,
-        start_x_wrapped, start_y_wrapped, footprint_scale, output_scale, n, m;
-        ndrange=size(out))
     return out
 end
 

@@ -2230,6 +2230,14 @@ end
             loaded = load_algorithm_graph(document; bindings=(; photons=photon_rate))
             actual = prepare_algorithm_graph(loaded)
             expected = prepare_algorithm_graph(native)
+            metadata = prepared_graph_node(actual, Val(:camera)).prepared.input.metadata
+            if detector == "emccd"
+                @test metadata.coordinate_domain isa Optics.NormalizedPupilCoordinates
+                @test metadata.sampling == (0.05f0, 0.05f0)
+            else
+                @test metadata.coordinate_domain isa Optics.AngularCoordinates
+                @test all(x -> x ≈ deg2rad(0.1f0 / 3600), metadata.sampling)
+            end
             for _ in 1:2
                 step_graph!(actual)
                 step_graph!(expected)
@@ -2333,6 +2341,7 @@ end
 
     for (field, invalid) in (
             ("pixel_sampling_m", [12e-6]), ("pixel_sampling_m", [12e-6, 0]),
+            ("avalanche_gain", 2), ("multiplication_model", "conditional_gamma"),
             ("spectral_channel", 1), ("shutter", "rolling"),
             ("photon_noise", 1), ("bits", true), ("full_well_e", -1),
             ("quantum_efficiency", 1.1), ("glow_e_per_pixel_s", -1),

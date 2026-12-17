@@ -134,6 +134,16 @@ struct PyramidModulationBatchWorkspace{C,P,V,Pf,Pb,F}
     fft_workspace::F
 end
 
+# Only the illuminated columns need a first-axis FFT. The second axis and
+# the inverse still cover the full grid. Keep the 2-D plan for LGS convolution.
+_pyramid_column_fft(field, width) = nothing
+function _pyramid_column_fft(field::Matrix{<:Union{ComplexF32,ComplexF64}}, width)
+    active = div(size(field, 2) - width, 2) .+ (1:width)
+    first_axis = plan_repeated_fft_backend!(view(field, :, active), (1,))
+    second_axis = plan_repeated_fft_backend!(field, (2,))
+    return (; active, first_axis, second_axis)
+end
+
 # Keep the logical (fx, fy) axes even when an FFT backend stores (fy, fx).
 _pyramid_mask_storage(batch::PyramidModulationBatchWorkspace, field) =
     _pyramid_mask_storage(batch.fft_workspace, field)
@@ -152,18 +162,21 @@ mutable struct PyramidPropagationWorkspace{T<:AbstractFloat,
     K<:AbstractVector{T},
     Kf<:AbstractMatrix{Complex{T}},
     MB,
+    FC,
+    V<:AbstractVector{Complex{T}},
     M<:AbstractMatrix{Complex{T}}}
     field::C
     focal_field::C
     pupil_field::C
     pyramid_mask::M
-    phasor::C
+    phasor::V
     intensity::R
     temp::R
     scratch::R
     asterism_stack::RS
     fft_plan::Pf
     ifft_plan::Pi
+    column_fft::FC
     elongation_kernel::K
     lgs_kernel_fft::Kf
     lgs_kernel_tag::UInt
@@ -563,7 +576,7 @@ function _prepare_pyramid_diffractive_storage(backend, ::Type{T}, tel,
     field = backend{Complex{T}}(undef, pad, pad)
     focal_field = similar(field)
     pupil_field = similar(field)
-    phasor = similar(field)
+    phasor = Optics._fraunhofer_centering_phases(field, pad)
     intensity = backend{T}(undef, pad, pad)
     temp = similar(intensity)
     scratch = similar(intensity)
@@ -571,6 +584,8 @@ function _prepare_pyramid_diffractive_storage(backend, ::Type{T}, tel,
     style = execution_style(field)
     fft_plan = plan_repeated_fft_backend!(focal_field)
     ifft_plan = plan_repeated_ifft_backend!(pupil_field)
+    column_fft = phase_mask.psf_centering && tel.params.resolution < pad ?
+        _pyramid_column_fft(focal_field, tel.params.resolution) : nothing
     modulation = _prepare_pyramid_modulation(modulation_propagation_strategy,
         operating_policy, tel.params.resolution, field, T)
     modulation_batch = _prepare_pyramid_modulation_batch(
@@ -584,7 +599,7 @@ function _prepare_pyramid_diffractive_storage(backend, ::Type{T}, tel,
         modulation_propagation_strategy)
     propagation_workspace = PyramidPropagationWorkspace(
         field, focal_field, pupil_field, mask, phasor, intensity, temp,
-        scratch, asterism_stack, fft_plan, ifft_plan, elongation_kernel,
+        scratch, asterism_stack, fft_plan, ifft_plan, column_fft, elongation_kernel,
         lgs_kernel_fft, UInt(0), pad, 1, UInt(0), modulation_batch)
     propagation = PreparedPyramidPropagation(
         propagation_plan, propagation_workspace)
@@ -600,7 +615,6 @@ function _prepare_pyramid_diffractive_storage(backend, ::Type{T}, tel,
 end
 
 function prepare_pyramid_front_end!(wfs::PyramidWFS, tel::Telescope)
-    build_pyramid_phasor!(pyramid_propagation_workspace(wfs).phasor)
     pupil = PupilFunction(tel)
     build_pyramid_mask!(wfs, pupil)
     return nothing
@@ -632,7 +646,7 @@ function ensure_pyramid_buffers!(wfs::PyramidWFS, pad::Int, pupil::PupilFunction
         propagation.pupil_field = similar(propagation.pupil_field, pad, pad)
         propagation.pyramid_mask = _pyramid_mask_storage(
             propagation.modulation_batch, propagation.field)
-        propagation.phasor = similar(propagation.phasor, pad, pad)
+        propagation.phasor = Optics._fraunhofer_centering_phases(propagation.field, pad)
         propagation.intensity = similar(propagation.intensity, pad, pad)
         propagation.temp = similar(propagation.temp, pad, pad)
         propagation.scratch = similar(propagation.scratch, pad, pad)
@@ -642,13 +656,16 @@ function ensure_pyramid_buffers!(wfs::PyramidWFS, pad::Int, pupil::PupilFunction
             propagation.focal_field)
         propagation.ifft_plan = plan_repeated_ifft_backend!(
             propagation.pupil_field)
+        if !isnothing(propagation.column_fft)
+            propagation.column_fft = _pyramid_column_fft(
+                propagation.focal_field, _pupil_resolution(pupil))
+        end
         propagation.modulation_batch = _resize_pyramid_modulation_batch(
             propagation.modulation_batch, propagation.field)
         propagation.lgs_kernel_fft = similar(propagation.focal_field,
             eltype(propagation.focal_field), 0, 0)
         propagation.lgs_kernel_tag = UInt(0)
         propagation.effective_resolution = pad
-        build_pyramid_phasor!(propagation.phasor)
         build_pyramid_mask!(wfs, pupil)
     end
     return wfs

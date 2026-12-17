@@ -24,7 +24,7 @@ function reference(graph, label)
     pupil = amplitude .* Array(input.amplitude) .* cispi.(phase)
     phases = map(Array, Optics._modulation_phase_storage(plan.front_end.modulation))
     x = (; pupil, phases, weights=Array(batch.operating_weights),
-        phasor=Array(ws.phasor), mask=Array(ws.pyramid_mask))
+        phasor=Optics._CenteringPhasor(Array(ws.phasor)), mask=Array(ws.pyramid_mask))
     relative = errors(x, Array(batch.field_stack), Array(ws.intensity))
     println(label, " CPU relative errors ", relative)
     flush(stdout)
@@ -37,7 +37,7 @@ function products(graph)
         batch_field=ws.modulation_batch.field_stack))
 end
 
-function parity(io, label, graphs; fields=false)
+function parity(io, label, graphs, store; fields=false)
     a, b = map(products, graphs)
     @assert keys(a) == keys(b)
     step = graph_step_sequence(graphs.control)
@@ -46,11 +46,17 @@ function parity(io, label, graphs; fields=false)
         name === :batch_field && !fields && continue
         u, v = a[name], b[name]
         @assert pointer(u) != pointer(v)
-        x, y = Array(u), Array(v)
-        @assert size(x) == size(y) && eltype(x) === eltype(y)
-        @assert all(isfinite, x) && x == y (label, step, name)
+        x = Array(u)
+        @assert all(isfinite, x)
         bytes = reinterpret(UInt8, vec(x))
-        @assert bytes == reinterpret(UInt8, vec(y))
+        if name === :batch_field && !isnothing(store)
+            # Keep the control field digest for comparison with previous runs.
+            check_planes(store, x)
+        else
+            y = Array(v)
+            @assert size(x) == size(y) && eltype(x) === eltype(y)
+            @assert bytes == reinterpret(UInt8, vec(y)) (label, step, name)
+        end
         if name === :native_intensity
             @assert minimum(x) >= 0 && sum(Float64, x) > 0
         end
@@ -60,11 +66,11 @@ function parity(io, label, graphs; fields=false)
     flush(io)
 end
 
-function first_pair!(io, label, graphs)
+function first_pair!(io, label, graphs, store)
     foreach(reset_graph!, graphs)
     return ntuple(2) do i
         foreach(step_graph!, graphs)
-        parity(io, label, graphs; fields=i == 1)
+        parity(io, label, graphs, store; fields=i == 1)
         map(Array, graphs.control.outputs)
     end
 end
@@ -96,16 +102,16 @@ function measure!(io, label, method, graph, block, times)
     flush(stdout)
 end
 
-function compare!(timing, checks, label, graphs)
+function compare!(timing, checks, label, graphs, store=nothing)
     a, b = map(inventory, graphs)
     batch = pyramid_owner(graphs.combined).prepared.workspace.modulation_batch
     @assert !isnothing(batch.fft_workspace.callbacks)
     batches = cld(length(batch.operating_weights), batch.batch_size)
     @show label size(batch.fft_workspace.tiled.forward_input) batches a b
     @assert a.logical == b.logical && a.other == b.other
-    @assert a.kernels == b.kernels + 2 * batches
+    @assert a.kernels == b.kernels + (isnothing(store) ? 2 * batches : 0)
     GC.gc(true)
-    initial = first_pair!(checks, label, graphs)
+    initial = first_pair!(checks, label, graphs, store)
     @assert initial[1].pupil_opd != initial[2].pupil_opd
     times = zeros(Int, 8)
     for graph in graphs
@@ -113,17 +119,17 @@ function compare!(timing, checks, label, graphs)
             @allocated frames!(times, graph)
         end
     end
-    parity(checks, label, graphs)
+    parity(checks, label, graphs, store)
     GC.gc(true)
     for block in 1:16
         order = isodd(block) ? (:control, :combined) : (:combined, :control)
         for method in order
             measure!(timing, label, method, graphs[method], block, times)
         end
-        parity(checks, label, graphs; fields=block == 16)
+        parity(checks, label, graphs, store; fields=block == 16)
     end
-    reference(graphs.combined, label)
-    @assert first_pair!(devnull, label, graphs) == initial
+    reference(isnothing(store) ? graphs.combined : graphs.control, label)
+    @assert first_pair!(devnull, label, graphs, store) == initial
     println("Verified ", label)
     flush(stdout)
 end
@@ -136,7 +142,7 @@ function trial(timing, checks, root, target)
     compare!(timing, checks, basename(root), (; control, combined))
 end
 
-function run_graphs(out, roots)
+function run_graphs(out, roots, compare_graphs=trial)
     @assert Threads.nthreads() == 1 && AMDGPU.EAGER_GC[]
     AMDGPU.allowscalar(false)
     FFTW.set_num_threads(1)
@@ -147,7 +153,7 @@ function run_graphs(out, roots)
     open(joinpath(out, "timing.csv"), "w") do timing
         open(joinpath(out, "checks.csv"), "w") do checks
             for root in roots
-                trial(timing, checks, root, target)
+                compare_graphs(timing, checks, root, target)
                 GC.gc(true)
                 AMDGPU.reclaim()
             end
@@ -155,4 +161,6 @@ function run_graphs(out, roots)
     end
 end
 
-run_graphs(first(ARGS), ARGS[2:end])
+if abspath(PROGRAM_FILE) == @__FILE__
+    run_graphs(first(ARGS), ARGS[2:end])
+end

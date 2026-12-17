@@ -174,10 +174,7 @@ function ccd_acquisition_node(
     )
 end
 
-function graph_node_ports(
-    ::Type{CCDAcquisitionNode{T}},
-    config::CCDAcquisitionNodeConfig{T},
-) where {T}
+function _frame_detector_ports(::Type{T}, config) where {T}
     return (
         graph_port_contract(
             :photon_rate,
@@ -201,6 +198,13 @@ function graph_node_ports(
     )
 end
 
+function graph_node_ports(
+    ::Type{CCDAcquisitionNode{T}},
+    config::CCDAcquisitionNodeConfig{T},
+) where {T}
+    return _frame_detector_ports(T, config)
+end
+
 struct _FrameDetectorAcquisitionOwner{P,R,O,A}
     prepared::P
     rng::R
@@ -212,6 +216,20 @@ end
 @inline _arcsec_to_rad(value::T) where {T<:AbstractFloat} =
     value * T(pi / (180 * 3600))
 
+function _frame_photon_rate(values, wavelength_m, domain, sampling)
+    metadata = OpticalPlaneMetadata(
+        DetectorPlane(),
+        values;
+        coordinate_domain=domain,
+        sampling=(sampling, sampling),
+        spectral=MonochromaticChannel(wavelength_m),
+        normalization=PhotonRateNormalization(),
+        spatial_measure=CellIntegratedMeasure(),
+        coherence=IncoherentIntensityAddition(),
+    )
+    return IntensityMap(metadata, values)
+end
+
 function prepare_graph_node(
     ::Type{CCDAcquisitionNode{T}},
     config::CCDAcquisitionNodeConfig{T},
@@ -221,18 +239,8 @@ function prepare_graph_node(
     ::NamedTuple{()},
     target,
 ) where {T}
-    sampling = _arcsec_to_rad(config.pixel_scale_arcsec)
-    metadata = OpticalPlaneMetadata(
-        DetectorPlane(),
-        inputs.photon_rate;
-        coordinate_domain=AngularCoordinates(),
-        sampling=(sampling, sampling),
-        spectral=MonochromaticChannel(config.wavelength_m),
-        normalization=PhotonRateNormalization(),
-        spatial_measure=CellIntegratedMeasure(),
-        coherence=IncoherentIntensityAddition(),
-    )
-    photon_rate = IntensityMap(metadata, inputs.photon_rate)
+    photon_rate = _frame_photon_rate(inputs.photon_rate, config.wavelength_m,
+        AngularCoordinates(), _arcsec_to_rad(config.pixel_scale_arcsec))
     detector = Detector(
         exposure_duration=config.exposure_duration_s,
         qe=config.quantum_efficiency,
@@ -555,27 +563,7 @@ function graph_node_ports(
     ::Type{CMOSAcquisitionNode{T}},
     config::CMOSAcquisitionNodeConfig{T},
 ) where {T}
-    return (
-        graph_port_contract(
-            :photon_rate,
-            :input,
-            :data,
-            T,
-            (config.rows, config.columns),
-            config.photon_rate_schema,
-            :column_major,
-        ),
-        graph_port_contract(
-            :frame,
-            :output,
-            :data,
-            T,
-            (div(config.rows, config.binning),
-                div(config.columns, config.binning)),
-            config.frame_schema,
-            :column_major,
-        ),
-    )
+    return _frame_detector_ports(T, config)
 end
 
 function prepare_graph_node(
@@ -587,18 +575,8 @@ function prepare_graph_node(
     ::NamedTuple{()},
     target,
 ) where {T}
-    sampling = _arcsec_to_rad(config.pixel_scale_arcsec)
-    metadata = OpticalPlaneMetadata(
-        DetectorPlane(),
-        inputs.photon_rate;
-        coordinate_domain=AngularCoordinates(),
-        sampling=(sampling, sampling),
-        spectral=MonochromaticChannel(config.wavelength_m),
-        normalization=PhotonRateNormalization(),
-        spatial_measure=CellIntegratedMeasure(),
-        coherence=IncoherentIntensityAddition(),
-    )
-    photon_rate = IntensityMap(metadata, inputs.photon_rate)
+    photon_rate = _frame_photon_rate(inputs.photon_rate, config.wavelength_m,
+        AngularCoordinates(), _arcsec_to_rad(config.pixel_scale_arcsec))
     backend = compute_device_backend(target)
     sensor = CMOSSensor(
         column_readout_sigma=config.column_readout_noise_e,
@@ -897,27 +875,7 @@ function graph_node_ports(
     ::Type{EMCCDAcquisitionNode{T}},
     config::EMCCDAcquisitionNodeConfig{T},
 ) where {T}
-    return (
-        graph_port_contract(
-            :photon_rate,
-            :input,
-            :data,
-            T,
-            (config.rows, config.columns),
-            config.photon_rate_schema,
-            :column_major,
-        ),
-        graph_port_contract(
-            :frame,
-            :output,
-            :data,
-            T,
-            (div(config.rows, config.binning),
-                div(config.columns, config.binning)),
-            config.frame_schema,
-            :column_major,
-        ),
-    )
+    return _frame_detector_ports(T, config)
 end
 
 function prepare_graph_node(
@@ -929,18 +887,8 @@ function prepare_graph_node(
     ::NamedTuple{()},
     target,
 ) where {T}
-    metadata = OpticalPlaneMetadata(
-        DetectorPlane(),
-        inputs.photon_rate;
-        coordinate_domain=NormalizedPupilCoordinates(),
-        sampling=(config.normalized_pupil_sampling,
-            config.normalized_pupil_sampling),
-        spectral=MonochromaticChannel(config.wavelength_m),
-        normalization=PhotonRateNormalization(),
-        spatial_measure=CellIntegratedMeasure(),
-        coherence=IncoherentIntensityAddition(),
-    )
-    photon_rate = IntensityMap(metadata, inputs.photon_rate)
+    photon_rate = _frame_photon_rate(inputs.photon_rate, config.wavelength_m,
+        NormalizedPupilCoordinates(), config.normalized_pupil_sampling)
     sensor = EMCCDSensor(
         excess_noise_factor=config.excess_noise_factor,
         clock_induced_charge_per_frame=

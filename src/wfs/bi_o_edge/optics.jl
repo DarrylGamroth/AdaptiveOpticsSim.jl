@@ -1,3 +1,14 @@
+function _bi_o_edge_spectrum!(propagation, centered)
+    if centered
+        phase = Optics._CenteringPhasor(propagation.phasor)
+        propagation.focal_field .*= phase
+    end
+    execute_fft_plan!(propagation.focal_field, propagation.fft_plan)
+    centered && return propagation.focal_field
+    fftshift2d!(propagation.fft_buffer, propagation.focal_field)
+    return propagation.fft_buffer
+end
+
 function accumulate_bi_o_edge_masked_pupils!(out::AbstractMatrix,
     front_end::BiOEdgeOpticalFrontEnd)
     return accumulate_bi_o_edge_masked_pupils!(out, front_end,
@@ -9,16 +20,7 @@ function accumulate_bi_o_edge_masked_pupils!(out::AbstractMatrix,
     lgs_model::AbstractPreparedFourPupilLGS)
     propagation = bi_o_edge_propagation_workspace(front_end)
     pad = size(propagation.field, 1)
-    if front_end.amplitude_mask.psf_centering
-        @. propagation.focal_field = propagation.focal_field *
-            propagation.phasor
-        execute_fft_plan!(propagation.focal_field, propagation.fft_plan)
-        focal_source = propagation.focal_field
-    else
-        execute_fft_plan!(propagation.focal_field, propagation.fft_plan)
-        fftshift2d!(propagation.fft_buffer, propagation.focal_field)
-        focal_source = propagation.fft_buffer
-    end
+    focal_source = _bi_o_edge_spectrum!(propagation, front_end.amplitude_mask.psf_centering)
     @inbounds for branch in 1:4
         @views @. propagation.pupil_field = focal_source *
             propagation.bi_o_edge_masks[:, :, branch]
@@ -75,16 +77,8 @@ function bi_o_edge_intensity_core!(out::AbstractMatrix{T}, wfs::BiOEdgeWFS,
             accumulate_bi_o_edge_masked_pupils!(out, wfs.front_end)
             continue
         end
-        if wfs.front_end.amplitude_mask.psf_centering
-            @. propagation.focal_field = propagation.focal_field * propagation.phasor
-            execute_fft_plan!(propagation.focal_field, propagation.fft_plan)
-        else
-            execute_fft_plan!(propagation.focal_field, propagation.fft_plan)
-            fftshift2d!(propagation.fft_buffer, propagation.focal_field)
-        end
-
-        focal_source = wfs.front_end.amplitude_mask.psf_centering ?
-            propagation.focal_field : propagation.fft_buffer
+        focal_source = _bi_o_edge_spectrum!(propagation,
+            wfs.front_end.amplitude_mask.psf_centering)
         lgs_fft_buffer = wfs.front_end.amplitude_mask.psf_centering ?
             propagation.fft_buffer : propagation.focal_field
         lgs_ifft_buffer = propagation.pupil_field
@@ -145,37 +139,7 @@ function apply_lgs_elongation!(::SampledSodiumLayerProfileStyle,
 end
 
 function ensure_lgs_kernel!(wfs::BiOEdgeWFS, pupil::PupilFunction, src::LGSSource)
-    profile = src.params.sodium_layer_profile
-    if profile === nothing
-        return wfs
-    end
     propagation = bi_o_edge_propagation_workspace(wfs)
-    pad = size(propagation.fft_buffer, 1)
-    padding = propagation.effective_resolution / _pupil_resolution(pupil)
-    pixel_scale = lgs_pixel_scale(_pupil_diameter_m(pupil), padding,
-        wavelength(src))
-    tag = lgs_kernel_signature(
-        pupil,
-        src,
-        pad,
-        wfs.front_end.pupil_samples,
-        pixel_scale,
-        eltype(propagation.intensity);
-        model=:subaperture_average,
-    )
-    if size(propagation.lgs_kernel_fft, 1) == pad &&
-        propagation.lgs_kernel_tag == tag
-        return wfs
-    end
-    propagation.lgs_kernel_fft = lgs_average_kernel_fft(
-        pupil,
-        src,
-        pad,
-        wfs.front_end.pupil_samples,
-        pixel_scale,
-        propagation.fft_buffer,
-        propagation.fft_plan,
-    )
-    propagation.lgs_kernel_tag = tag
-    return wfs
+    return _ensure_four_pupil_lgs_kernel!(wfs, pupil, src, propagation,
+        propagation.fft_buffer)
 end

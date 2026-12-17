@@ -3,6 +3,23 @@
 function atmosphere_axis_checks(selector, backend, style;
     T=Float64, kernel_style=style)
     A = AdaptiveOpticsSim.Atmospheres
+    # A periodic ramp crosses the seam in either direction. Interpolate
+    # independent x and y ramps so even the corner has an analytic value.
+    ramp(x) = (1 - mod(x, 1)) * mod1(floor(Int, x), 48) +
+        mod(x, 1) * mod1(floor(Int, x) + 1, 48)
+    periodic = backend(T[2i + 7j for i in 1:48, j in 1:48])
+    patch = similar(periodic, 5, 5)
+    for (sx, sy) in ((0, 49), (-96.25, 143.5), (prevfloat(T(49)), 0))
+        fill!(patch, T(NaN))
+        expected = T[2ramp(sx + (i - 1) / 2) + 7ramp(sy + (j - 1) / 2)
+            for i in 1:5, j in 1:5]
+        A._extract_shifted_screen!(style, patch, periodic, T(sx), T(sy),
+            T(0.5), T(2), 5, 48)
+        @test Array(patch) ≈ 2expected
+        A._accumulate_shifted_screen!(style, patch, periodic, T(sx), T(sy),
+            T(0.5), -one(T), 5, 48)
+        @test Array(patch) ≈ expected
+    end
     screen_host = T[2i + 7j for i in 1:17, j in 1:17]
     screen = backend(screen_host)
     out = backend(zeros(T, 5, 5))

@@ -48,7 +48,7 @@ function propagate_points!(front, input, ws, plans)
     n = width(input)
     active = (size(ws.field, 1) - n) ÷ 2 .+ (1:n)
     pupil = view(ws.field, active, active)
-    phase = view(ws.phasor, active, active)
+    phase = view(Optics._CenteringPhasor(ws.phasor), active, active)
     centered = view(ws.focal_field, active, active)
     out = ws.intensity
     fill!(out, 0)

@@ -207,8 +207,8 @@ function _enqueue_train_suffix!(branch, owner::OpticalTrainOwner, check::C) wher
 end
 
 function _enqueue_train_suffix!(branch, owner::RuntimeOPDTrainOwner, check::C) where {C}
-    _step_opd_train!(owner.train.workspace, branch.inputs, branch.steps,
-        branch.masks, branch.interpolation, check)
+    _step_mixed_train!(owner.train.workspace, branch.steps, branch.masks, check,
+        branch.inputs, branch.interpolation)
     return nothing
 end
 

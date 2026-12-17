@@ -72,7 +72,7 @@ end
     return (workspace.field, workspace.focal_field, workspace.pupil_field,
         workspace.pyramid_mask, workspace.phasor, workspace.intensity,
         workspace.temp, workspace.scratch, workspace.asterism_stack,
-        workspace.fft_plan, workspace.ifft_plan, workspace.elongation_kernel,
+        workspace.fft_plan, workspace.ifft_plan, workspace.column_fft, workspace.elongation_kernel,
         workspace.lgs_kernel_fft,
         _pyramid_modulation_batch_workspace_binding(workspace.modulation_batch))
 end
@@ -256,17 +256,9 @@ function _pyramid_native_rate!(front_end::PyramidOpticalFrontEnd, input::Electri
             launch, execute_fft!)
     end
 
-    offset = div(size(propagation.field, 1) - resolution, 2)
-    indices = offset+1:offset+resolution
-    fill!(out, zero(eltype(out)))
-    fill!(propagation.field, zero(eltype(propagation.field)))
-    for point in 1:modulation_point_count(front_end.modulation)
-        _pyramid_modulated_electric_field!(view(propagation.field, indices, indices),
-            input.values, front_end.modulation, point)
-        copyto!(propagation.focal_field, propagation.field)
-        accumulate_pyramid_focal_intensity!(out, front_end)
+    return _pyramid_points!(out, front_end, resolution, front_end.modulation) do dest, point
+        _pyramid_modulated_electric_field!(dest, input.values, front_end.modulation, point)
     end
-    return out
 end
 
 function _apply_prepared_pyramid_lgs!(

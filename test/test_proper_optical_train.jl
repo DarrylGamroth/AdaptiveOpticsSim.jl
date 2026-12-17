@@ -115,3 +115,26 @@ include("proper/sampled_masks.jl")
 include("proper/polychromatic_train.jl")
 
 include("proper/electric_field.jl")
+
+function warmed_train_bytes(graph)
+    step_graph!(graph)
+    return @allocated step_graph!(graph)
+end
+
+@testset "Long optical trains retain typed steps and masks" begin
+    gain = (op="multiply", amplitude=0.99)
+    stop = (op="circular_mask", mode="transmit",
+        circles=((radius_m=0.0021, x_m=0.0, y_m=0.0),))
+    for mixed in (false, true)
+        steps = ntuple(i -> mixed && iseven(i) ? stop : gain, 29)
+        graph = train_graph((; resolution=16, pupil_resolution=16,
+            diameter_m=0.016, wavelength_um=1.55, steps))
+        expected = [mixed && hypot(i - 9, j - 9) > 2.1 ? 0.0 :
+            0.99^(mixed ? 30 : 58) for i in 1:16, j in 1:16]
+        @test warmed_train_bytes(graph) == 0
+        @test graph_output(graph, :intensity) ≈ expected
+        reset_graph!(graph)
+        step_graph!(graph)
+        @test graph_output(graph, :intensity) ≈ expected
+    end
+end

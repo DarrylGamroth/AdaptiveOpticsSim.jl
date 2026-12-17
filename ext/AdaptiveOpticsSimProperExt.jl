@@ -526,10 +526,18 @@ function _propagate_train_field!(owner::OpticalTrainOwner, ::Nothing,
     return nothing
 end
 
-function _step_train_optics!(workspace, steps, masks, check::C) where {C}
-    foreach(steps, masks) do step, mask
-        _check_propagation(check)
-        _train_optic!(workspace.wavefront, step, mask, workspace.context)
+# Dynamic indexing of a heterogeneous tuple can box the entire prescription
+# at each surface. Bound code size for ordinary trains, which have no
+# prescription length limit. Homogeneous trains use an ordinary loop.
+function _step_train_optics!(workspace, steps::Tuple, masks::Tuple, check::C) where {C}
+    if length(steps) > AOG._PROPER_MAX_SAMPLED_STEPS ||
+            (isconcretetype(eltype(steps)) && isconcretetype(eltype(masks)))
+        for i in eachindex(steps)
+            _check_propagation(check)
+            _train_optic!(workspace.wavefront, steps[i], masks[i], workspace.context)
+        end
+    else
+        _step_mixed_train!(workspace, steps, masks, check, nothing, nothing)
     end
     return nothing
 end

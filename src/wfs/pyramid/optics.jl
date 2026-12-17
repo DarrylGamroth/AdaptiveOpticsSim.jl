@@ -40,14 +40,8 @@ end
 
 function _build_pyramid_phasor!(::ScalarCPUStyle, phasor::AbstractMatrix{Complex{T}}) where {T<:AbstractFloat}
     n = size(phasor, 1)
-    # This is cold setup. Form the phase in at least Float64 before rounding
-    # to runtime storage: Float32 phase error grows with the padded FFT side.
-    W = promote_type(T, Float64)
-    scale = -W(n + 1) / W(n)
-    @inbounds for i in 1:n, j in 1:n
-        phase = scale * (i + j - 2)
-        phasor[i, j] = cispi(phase)
-    end
+    phases = Optics._fraunhofer_centering_phases(phasor, n)
+    copyto!(phasor, Optics._CenteringPhasor(phases))
     return phasor
 end
 
@@ -120,29 +114,45 @@ function build_pyramid_mask_host!(mask::AbstractMatrix{Complex{T}}, wfs::Pyramid
     return mask
 end
 
-function accumulate_pyramid_focal_intensity!(out::AbstractMatrix,
-    front_end::PyramidOpticalFrontEnd)
-    propagation = pyramid_propagation_workspace(front_end)
-    if front_end.phase_mask.psf_centering
-        @. propagation.focal_field = propagation.focal_field * propagation.phasor
-        execute_fft_plan!(propagation.focal_field, propagation.fft_plan)
-        @. propagation.focal_field = propagation.focal_field * propagation.pyramid_mask
-        copyto!(propagation.pupil_field, propagation.focal_field)
-        execute_fft_plan!(propagation.pupil_field, propagation.ifft_plan)
+function _pyramid_forward!(ws, pupil, active, centered)
+    fill!(ws.focal_field, zero(eltype(ws.focal_field)))
+    dest = view(ws.focal_field, active, active)
+    if centered
+        phase = view(Optics._CenteringPhasor(ws.phasor), active, active)
+        @. dest = pupil * phase
     else
-        execute_fft_plan!(propagation.focal_field, propagation.fft_plan)
-        fftshift2d!(propagation.pupil_field, propagation.focal_field)
-        @. propagation.pupil_field = propagation.pupil_field * propagation.pyramid_mask
-        execute_fft_plan!(propagation.pupil_field, propagation.ifft_plan)
+        copyto!(dest, pupil)
     end
-    @. propagation.temp = abs2(propagation.pupil_field)
-    out .+= propagation.temp
-    return out
+    columns = ws.column_fft
+    if !isnothing(columns) && columns.active == active
+        execute_fft_plan!(view(ws.focal_field, :, active), columns.first_axis)
+        execute_fft_plan!(ws.focal_field, columns.second_axis)
+    else
+        execute_fft_plan!(ws.focal_field, ws.fft_plan)
+    end
+    return ws.focal_field
 end
 
-@inline accumulate_pyramid_focal_intensity!(out::AbstractMatrix,
-    wfs::PyramidWFS) =
-    accumulate_pyramid_focal_intensity!(out, wfs.front_end)
+function _pyramid_points!(modulate!::F, out, front_end, resolution, modulation) where {F}
+    ws = pyramid_propagation_workspace(front_end)
+    centered = front_end.phase_mask.psf_centering
+    active = div(size(ws.field, 1) - resolution, 2) .+ (1:resolution)
+    pupil = view(ws.field, active, active)
+    fill!(out, zero(eltype(out)))
+    for point in 1:modulation_point_count(modulation)
+        modulate!(pupil, point)
+        spectrum = _pyramid_forward!(ws, pupil, active, centered)
+        if centered
+            @. ws.pupil_field = spectrum * ws.pyramid_mask
+        else
+            fftshift2d!(ws.pupil_field, spectrum)
+            @. ws.pupil_field *= ws.pyramid_mask
+        end
+        execute_fft_plan!(ws.pupil_field, ws.ifft_plan)
+        @. out += abs2(ws.pupil_field)
+    end
+    return out
+end
 
 @inline function pyramid_bfft_amplitude_scale(
     ::Type{T}, pad::Integer,
@@ -187,9 +197,10 @@ function _pyramid_modulation_batches!(out, front_end, input, resolution,
     phases = Optics._modulation_phase_storage(front_end.modulation)
     style = execution_style(out)
     scale = pyramid_bfft_amplitude_scale(eltype(out), size(stack, 1))
+    phasor = Optics._CenteringPhasor(propagation.phasor)
     for first_point in 1:batch.batch_size:modulation_point_count(front_end.modulation)
         launch(style, pyramid_modulation_batch_kernel!, forward_input, input, phases,
-            batch.operating_weights, propagation.phasor, offset, resolution,
+            batch.operating_weights, phasor, offset, resolution,
             first_point; ndrange=size(forward_input))
         _pyramid_fft_mask_bfft!(batch.fft_workspace, batch, propagation.pyramid_mask,
             style, launch, execute_fft!)
@@ -214,18 +225,10 @@ function _pyramid_pupil_intensity!(out, front_end, pupil, modulation,
         return _pyramid_modulation_batches!(out, front_end, input, resolution, launch, execute_fft!)
     end
 
-    offset = div(size(propagation.field, 1) - resolution, 2)
-    indices = offset+1:offset+resolution
-    fill!(out, zero(eltype(out)))
-    # Only the central pupil changes between tilts. The FFT works on the copy.
-    fill!(propagation.field, zero(eltype(propagation.field)))
-    for point in 1:modulation_point_count(modulation)
-        _pyramid_modulated_pupil_field!(view(propagation.field, indices, indices),
-            pupil.amplitude, pupil.opd, modulation, point, amplitude_scale, opd_to_cycles)
-        copyto!(propagation.focal_field, propagation.field)
-        accumulate_pyramid_focal_intensity!(out, front_end)
+    return _pyramid_points!(out, front_end, resolution, modulation) do dest, point
+        _pyramid_modulated_pupil_field!(dest, pupil.amplitude, pupil.opd, modulation,
+            point, amplitude_scale, opd_to_cycles)
     end
-    return out
 end
 
 function pyramid_intensity_core!(out::AbstractMatrix{T}, wfs::PyramidWFS,
@@ -270,8 +273,8 @@ function pyramid_modulation_frame!(out::AbstractMatrix{T}, wfs::PyramidWFS, pupi
     if size(out) != (pad, pad)
         throw(DimensionMismatchError("modulation frame size must match pyramid sampling"))
     end
-    ox = div(pad - n, 2)
-    oy = div(pad - n, 2)
+    active = div(pad - n, 2) .+ (1:n)
+    modulated = view(propagation.field, active, active)
     opd_to_cycles = T(2) / wavelength(src)
     modulation = pyramid_operating_modulation(wfs)
     amp_scale = sqrt(T(photon_irradiance(src) *
@@ -280,16 +283,10 @@ function pyramid_modulation_frame!(out::AbstractMatrix{T}, wfs::PyramidWFS, pupi
 
     fill!(out, zero(T))
     for p in 1:modulation_point_count(modulation)
-        fill!(propagation.field, zero(eltype(propagation.field)))
-        _pyramid_modulated_pupil_field!(
-            view(propagation.field, ox+1:ox+n, oy+1:oy+n), amplitude,
-            pupil.opd, modulation, p, amp_scale, opd_to_cycles)
-        copyto!(propagation.focal_field, propagation.field)
+        _pyramid_modulated_pupil_field!(modulated, amplitude, pupil.opd,
+            modulation, p, amp_scale, opd_to_cycles)
         centered = wfs.front_end.phase_mask.psf_centering
-        if centered
-            @. propagation.focal_field *= propagation.phasor
-        end
-        execute_fft_plan!(propagation.focal_field, propagation.fft_plan)
+        _pyramid_forward!(propagation, modulated, active, centered)
         intensity = centered ? propagation.temp : propagation.intensity
         @. intensity = Optics._scaled_abs2(propagation.focal_field, fft_scale)
         centered || fftshift2d!(propagation.temp, intensity)
@@ -341,39 +338,9 @@ function apply_lgs_elongation!(::SampledSodiumLayerProfileStyle,
 end
 
 function ensure_lgs_kernel!(wfs::PyramidWFS, pupil::PupilFunction, src::LGSSource)
-    profile = src.params.sodium_layer_profile
-    if profile === nothing
-        return wfs
-    end
     propagation = pyramid_propagation_workspace(wfs)
-    pad = size(propagation.intensity, 1)
-    padding = propagation.effective_resolution / _pupil_resolution(pupil)
-    pixel_scale = lgs_pixel_scale(_pupil_diameter_m(pupil), padding,
-        wavelength(src))
-    tag = lgs_kernel_signature(
-        pupil,
-        src,
-        pad,
-        wfs.front_end.pupil_samples,
-        pixel_scale,
-        eltype(propagation.intensity);
-        model=:subaperture_average,
-    )
-    if size(propagation.lgs_kernel_fft, 1) == pad &&
-        propagation.lgs_kernel_tag == tag
-        return wfs
-    end
-    propagation.lgs_kernel_fft = lgs_average_kernel_fft(
-        pupil,
-        src,
-        pad,
-        wfs.front_end.pupil_samples,
-        pixel_scale,
-        propagation.focal_field,
-        propagation.fft_plan,
-    )
-    propagation.lgs_kernel_tag = tag
-    return wfs
+    return _ensure_four_pupil_lgs_kernel!(wfs, pupil, src, propagation,
+        propagation.focal_field)
 end
 
 """

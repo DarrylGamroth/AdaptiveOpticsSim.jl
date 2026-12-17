@@ -224,14 +224,18 @@ function _interpolate_grid!(style::Backends.AcceleratorStyle, output, input,
     return nothing
 end
 
-# Literal tuple accesses avoid boxed tails on long heterogeneous trains. Cold
-# admission bounds the generated body to at most 256 ordered optical steps.
-@generated function _step_opd_train!(workspace, inputs::I, steps::S, masks::M,
-        interpolation::P, check::C) where {I<:Tuple,S<:Tuple,M<:Tuple,P<:Tuple,C}
-    calls = [quote
-        _check_propagation(check)
-        _step_opd_optic!(workspace, inputs[$i], steps[$i], masks[$i], interpolation[$i])
-    end for i in 1:fieldcount(S)]
+# Keep the index literal for each heterogeneous surface, including a
+# shared train suffix. Both callers bound generation to 256 steps.
+@generated function _step_mixed_train!(workspace, steps::S, masks::M, check::C,
+        inputs::I, interpolation::P) where {S<:Tuple,M<:Tuple,C,I,P}
+    calls = map(1:fieldcount(S)) do i
+        input = I === Nothing ? nothing : :(inputs[$i])
+        plan = P === Nothing ? nothing : :(interpolation[$i])
+        return quote
+            _check_propagation(check)
+            _step_opd_optic!(workspace, $input, steps[$i], masks[$i], $plan)
+        end
+    end
     return quote
         $(calls...)
         nothing
@@ -254,7 +258,8 @@ function _propagate_train_field!(owner::RuntimeOPDTrainOwner, ::Nothing,
     train = owner.train
     _begin_optical_train!(owner)
     workspace = train.workspace
-    _step_opd_train!(workspace, owner.inputs, train.plan.steps, workspace.masks, owner.interpolation, check)
+    _step_mixed_train!(workspace, train.plan.steps, workspace.masks, check,
+        owner.inputs, owner.interpolation)
     return nothing
 end
 

@@ -65,28 +65,11 @@ function Backends._prepare_graph_rng(
 end
 
 function Backends.compute_device_availability(
-    device::Backends.AcceleratorComputeDevice{Backends.AMDGPUBackend,I},
-) where {I<:Integer}
-    identifier = try
-        Int(Backends.compute_device_identifier(device))
-    catch
-        return Backends.ComputeDeviceUnavailable(:invalid_device_identifier)
-    end
-    identifier >= 1 || return Backends.ComputeDeviceUnavailable(
-        :invalid_device_identifier)
-    AMDGPU.functional() || return Backends.ComputeDeviceUnavailable(
-        :backend_runtime_unavailable)
-    try
-        AMDGPU.HIPDevice(identifier)
-    catch
-        return Backends.ComputeDeviceUnavailable(:device_unavailable)
-    end
-    return Backends.ComputeDeviceAvailable()
+    device::Backends.AcceleratorComputeDevice{Backends.AMDGPUBackend},
+)
+    return Backends._accelerator_availability(AMDGPU.functional, AMDGPU.HIPDevice,
+        Backends.compute_device_identifier(device), 1)
 end
-
-Backends.compute_device_availability(
-    ::Backends.AcceleratorComputeDevice{Backends.AMDGPUBackend},
-) = Backends.ComputeDeviceUnavailable(:invalid_device_identifier)
 
 @noinline function _require_amdgpu_device(
     device::Backends.AcceleratorComputeDevice{Backends.AMDGPUBackend,I},
@@ -211,9 +194,7 @@ end
 
 function _copy_prepared_hip_host_buffer!(context, destination, source, kind)
     isbitstype(eltype(source)) || return copyto!(destination, source)
-    size(destination) == size(source) || throw(AdaptiveOpticsSim.DimensionMismatchError(
-        "prepared AMDGPU host copies require equal array shapes",
-    ))
+    Backends._check_prepared_copy_shape(destination, source, "AMDGPU")
     bytes = sizeof(source)
     iszero(bytes) && return destination
     # Acquire the ROCArray pointer on the retained stream. HIP can stage

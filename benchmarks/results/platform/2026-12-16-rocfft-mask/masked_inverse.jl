@@ -2,7 +2,7 @@ import AMDGPU
 import AdaptiveOpticsSim
 using AdaptiveOpticsSim: Backends
 
-const mask_library = ENV["MASK_LIBRARY"]
+const mask_library = get(ENV, "MASK_LIBRARY", "")
 
 # Matches Mask<Complex> in load_mask.cpp. The owning arrays must survive
 # every replay, including those after the plan has been captured.

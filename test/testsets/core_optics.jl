@@ -1539,3 +1539,25 @@ end
         (zernike_2=[0.01], zernike_3=[-0.02]),
     )
 end
+
+@testset "Accelerator identifiers and prepared copy shapes" begin
+    B = AdaptiveOpticsSim.Backends
+    reason(args...) = B.compute_device_unavailable_reason(B._accelerator_availability(args...))
+    unavailable() = false
+    available() = true
+    unexpected(args...) = error("unexpected device query")
+    seen = Int[]
+    select(id) = push!(seen, id)
+    for first_id in (0, 1)
+        for invalid in (first_id - 1, typemax(UInt128), 1.0, :default)
+            @test reason(unexpected, select, invalid, first_id) == :invalid_device_identifier
+        end
+        @test reason(unavailable, select, first_id, first_id) == :backend_runtime_unavailable
+        @test reason(available, unexpected, first_id, first_id) == :device_unavailable
+        @test isnothing(reason(available, select, UInt32(first_id), first_id))
+    end
+    @test seen == [0, 1]
+    @test isnothing(B._check_prepared_copy_shape(zeros(0, 2), zeros(0, 2), "test"))
+    @test_throws DimensionMismatchError B._check_prepared_copy_shape(
+        zeros(2, 3), zeros(3, 2), "test")
+end

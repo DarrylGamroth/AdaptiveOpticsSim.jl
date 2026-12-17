@@ -59,6 +59,7 @@ integration committed as `4cbf393f`. The unrelated FFT-pairs directory
 was untracked. The first field run preceded the addition of the OPD
 input to this benchmark. Production CPU execution was unchanged.
 
+For the historical baseline use `4d77f566`. On newer revisions `control!` includes the integrated CPU optimization.
 Run from the AOS root with Julia 1.13.5 and FFTW.jl 1.10.0. Set `run`
 to a scratch directory. The package requires Julia 1.13 and excludes
 Julia 1.10 LTS. Each run uses a fresh

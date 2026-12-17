@@ -16,6 +16,7 @@ using Random
 
 import ..AdaptiveOpticsSim:
     AbstractAdaptiveOpticsSimError,
+    DimensionMismatchError,
     InvalidConfiguration,
     _PoissonKey,
     _SPLITMIX64_INCREMENT,

@@ -13,14 +13,6 @@
 # as the Pyramid implementation, but the focal-plane filtering is performed
 # with the Bi-O-edge mask family rather than a pyramid phase ramp.
 #
-@kernel function bi_o_edge_phasor_kernel!(phasor, scale, n::Int)
-    i, j = @index(Global, NTuple)
-    if i <= n && j <= n
-        phase = scale * (i + j - 2)
-        @inbounds phasor[i, j] = cis(phase)
-    end
-end
-
 @kernel function bi_o_edge_masks_kernel!(masks, one_c, zero_c, half::Int, n::Int)
     i, j = @index(Global, NTuple)
     if i <= n && j <= n
@@ -48,6 +40,7 @@ Bi-O-edge propagation. No field is a caller-visible optical product.
 mutable struct BiOEdgePropagationWorkspace{T<:AbstractFloat,
     C<:AbstractMatrix{Complex{T}},
     C3<:AbstractArray{Complex{T},3},
+    V<:AbstractVector{Complex{T}},
     R<:AbstractMatrix{T},
     RS<:AbstractArray{T,3},
     Pf,
@@ -58,7 +51,7 @@ mutable struct BiOEdgePropagationWorkspace{T<:AbstractFloat,
     focal_field::C
     pupil_field::C
     bi_o_edge_masks::C3
-    phasor::C
+    phasor::V
     intensity::R
     temp::R
     scratch::R
@@ -225,7 +218,7 @@ function _prepare_bi_o_edge_diffractive_storage(backend, ::Type{T}, tel,
     focal_field = similar(field)
     pupil_field = similar(field)
     masks = backend{Complex{T}}(undef, pad, pad, 4)
-    phasor = similar(field)
+    phasor = Optics._fraunhofer_centering_phases(field, pad)
     intensity = backend{T}(undef, 2 * pad, 2 * pad)
     temp = backend{T}(undef, pad, pad)
     scratch = similar(temp)
@@ -258,7 +251,6 @@ function _prepare_bi_o_edge_diffractive_storage(backend, ::Type{T}, tel,
 end
 
 function prepare_bi_o_edge_front_end!(wfs::BiOEdgeWFS)
-    build_bi_o_edge_phasor!(bi_o_edge_propagation_workspace(wfs).phasor)
     build_bi_o_edge_masks!(wfs)
     return nothing
 end
@@ -308,28 +300,6 @@ end
         propagation.ifft_plan,
     )
     return propagation.temp
-end
-
-function build_bi_o_edge_phasor!(phasor::AbstractMatrix{Complex{T}}) where {T<:AbstractFloat}
-    _build_bi_o_edge_phasor!(execution_style(phasor), phasor)
-    return phasor
-end
-
-function _build_bi_o_edge_phasor!(::ScalarCPUStyle, phasor::AbstractMatrix{Complex{T}}) where {T<:AbstractFloat}
-    n = size(phasor, 1)
-    scale = -T(pi) * (n + 1) / n
-    @inbounds for i in 1:n, j in 1:n
-        phase = scale * (i + j - 2)
-        phasor[i, j] = cis(phase)
-    end
-    return phasor
-end
-
-function _build_bi_o_edge_phasor!(style::AcceleratorStyle, phasor::AbstractMatrix{Complex{T}}) where {T<:AbstractFloat}
-    n = size(phasor, 1)
-    scale = -T(pi) * (n + 1) / n
-    launch_kernel!(style, bi_o_edge_phasor_kernel!, phasor, scale, n; ndrange=size(phasor))
-    return phasor
 end
 
 function build_bi_o_edge_masks!(wfs::BiOEdgeWFS)
@@ -425,7 +395,7 @@ function ensure_bi_o_edge_buffers!(wfs::BiOEdgeWFS, pad::Int, pupil::PupilFuncti
         propagation.pupil_field = similar(propagation.pupil_field, pad, pad)
         propagation.bi_o_edge_masks = similar(propagation.bi_o_edge_masks,
             pad, pad, 4)
-        propagation.phasor = similar(propagation.phasor, pad, pad)
+        propagation.phasor = Optics._fraunhofer_centering_phases(propagation.field, pad)
         propagation.intensity = similar(propagation.intensity,
             2 * pad, 2 * pad)
         propagation.temp = similar(propagation.temp, pad, pad)
@@ -440,7 +410,6 @@ function ensure_bi_o_edge_buffers!(wfs::BiOEdgeWFS, pad::Int, pupil::PupilFuncti
             eltype(propagation.focal_field), 0, 0)
         propagation.lgs_kernel_tag = UInt(0)
         propagation.effective_resolution = pad
-        build_bi_o_edge_phasor!(propagation.phasor)
         build_bi_o_edge_masks!(wfs)
     end
     return wfs

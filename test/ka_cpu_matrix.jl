@@ -738,14 +738,13 @@ end
         ka_extract = similar(scalar_extract)
         AdaptiveOpticsSim.Atmospheres.extract_shifted_screen!(scalar_extract, screen, 0.25, -0.5, 0.75, 1.0)
         AdaptiveOpticsSim.Atmospheres._extract_shifted_screen!(KA_CPU_STYLE, ka_extract, screen, 3.75, 4.5, 1.0, 0.75, 4, 10)
-        mark_ka_cpu_kernel!(:moving_layer_extract_kernel!)
+        mark_ka_cpu_kernel!(:moving_layer_sample_kernel!)
         @test ka_cpu_close(ka_extract, scalar_extract)
 
         scalar_accum = fill(2.0, 4, 4)
         ka_accum = fill(2.0, 4, 4)
         AdaptiveOpticsSim.Atmospheres.accumulate_shifted_screen!(scalar_accum, screen, 0.25, -0.5, 0.75, 1.0)
         AdaptiveOpticsSim.Atmospheres._accumulate_shifted_screen!(KA_CPU_STYLE, ka_accum, screen, 3.75, 4.5, 1.0, 0.75, 4, 10)
-        mark_ka_cpu_kernel!(:moving_layer_accumulate_kernel!)
         @test ka_cpu_close(ka_accum, scalar_accum)
 
         batch_shift_x = [0.25 -0.5; 0.125 0.75]
@@ -1283,8 +1282,8 @@ end
         @test propagation.modulation_batch isa
             WavefrontSensors.NoPyramidModulationBatchWorkspace
 
-        scalar_phasor = similar(propagation.phasor)
-        ka_phasor = similar(propagation.phasor)
+        scalar_phasor = similar(propagation.field)
+        ka_phasor = similar(propagation.field)
         WavefrontSensors._build_pyramid_phasor!(SCALAR_CPU_STYLE, scalar_phasor)
         WavefrontSensors._build_pyramid_phasor!(KA_CPU_STYLE, ka_phasor)
         @test ka_cpu_close(ka_phasor, scalar_phasor)
@@ -1457,13 +1456,6 @@ end
         tel = Telescope(resolution=16, diameter=8.0, central_obstruction=0.0)
         wfs = BiOEdgeWFS(tel; pupil_samples=4)
         propagation = WavefrontSensors.bi_o_edge_propagation_workspace(wfs)
-
-        scalar_phasor = similar(propagation.phasor)
-        ka_phasor = similar(propagation.phasor)
-        WavefrontSensors._build_bi_o_edge_phasor!(SCALAR_CPU_STYLE, scalar_phasor)
-        WavefrontSensors._build_bi_o_edge_phasor!(KA_CPU_STYLE, ka_phasor)
-        mark_ka_cpu_kernel!(:bi_o_edge_phasor_kernel!)
-        @test ka_cpu_close(ka_phasor, scalar_phasor)
 
         scalar_masks = similar(propagation.bi_o_edge_masks)
         ka_masks = similar(propagation.bi_o_edge_masks)

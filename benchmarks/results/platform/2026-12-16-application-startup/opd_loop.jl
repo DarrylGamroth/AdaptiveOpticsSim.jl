@@ -29,7 +29,7 @@ function fixture()
     return AlgorithmGraphs.prepared_graph_node(prepared, :optics)
 end
 
-function indexed!(workspace, inputs, steps, masks, interpolation, check)
+function indexed!(workspace, steps, masks, check, inputs, interpolation)
     for i in eachindex(steps)
         OpticsExt._check_propagation(check)
         OpticsExt._step_opd_optic!(workspace, inputs[i], steps[i], masks[i], interpolation[i])
@@ -37,7 +37,7 @@ function indexed!(workspace, inputs, steps, masks, interpolation, check)
     return nothing
 end
 
-function zipped!(workspace, inputs, steps, masks, interpolation, check)
+function zipped!(workspace, steps, masks, check, inputs, interpolation)
     foreach(inputs, steps, masks, interpolation) do input, step, mask, plan
         OpticsExt._check_propagation(check)
         OpticsExt._step_opd_optic!(workspace, input, step, mask, plan)
@@ -45,7 +45,7 @@ function zipped!(workspace, inputs, steps, masks, interpolation, check)
     return nothing
 end
 
-function tuple_unrolled!(workspace, inputs, steps, masks, interpolation, check)
+function tuple_unrolled!(workspace, steps, masks, check, inputs, interpolation)
     ntuple(Val(length(steps))) do i
         OpticsExt._check_propagation(check)
         OpticsExt._step_opd_optic!(workspace, inputs[i], steps[i], masks[i], interpolation[i])
@@ -56,8 +56,8 @@ end
 function propagate!(f::F, owner) where {F}
     OpticsExt._begin_optical_train!(owner)
     workspace = owner.train.workspace
-    f(workspace, owner.inputs, owner.train.plan.steps, workspace.masks, owner.interpolation,
-        OpticsExt._train_checkpoint(owner))
+    f(workspace, owner.train.plan.steps, workspace.masks,
+        OpticsExt._train_checkpoint(owner), owner.inputs, owner.interpolation)
     return workspace.wavefront.field
 end
 
@@ -74,7 +74,7 @@ end
 BLAS.set_num_threads(1)
 AdaptiveOpticsSim.Backends.set_fft_provider_threads!(1)
 owner = fixture()
-reference = trial(OpticsExt._step_opd_train!, owner)
+reference = trial(OpticsExt._step_mixed_train!, owner)
 @assert trial(indexed!, owner) == reference
 @assert trial(zipped!, owner) == reference
 @assert trial(tuple_unrolled!, owner) == reference

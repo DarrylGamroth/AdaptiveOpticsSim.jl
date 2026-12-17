@@ -243,6 +243,26 @@ end
     ComputeDeviceAvailable()
 @inline compute_device_availability(::AcceleratorComputeDevice) =
     ComputeDeviceUnavailable(:exact_device_selection_unavailable)
+
+function _accelerator_availability(functional, device, id::Integer, first_id)
+    identifier = try
+        Int(id)
+    catch
+        return ComputeDeviceUnavailable(:invalid_device_identifier)
+    end
+    identifier >= first_id || return ComputeDeviceUnavailable(:invalid_device_identifier)
+    functional() || return ComputeDeviceUnavailable(:backend_runtime_unavailable)
+    try
+        device(identifier)
+    catch
+        return ComputeDeviceUnavailable(:device_unavailable)
+    end
+    return ComputeDeviceAvailable()
+end
+
+_accelerator_availability(functional, device, id, first_id) =
+    ComputeDeviceUnavailable(:invalid_device_identifier)
+
 function compute_device_is_available(::ComputeDeviceAvailable)
     return true
 end
@@ -332,6 +352,12 @@ end
 @inline _synchronize_context!(
     ::_HostPreparedDeviceExecutionContext,
 ) = nothing
+
+@inline function _check_prepared_copy_shape(destination, source, backend_name)
+    size(destination) == size(source) || throw(DimensionMismatchError(
+        "prepared $backend_name host copies require equal array shapes"))
+    return nothing
+end
 
 # The caller enters the prepared context and owns completion and buffer lifetime.
 # Backends may enqueue a copy without the array API's additional host waits.
@@ -616,7 +642,8 @@ function plan_repeated_fft_backend!(buffer::Array{T,N}) where {
     return plan_repeated_fft_backend!(buffer, ntuple(identity, N))
 end
 
-function plan_repeated_fft_backend!(buffer::Array{T,N}, dims) where {
+function plan_repeated_fft_backend!(
+    buffer::Union{Array{T,N},SubArray{T,N,<:Array,<:Tuple,true}}, dims) where {
     T<:Union{ComplexF32,ComplexF64},N}
     Sys.isapple() && return plan_fft_backend!(buffer, dims)
     return FFTW.plan_fft!(buffer, dims; flags=FFTW.MEASURE)

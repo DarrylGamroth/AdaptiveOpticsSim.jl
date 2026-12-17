@@ -705,6 +705,9 @@ function run_optional_sodium_layer_profile_wfs(::Type{B},
         central_obstruction=zero(T), T=T, backend=selector)
     pupil = PupilFunction(tel; T=T, backend=selector)
 
+    cpu_tel = Telescope(resolution=16, diameter=T(8),
+        central_obstruction=zero(T), T=T, backend=CPUBackend())
+    cpu_pupil = PupilFunction(cpu_tel; T=T, backend=CPUBackend())
     @testset "Pyramid sodium-layer physical rate" begin
         src = LGSSource(
             sodium_layer_profile=SodiumLayerProfile(
@@ -721,10 +724,6 @@ function run_optional_sodium_layer_profile_wfs(::Type{B},
         optics = prepare_wfs_optics(front_end, pupil, rate)
         form_wfs_optical_products!(rate, pupil, optics)
 
-        cpu_tel = Telescope(resolution=16, diameter=T(8),
-            central_obstruction=zero(T), T=T, backend=CPUBackend())
-        cpu_pupil = PupilFunction(cpu_tel; T=T, backend=CPUBackend())
-        copyto!(cpu_pupil.opd, Array(pupil.opd))
         cpu_wfs = PyramidWFS(cpu_tel; pupil_samples=4,
             modulation=zero(T), T=T, backend=CPUBackend())
         cpu_front_end = PyramidOpticalFrontEnd(cpu_wfs, src)
@@ -786,6 +785,9 @@ function run_optional_sodium_layer_profile_wfs(::Type{B},
             photon_irradiance=one(T),
             T=T,
         )
+        # An asymmetric tilt detects a phase sign or branch-order error.
+        cpu_pupil.opd .= T[1e-8 * (i - 2j) for i in 1:16, j in 1:16]
+        copyto!(pupil.opd, cpu_pupil.opd)
         wfs = BiOEdgeWFS(tel; pupil_samples=4,
             modulation=zero(T), T=T, backend=selector)
 
@@ -801,6 +803,14 @@ function run_optional_sodium_layer_profile_wfs(::Type{B},
             AdaptiveOpticsSim.Backends.execution_style(rate.values))
         @test rate.values isa BackendArray
         @test all(isfinite, Array(rate.values))
+
+        cpu_wfs = BiOEdgeWFS(cpu_tel; pupil_samples=4, modulation=zero(T), T)
+        cpu_front_end = BiOEdgeOpticalFrontEnd(cpu_wfs, src)
+        cpu_rate = photon_rate_map(cpu_front_end, cpu_pupil)
+        cpu_optics = prepare_wfs_optics(cpu_front_end, cpu_pupil, cpu_rate)
+        form_wfs_optical_products!(cpu_rate, cpu_pupil, cpu_optics)
+        @test Array(rate.values) ≈ cpu_rate.values rtol=5f-5
+        @test sum(Array(rate.values)) ≈ sum(cpu_rate.values) rtol=5f-5
 
         changed_src = LGSSource(
             sodium_layer_profile=SodiumLayerProfile(
@@ -2426,6 +2436,18 @@ function run_optional_pyramid_fractional_shift_checks(
             end
             @test Array(device_rate.values) ≈ cpu_rate.values rtol=3f-4 atol=1f-6
             @test sum(Array(device_rate.values)) ≈ sum(cpu_rate.values) rtol=3f-5
+        end
+    end
+    @testset "Pyramid gain camera: $(backend_label(B))" begin
+        # The gain camera uses the single-plane path even on a batched GPU.
+        for centered in (true, false)
+            options = (; pupil_samples=4, psf_centering=centered, modulation=T(0.7),
+                modulation_points=4, T)
+            cpu = PyramidWFS(cpu_tel; options...)
+            device = PyramidWFS(device_tel; options..., backend=selector)
+            expected = pyramid_modulation_frame(cpu, cpu_pupil, source)
+            actual = pyramid_modulation_frame(device, device_pupil, source)
+            @test Array(actual) ≈ expected rtol=3f-5
         end
     end
     return nothing

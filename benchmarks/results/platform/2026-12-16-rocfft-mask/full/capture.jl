@@ -22,12 +22,13 @@ end
 
 # The package's enqueuer fixes the FFT function. Supply the benchmark
 # transform to the same native-rate calculation and preserve output sampling.
-function AG.enqueue_captured_graph_node!(node::TiledRate)
-    owner = node.owner
+AG.enqueue_captured_graph_node!(node::TiledRate) =
+    enqueue_rate!(node.owner, Backends.launch_kernel_async!, node)
+
+function enqueue_rate!(owner, launch, execute!)
     plan = owner.prepared
     AG._enqueue_pyramid_rate_field!(owner.field_input, plan, owner.amplitude_scale)
-    native = W._pyramid_native_rate!(plan.front_end, plan.input,
-        Backends.launch_kernel_async!, node)
+    native = W._pyramid_native_rate!(plan.front_end, plan.input, launch, execute!)
     W._enqueue_prepared_pyramid_lgs!(plan.plan.lgs_model)
     factor = W.pyramid_output_sampling_factor(plan.front_end, plan.input.metadata.dimensions[1])
     out = plan.output.values
@@ -42,12 +43,12 @@ function pyramid_owner(graph)
     return only(node.owner for node in values(graph.nodes) if node.owner isa AG._PyramidRateOwner)
 end
 
-function recapture(graph)
+function recapture(graph, adapter=TiledRate)
     owner = pyramid_owner(graph)
     return Backends._with_prepared_device_execution_context(graph.context) do
-        control = TiledRate(owner)
+        replacement = adapter(owner)
         owners = map(values(graph.nodes)) do node
-            node.owner === owner ? control : node.owner
+            node.owner === owner ? replacement : node.owner
         end
         GC.gc(true)
         captured = AG.GraphCore._capture_frame(owners, graph.delayed_links,

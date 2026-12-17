@@ -178,6 +178,41 @@ end
 @inline _four_pupil_lgs_wavelength(
     source::FourPupilSpectralComponent{<:LGSSource}) = wavelength(source)
 
+function _ensure_four_pupil_lgs_kernel!(wfs, pupil, src, propagation, fft_buffer)
+    profile = src.params.sodium_layer_profile
+    if profile === nothing
+        return wfs
+    end
+    pad = size(fft_buffer, 1)
+    padding = propagation.effective_resolution / _pupil_resolution(pupil)
+    pixel_scale = lgs_pixel_scale(_pupil_diameter_m(pupil), padding,
+        wavelength(src))
+    tag = lgs_kernel_signature(
+        pupil,
+        src,
+        pad,
+        wfs.front_end.pupil_samples,
+        pixel_scale,
+        eltype(propagation.intensity);
+        model=:subaperture_average,
+    )
+    if size(propagation.lgs_kernel_fft, 1) == pad &&
+        propagation.lgs_kernel_tag == tag
+        return wfs
+    end
+    propagation.lgs_kernel_fft = lgs_average_kernel_fft(
+        pupil,
+        src,
+        pad,
+        wfs.front_end.pupil_samples,
+        pixel_scale,
+        fft_buffer,
+        propagation.fft_plan,
+    )
+    propagation.lgs_kernel_tag = tag
+    return wfs
+end
+
 function prepare_four_pupil_lgs(source, input, front_end)
     return prepare_four_pupil_lgs(_four_pupil_lgs_source(source), source,
         input, front_end)

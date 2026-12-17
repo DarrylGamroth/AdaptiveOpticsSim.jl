@@ -148,6 +148,13 @@ retain every physical tilt and both FFTs; they do not select a reduced optical
 model. Prepared factors and pupil-phase scratch remain device-resident and bound
 to captured execution. CPU and Bi-O-edge dense modulation APIs are unchanged.
 
+Pyramid centering uses the Fraunhofer phase table on CPU and accelerators.
+Each anti-diagonal of the padded grid shares one complex coefficient.
+For centered, padded Float32 and Float64 CPU pupils the first forward FFT
+axis visits only active columns. The second axis and inverse cover the
+full plane, with a separate full forward plan available for LGS convolution.
+See the [CPU and Radeon measurements](../benchmarks/results/platform/2026-12-16-pyramid-traffic/README.md).
+
 On AMDGPU, a transposed Pyramid FFT packs the illuminated columns into the
 existing stack for the first axis transform. For padded Float32 batches with
 scratch-free axis plans, the extension uses HIPRTC during preparation to

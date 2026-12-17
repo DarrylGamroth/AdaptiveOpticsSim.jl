@@ -103,6 +103,17 @@ end
     lgs = LGSSource(wavelength=T(589e-9), photon_irradiance=T(4),
         sodium_layer_profile=SodiumLayerProfile(T[80_000, 90_000, 100_000], T[0.2, 0.6, 0.2]),
         laser_launch_xy_m=(T(1), T(-0.5)), fwhm_spot_up=T(0.8), T=T)
+    edge = BiOEdgeWFS(tel; pupil_samples=4, T)
+    edge_ws = WavefrontSensors.bi_o_edge_propagation_workspace(edge)
+    n = size(edge_ws.field, 1)
+    @test length(edge_ws.phasor) == 2n - 1
+    expected_phases = Complex{T}[cispi(-BigFloat(n + 1) * s / n) for s in 0:(2n - 2)]
+    @test maximum(abs, edge_ws.phasor .- expected_phases) <= 8eps(T)
+    @test WavefrontSensors.ensure_lgs_kernel!(edge, pupil, lgs) === edge
+    cached = edge_ws.lgs_kernel_fft
+    edge_tag = edge_ws.lgs_kernel_tag
+    WavefrontSensors.ensure_lgs_kernel!(edge, pupil, lgs)
+    @test edge_ws.lgs_kernel_fft === cached
     @test WavefrontSensors.ensure_lgs_kernel!(pyramid, pupil, lgs) === pyramid
     lgs_tag = pyramid_propagation_workspace(pyramid).lgs_kernel_tag
     lgs_front_end = PyramidOpticalFrontEnd(pyramid, lgs)
@@ -112,6 +123,9 @@ end
     @test all(isfinite, lgs_rate.values)
     lgs.params.sodium_layer_profile.relative_weights .= T[0.8, 0.1, 0.1]
     WavefrontSensors.ensure_lgs_kernel!(pyramid, pupil, lgs)
+    WavefrontSensors.ensure_lgs_kernel!(edge, pupil, lgs)
+    @test edge_ws.lgs_kernel_tag != edge_tag
+    @test edge_ws.lgs_kernel_fft != cached
     @test pyramid_propagation_workspace(pyramid).lgs_kernel_tag != lgs_tag
 
     spectral = with_spectrum(src, SpectralBundle(T[0.70e-6, 0.80e-6], T[0.25, 0.75]; T=T))
@@ -440,3 +454,43 @@ end
 end
 
 check_sodium_layer_profile_wfs(CPUBackend(), Float64)
+
+@testset "Pyramid active columns preserve the full sampled spectrum" begin
+    W = WavefrontSensors
+    for T in (Float32, Float64), (width, padding, centered) in
+            ((9, 2, true), (12, 3, true), (9, 1, true), (8, 2, false))
+        tel = Telescope(; resolution=width, diameter=T(8), T)
+        pupil = PupilFunction(tel; T)
+        src = Source(; band=:custom, wavelength=T(750e-9), photon_irradiance=T(10), T)
+        field = ElectricField(pupil, src)
+        randn!(Xoshiro(537), field.values)
+        sensor = PyramidWFS(tel; pupil_samples=width, diffraction_padding=padding,
+            psf_centering=centered, modulation=0, phase_mask_rotation_rad=0.23, T)
+        ws = pyramid_propagation_workspace(sensor)
+        n = width * padding
+        active = div(n - width, 2) .+ (1:width)
+        @test length(ws.phasor) == 2n - 1
+        @test !isnothing(ws.column_fft) == (centered && padding > 1)
+        # A full transform detects stale padding, missing edge columns and
+        # centering a cropped pupil about the wrong sample.
+        padded = zeros(ComplexF64, n, n)
+        padded[active, active] .= field.values
+        if centered
+            for j in 1:n, i in 1:n
+                padded[i, j] *= cispi(-(n + 1) * (i + j - 2) / n)
+            end
+        end
+        spectrum = Backends.fft(padded)
+        centered || (spectrum = circshift(spectrum, (n ÷ 2, n ÷ 2)))
+        expected = Backends.ifft(spectrum .* ws.pyramid_mask)
+        for buffer in (ws.field, ws.focal_field, ws.pupil_field, ws.intensity)
+            fill!(buffer, T(NaN))
+        end
+        result = W._pyramid_native_rate!(sensor.front_end, field,
+            Backends.launch_kernel!, Backends.execute_fft_plan!)
+        tol = T === Float32 ? 3e-6 : 2e-12
+        @test ws.pupil_field ≈ expected rtol=tol
+        @test result ≈ abs2.(expected) rtol=tol
+        @test sum(Float64, result) ≈ sum(abs2, expected) rtol=tol
+    end
+end

@@ -68,6 +68,19 @@ function _store_fraunhofer_phases(device, phases)
     end
 end
 
+# P(b, i+j) is constant on each anti-diagonal. Expose the sampled plane
+# to broadcasts and kernels while keeping only 2n-1 complex coefficients.
+struct _CenteringPhasor{T,V<:AbstractVector{T}} <: AbstractMatrix{T}
+    phases::V
+end
+
+Adapt.@adapt_structure _CenteringPhasor
+Base.size(p::_CenteringPhasor) = ntuple(_ -> cld(length(p.phases), 2), 2)
+Base.@propagate_inbounds function Base.getindex(p::_CenteringPhasor, i::Int, j::Int)
+    @boundscheck checkbounds(p, i, j)
+    return @inbounds p.phases[i + j - 1]
+end
+
 @inline function _fraunhofer_phase_sample(value, phases, s, scale)
     phase = @inbounds phases[abs(s) + 1]
     return (value * scale) * (s < 0 ? conj(phase) : phase)
