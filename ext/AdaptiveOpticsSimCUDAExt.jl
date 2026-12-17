@@ -19,17 +19,15 @@ Backends.backend_fill(::Type{Backends.CUDABackendTag}, value, dims::Vararg{Int})
 Backends.compute_device_identifier(array::CUDA.CuArray) =
     CUDA.deviceid(CUDA.device(array))
 
-# Fixed-sampling sweeps qualify these FFT sizes on the sm86 / 5 MiB device
-# class. A broader cache-size rule regressed at side 560: do not interpolate
-# this table to other FFT sizes or point counts. Other devices and precisions
-# keep their existing policies. See the modulation and instrument benchmarks.
-function _qualified_sm86_grid(field)
+# Query the field's device at preparation. The active task may use another
+# device or math mode, so neither belongs in a process-wide cache.
+function _device_facts(field)
     device = CUDA.device(field)
-    CUDA.capability(device) == v"8.6" || return false
-    CUDA.attribute(device, CUDA.DEVICE_ATTRIBUTE_L2_CACHE_SIZE) == 5 * 1024 * 1024 ||
-        return false
-    return size(field, 1) == size(field, 2)
+    return (; capability=CUDA.capability(device),
+        l2_bytes=CUDA.attribute(device, CUDA.DEVICE_ATTRIBUTE_L2_CACHE_SIZE))
 end
+
+_sm86_5mib(facts) = facts.capability == v"8.6" && facts.l2_bytes == 5 * 1024^2
 
 function Optics._optical_train_cache(
     ::Backends.AcceleratorComputeDevice{Backends.CUDABackend},
@@ -37,69 +35,41 @@ function Optics._optical_train_cache(
 )
     side = size(field, 1)
     side in (480, 1024, 3072, 4096) || return nothing
-    _qualified_sm86_grid(field) && CUDA.math_mode() == CUDA.DEFAULT_MATH || return nothing
+    size(field, 2) == side && CUDA.math_mode() == CUDA.DEFAULT_MATH || return nothing
+    _sm86_5mib(_device_facts(field)) || return nothing
     # Phase storage and mask caching are independent. Use separable
     # phases at 1024 while keeping surfaces in the existing FFT joins.
     return (; phases=side == 480 ? Val(:planes) : Val(:axes), masks=side <= 1024)
 end
 
-function WavefrontSensors._pyramid_modulation_batch_limit(
-    ::Backends.AcceleratorStyle{CUDA.CUDABackend},
-    field::AbstractMatrix{ComplexF32}, point_count::Int, plane_bytes::Int, ::Int,
-)
-    default_limit = WavefrontSensors._PYRAMID_ACCELERATOR_MODULATION_BATCH_LIMIT
-    _qualified_sm86_grid(field) || return default_limit
-    side = size(field, 1)
-    if (side == 2880 && point_count == 192) ||
-            (side == 3072 && point_count == 256)
-        return 16
-    end
-    limit = if (side == 256 && point_count == 32) ||
-            (side == 272 && point_count in (24, 30, 32))
-        8
-    elseif (side == 408 && point_count == 32) ||
-            (side == 512 && point_count in (12, 32, 96)) ||
-            (side == 528 && point_count == 64)
-        2
-    else
-        return default_limit
-    end
-    candidate = WavefrontSensors._pyramid_modulation_batch_size(
-        point_count, plane_bytes, limit)
-    # A prime point count must not collapse to one FFT per launch merely to
-    # satisfy the smaller limit.
-    return candidate >= 2 ? candidate : default_limit
+struct TransposedPyramidFFT end
+
+function WavefrontSensors._pyramid_batch_policy(
+        style::Backends.AcceleratorStyle{CUDA.CUDABackend},
+        field::AbstractMatrix{ComplexF32}, points, resolution)
+    n, m = size(field)
+    n == m || return WavefrontSensors._default_pyramid_policy(style)
+    return _pyramid_preference(style, _device_facts(field), n, points)
 end
 
-# The finer physical propagation grids benefit from sixteen transforms per
-# batch. This raises the main field-stack bound only for measured combinations;
-# neighboring sizes, precisions, point counts and device classes retain 256 MiB.
-function WavefrontSensors._pyramid_modulation_batch_budget_bytes(
-    ::Backends.AcceleratorStyle{CUDA.CUDABackend},
-    field::AbstractMatrix{ComplexF32}, point_count::Int, plane_bytes::Int,
-)
-    default_budget = WavefrontSensors._PYRAMID_ACCELERATOR_MODULATION_BATCH_BUDGET_BYTES
-    _qualified_sm86_grid(field) || return default_budget
-    side = size(field, 1)
-    if (side == 2880 && point_count == 192) ||
-            (side == 3072 && point_count == 256)
-        return 1536 * 1024 * 1024
+# Measurements cover these exact pairs. Interpolating to side 560 regressed.
+# All smaller caps below admit a divisor of at least two for the given points.
+function _pyramid_preference(style, facts, side, points)
+    default = WavefrontSensors._default_pyramid_policy(style)
+    _sm86_5mib(facts) || return default
+    if (side, points) in ((2880, 192), (3072, 256))
+        fft = side == 2880 ? TransposedPyramidFFT() : style
+        return (; limit=16, budget=1536 * 1024^2, fft, reason=:fine_grid)
+    elseif (side, points) in ((256, 32), (272, 24), (272, 30), (272, 32))
+        return (; default..., limit=8, reason=:small_batch)
+    elseif (side, points) in ((408, 32), (512, 12), (512, 32), (512, 96), (528, 64))
+        return (; default..., limit=2, reason=:small_batch)
     end
-    return default_budget
+    return default
 end
 
-# Keep the frequency planes transposed between the forward and inverse axis
-# transforms only where the complete captured physical path was measured.
-function WavefrontSensors._prepare_pyramid_modulation_fft(
-    ::Backends.AcceleratorStyle{CUDA.CUDABackend},
-    field_stack::CUDA.CuArray{ComplexF32,3}, point_count::Int, ::Int,
-)
-    if point_count == 192 && size(field_stack, 1) == 2880 &&
-            _qualified_sm86_grid(field_stack)
-        return WavefrontSensors._prepare_pyramid_transpose_fft(field_stack)
-    end
-    return WavefrontSensors._prepare_pyramid_native_fft(field_stack)
-end
+WavefrontSensors._prepare_pyramid_modulation_fft(::TransposedPyramidFFT,
+    stack, points, width) = WavefrontSensors._prepare_pyramid_transpose_fft(stack)
 
 # Synchronous kernel phases retain their current-stream completion boundary.
 # CUDA's cooperative wait can enter worker/task bookkeeping for longer kernels;
@@ -129,9 +99,7 @@ end
 _compiled_paths_device_qualified(field) = false
 function _compiled_paths_device_qualified(field::CUDA.CuMatrix{ComplexF32})
     size(field) == (512,512) || return false
-    device = CUDA.device(field)
-    return CUDA.capability(device) == v"8.6" &&
-        CUDA.attribute(device, CUDA.DEVICE_ATTRIBUTE_L2_CACHE_SIZE) == 5 * 1024 * 1024
+    return _sm86_5mib(_device_facts(field))
 end
 function Optics._compiled_paths_branch_batch_enabled(
     ::Backends.AcceleratorComputeDevice{Backends.CUDABackend}, field::CUDA.CuMatrix{ComplexF32})

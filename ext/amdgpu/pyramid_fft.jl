@@ -28,15 +28,27 @@ end
 
 struct PackedPyramidFFT end
 
+# The 680M measurements used HSA_OVERRIDE_GFX_VERSION=10.3.0. The ISA
+# alone also matches discrete cards. Use HIP's reported processor count.
+function _device_facts(field)
+    device = AMDGPU.device(field)
+    props = AMDGPU.HIP.properties(device)
+    return (; arch=AMDGPU.HIP.gcn_arch(device), integrated=!iszero(props.integrated),
+        processors=props.multiProcessorCount, l2_bytes=props.l2CacheSize)
+end
+
+_radeon_680m(facts) = facts.arch == "gfx1030" && facts.integrated &&
+    facts.processors == 6 && facts.l2_bytes == 2 * 1024^2
+
 function WavefrontSensors._pyramid_batch_policy(
         style::Backends.AcceleratorStyle{AMDGPU.ROCBackend},
-        field::AMDGPU.ROCMatrix{ComplexF32}, points, plane_bytes, resolution)
-    # Two 16-plane stacks replace the native 32-plane stack at the measured
-    # crossover. Require at least half the first-axis transforms to be dead.
-    split = size(field) == (512, 512) && points == 96 && resolution <= 256
-    limit = split ? 16 : WavefrontSensors._PYRAMID_ACCELERATOR_MODULATION_BATCH_LIMIT
-    budget = WavefrontSensors._PYRAMID_ACCELERATOR_MODULATION_BATCH_BUDGET_BYTES
-    return (; limit, budget, fft=split ? PackedPyramidFFT() : style)
+        field::AMDGPU.ROCMatrix{ComplexF32}, points, resolution)
+    default = WavefrontSensors._default_pyramid_policy(style)
+    # Two packed 16-plane stacks replace one native 32-plane stack.
+    # Require at least half of the first-axis transforms to be dead.
+    size(field) == (512, 512) && points == 96 && resolution <= 256 || return default
+    _radeon_680m(_device_facts(field)) || return default
+    return (; default..., limit=16, fft=PackedPyramidFFT(), reason=:padded_split)
 end
 
 function WavefrontSensors._pyramid_fft_layout(
@@ -67,12 +79,12 @@ end
 Base.include_dependency(joinpath(@__DIR__, "pyramid.hip"))
 const PYRAMID_SOURCE = read(joinpath(@__DIR__, "pyramid.hip"), String)
 
+# Large intensity-only stacks crossed over at 8 MiB on the measured APU.
+_prefer_intensity_store(facts, bytes) = bytes >= 8 * 1024^2 && _radeon_680m(facts)
+
 # Recycle the first half of the consumed complex spectrum. A separate
 # private axis keeps ordinary complex inverse transforms unchanged.
 function _pyramid_intensity_store(spectrum, load, store)
-    # The measured crossover depends on total stack traffic, including
-    # the modulation count. Require at least 8 MiB of complex samples.
-    sizeof(spectrum) >= 8 * 1024^2 || return nothing
     fft = AMDGPU.rocFFT
     axis = _pyramid_axis(spectrum, fft.rocfft_transform_type_complex_inverse)
     planes = reshape(view(reinterpret(Float32, vec(spectrum)), 1:length(spectrum)),
@@ -99,7 +111,8 @@ function _pyramid_callbacks(
     _hiprtc_handle() == C_NULL && return nothing
     hip = AMDGPU.HIP
     fft = AMDGPU.rocFFT
-    arch = hip.gcn_arch(AMDGPU.device())
+    facts = _device_facts(ws.field_stack)
+    arch = facts.arch
     options = ["--offload-arch=$arch", "-DSIDE=$(n)u", "-DWIDTH=$(width)u",
         "-ffp-contract=off"]
     try
@@ -114,7 +127,8 @@ function _pyramid_callbacks(
         C_NULL in functions[] && error("Missing rocFFT callback address")
         forward = _pyramid_axis(ws.field_stack, fft.rocfft_transform_type_complex_forward)
         backward = _pyramid_axis(ws.field_stack, fft.rocfft_transform_type_complex_inverse)
-        intensity = _pyramid_intensity_store(ws.field_stack, load_value, store_intensity)
+        intensity = _prefer_intensity_store(facts, sizeof(ws.field_stack)) ?
+            _pyramid_intensity_store(ws.field_stack, load_value, store_intensity) : nothing
         bindings = PyramidCallbacks{typeof(forward),B}(forward, backward, code,
             Ref(load_pad), Ref(load_mask), Ref(store),
             Ref{Ptr{Cvoid}}(pointer(ws.forward_input)), Ref{Ptr{Cvoid}}(C_NULL), intensity)

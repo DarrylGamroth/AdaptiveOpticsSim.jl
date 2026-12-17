@@ -1,0 +1,25 @@
+backend,side,points,mode,reason,batch,layout,callbacks,owned_bytes,work_bytes,image_error,flux_error,prep_ms,pair,host_bytes,device_calls,refresh,ns
+cpu,256,32,selected,scalar,0,scalar,none,0,0,0.0,0.0,26.597624,1,0,0,false,21401445 19154087
+cpu,256,32,selected,scalar,0,scalar,none,0,0,0.0,0.0,26.597624,2,0,0,false,19290541 18374537
+cpu,256,32,selected,scalar,0,scalar,none,0,0,0.0,0.0,26.597624,3,0,0,false,27987737 23202216
+cpu,256,32,selected,scalar,0,scalar,none,0,0,0.0,0.0,26.597624,4,0,0,false,17134975 19907457
+cpu,256,32,selected,scalar,0,scalar,none,0,0,0.0,0.0,26.597624,5,0,0,false,19301012 19621461
+cpu,256,32,selected,scalar,0,scalar,none,0,0,0.0,0.0,26.597624,6,0,0,false,18453754 17657604
+cpu,264,32,selected,scalar,0,scalar,none,0,0,0.0,0.0,8.355846,1,0,0,false,25033175 24768389
+cpu,264,32,selected,scalar,0,scalar,none,0,0,0.0,0.0,8.355846,2,0,0,false,24285224 24818513
+cpu,264,32,selected,scalar,0,scalar,none,0,0,0.0,0.0,8.355846,3,0,0,false,24665206 24654926
+cpu,264,32,selected,scalar,0,scalar,none,0,0,0.0,0.0,8.355846,4,0,0,false,26242219 24518481
+cpu,264,32,selected,scalar,0,scalar,none,0,0,0.0,0.0,8.355846,5,0,0,false,24568726 24993280
+cpu,264,32,selected,scalar,0,scalar,none,0,0,0.0,0.0,8.355846,6,0,0,false,24919582 24484908
+cpu,272,32,selected,scalar,0,scalar,none,0,0,0.0,0.0,8.174225999999999,1,0,0,false,67733932 67212826
+cpu,272,32,selected,scalar,0,scalar,none,0,0,0.0,0.0,8.174225999999999,2,0,0,false,67388225 67355374
+cpu,272,32,selected,scalar,0,scalar,none,0,0,0.0,0.0,8.174225999999999,3,0,0,false,67698817 67731498
+cpu,272,32,selected,scalar,0,scalar,none,0,0,0.0,0.0,8.174225999999999,4,0,0,false,67013974 67830564
+cpu,272,32,selected,scalar,0,scalar,none,0,0,0.0,0.0,8.174225999999999,5,0,0,false,67154748 67651017
+cpu,272,32,selected,scalar,0,scalar,none,0,0,0.0,0.0,8.174225999999999,6,0,0,false,67392543 67016800
+cpu,512,96,selected,scalar,0,scalar,none,0,0,0.0,0.0,69.86304899999999,1,0,0,false,252869271 248827513
+cpu,512,96,selected,scalar,0,scalar,none,0,0,0.0,0.0,69.86304899999999,2,0,0,false,236997911 247252964
+cpu,512,96,selected,scalar,0,scalar,none,0,0,0.0,0.0,69.86304899999999,3,0,0,false,245479113 239241262
+cpu,512,96,selected,scalar,0,scalar,none,0,0,0.0,0.0,69.86304899999999,4,0,0,false,234471210 230210362
+cpu,512,96,selected,scalar,0,scalar,none,0,0,0.0,0.0,69.86304899999999,5,0,0,false,242773206 244012607
+cpu,512,96,selected,scalar,0,scalar,none,0,0,0.0,0.0,69.86304899999999,6,0,0,false,252808837 248677340

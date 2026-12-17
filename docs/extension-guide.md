@@ -93,6 +93,17 @@ kernel does not establish that every batch size, phase-cache policy or GEMM
 choice is faster on another card. Keep the ordinary executors as numerical
 oracles and retain conservative fallbacks for unqualified combinations.
 
+For Pyramid modulation, return the batch cap, main-stack budget, FFT
+preference and selection reason together from `_pyramid_batch_policy`.
+The shared selector enforces the divisor and budget and preserves the
+workspace family on resize. Query the field's device during preparation.
+Keep the provider's work-area check separate from measured exceptions.
+In particular the 8 MiB intensity-store crossover and 512² split apply
+only to the measured Radeon device class. Other AMD GPUs can still use
+packed columns and mask callbacks when supported. The
+[paired policy benchmark](../benchmarks/results/platform/2026-12-17-hardware-policy/README.md)
+records the selected layout and actual batch storage.
+
 ### Compiled-Path Source Layout
 
 Within the PROPER extension, `ext/compiled_paths.jl` contains the ordered

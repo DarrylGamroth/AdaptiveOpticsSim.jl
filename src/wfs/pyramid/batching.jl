@@ -36,20 +36,16 @@ function _pyramid_modulation_batch_size(
     return 1
 end
 
-@inline _pyramid_modulation_batch_limit(::AbstractExecutionStyle, field,
-    point_count::Int, plane_bytes::Int, resolution::Int) =
-    _PYRAMID_ACCELERATOR_MODULATION_BATCH_LIMIT
+# Select the cap, budget and any required layout together. The reason is
+# available to preparation diagnostics only and never enters the workspace.
+function _pyramid_batch_policy(style, field, points, resolution)
+    return _default_pyramid_policy(style)
+end
 
-@inline _pyramid_modulation_batch_budget_bytes(::AbstractExecutionStyle, field,
-    point_count::Int, plane_bytes::Int) =
-    _PYRAMID_ACCELERATOR_MODULATION_BATCH_BUDGET_BYTES
-
-# A backend may couple its batch cap to a particular FFT layout. By default
-# the provider chooses its plans on the allocated stack.
-function _pyramid_batch_policy(style, field, points, plane_bytes, resolution)
-    limit = _pyramid_modulation_batch_limit(style, field, points, plane_bytes, resolution)
-    budget = _pyramid_modulation_batch_budget_bytes(style, field, points, plane_bytes)
-    return (; limit, budget, fft=style)
+function _default_pyramid_policy(style)
+    return (; limit=_PYRAMID_ACCELERATOR_MODULATION_BATCH_LIMIT,
+        budget=_PYRAMID_ACCELERATOR_MODULATION_BATCH_BUDGET_BYTES,
+        fft=style, reason=:default)
 end
 
 _pyramid_fft_layout(fft, field, count, stack_bytes) = fft
@@ -58,7 +54,7 @@ _pyramid_fft_layout(fft, field, count, stack_bytes) = fft
 # a propagation workspace requires a square FFT grid and provider plans.
 function _pyramid_batch_capacity(style, field, points, resolution)
     plane_bytes = Base.checked_mul(sizeof(eltype(field)), length(field))
-    policy = _pyramid_batch_policy(style, field, points, plane_bytes, resolution)
+    policy = _pyramid_batch_policy(style, field, points, resolution)
     count = _pyramid_modulation_batch_size(points, plane_bytes, policy.limit, policy.budget)
     return (; count, plane_bytes, policy.fft)
 end

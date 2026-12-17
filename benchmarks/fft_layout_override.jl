@@ -10,8 +10,9 @@ import CUDA
 import ..FFTTransposeExperiment
 using LinearAlgebra: mul!, permutedims!
 import AdaptiveOpticsSim.WavefrontSensors as WFS
+const CUDAExt = Base.get_extension(AdaptiveOpticsSim, :AdaptiveOpticsSimCUDAExt)
 function WFS._prepare_pyramid_modulation_fft(
-    ::Backends.AcceleratorStyle{CUDA.CUDABackend},
+    ::CUDAExt.TransposedPyramidFFT,
     stack::CUDA.CuArray{ComplexF32,3}, points::Int, ::Int)
     return WFS._prepare_pyramid_native_fft(stack)
 end

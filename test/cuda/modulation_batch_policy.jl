@@ -58,8 +58,10 @@ end
                     1536 * 1024^2 : 256 * 1024^2
                 expected = qualified && T === ComplexF32 && supported ? 16 :
                     PolicyWFS._pyramid_modulation_batch_size(points, bytes)
-                budget = PolicyWFS._pyramid_modulation_batch_budget_bytes(
-                    style, field, points, bytes)
+                policy = PolicyWFS._pyramid_batch_policy(style, field, points, side)
+                budget = policy.budget
+                @test (policy.reason === :fine_grid) == (expected == 16)
+                @test (policy.fft !== style) == (expected == 16 && side == 2880)
                 selected = PolicyWFS._pyramid_modulation_batch_size(field, points)
                 @test budget == expected_budget
                 @test selected == expected
@@ -69,9 +71,20 @@ end
         end
         field = CUDA.zeros(ComplexF32, 3072, 3071)
         bytes = sizeof(eltype(field)) * length(field)
-        @test PolicyWFS._pyramid_modulation_batch_budget_bytes(
-            Backends.execution_style(field), field, 256, bytes) == 256 * 1024^2
+        @test PolicyWFS._pyramid_batch_policy(
+            Backends.execution_style(field), field, 256, 3072).budget == 256 * 1024^2
         @test PolicyWFS._pyramid_modulation_batch_size(field, 256) ==
             PolicyWFS._pyramid_modulation_batch_size(256, bytes)
+    end
+end
+
+@testset "CUDA Pyramid device boundaries" begin
+    ext = Base.get_extension(AdaptiveOpticsSim, :AdaptiveOpticsSimCUDAExt)
+    style = Backends.execution_style(CUDA.zeros(ComplexF32, 1, 1))
+    facts = (; capability=v"8.6", l2_bytes=5 * 1024^2)
+    @test ext._pyramid_preference(style, facts, 2880, 192).fft isa ext.TransposedPyramidFFT
+    for change in ((; capability=v"8.9"), (; l2_bytes=4 * 1024^2))
+        policy = ext._pyramid_preference(style, merge(facts, change), 2880, 192)
+        @test policy == PolicyWFS._default_pyramid_policy(style)
     end
 end

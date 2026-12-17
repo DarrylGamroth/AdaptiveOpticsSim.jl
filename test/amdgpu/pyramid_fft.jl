@@ -82,8 +82,11 @@ end
     @test typeof(ws) === typeof(original)
     if ext._hiprtc_handle() != C_NULL
         @test isnothing(original.callbacks.intensity)
-        @test !isnothing(ws.callbacks.intensity)
-        @test pointer(ws.callbacks.intensity.planes) == pointer(ws.tiled.field_stack)
+        qualified = ext._radeon_680m(ext._device_facts(stack))
+        @test !isnothing(ws.callbacks.intensity) == qualified
+        if qualified
+            @test pointer(ws.callbacks.intensity.planes) == pointer(ws.tiled.field_stack)
+        end
     end
     batch = (; field_stack=stack, batch_size=count, fft_plan=forward, bfft_plan=backward)
     mask = W._pyramid_mask_storage(ws, view(stack, :, :, 1))
@@ -163,21 +166,24 @@ end
     field = AMDGPU.zeros(ComplexF32, 512, 512)
     style = Backends.execution_style(field)
     split = W._pyramid_batch_selection(style, field, 96, 256)
-    @test split.count == 16
-    @test split.fft isa ext.PackedPyramidFFT
+    qualified = ext._radeon_680m(ext._device_facts(field))
+    @test split.count == (qualified ? 16 : 32)
+    @test !qualified || split.fft isa ext.PackedPyramidFFT
     @test W._pyramid_batch_selection(style, field, 96, 257).count == 32
     @test W._pyramid_batch_selection(style, field, 97, 256).count == 1
-    batch = W._pyramid_batch_workspace(field, split, similar(field, 256, 256),
+    # Exercise packed ownership on all devices independently of preference.
+    packed = (; count=16, fft=ext.PackedPyramidFFT())
+    batch = W._pyramid_batch_workspace(field, packed, similar(field, 256, 256),
         AMDGPU.ones(Float32, 96))
     ws = batch.fft_workspace
     bytes = W._pyramid_batch_storage(batch)
     @test bytes.layout === :transposed
     @test bytes.views.packed_bytes == 512 * 256 * 16 * 8
-    @test bytes.stack_bytes == bytes.spectrum_bytes == split.stack_bytes
+    @test bytes.stack_bytes == bytes.spectrum_bytes == sizeof(field) * packed.count
     @test bytes.owned_bytes == 2 * 512^2 * 16 * 8 + 256^2 * 8 + 96 * 4
     @test bytes.total_bytes == bytes.owned_bytes + bytes.work_bytes
     @test pointer(ws.tiled.forward_input) == pointer(batch.field_stack)
-    if !isnothing(ws.callbacks)
+    if !isnothing(ws.callbacks) && qualified
         @test bytes.callbacks === :intensity
         @test bytes.views.intensity_bytes == 512^2 * 16 * 4
         @test pointer(ws.callbacks.intensity.planes) == pointer(ws.tiled.field_stack)
@@ -237,4 +243,16 @@ end
     work = sizeof(forward.workarea) + sizeof(backward.workarea)
     @test W._pyramid_batch_storage(direct).total_bytes ==
         sizeof(stack) + 16^2 * 8 + 2 * 4 + work
+end
+
+
+@testset "Radeon Pyramid preference boundaries" begin
+    ext = Base.get_extension(AdaptiveOpticsSim, :AdaptiveOpticsSimAMDGPUExt)
+    apu = (; arch="gfx1030", integrated=true, processors=6, l2_bytes=2 * 1024^2)
+    threshold = 8 * 1024^2
+    @test !ext._prefer_intensity_store(apu, threshold - 1)
+    @test ext._prefer_intensity_store(apu, threshold)
+    for change in ((; arch="gfx1100"), (; integrated=false), (; processors=12), (; l2_bytes=0))
+        @test !ext._prefer_intensity_store(merge(apu, change), threshold)
+    end
 end
