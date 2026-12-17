@@ -1,0 +1,65 @@
+revision,device,graph,stage,block,host_bytes,device_calls,refresh,ns
+after,cpu,spiders-llowfs,graph,1,0,0,false,215921595 214396910 213952017 214055891
+after,cpu,spiders-llowfs,control_graph,1,0,0,false,221731174 229195781 228930943 219354974
+after,cpu,spiders-llowfs,control_graph,2,0,0,false,221297832 220614812 221979518 226498570
+after,cpu,spiders-llowfs,graph,2,0,0,false,215505906 208202822 205615608 204904376
+after,cpu,spiders-llowfs,graph,3,0,0,false,208931396 211200134 210196505 233539673
+after,cpu,spiders-llowfs,control_graph,3,0,0,false,230601161 243330395 241435217 232619479
+after,cpu,spiders-llowfs,control_graph,4,0,0,false,226277967 224486362 236342913 227941380
+after,cpu,spiders-llowfs,graph,4,0,0,false,224015380 233402075 248391182 236188563
+after,cpu,spiders-llowfs,entrance,1,0,0,false,1139885 1112904 1037262 1013898
+after,cpu,spiders-llowfs,control_entrance,1,0,0,false,6788802 7222373 7193148 7107228
+after,cpu,spiders-llowfs,control_entrance,2,0,0,false,7100726 7097008 7173341 7094854
+after,cpu,spiders-llowfs,entrance,2,0,0,false,1064684 1032293 996617 970758
+after,cpu,spiders-llowfs,entrance,3,0,0,false,975216 969235 984884 941032
+after,cpu,spiders-llowfs,control_entrance,3,0,0,false,6691749 7031786 7006839 7482801
+after,cpu,spiders-llowfs,control_entrance,4,0,0,false,6970091 8106889 7981885 7970676
+after,cpu,spiders-llowfs,entrance,4,0,0,false,1444585 1420519 1435418 1388390
+after,cpu,cal2-scc,graph,1,0,0,false,11089599450
+after,cpu,cal2-scc,control_graph,1,0,0,false,11060794656
+after,cpu,cal2-scc,control_graph,2,0,0,false,10773026802
+after,cpu,cal2-scc,graph,2,0,0,false,10799141402
+after,cpu,cal2-scc,graph,3,0,0,false,10839749961
+after,cpu,cal2-scc,control_graph,3,0,0,false,11114975063
+after,cpu,cal2-scc,control_graph,4,0,0,false,11889358423
+after,cpu,cal2-scc,graph,4,0,0,false,11076051417
+after,cpu,cal2-scc,entrance,1,0,0,false,6670872 6839387 6814069 6860455
+after,cpu,cal2-scc,control_entrance,1,0,0,false,75265015 69254200 69549243 73677513
+after,cpu,cal2-scc,control_entrance,2,0,0,false,68772008 78920641 68737213 77268807
+after,cpu,cal2-scc,entrance,2,0,0,false,7157070 7191595 7225979 6695266
+after,cpu,cal2-scc,entrance,3,0,0,false,6900630 7116044 7048928 7185876
+after,cpu,cal2-scc,control_entrance,3,0,0,false,68736181 69561626 71967851 68915697
+after,cpu,cal2-scc,control_entrance,4,0,0,false,71644646 69440970 68720962 70746004
+after,cpu,cal2-scc,entrance,4,0,0,false,6829377 6778582 6848523 6785736
+after,cpu,cal2-llowfs,graph,1,0,0,false,14917155433
+after,cpu,cal2-llowfs,control_graph,1,0,0,false,15057477155
+after,cpu,cal2-llowfs,control_graph,2,0,0,false,15074430413
+after,cpu,cal2-llowfs,graph,2,0,0,false,14344380207
+after,cpu,cal2-llowfs,graph,3,0,0,false,14183973136
+after,cpu,cal2-llowfs,control_graph,3,0,0,false,13917180964
+after,cpu,cal2-llowfs,control_graph,4,0,0,false,14143911519
+after,cpu,cal2-llowfs,graph,4,0,0,false,16295395482
+after,cpu,cal2-llowfs,entrance,1,0,0,false,12291674 13671819 14467759 15172018
+after,cpu,cal2-llowfs,control_entrance,1,0,0,false,148805538 134417890 146133665 134583079
+after,cpu,cal2-llowfs,control_entrance,2,0,0,false,133322749 139890436 133518485 146458634
+after,cpu,cal2-llowfs,entrance,2,0,0,false,12256840 12211224 12151071 12223848
+after,cpu,cal2-llowfs,entrance,3,0,0,false,12149519 12204480 12183271 12213428
+after,cpu,cal2-llowfs,control_entrance,3,0,0,false,142123096 134312201 132540203 139782353
+after,cpu,cal2-llowfs,control_entrance,4,0,0,false,133132643 147077143 132648356 144666238
+after,cpu,cal2-llowfs,entrance,4,0,0,false,12712573 12570307 14055206 12962490
+after,cpu,cal2-scc_unfringed,graph,1,0,0,false,10624813617
+after,cpu,cal2-scc_unfringed,control_graph,1,0,0,false,10627652025
+after,cpu,cal2-scc_unfringed,control_graph,2,0,0,false,10670162271
+after,cpu,cal2-scc_unfringed,graph,2,0,0,false,10485453953
+after,cpu,cal2-scc_unfringed,graph,3,0,0,false,10505281260
+after,cpu,cal2-scc_unfringed,control_graph,3,0,0,false,10577268588
+after,cpu,cal2-scc_unfringed,control_graph,4,0,0,false,10459914914
+after,cpu,cal2-scc_unfringed,graph,4,0,0,false,10405001870
+after,cpu,cal2-scc_unfringed,entrance,1,0,0,false,8271797 7609267 7553874 7781108
+after,cpu,cal2-scc_unfringed,control_entrance,1,0,0,false,69750057 66060468 65847410 71995020
+after,cpu,cal2-scc_unfringed,control_entrance,2,0,0,false,66798300 64949629 64994623 75309466
+after,cpu,cal2-scc_unfringed,entrance,2,0,0,false,6793790 6790985 6547479 6527392
+after,cpu,cal2-scc_unfringed,entrance,3,0,0,false,6423327 6443905 6540416 6625074
+after,cpu,cal2-scc_unfringed,control_entrance,3,0,0,false,66079134 65660680 71586436 65053062
+after,cpu,cal2-scc_unfringed,control_entrance,4,0,0,false,65012797 65595337 67589241 64998329
+after,cpu,cal2-scc_unfringed,entrance,4,0,0,false,6494390 6397899 6523935 6359176

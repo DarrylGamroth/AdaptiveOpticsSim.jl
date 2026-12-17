@@ -1,0 +1,33 @@
+revision,device,graph,stage,block,host_bytes,device_calls,refresh,ns
+before,cpu,spiders-llowfs,graph,1,0,0,false,252254568 248849435 245953603 250832657
+before,cpu,spiders-llowfs,graph,2,0,0,false,254386880 255265605 256319889 251426318
+before,cpu,spiders-llowfs,graph,3,0,0,false,251569215 243969951 242154682 243436252
+before,cpu,spiders-llowfs,graph,4,0,0,false,247692909 245273912 252336913 243991371
+before,cpu,spiders-llowfs,entrance,1,0,0,false,7853361 7956885 8141140 7770465
+before,cpu,spiders-llowfs,entrance,2,0,0,false,7940705 7769715 7774453 7540094
+before,cpu,spiders-llowfs,entrance,3,0,0,false,7762160 8378324 8625937 7749146
+before,cpu,spiders-llowfs,entrance,4,0,0,false,7805922 7848281 8138505 7934543
+before,cpu,cal2-scc,graph,1,0,0,false,13897558273
+before,cpu,cal2-scc,graph,2,0,0,false,12738020810
+before,cpu,cal2-scc,graph,3,0,0,false,11628865269
+before,cpu,cal2-scc,graph,4,0,0,false,11277485685
+before,cpu,cal2-scc,entrance,1,0,0,false,74689667 73746570 73012054 70478810
+before,cpu,cal2-scc,entrance,2,0,0,false,70087467 70636124 69825676 69963956
+before,cpu,cal2-scc,entrance,3,0,0,false,69428633 68717971 69360686 69120716
+before,cpu,cal2-scc,entrance,4,0,0,false,68705899 69084649 69442699 69445424
+before,cpu,cal2-llowfs,graph,1,0,0,false,13242497213
+before,cpu,cal2-llowfs,graph,2,0,0,false,12979123566
+before,cpu,cal2-llowfs,graph,3,0,0,false,12799827945
+before,cpu,cal2-llowfs,graph,4,0,0,false,12810900105
+before,cpu,cal2-llowfs,entrance,1,0,0,false,106385839 105826040 106290380 105780064
+before,cpu,cal2-llowfs,entrance,2,0,0,false,106791138 105656412 105999165 105873509
+before,cpu,cal2-llowfs,entrance,3,0,0,false,105633269 109593666 105912293 106304497
+before,cpu,cal2-llowfs,entrance,4,0,0,false,105651694 105534825 105771999 107026098
+before,cpu,cal2-scc_unfringed,graph,1,0,0,false,18347694497
+before,cpu,cal2-scc_unfringed,graph,2,0,0,false,18286112623
+before,cpu,cal2-scc_unfringed,graph,3,0,0,false,20433865054
+before,cpu,cal2-scc_unfringed,graph,4,0,0,false,31336435752
+before,cpu,cal2-scc_unfringed,entrance,1,0,0,false,238537822 307766309 235701530 226925604
+before,cpu,cal2-scc_unfringed,entrance,2,0,0,false,165775796 238715494 216736512 238037465
+before,cpu,cal2-scc_unfringed,entrance,3,0,0,false,153474799 286752765 204548857 171954789
+before,cpu,cal2-scc_unfringed,entrance,4,0,0,false,180179620 163483813 241158449 267269207

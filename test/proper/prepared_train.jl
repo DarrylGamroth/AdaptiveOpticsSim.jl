@@ -52,8 +52,8 @@ function force_prepared_train(owner, target, cache; cache_masks)
         execution=ext.PreparedTrainExecution(execution.segments,execution.geometry,
             execution.field,execution.empty,phase)
     end
-    workspace=ext.OpticalTrainWorkspace(w.wavefront,w.context,w.padded_opd,w.padded_amplitude,
-        w.masks,execution)
+    workspace = ext.OpticalTrainWorkspace(w.wavefront, w.context, w.padded_opd,
+        w.padded_amplitude, w.pupil_only, w.masks, execution)
     replacement = ext.OpticalTrainOwner(train.plan, workspace, train.pupil_opd,
         train.pupil_amplitude, train.output, train.surfaces, train.finish)
     return ext.RuntimeOPDTrainOwner(replacement,owner.interpolation,owner.inputs,owner.entrance)
@@ -129,9 +129,72 @@ function check_lazy_phase_reuse(array)
     end
 end
 
+function check_padded_entrance(array, target, execution)
+    ext = Base.get_extension(AdaptiveOpticsSim, :AdaptiveOpticsSimProperExt)
+    backend = AdaptiveOpticsSim.Backends
+    @testset "Centered and interpolated entrance fields on $array" begin
+        n = 1024
+        for (T, p, sampled) in ((Float32, 17, false), (Float64, 16, false),
+                (Float32, 17, true))
+            config = (; resolution=n, pupil_resolution=p, diameter_m=0.012,
+                wavelength_um=1.55, output_quantity=:electric_field,
+                steps=((op="multiply", amplitude=1.0),))
+            origin = fld(p, 2) + 1
+            if sampled
+                # A twice-coarser input extends beyond the nominal p × p support.
+                pitch = 2 * config.diameter_m / p
+                grid = (; size=(p, p), axes=(1, 2), sampling_m=(pitch, pitch),
+                    center_pixel=(origin, origin))
+                config = merge(config, (; pupil_grid=grid))
+            end
+            node = proper_optical_train_node_factory(; T)(:train, config, (;))
+            definition = algorithm_graph((node,);
+                inputs=(graph_input(:opd, :train => :pupil_opd, array(zeros(T, p, p))),
+                    graph_input(:amplitude, :train => :pupil_amplitude, array(ones(T, p, p)))),
+                outputs=(graph_output(:field, :train => :output),))
+            graph = prepare_algorithm_graph(definition; target, execution)
+            owner = AlgorithmGraphs.prepared_graph_node(graph, :train)
+            w = ext._scalar_train(owner).workspace
+            @test w.pupil_only == !sampled
+            @test captured_graph_node_count(graph) == (array === Array ? 0 : 1)
+            center = fld(n, 2) + 1
+            indices = (1:p) .+ (center - origin)
+            for k in (1, 2)
+                opd = T[1e-8 * (k*i - 2j) for i in 1:p, j in 1:p]
+                amplitude = T[(i + k*j) / (3p) for i in 1:p, j in 1:p]
+                AlgorithmGraphs.copyto_graph_input!(graph, :opd, opd)
+                AlgorithmGraphs.copyto_graph_input!(graph, :amplitude, amplitude)
+                backend._with_prepared_device_execution_context(graph.context) do
+                    fill!(w.wavefront.field, Complex{T}(NaN, NaN))
+                end
+                step_graph!(graph)
+                field = Array(graph_output(graph, :field))
+                expected = amplitude .* cis.((2π / 1.55e-6) .* opd)
+                if sampled
+                    # The last source row lies outside the centered crop.
+                    @test field[center + p - 1, center] ≈ expected[end, origin] rtol=8eps(T)
+                else
+                    @test field[indices, indices] ≈ expected rtol=8eps(T)
+                    @test count(!iszero, field) == p^2
+                    for (map, input) in ((w.padded_opd, opd), (w.padded_amplitude, amplitude))
+                        padded = Array(map)
+                        @test padded[indices, indices] == input
+                        @test count(!iszero, padded) == count(!iszero, input)
+                    end
+                end
+            end
+            reset_graph!(graph)
+            @test all(iszero, Array(w.padded_opd))
+            @test all(iszero, Array(w.padded_amplitude))
+            @test all(iszero, Array(graph_output(graph, :field)))
+        end
+    end
+end
+
 function check_prepared_train(array,target;captured=false)
     ext=Base.get_extension(AdaptiveOpticsSim,:AdaptiveOpticsSimProperExt)
     backend=AdaptiveOpticsSim.Backends
+    check_padded_entrance(array, target, captured ? CapturedGraphExecution() : StreamGraphExecution())
     @testset "Optical geometry reuse on $array" begin
         fixture = prepared_train_fixture(array, target, Float32, 16)
         definition = fixture.definition()
@@ -229,7 +292,12 @@ function check_prepared_train(array,target;captured=false)
                     copyto!(fixture.inputs.opd, opd)
                     copyto!(fixture.inputs.amplitude, amplitude)
                     fill!(fixture.inputs.dm, T(sample * 1e-7))
-                    ext._begin_optical_train!(owner)
+                    if p < n
+                        # Exercise the sparse path even below the GPU launch crossover.
+                        ext._begin_padded_pupil!(owner.train, nothing)
+                    else
+                        ext._begin_optical_train!(owner)
+                    end
                     backend._synchronize_context!(graph.context)
                 end
                 expected_opd, expected_amplitude = zeros(T,n,n), zeros(T,n,n)

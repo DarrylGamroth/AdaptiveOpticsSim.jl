@@ -277,6 +277,7 @@ struct OpticalTrainWorkspace{W,C,A,M,E}
     context::C
     padded_opd::A
     padded_amplitude::A
+    pupil_only::Bool
     masks::M
     execution::E
 end
@@ -456,14 +457,17 @@ Base.@nospecializeinfer function _prepare_optical_train(
     if geometry === nothing
         geometry = _prepare_train_geometry(plan, target)
     end
+    pupil_only = plan.pupil_grid === nothing && _use_pupil_support(
+        Backends.execution_style(field), plan.pupil_resolution, n)
+    pupil_only && Base.require_one_based_indexing(inputs.pupil_opd, inputs.pupil_amplitude)
     workspace = OpticalTrainWorkspace(wavefront, context, padded_opd, padded_amplitude,
-        geometry.masks, nothing)
+        pupil_only, geometry.masks, nothing)
     owner = OpticalTrainOwner(plan, workspace, inputs.pupil_opd, inputs.pupil_amplitude,
         outputs.output, geometry.surfaces, plan.output_quantity)
     execution = whole_train ? _prepare_train_execution(owner, target) : nothing
     if execution !== nothing
-        workspace = OpticalTrainWorkspace(wavefront,context,padded_opd,padded_amplitude,
-            geometry.masks,execution)
+        workspace = OpticalTrainWorkspace(wavefront, context, padded_opd, padded_amplitude,
+            pupil_only, geometry.masks, execution)
         owner = OpticalTrainOwner(plan, workspace, inputs.pupil_opd, inputs.pupil_amplitude,
             outputs.output, geometry.surfaces, plan.output_quantity)
     end
@@ -494,7 +498,54 @@ function _begin_device_entrance!(owner, phase, sampling...)
     return nothing
 end
 
+# Limit the extra clear to sparse, centered pupils. On small GPU grids
+# a single full-field launch can cost less than launching twice.
+_use_pupil_support(::Backends.ScalarCPUStyle, p, n) = p <= fld(n, 2)
+_use_pupil_support(::Backends.AcceleratorStyle, p, n) = n >= 1024 && p <= fld(n, 2)
+
+@kernel function _padded_pupil_kernel!(field, padded_amplitude, padded_opd,
+        amplitude, opd, phase)
+    i, j = @index(Global, NTuple)
+    n, p = size(field, 1), size(amplitude, 1)
+    # The input origin fld(p,2)+1 lands at fld(n,2)+1 in the retained
+    # maps and at 1 in FFT order, including for odd pupils on even grids.
+    y, x = i - fld(p, 2), j - fld(p, 2)
+    row, column = y + fld(n, 2), x + fld(n, 2)
+    y <= 0 && (y += n)
+    x <= 0 && (x += n)
+    @inbounds begin
+        a, d = amplitude[i, j], opd[i, j]
+        padded_amplitude[row, column] = a
+        padded_opd[row, column] = d
+        # E = A exp(i 2π OPD / λ), with Proper's prepared phase arithmetic.
+        field[y, x] = Proper._entrance_phase(one(eltype(field)) * a, d, phase)
+    end
+end
+
+function _begin_padded_pupil!(owner, phase)
+    workspace = owner.workspace
+    wf = workspace.wavefront
+    _restore_wavefront_geometry!(wf, first(owner.surfaces))
+    isnothing(phase) || phase.wavelength_m == wf.wavelength_m ||
+        throw(ArgumentError("prepared phase wavelength changed"))
+    factor = isnothing(phase) ? 2π / wf.wavelength_m : phase
+    fill!(wf.field, zero(eltype(wf.field)))
+    # Preparation and reset zero both borders. Only the live OPD screens
+    # can subsequently write outside the centered input square.
+    isempty(owner.plan.opd_indices) || fill!(workspace.padded_opd, 0)
+    backend = Backends.KernelAbstractions.get_backend(wf.field)
+    _padded_pupil_kernel!(backend, (16, 16))(wf.field, workspace.padded_amplitude,
+        workspace.padded_opd, owner.pupil_amplitude, owner.pupil_opd, factor;
+        ndrange=size(owner.pupil_amplitude))
+    return nothing
+end
+
 function _begin_optical_train!(owner::OpticalTrainOwner, phase=nothing)
+    owner.workspace.pupil_only && return _begin_padded_pupil!(owner, phase)
+    return _begin_full_entrance!(owner, phase)
+end
+
+function _begin_full_entrance!(owner, phase)
     plan, workspace = owner.plan, owner.workspace
     if _fuse_grid_interpolation(Backends.execution_style(workspace.wavefront.field))
         return _begin_device_entrance!(owner, phase)
