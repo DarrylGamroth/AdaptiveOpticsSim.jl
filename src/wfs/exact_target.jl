@@ -507,6 +507,26 @@ function _require_exact_pyramid_front_end_target(
     target::AbstractComputeDevice,
 )
     propagation = pyramid_propagation_workspace(front_end)
+    _require_pyramid_storage_target(propagation, target)
+    _require_exact_focal_plane_modulation_target(
+        front_end.modulation, target, "Pyramid operating modulation")
+    _require_exact_pyramid_modulation_batch_target(
+        propagation.modulation_batch, target)
+    return front_end
+end
+
+function _require_pyramid_storage_target(ws::PyramidRateWorkspace, target)
+    _require_exact_wfs_array_targets((ws.pyramid_mask, ws.phasor, ws.intensity),
+        ("Pyramid phase mask", "Pyramid phasor", "Pyramid intensity"), target, :wfs_optics)
+    if !isnothing(ws.points)
+        _require_exact_wfs_array_targets(
+            (ws.points.field, ws.points.focal_field, ws.points.pupil_field),
+            ("Pyramid field", "Pyramid focal field", "Pyramid pupil field"), target, :wfs_optics)
+    end
+    return nothing
+end
+
+function _require_pyramid_storage_target(propagation::PyramidPropagationWorkspace, target)
     _require_exact_wfs_array_targets(
         (
             propagation.field,
@@ -537,11 +557,6 @@ function _require_exact_pyramid_front_end_target(
         target,
         :wfs_optics,
     )
-    _require_exact_focal_plane_modulation_target(
-        front_end.modulation, target, "Pyramid operating modulation")
-    _require_exact_pyramid_modulation_batch_target(
-        propagation.modulation_batch, target)
-    return front_end
 end
 
 function _require_exact_wfs_target(

@@ -39,8 +39,9 @@ function modulate!(dest, front, input::PupilFunction, k)
     dx, dy = input.metadata.sampling
     amplitude = sqrt(T(W.photon_irradiance(front.source)) * T(dx * dy))
     cycles = T(2) / T(W.wavelength(front.source))
-    return W._pyramid_modulated_pupil_field!(dest, input.amplitude, input.opd,
-        front.modulation, k, amplitude, cycles)
+    phase = Base.broadcasted(cispi, Base.broadcasted(*, cycles, input.opd))
+    return W._pyramid_modulated_pupil_field!(dest, input.amplitude, phase,
+        front.modulation, k, amplitude)
 end
 
 function propagate_points!(front, input, ws, plans)

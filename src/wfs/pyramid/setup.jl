@@ -93,11 +93,8 @@ struct PyramidPupilTiltStrategy <:
         resolution, field, T)
 end
 
-@inline _prepare_pyramid_modulation(::ScalarCPUStyle, policy, resolution,
-    field, ::Type{T}) where {T} =
-    prepare_focal_plane_modulation(policy, resolution, field, T)
-
-@inline _prepare_pyramid_modulation(::AcceleratorStyle, policy, resolution,
+# A tilt exp(i(kₓx + kᵧy)) needs two vectors per point, on every backend.
+@inline _prepare_pyramid_modulation(::AbstractExecutionStyle, policy, resolution,
     field, ::Type{T}) where {T} =
     Optics.prepare_separable_focal_plane_modulation(policy, resolution, field, T)
 
@@ -148,9 +145,10 @@ function _pyramid_column_fft(field::Matrix{<:Union{ComplexF32,ComplexF64}}, widt
 end
 
 # Keep the logical (fx, fy) axes even when an FFT backend stores (fy, fx).
-_pyramid_mask_storage(batch::PyramidModulationBatchWorkspace, field) =
-    _pyramid_mask_storage(batch.fft_workspace, field)
-_pyramid_mask_storage(_, field) = similar(field)
+_pyramid_mask_layout(batch::PyramidModulationBatchWorkspace, storage) =
+    _pyramid_mask_layout(batch.fft_workspace, storage)
+_pyramid_mask_layout(_, storage) = storage
+_pyramid_mask_storage(batch, field) = _pyramid_mask_layout(batch, similar(field))
 
 """
 Backend-bound FFT handles, caches, and replaceable single-writer scratch for
@@ -189,9 +187,25 @@ mutable struct PyramidPropagationWorkspace{T<:AbstractFloat,
     modulation_batch::MB
 end
 
+# A fixed, single-source rate product cannot acquire a camera frame, render
+# an asterism or convolve an LGS. Only pointwise propagation needs the
+# three single-plane buffers and their FFT plans.
+struct PyramidRateWorkspace{P,M,V,R,B}
+    points::P
+    pyramid_mask::M
+    phasor::V
+    intensity::R
+    modulation_batch::B
+end
+
+_pyramid_point_storage(ws::PyramidRateWorkspace) = ws.points
+_pyramid_point_storage(ws::PyramidPropagationWorkspace) = ws
+_pyramid_revision(::PyramidRateWorkspace) = UInt(0)
+_pyramid_revision(ws::PyramidPropagationWorkspace) = ws.revision
+
 """Exact plan/workspace owner for one pyramid propagation execution."""
 struct PreparedPyramidPropagation{
-    P<:PyramidPropagationPlan,W<:PyramidPropagationWorkspace}
+    P<:PyramidPropagationPlan,W<:Union{PyramidPropagationWorkspace,PyramidRateWorkspace}}
     plan::P
     workspace::W
 end
@@ -349,7 +363,12 @@ scalar value applies to all four faces. Shifts use native, unbinned detector
 pixels (the `pupil_samples` scale), and final binning divides the displacement
 by `binning`.
 """
-function PyramidWFS(tel::Telescope; pupil_samples::Int, modulation::Real=2.0,
+function PyramidWFS(tel::Telescope; pupil_samples::Int, kwargs...)
+    return _prepare_pyramid(PyramidWFS, tel, nothing, nothing; pupil_samples, kwargs...)
+end
+
+function _prepare_pyramid(product, tel::Telescope, source, previous;
+    pupil_samples::Int, modulation::Real=2.0,
     modulation_points::Union{Int,Nothing}=nothing, extra_modulation_factor::Int=0,
     rooftop::Real=0.0,
     phase_mask_rotation_rad::Real=0.0,
@@ -401,20 +420,8 @@ function PyramidWFS(tel::Telescope; pupil_samples::Int, modulation::Real=2.0,
         modulation_points, extra_modulation_factor,
         typed_modulation_phase_offset_rad,
         user_modulation_path)
-    front_end, acquisition = _prepare_pyramid_diffractive_storage(
-        backend, T, tel, phase_mask, operating_policy, pupil_samples,
-        binning, modulation_propagation_strategy)
-    wfs = PyramidWFS{typeof(front_end),typeof(acquisition),typeof(selector)}(
-        front_end, acquisition)
-    prepare_pyramid_front_end!(wfs, tel)
-    return wfs
-end
-
-function _prepare_pyramid_diffractive_storage(backend, ::Type{T}, tel,
-    phase_mask, operating_policy, pupil_samples,
-    binning, modulation_propagation_strategy) where {
-    T<:AbstractFloat,
-}
+    plan = PyramidPropagationPlan(phase_mask, pupil_samples, binning, T,
+        modulation_propagation_strategy)
     pad = tel.params.resolution * phase_mask.diffraction_padding
     if phase_mask.n_pix_separation !== nothing
         edge = phase_mask.n_pix_edge === nothing ?
@@ -422,51 +429,87 @@ function _prepare_pyramid_diffractive_storage(backend, ::Type{T}, tel,
         pad = Int(round((2 * pupil_samples + phase_mask.n_pix_separation +
             2 * edge) * tel.params.resolution / pupil_samples))
     end
-    field = backend{Complex{T}}(undef, pad, pad)
-    focal_field = similar(field)
-    pupil_field = similar(field)
-    phasor = Optics._fraunhofer_centering_phases(field, pad)
-    intensity = backend{T}(undef, pad, pad)
-    temp = similar(intensity)
-    scratch = similar(intensity)
-    asterism_stack = backend{T}(undef, pad, pad, 1)
-    style = execution_style(field)
-    fft_plan = plan_repeated_fft_backend!(focal_field)
-    ifft_plan = plan_repeated_ifft_backend!(pupil_field)
-    column_fft = phase_mask.psf_centering && tel.params.resolution < pad ?
-        _pyramid_column_fft(focal_field, tel.params.resolution) : nothing
-    modulation = _prepare_pyramid_modulation(modulation_propagation_strategy,
-        operating_policy, tel.params.resolution, field, T)
-    modulation_batch = _prepare_pyramid_modulation_batch(
-        style, field, phase_mask, modulation,
-        modulation_propagation_strategy)
-    mask = _pyramid_mask_storage(modulation_batch, field)
-    elongation_kernel = backend{T}(undef, 1)
-    lgs_kernel_fft = backend{Complex{T}}(undef, 0, 0)
-    propagation_plan = PyramidPropagationPlan(
-        phase_mask, pupil_samples, binning, T,
-        modulation_propagation_strategy)
-    propagation_workspace = PyramidPropagationWorkspace(
-        field, focal_field, pupil_field, mask, phasor, intensity, temp,
-        scratch, asterism_stack, fft_plan, ifft_plan, column_fft, elongation_kernel,
-        lgs_kernel_fft, UInt(0), pad, 1, UInt(0), modulation_batch)
-    propagation = PreparedPyramidPropagation(
-        propagation_plan, propagation_workspace)
-    front_end = PyramidOpticalFrontEnd(phase_mask, modulation, propagation,
-        pupil_samples, binning, nothing)
-    subaperture_pixels = div(tel.params.resolution, pupil_samples)
-    nominal = div(pad, subaperture_pixels)
-    camera_frame = backend{T}(undef, nominal, nominal)
-    acquisition = PyramidDetectorAcquisition(PyramidAcquisitionPlan(binning),
-        PyramidAcquisitionWorkspace(nominal),
-        PyramidAcquisitionProducts(camera_frame))
-    return front_end, acquisition
+    resolution = tel.params.resolution
+    # Only fixed geometry may be shared. The modulation factors can change
+    # in place, and each FFT plan belongs to its own execution context.
+    geometry = _pyramid_geometry(previous, plan, resolution, pad)
+    storage = isnothing(geometry) ? backend{Complex{T}}(undef, pad, pad) :
+        parent(geometry.pyramid_mask)
+    modulation_data = _prepare_pyramid_modulation(modulation_propagation_strategy,
+        operating_policy, resolution, storage, T)
+    batch = _prepare_pyramid_modulation_batch(execution_style(storage), storage,
+        phase_mask, modulation_data, modulation_propagation_strategy)
+    mask = _pyramid_mask_layout(batch, storage)
+    if isnothing(geometry)
+        phasor = Optics._fraunhofer_centering_phases(storage, pad)
+        _build_pyramid_mask!(execution_style(mask), mask, plan, resolution)
+    else
+        phasor = geometry.phasor
+        # Changing the batch may change the FFT orientation. A layout
+        # change needs private storage even for identical physical faces.
+        if typeof(mask) !== typeof(geometry.pyramid_mask)
+            mask = _pyramid_mask_storage(batch, storage)
+            _build_pyramid_mask!(execution_style(mask), mask, plan, resolution)
+        end
+    end
+    intensity = similar(storage, T)
+    workspace = _pyramid_workspace(product, plan, storage, resolution,
+        mask, phasor, intensity, batch)
+    propagation = PreparedPyramidPropagation(plan, workspace)
+    front_end = PyramidOpticalFrontEnd(phase_mask, modulation_data, propagation,
+        pupil_samples, binning, source)
+    return _pyramid_product(product, front_end, selector, resolution)
 end
 
-function prepare_pyramid_front_end!(wfs::PyramidWFS, tel::Telescope)
-    pupil = PupilFunction(tel)
-    build_pyramid_mask!(wfs, pupil)
-    return nothing
+_pyramid_geometry(::Nothing, plan, resolution, pad) = nothing
+
+function _pyramid_geometry(previous::PyramidOpticalFrontEnd, plan, resolution, pad)
+    # GraphCore already checks the exact target and completion of the donor.
+    previous.propagation.plan === plan || return nothing
+    _pyramid_modulation_resolution(previous.modulation) == resolution || return nothing
+    ws = pyramid_propagation_workspace(previous)
+    size(ws.pyramid_mask) == (pad, pad) || return nothing
+    return (; ws.pyramid_mask, ws.phasor)
+end
+
+function _pyramid_point_storage(prototype, plan, resolution)
+    field = similar(prototype)
+    focal_field = similar(field)
+    pupil_field = similar(field)
+    fft_plan = plan_repeated_fft_backend!(focal_field)
+    ifft_plan = plan_repeated_ifft_backend!(pupil_field)
+    column_fft = plan.phase_mask.psf_centering && resolution < size(field, 1) ?
+        _pyramid_column_fft(focal_field, resolution) : nothing
+    return (; field, focal_field, pupil_field, fft_plan, ifft_plan, column_fft)
+end
+
+function _pyramid_workspace(::Type{PyramidOpticalFrontEnd}, plan, prototype, resolution,
+        mask, phasor, intensity, batch)
+    points = _pyramid_has_batches(batch) ? nothing :
+        _pyramid_point_storage(prototype, plan, resolution)
+    return PyramidRateWorkspace(points, mask, phasor, intensity, batch)
+end
+
+function _pyramid_workspace(::Type{PyramidWFS}, plan, prototype, resolution,
+        mask, phasor, intensity, batch)
+    points = _pyramid_point_storage(prototype, plan, resolution)
+    pad = size(prototype, 1)
+    return PyramidPropagationWorkspace(points.field, points.focal_field, points.pupil_field,
+        mask, phasor, intensity, similar(intensity), similar(intensity),
+        similar(intensity, pad, pad, 1), points.fft_plan, points.ifft_plan, points.column_fft,
+        similar(intensity, 1), similar(prototype, 0, 0), UInt(0), pad, 1, UInt(0), batch)
+end
+
+_pyramid_product(::Type{PyramidOpticalFrontEnd}, front_end, selector, resolution) = front_end
+
+function _pyramid_product(::Type{PyramidWFS}, front_end, selector, resolution)
+    intensity = pyramid_propagation_workspace(front_end).intensity
+    nominal = div(size(intensity, 1), div(resolution, front_end.pupil_samples))
+    acquisition = PyramidDetectorAcquisition(PyramidAcquisitionPlan(front_end.binning),
+        PyramidAcquisitionWorkspace(nominal),
+        PyramidAcquisitionProducts(similar(intensity, nominal, nominal)))
+    return PyramidWFS{typeof(front_end),typeof(acquisition),typeof(selector)}(
+        front_end, acquisition)
 end
 
 function PyramidOpticalFrontEnd(sensor::PyramidWFS,
@@ -518,7 +561,9 @@ function ensure_pyramid_buffers!(wfs::PyramidWFS, pad::Int, pupil::PupilFunction
             eltype(propagation.focal_field), 0, 0)
         propagation.lgs_kernel_tag = UInt(0)
         propagation.effective_resolution = pad
-        build_pyramid_mask!(wfs, pupil)
+        mask = propagation.pyramid_mask
+        _build_pyramid_mask!(execution_style(mask), mask, pyramid_propagation_plan(wfs),
+            _pupil_resolution(pupil))
     end
     return wfs
 end

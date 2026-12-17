@@ -77,11 +77,11 @@ end
     end
 
     pyr_auto = PyramidWFS(tel; pupil_samples=4, modulation=1.0)
-    @test size(pyr_auto.front_end.modulation.phases, 3) == 8
+    @test Optics.modulation_point_count(pyr_auto.front_end.modulation) == 8
 
     pyr_path = PyramidWFS(tel; pupil_samples=4, modulation=0.0,
         user_modulation_path=((1.0, 0.0), (0.0, 1.0)))
-    @test size(pyr_path.front_end.modulation.phases, 3) == 2
+    @test Optics.modulation_point_count(pyr_path.front_end.modulation) == 2
 
     pyr_default = PyramidWFS(tel; pupil_samples=4, modulation=1.0)
     pyr_rooftop = PyramidWFS(tel; pupil_samples=4, modulation=1.0,

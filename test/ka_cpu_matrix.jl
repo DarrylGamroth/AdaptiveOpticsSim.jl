@@ -28,6 +28,13 @@ function ka_cpu_close(actual, expected; atol=1e-12, rtol=1e-12)
     return actual == expected || isapprox(actual, expected; atol=atol, rtol=rtol)
 end
 
+# Keep the concrete, by-value plan inside the measurement boundary.
+function pyramid_mask_allocations(mask, plan, resolution)
+    WavefrontSensors._build_pyramid_mask!(SCALAR_CPU_STYLE, mask, plan, resolution)
+    return @allocated WavefrontSensors._build_pyramid_mask!(
+        SCALAR_CPU_STYLE, mask, plan, resolution)
+end
+
 @testset "KA CPU Matrix" begin
     @testset "Complex optical operators on rectangular fields" begin
         x = ComplexF64[complex(i,j) for i in 1:3, j in 1:5]
@@ -1258,9 +1265,11 @@ end
         WavefrontSensors._build_pyramid_phasor!(KA_CPU_STYLE, ka_phasor)
         @test ka_cpu_close(ka_phasor, scalar_phasor)
 
-        pupil = PupilFunction(tel)
-        build_pyramid_mask!(wfs, pupil)
-        @test @allocated(build_pyramid_mask!(wfs, pupil)) == 0
+        plan = WavefrontSensors.pyramid_propagation_plan(wfs)
+        mask = propagation.pyramid_mask
+        fill!(mask, NaN)
+        @test pyramid_mask_allocations(mask, plan, tel.params.resolution) == 0
+        @test all(isfinite, mask)
 
         for policy in (NoModulation(),
                 CircularModulation(0.7; samples=4, phase_offset_rad=0.31),

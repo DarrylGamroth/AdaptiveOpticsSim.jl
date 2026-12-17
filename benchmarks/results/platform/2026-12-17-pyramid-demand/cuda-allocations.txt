@@ -1,0 +1,75 @@
+First block after GC.gc(true), 2000 steps, Profile.Allocs sample_rate=1.
+Tuple contains Julia bytes, device allocation calls and AMD refresh flag.
+warning: address range table at offset 0x39c0 has a premature terminator entry at offset 0x4320
+warning: address range table at offset 0x39c0 has a premature terminator entry at offset 0x4380
+h = (151536, 0, false)
+length(data) = 2952
+maybe_record_alloc_to_profile gc-alloc-profiler.h:43
+ijl_gc_small_alloc gc-stock.c:784
+RefValue refvalue.jl:8
+RefValue refvalue.jl:10
+Ref refpointer.jl:145
+drain_retired lifecycle.jl:289
+#synchronize_object#685 synchronization.jl:98
+synchronize_object synchronization.jl:52
+#synchronize#690 synchronization.jl:184
+synchronize synchronization.jl:164
+_wait_prepared_cuda_stream! AdaptiveOpticsSimCUDAExt.jl:573
+_synchronize_context_blocking! AdaptiveOpticsSimCUDAExt.jl:577
+_synchronize_graph! captured_execution.jl:213
+#_finish_pending_graph_step!##0 execution.jl:234
+stream! state.jl:581
+_with_prepared_device_execution_context AdaptiveOpticsSimCUDAExt.jl:514
+_finish_pending_graph_step! execution.jl:230
+_step_graph! execution.jl:270
+_step_graph! execution.jl:269
+step_graph! execution.jl:263
+Stack membership counts by file and subsequent unprofiled block
+memory.jl:0
+resources.jl:0
+asyncevent.jl:0
+task.jl:0
+lifecycle.jl:2952
+pools.jl:0
+timer.jl:0
+execution.jl:2952
+paired.jl:0
+measure!(times, g) = (0, 0, false)
+Separate run, two unprofiled blocks followed by a profiled third block
+measure!(times, g) = (151536, 0, false)
+measure!(times, g) = (0, 0, false)
+h = (0, 0, false)
+length(data) = 0
+Separate run, forced Julia GC with no CUDA reclamation before the next two blocks
+backend = "cu"
+length(times) = 2000
+after_gc = (16, 0, false)
+warmed = (288, 0, false)
+repeat = (0, 0, false)
+Four consecutive profiled blocks after GC.gc(true), and one unprofiled block
+h = (151536, 0, false)
+h2 = (0, 0, false)
+h3 = (0, 0, false)
+h4 = (0, 0, false)
+length(data) = 2952
+127 maybe_record_alloc_to_profile at gc-alloc-profiler.h:43 → jl_gc_alloc_ at gc-stock.c:814 → jl_alloc_genericmemory_unchecked at genericmemory.c:41 → GenericMemory at boot.jl:588 → Array at boot.jl:648 → Array at boot.jl:661 → Array at boot.jl:671 → similar at abstractarray.jl:877 → similar at array.jl:409 → similar at abstractarray.jl:876 → _array_for_inner at array.jl:701
+42 maybe_record_alloc_to_profile at gc-alloc-profiler.h:43 → ijl_gc_small_alloc at gc-stock.c:784 → RTEffects at abstractinterpretation.jl:3217 → RTEffects at abstractinterpretation.jl:3217 → abstract_eval_partition_load at abstractinterpretation.jl:3804 → scan_specified_partitions at abstractinterpretation.jl:3845 → scan_leaf_partitions at abstractinterpretation.jl:3866 → abstract_load_all_consistent_leaf_partitions at abstractinterpretation.jl:3881 → abstract_eval_globalref_type at abstractinterpretation.jl:3752 → argextype at optimize.jl:532 → argextype at optimize.jl:497
+measure!(times, g) = (288, 0, false)
+Forced Julia GC, then explicit CUDA RECLAIM_GC before the two subsequent blocks
+backend = "cu"
+length(times) = 2000
+after_gc = (16, 0, false)
+warmed = (288, 0, false)
+repeat = (0, 0, false)
+Preallocated diagnostic, 2000 post-GC steps then 10 x 2000 steps with sample_rate=1. First row host bytes, second row device calls.
+warm = (288, 0, false)
+reports = [0 0 0 0 288 0 0 0 0 288; 0 0 0 0 0 0 0 0 0 0]
+length(data) = 2
+Memory{Any} 272 maybe_record_alloc_to_profile at gc-alloc-profiler.h:43 → jl_gc_alloc_ at gc-stock.c:814 → jl_alloc_genericmemory_unchecked at genericmemory.c:41 → _new_genericmemory_ at genericmemory.c:69 → jl_alloc_genericmemory at genericmemory.c:102 → ijl_idtable_rehash at iddict.c:22 → rehash! at iddict.jl:62 → setindex! at iddict.jl:82 → preserve_handle at libuv.jl:65 → _trywait at asyncevent.jl:180 → wait at asyncevent.jl:203 → drain_retired_periodically at lifecycle.jl:353 → jfptr_drain_retired_periodically_20489 at mcKyc_sG9hw.so:-1 → jl_apply at julia.h:2319 → start_task at task.c:1287
+Memory{Any} 272 maybe_record_alloc_to_profile at gc-alloc-profiler.h:43 → jl_gc_alloc_ at gc-stock.c:814 → jl_alloc_genericmemory_unchecked at genericmemory.c:41 → _new_genericmemory_ at genericmemory.c:69 → jl_alloc_genericmemory at genericmemory.c:102 → ijl_idtable_rehash at iddict.c:22 → rehash! at iddict.jl:62 → setindex! at iddict.jl:82 → preserve_handle at libuv.jl:65 → _trywait at asyncevent.jl:180 → wait at asyncevent.jl:203 → drain_retired_periodically at lifecycle.jl:353 → jfptr_drain_retired_periodically_20489 at mcKyc_sG9hw.so:-1 → jl_apply at julia.h:2319 → start_task at task.c:1287
+Final replay.jl rerun with timer stack assertions, 2000 steps post-GC and 20000 profiled steps.
+after_gc = (304, 0, false)
+reports = [0 0 0 0 288 0 0 0 0 288; 0 0 0 0 0 0 0 0 0 0]
+length(data) = 2
+Memory{Any} 272 maybe_record_alloc_to_profile at gc-alloc-profiler.h:43 → jl_gc_alloc_ at gc-stock.c:814 → jl_alloc_genericmemory_unchecked at genericmemory.c:41 → _new_genericmemory_ at genericmemory.c:69 → jl_alloc_genericmemory at genericmemory.c:102 → ijl_idtable_rehash at iddict.c:22 → rehash! at iddict.jl:62 → setindex! at iddict.jl:82 → preserve_handle at libuv.jl:65 → _trywait at asyncevent.jl:180 → wait at asyncevent.jl:203 → drain_retired_periodically at lifecycle.jl:353 → jfptr_drain_retired_periodically_20489 at mcKyc_sG9hw.so:-1 → jl_apply at julia.h:2319 → start_task at task.c:1287
+Memory{Any} 272 maybe_record_alloc_to_profile at gc-alloc-profiler.h:43 → jl_gc_alloc_ at gc-stock.c:814 → jl_alloc_genericmemory_unchecked at genericmemory.c:41 → _new_genericmemory_ at genericmemory.c:69 → jl_alloc_genericmemory at genericmemory.c:102 → ijl_idtable_rehash at iddict.c:22 → rehash! at iddict.jl:62 → setindex! at iddict.jl:82 → preserve_handle at libuv.jl:65 → _trywait at asyncevent.jl:180 → wait at asyncevent.jl:203 → drain_retired_periodically at lifecycle.jl:353 → jfptr_drain_retired_periodically_20489 at mcKyc_sG9hw.so:-1 → jl_apply at julia.h:2319 → start_task at task.c:1287

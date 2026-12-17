@@ -2430,9 +2430,11 @@ function run_optional_pyramid_fractional_shift_checks(
             device_modulation = device_sensor.front_end.modulation
             axis_1 = Array(device_modulation.axis_1_factors)
             axis_2 = Array(device_modulation.axis_2_factors)
-            for point in axes(cpu_sensor.front_end.modulation.phases, 3)
+            dense = Optics.prepare_focal_plane_modulation(cpu_sensor.front_end.modulation.policy,
+                size(axis_1, 1), cpu_pupil.opd, T)
+            for point in axes(dense.phases, 3)
                 @test axis_1[:, point] * transpose(axis_2[:, point]) ≈
-                    cpu_sensor.front_end.modulation.phases[:, :, point] rtol=3f-5 atol=1f-6
+                    dense.phases[:, :, point] rtol=3f-5 atol=1f-6
             end
             @test Array(device_rate.values) ≈ cpu_rate.values rtol=3f-4 atol=1f-6
             @test sum(Array(device_rate.values)) ≈ sum(cpu_rate.values) rtol=3f-5

@@ -178,7 +178,7 @@ function WavefrontSensors._resize_pyramid_modulation_fft(workspace::ROCPyramidFF
     return _pyramid_axis_plans(a, b, ROCPyramidFFT{W,C}(tiled, callbacks))
 end
 
-WavefrontSensors._pyramid_mask_storage(::ROCPyramidFFT, field) = transpose(similar(field))
+WavefrontSensors._pyramid_mask_layout(::ROCPyramidFFT, storage) = transpose(storage)
 WavefrontSensors._pyramid_fft_input(ws::ROCPyramidFFT, stack) = ws.tiled.forward_input
 WavefrontSensors._pyramid_modulation_fft_workspace_binding(ws::ROCPyramidFFT) = ws
 WavefrontSensors._require_exact_pyramid_modulation_fft_target(ws::ROCPyramidFFT, target) =

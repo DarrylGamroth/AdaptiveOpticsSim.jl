@@ -118,19 +118,11 @@ end
                 for (sensor, on_gpu) in ((cpu, false), (gpu, true))
                     owner = WavefrontSensors.pyramid_operating_modulation(sensor)
                     points = length(owner.amplitude_weights)
-                    if on_gpu
-                        @test owner isa ModulationOptics.PreparedSeparableFocalPlaneModulation
-                        @test !hasproperty(owner, :phases)
-                        @test size(owner.axis_1_factors) == (16, points)
-                        @test size(owner.axis_2_factors) == (16, points)
-                        @test owner.axis_1_factors isa CUDA.CuArray
-                        @test owner.axis_2_factors isa CUDA.CuArray
-                        @test length(owner.axis_1_factors) + length(owner.axis_2_factors) ==
-                            2 * 16 * points
-                    else
-                        @test owner isa ModulationOptics.PreparedFocalPlaneModulation
-                        @test size(owner.phases) == (16, 16, points)
-                        @test owner.phases isa Array
+                    storage = on_gpu ? CUDA.CuArray : Array
+                    @test owner isa ModulationOptics.PreparedSeparableFocalPlaneModulation
+                    for axis in (owner.axis_1_factors, owner.axis_2_factors)
+                        @test size(axis) == (16, points)
+                        @test axis isa storage
                     end
                     @test owner.amplitude_weights isa FixedSizeVector{T}
                     modulation_storage_check_phases(owner, T; rtol, atol)
@@ -143,7 +135,7 @@ end
                 gpu_owner = WavefrontSensors.pyramid_operating_modulation(gpu)
                 cpu_owner = WavefrontSensors.pyramid_operating_modulation(cpu)
                 @test modulation_storage_dense_phases(gpu_owner) ≈
-                    cpu_owner.phases rtol=rtol atol=atol
+                    modulation_storage_dense_phases(cpu_owner) rtol=rtol atol=atol
                 gpu_batch = WavefrontSensors.pyramid_propagation_workspace(gpu).modulation_batch
                 @test gpu_batch isa WavefrontSensors.PyramidModulationBatchWorkspace
                 @test gpu_batch.field_stack isa CUDA.CuArray

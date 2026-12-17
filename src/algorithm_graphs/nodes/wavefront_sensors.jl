@@ -558,6 +558,10 @@ once to the internal photon-rate `ElectricField`; its wavelength is
 `pupil_shift_x_pixels` and `pupil_shift_y_pixels` accept a finite scalar or
 four per-face real displacements in native detector pixels, before `binning`.
 Fractional displacements change optical propagation without resampling a frame.
+
+When preparing with `reuse=previous`, a matching node may share its fixed
+mask and centering phases. Modulation, FFT plans and all writable storage
+remain private to each graph.
 """
 function pyramid_rate_node(
     name::Symbol;
@@ -723,11 +727,22 @@ function prepare_graph_node(
     ::NamedTuple{()},
     target,
 ) where {T}
+    return _prepare_pyramid_rate(config, inputs, outputs, target, nothing)
+end
+
+function _prepare_with_reuse(previous::_PyramidRateOwner, ::Type{PyramidRateNode{T}},
+        config::PyramidRateNodeConfig{T}, ::NamedTuple{()}, inputs::NamedTuple,
+        outputs::NamedTuple{(:photon_rate,)}, ::NamedTuple{()}, target) where {T}
+    return _prepare_pyramid_rate(config, inputs, outputs, target, previous.prepared.front_end)
+end
+
+function _prepare_pyramid_rate(config::PyramidRateNodeConfig{T}, inputs, outputs,
+        target, previous) where {T}
     telescope = prepare_telescope(config.telescope, target)
     pupil = config.input_quantity === :opd ?
         _sensor_pupil(telescope, inputs) : PupilFunction(telescope)
-    sensor = PyramidWFS(
-        telescope;
+    source = config.input_quantity === :opd ? config.source : nothing
+    front_end = _prepare_pyramid(PyramidOpticalFrontEnd, telescope, source, previous;
         pupil_samples=config.pupil_samples,
         modulation=config.modulation,
         modulation_points=config.modulation_points,
@@ -745,14 +760,12 @@ function prepare_graph_node(
     )
     if config.input_quantity === :electric_field
         field = Optics.ElectricField(pupil, config.source; zero_padding=1, T=T)
-        front_end = PyramidOpticalFrontEnd(sensor, nothing)
         photon_rate = photon_rate_map(front_end, field, outputs.photon_rate)
         prepared = prepare_wfs_optics(front_end, field, photon_rate)
         scale = sqrt(T(photon_irradiance(config.source))) *
             T(config.telescope.diameter) / T(config.telescope.resolution)
         return _PyramidRateOwner(prepared, inputs.electric_field, scale)
     end
-    front_end = PyramidOpticalFrontEnd(sensor, config.source)
     photon_rate = photon_rate_map(front_end, pupil, outputs.photon_rate)
     prepared = prepare_wfs_optics(front_end, pupil, photon_rate)
     return _PyramidRateOwner(prepared, nothing, one(T))

@@ -1,19 +1,29 @@
-@inline function _pyramid_modulated_pupil_field!(out, amplitude, opd,
-    modulation::PreparedFocalPlaneModulation, point, amplitude_scale, opd_to_cycles)
+# For a single wavelength the OPD phase is independent of the tilt.
+# Keep it in the active pupil region until all points have been integrated.
+function _pyramid_pupil_phase!(ws, opd, opd_to_cycles)
+    n = size(opd, 1)
+    active = div(size(ws.field, 1) - n, 2) .+ (1:n)
+    phase = view(ws.field, active, active)
+    @. phase = cispi(opd_to_cycles * opd)
+    return phase
+end
+
+# Eₖ = √flux √wₖ A exp(i tiltₖ) exp(2πi OPD/λ). The weight is applied
+# once to amplitude so each intensity contributes wₖ |E|².
+@inline function _pyramid_modulated_pupil_field!(out, amplitude, phase,
+    modulation::PreparedFocalPlaneModulation, point, amplitude_scale)
     weight = modulation.amplitude_weights[point]
     @views @. out = amplitude_scale * weight * amplitude *
-        modulation.phases[:, :, point] * cispi(opd_to_cycles * opd)
+        modulation.phases[:, :, point] * phase
     return out
 end
 
-@inline function _pyramid_modulated_pupil_field!(out, amplitude, opd,
-    modulation::Optics.PreparedSeparableFocalPlaneModulation, point,
-    amplitude_scale, opd_to_cycles)
+@inline function _pyramid_modulated_pupil_field!(out, amplitude, phase,
+    modulation::Optics.PreparedSeparableFocalPlaneModulation, point, amplitude_scale)
     weight = modulation.amplitude_weights[point]
     axis_1 = view(modulation.axis_1_factors, :, point)
     axis_2 = transpose(view(modulation.axis_2_factors, :, point))
-    @. out = amplitude_scale * weight * amplitude * (axis_1 * axis_2) *
-        cispi(opd_to_cycles * opd)
+    @. out = amplitude_scale * weight * amplitude * (axis_1 * axis_2) * phase
     return out
 end
 
@@ -52,54 +62,39 @@ function _build_pyramid_phasor!(::AcceleratorStyle, phasor::AbstractMatrix{Compl
     return phasor
 end
 
-function build_pyramid_mask!(wfs::PyramidWFS, pupil::PupilFunction)
-    mask = pyramid_propagation_workspace(wfs).pyramid_mask
-    _build_pyramid_mask!(execution_style(mask), mask, wfs, pupil)
-    return mask
-end
-
-@inline function _build_pyramid_mask!(::ScalarCPUStyle, mask,
-    wfs::PyramidWFS, pupil::PupilFunction)
-    build_pyramid_mask_host!(mask, wfs, pupil)
-    return mask
-end
-
-function _build_pyramid_mask!(::AcceleratorStyle, mask,
-    wfs::PyramidWFS, pupil::PupilFunction)
-    _copy_pyramid_mask!(mask, host_pyramid_mask(wfs, pupil))
+function _build_pyramid_mask!(::AcceleratorStyle, mask, plan, resolution)
+    host = Matrix{eltype(mask)}(undef, size(mask))
+    _build_pyramid_mask!(ScalarCPUStyle(), host, plan, resolution)
+    _copy_pyramid_mask!(mask, host)
     return mask
 end
 
 _copy_pyramid_mask!(mask, host) = copyto!(mask, host)
 _copy_pyramid_mask!(mask::Transpose, host) = copyto!(parent(mask), permutedims(host))
 
-function host_pyramid_mask(wfs::PyramidWFS, pupil::PupilFunction)
-    n = size(pyramid_propagation_workspace(wfs).pyramid_mask, 1)
-    T = real(eltype(pyramid_propagation_workspace(wfs).pyramid_mask))
-    host = Matrix{Complex{T}}(undef, n, n)
-    build_pyramid_mask_host!(host, wfs, pupil)
-    return host
-end
-
-function build_pyramid_mask_host!(mask::AbstractMatrix{Complex{T}}, wfs::PyramidWFS, pupil::PupilFunction) where {T<:AbstractFloat}
+function _build_pyramid_mask!(::ScalarCPUStyle, mask::AbstractMatrix{Complex{T}},
+        plan, resolution) where {T<:AbstractFloat}
     n = size(mask, 1)
-    n_sub = wfs.front_end.pupil_samples
-    sep = wfs.front_end.phase_mask.n_pix_separation === nothing ? 0 : wfs.front_end.phase_mask.n_pix_separation
-    rooftop_pixels = wfs.front_end.phase_mask.rooftop * wfs.front_end.phase_mask.diffraction_padding / sqrt(T(2))
-    norma = T(_pupil_resolution(pupil)) / T(n_sub)
+    n_sub = plan.pupil_samples
+    sep = plan.phase_mask.n_pix_separation === nothing ? 0 : plan.phase_mask.n_pix_separation
+    rooftop_pixels = plan.phase_mask.rooftop * plan.phase_mask.diffraction_padding / sqrt(T(2))
+    norma = T(resolution) / T(n_sub)
     lim = T(π)
-    if wfs.front_end.phase_mask.psf_centering
+    if plan.phase_mask.psf_centering
         xvals = range(-lim * (one(T) - one(T) / T(n)), lim * (one(T) - one(T) / T(n)); length=n)
     else
         xvals = range(-lim, lim; length=n + 1)[1:n]
     end
-    r = (T(n_sub) + T(sep)) * wfs.front_end.phase_mask.mask_scale / 2
-    sx = wfs.front_end.phase_mask.pupil_shift_x_pixels
-    sy = wfs.front_end.phase_mask.pupil_shift_y_pixels
-    θ = wfs.front_end.phase_mask.rotation_rad
+    r = (T(n_sub) + T(sep)) * plan.phase_mask.mask_scale / 2
+    sx = plan.phase_mask.pupil_shift_x_pixels
+    sy = plan.phase_mask.pupil_shift_y_pixels
+    θ = plan.phase_mask.rotation_rad
+    # Each face contributes a plane in phase coordinates. Rotate the face
+    # slopes (x, y) but keep the specified shifts on detector axes (x_, y_).
+    # The upper envelope selects the face at each focal-plane sample.
     cθ = cos(θ)
     sθ = sin(θ)
-    @inbounds for i in 1:n, j in 1:n
+    @inbounds for j in 1:n, i in 1:n
         x_ = xvals[i]
         y_ = xvals[j]
         x = x_ * cθ - y_ * sθ
@@ -115,41 +110,48 @@ function build_pyramid_mask_host!(mask::AbstractMatrix{Complex{T}}, wfs::Pyramid
 end
 
 function _pyramid_forward!(ws, pupil, active, centered)
-    fill!(ws.focal_field, zero(eltype(ws.focal_field)))
-    dest = view(ws.focal_field, active, active)
+    points = _pyramid_point_storage(ws)
+    fill!(points.focal_field, zero(eltype(points.focal_field)))
+    dest = view(points.focal_field, active, active)
     if centered
         phase = view(Optics._CenteringPhasor(ws.phasor), active, active)
         @. dest = pupil * phase
     else
         copyto!(dest, pupil)
     end
-    columns = ws.column_fft
+    columns = points.column_fft
     if !isnothing(columns) && columns.active == active
-        execute_fft_plan!(view(ws.focal_field, :, active), columns.first_axis)
-        execute_fft_plan!(ws.focal_field, columns.second_axis)
+        execute_fft_plan!(view(points.focal_field, :, active), columns.first_axis)
+        execute_fft_plan!(points.focal_field, columns.second_axis)
     else
-        execute_fft_plan!(ws.focal_field, ws.fft_plan)
+        execute_fft_plan!(points.focal_field, points.fft_plan)
     end
-    return ws.focal_field
+    return points.focal_field
 end
 
+# For each weighted pupil Eₖ, propagate through the focal mask M.
+# I = Σₖ |ifft(M .* fft(Eₖ))|². Centering is handled in _pyramid_forward!
+# or with an explicit shift of the spectrum. Only intensities add here.
 function _pyramid_points!(modulate!::F, out, front_end, resolution, modulation) where {F}
     ws = pyramid_propagation_workspace(front_end)
+    points = _pyramid_point_storage(ws)
     centered = front_end.phase_mask.psf_centering
-    active = div(size(ws.field, 1) - resolution, 2) .+ (1:resolution)
-    pupil = view(ws.field, active, active)
+    active = div(size(points.field, 1) - resolution, 2) .+ (1:resolution)
+    # The forward FFT consumes the modulated pupil before the inverse FFT
+    # needs its destination. The unmodulated OPD phase stays in points.field.
+    pupil = view(points.pupil_field, active, active)
     fill!(out, zero(eltype(out)))
     for point in 1:modulation_point_count(modulation)
         modulate!(pupil, point)
         spectrum = _pyramid_forward!(ws, pupil, active, centered)
         if centered
-            @. ws.pupil_field = spectrum * ws.pyramid_mask
+            @. points.pupil_field = spectrum * ws.pyramid_mask
         else
-            fftshift2d!(ws.pupil_field, spectrum)
-            @. ws.pupil_field *= ws.pyramid_mask
+            fftshift2d!(points.pupil_field, spectrum)
+            @. points.pupil_field *= ws.pyramid_mask
         end
-        execute_fft_plan!(ws.pupil_field, ws.ifft_plan)
-        @. out += abs2(ws.pupil_field)
+        execute_fft_plan!(points.pupil_field, points.ifft_plan)
+        @. out += abs2(points.pupil_field)
     end
     return out
 end
@@ -233,9 +235,10 @@ function _pyramid_pupil_intensity!(out, front_end, pupil, modulation,
         return _pyramid_modulation_batches!(out, front_end, input, resolution, launch, execute_fft!)
     end
 
+    phase = _pyramid_pupil_phase!(_pyramid_point_storage(propagation), pupil.opd, opd_to_cycles)
     return _pyramid_points!(out, front_end, resolution, modulation) do dest, point
-        _pyramid_modulated_pupil_field!(dest, pupil.amplitude, pupil.opd, modulation,
-            point, amplitude_scale, opd_to_cycles)
+        _pyramid_modulated_pupil_field!(dest, pupil.amplitude, phase, modulation,
+            point, amplitude_scale)
     end
 end
 
@@ -282,8 +285,8 @@ function pyramid_modulation_frame!(out::AbstractMatrix{T}, wfs::PyramidWFS, pupi
         throw(DimensionMismatchError("modulation frame size must match pyramid sampling"))
     end
     active = div(pad - n, 2) .+ (1:n)
-    modulated = view(propagation.field, active, active)
-    opd_to_cycles = T(2) / wavelength(src)
+    modulated = view(propagation.pupil_field, active, active)
+    phase = _pyramid_pupil_phase!(propagation, pupil.opd, T(2) / wavelength(src))
     modulation = pyramid_operating_modulation(wfs)
     amp_scale = sqrt(T(photon_irradiance(src) *
         (_pupil_diameter_m(pupil) / _pupil_resolution(pupil))^2))
@@ -291,8 +294,8 @@ function pyramid_modulation_frame!(out::AbstractMatrix{T}, wfs::PyramidWFS, pupi
 
     fill!(out, zero(T))
     for p in 1:modulation_point_count(modulation)
-        _pyramid_modulated_pupil_field!(modulated, amplitude, pupil.opd,
-            modulation, p, amp_scale, opd_to_cycles)
+        _pyramid_modulated_pupil_field!(modulated, amplitude, phase,
+            modulation, p, amp_scale)
         centered = wfs.front_end.phase_mask.psf_centering
         _pyramid_forward!(propagation, modulated, active, centered)
         intensity = centered ? propagation.temp : propagation.intensity

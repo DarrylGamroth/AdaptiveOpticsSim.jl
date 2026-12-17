@@ -155,7 +155,7 @@ import ..WavefrontSensors:
     PyramidModulationBatchWorkspace,
     PyramidOpticalFrontEnd,
     PyramidPupilTiltStrategy,
-    PyramidWFS,
+    _prepare_pyramid,
     ShackHartmannWFS,
     enqueue_wfs_optical_products!,
     form_wfs_optical_products!,

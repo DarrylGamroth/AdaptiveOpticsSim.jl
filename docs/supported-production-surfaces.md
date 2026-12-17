@@ -150,12 +150,17 @@ weights once each. It lists packed input and intensity views separately.
 The total includes FFT work areas where the provider exposes them. It
 excludes the other sensor buffers and driver allocations.
 
-Accelerator Pyramid propagation stores each physical pupil tilt as two separable
-complex factor arrays, computes the common OPD phasor once per pupil propagation,
-and reuses mask values across modulation planes. These implementation choices
-retain every physical tilt and both FFTs; they do not select a reduced optical
-model. Prepared factors and pupil-phase scratch remain device-resident and bound
-to captured execution. CPU and Bi-O-edge dense modulation APIs are unchanged.
+CPU and accelerator Pyramid propagation store two complex vectors per tilt.
+For N samples per pupil axis and P modulation points this takes 2NP complex
+values. Each frame evaluates the OPD phase once per pupil sample and wavelength.
+Every tilt still receives its own forward and inverse diffraction. The detector
+integrates the weighted intensities. Bi-O-edge keeps its dense modulation storage.
+
+A single-source Pyramid rate node prepares only the FFT plans and buffers used
+by its propagation path. With `prepare_algorithm_graph(...; reuse=previous)`,
+an idle graph on the same device can supply its fixed mask and centering phases
+when the geometry matches. A change in FFT orientation requires a new mask.
+Every graph owns its modulation factors, FFT plans, scratch and output.
 
 Pyramid centering uses the Fraunhofer phase table on CPU and accelerators.
 Each anti-diagonal of the padded grid shares one complex coefficient.

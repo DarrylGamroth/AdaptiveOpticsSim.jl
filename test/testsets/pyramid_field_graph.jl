@@ -9,6 +9,9 @@ using AdaptiveOpticsSim.Optics
 using AdaptiveOpticsSim.WavefrontSensors
 using AdaptiveOpticsSim.Backends
 
+include(joinpath(@__DIR__, "..", "pyramid_reuse.jl"))
+check_pyramid_reuse(Array)
+
 function pyramid_field_graph(input, quantity; kwargs...)
     options = (resolution=size(input, 1), telescope_diameter_m=2.0,
         pupil_samples=size(input, 1), source_wavelength_m=750e-9,
@@ -46,7 +49,7 @@ end
         @test owner.prepared.output.values === output
         @test owner.prepared.front_end.source === nothing
         @test size(owner.prepared.input.values) == (n, n)
-        @test size(owner.prepared.workspace.field) == (2n, 2n)
+        @test size(owner.prepared.workspace.points.field) == (2n, 2n)
         @test owner.prepared.input.metadata.sampling == (T(2) / n, T(2) / n)
         @test owner.prepared.input.metadata.spectral.wavelength_m == wavelength_m
         @test graph_node_capture_capability(owner) isa AlgorithmGraphs.GraphNodeCaptureUnsupported

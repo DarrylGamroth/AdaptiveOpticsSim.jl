@@ -47,7 +47,7 @@ end
 
 @inline modulated_wfs_propagation_storage(
     front_end::PyramidOpticalFrontEnd) =
-    pyramid_propagation_workspace(front_end).field
+    pyramid_propagation_workspace(front_end).intensity
 
 @inline _pyramid_modulation_batch_workspace_binding(
     ::NoPyramidModulationBatchWorkspace) = ()
@@ -66,6 +66,11 @@ end
     return (batch.field_stack, batch.pupil_phase, batch.operating_weights, batch.fft_plan,
         batch.bfft_plan, batch.batch_size,
         _pyramid_modulation_fft_workspace_binding(batch.fft_workspace))
+end
+
+@inline function _pyramid_propagation_workspace_binding(ws::PyramidRateWorkspace)
+    return (ws.points, ws.pyramid_mask, ws.phasor, ws.intensity,
+        _pyramid_modulation_batch_workspace_binding(ws.modulation_batch))
 end
 
 @inline function _pyramid_propagation_workspace_binding(workspace)
@@ -166,7 +171,7 @@ function prepare_wfs_optics(front_end::PyramidOpticalFrontEnd,
     propagation_plan = pyramid_propagation_plan(propagation)
     workspace = pyramid_propagation_workspace(propagation)
     plan = PyramidOpticsPlan(propagation_plan, front_end.modulation,
-        front_end.source, lgs_model, workspace.revision)
+        front_end.source, lgs_model, _pyramid_revision(workspace))
     return PreparedPyramidOptics(plan, front_end, workspace, input, output,
         _pyramid_propagation_workspace_binding(workspace),
         input.metadata.backend, input.metadata.device)
@@ -261,10 +266,10 @@ function _pyramid_native_rate!(front_end::PyramidOpticalFrontEnd, input::Electri
     end
 end
 
-function _apply_prepared_pyramid_lgs!(
-    plan::PreparedPyramidOptics)
-    propagation = plan.workspace
-    apply_prepared_four_pupil_lgs!(plan.plan.lgs_model, propagation.intensity,
+_apply_prepared_pyramid_lgs!(::NoPreparedFourPupilLGS, propagation) = propagation.intensity
+
+function _apply_prepared_pyramid_lgs!(model, propagation)
+    apply_prepared_four_pupil_lgs!(model, propagation.intensity,
         propagation.scratch, propagation.focal_field,
         propagation.fft_plan, propagation.pupil_field,
         propagation.ifft_plan)
@@ -276,7 +281,7 @@ function form_wfs_optical_products!(output::IntensityMap,
     plan::PreparedPyramidOptics)
     validate_wfs_optics_binding(output, input, plan)
     native = _pyramid_native_rate!(plan.front_end, input, launch_kernel!, execute_fft_plan!)
-    _apply_prepared_pyramid_lgs!(plan)
+    _apply_prepared_pyramid_lgs!(plan.plan.lgs_model, plan.workspace)
     factor = pyramid_output_sampling_factor(plan.front_end,
         input.metadata.dimensions[1])
     bin2d!(output.values, native, factor)
@@ -313,7 +318,7 @@ function validate_wfs_optics_binding(output::IntensityMap,
     workspace === plan.workspace &&
         _pyramid_propagation_workspace_binding(workspace) ===
             plan.workspace_binding &&
-        workspace.revision == plan.plan.propagation_revision ||
+        _pyramid_revision(workspace) == plan.plan.propagation_revision ||
         throw(WFSPreparationError(:wfs_optics, :prepared_binding,
             "pyramid propagation workspace changed after preparation"))
     plan.front_end.propagation.plan === plan.plan.propagation &&
