@@ -123,13 +123,11 @@ end
 
 struct LiFTDenseObjectKernel{T<:AbstractFloat,A<:AbstractMatrix{T}}
     kernel::A
-    inv_norm::T
 end
 
 struct LiFTSeparableObjectKernel{T<:AbstractFloat,V<:AbstractVector{T}}
     row::V
     col::V
-    inv_norm::T
 end
 
 struct LiFTForwardPlan{T<:AbstractFloat,
@@ -312,16 +310,44 @@ function _prepare_lift_object_kernel(object_kernel, template::AbstractMatrix,
     object_kernel === nothing && return nothing
     ndims(object_kernel) == 2 || throw(DimensionMismatchError(
         "LiFT object kernel must be a matrix"))
-    host_kernel = T.(Array(object_kernel))
-    all(isfinite, host_kernel) || throw(InvalidConfiguration(
+    # Scaling before summation keeps both the sum and its reciprocal in range.
+    # Normalize on the host before converting to the field precision.
+    S = promote_type(Float64, T)
+    weights = S.(Array(object_kernel))
+    all(isfinite, weights) || throw(InvalidConfiguration(
         "LiFT object kernel values must be finite"))
-    all(>=(zero(T)), host_kernel) || throw(InvalidConfiguration(
+    all(>=(zero(S)), weights) || throw(InvalidConfiguration(
         "LiFT object kernel values must be nonnegative"))
-    sum(host_kernel) > zero(T) || throw(InvalidConfiguration(
+    peak = maximum(weights; init=zero(S))
+    peak > zero(S) || throw(InvalidConfiguration(
         "LiFT object kernel must have positive total intensity"))
-    kernel = similar(template, T, size(host_kernel)...)
-    copyto!(kernel, host_kernel)
-    return _lift_object_kernel(kernel)
+    weights ./= peak
+    weights ./= sum(weights)
+
+    factors = _separable_kernel_factors(weights, T)
+    if isnothing(factors)
+        return LiFTDenseObjectKernel(_copy_lift_array(template, T.(weights), T))
+    end
+    row, col = factors
+    return LiFTSeparableObjectKernel(_copy_lift_array(template, row, T),
+        _copy_lift_array(template, col, T))
+end
+
+function _separable_kernel_factors(weights, ::Type{T}) where {T<:AbstractFloat}
+    # For a nonnegative rank-one kernel, a column and row through the peak
+    # recover the two unit-sum factors. Check every tap after rounding the
+    # factors so a weak, independent feature cannot disappear in a global norm.
+    i, j = Tuple(argmax(weights))
+    row = weights[:, j]
+    col = weights[i, :]
+    row_weights = T.(row ./ sum(row))
+    col_weights = T.(col ./ sum(col))
+    for b in axes(weights, 2), a in axes(weights, 1)
+        value = weights[a, b]
+        abs(row_weights[a] * col_weights[b] - value) <= 8eps(T) * value ||
+            return nothing
+    end
+    return row_weights, col_weights
 end
 
 function _allocate_lift_mapping_buffers(template::AbstractMatrix{T},
@@ -590,6 +616,9 @@ detector acquisition. `basis[:, :, k]` is a dimensionless modal OPD shape;
 LiFT coefficients and `diversity_opd` are in metres, so their assembled sum is
 an OPD map in metres. The telescope aperture and diversity are frozen into
 backend-resident arrays; no mutable telescope or source object is retained.
+An optional `object_kernel` supplies finite, nonnegative relative intensities
+with at least one positive weight. Preparation normalizes the kernel to unit
+sum. Convolution reflects samples about each edge pixel.
 """
 function prepare_lift_forward_model(tel::Telescope,
     src::Union{Source,LGSSource}, basis::AbstractArray{T,3},

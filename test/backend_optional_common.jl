@@ -2780,33 +2780,6 @@ function run_optional_lift_pipeline_checks(::Type{B}, array_backend,
             aoc_device_backend;
             workgroup_size=64))
 
-    convolution_source_host = reshape(T.(1:64), 8, 8)
-    convolution_source = array_backend(convolution_source_host)
-    dense_convolution = similar(convolution_source)
-    dense_expected = similar(convolution_source_host)
-    AdaptiveOpticsSim.WavefrontSensors.conv2d_same!(dense_convolution,
-        convolution_source, lift_object_kernel)
-    AdaptiveOpticsSim.WavefrontSensors.conv2d_same!(dense_expected,
-        convolution_source_host, lift_object_kernel_host)
-    @test Array(dense_convolution) ≈ dense_expected rtol=T(1e-5) atol=T(1e-5)
-
-    row_kernel_host = T[1, 2, 1]
-    col_kernel_host = T[1, 0.5, 1]
-    row_kernel = array_backend(row_kernel_host)
-    col_kernel = array_backend(col_kernel_host)
-    separable_convolution = similar(convolution_source)
-    separable_scratch = similar(convolution_source)
-    separable_expected = similar(convolution_source_host)
-    separable_expected_scratch = similar(convolution_source_host)
-    AdaptiveOpticsSim.WavefrontSensors.conv2d_same_separable!(
-        separable_convolution,
-        separable_scratch, convolution_source, row_kernel, col_kernel)
-    AdaptiveOpticsSim.WavefrontSensors.conv2d_same_separable!(
-        separable_expected,
-        separable_expected_scratch, convolution_source_host,
-        row_kernel_host, col_kernel_host)
-    @test isapprox(Array(separable_convolution), separable_expected;
-        rtol=T(1e-5), atol=T(1e-5))
     return nothing
 end
 

@@ -28,7 +28,7 @@ end
 
 
 @kernel function lift_dense_convolution_kernel!(dest, src, kernel,
-    inv_norm, n::Int, m::Int, kh::Int, kw::Int)
+    n::Int, m::Int, kh::Int, kw::Int)
     i, j = @index(Global, NTuple)
     if i <= n && j <= m
         T = eltype(dest)
@@ -40,7 +40,7 @@ end
             jj = symm_index(j + kj - cy - 1, m)
             acc += src[ii, jj] * kernel[ki, kj]
         end
-        @inbounds dest[i, j] = acc * inv_norm
+        @inbounds dest[i, j] = acc
     end
 end
 
@@ -60,7 +60,7 @@ end
 end
 
 @kernel function lift_column_convolution_kernel!(dest, src, kernel,
-    inv_norm, n::Int, m::Int, nk::Int)
+    n::Int, m::Int, nk::Int)
     i, j = @index(Global, NTuple)
     if i <= n && j <= m
         T = eltype(dest)
@@ -70,6 +70,6 @@ end
             jj = symm_index(j + k - center - 1, m)
             acc += src[i, jj] * kernel[k]
         end
-        @inbounds dest[i, j] = acc * inv_norm
+        @inbounds dest[i, j] = acc
     end
 end

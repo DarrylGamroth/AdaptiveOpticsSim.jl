@@ -123,28 +123,7 @@ end
     @test lift_observation_contract(response_forward).preprocessing_signature !=
         lift_observation_contract(forward).preprocessing_signature
 
-    dense_kernel = [0.0 1.0 0.0; 1.0 4.0 1.0; 0.0 1.0 0.0]
-    dense_forward = prepare_lift_forward_model(tel, src, basis, diversity;
-        diversity_opd=diversity, focal_resolution=8, object_kernel=dense_kernel)
-    dense_rate = copy(intensity_values(evaluate_lift_forward!(dense_forward)))
-    expected_dense_rate = similar(unbinned_rate)
-    WavefrontSensors.conv2d_same!(expected_dense_rate, unbinned_rate,
-        dense_kernel)
-    @test dense_rate ≈ expected_dense_rate rtol=1e-12 atol=1e-8
-
-    sep_kernel = [1.0, 2.0, 1.0] * transpose([1.0, 0.5, 1.0])
-    sep_forward = prepare_lift_forward_model(tel, src, basis, diversity;
-        diversity_opd=diversity, focal_resolution=8, object_kernel=sep_kernel)
-    @test sep_forward.plan.object_kernel isa
-        WavefrontSensors.LiFTSeparableObjectKernel
-    dense_convolution = similar(unbinned_rate)
-    separable_convolution = similar(unbinned_rate)
-    convolution_scratch = similar(unbinned_rate)
-    WavefrontSensors.conv2d_same!(dense_convolution, unbinned_rate, sep_kernel)
-    WavefrontSensors.conv2d_same_separable!(separable_convolution,
-        convolution_scratch, unbinned_rate, sep_forward.plan.object_kernel.row,
-        sep_forward.plan.object_kernel.col)
-    @test separable_convolution ≈ dense_convolution rtol=1e-6 atol=1e-6
+    test_lift_convolution(Array, CPUBackend())
 
     malformed_forward = PreparedLiFTForward(forward.plan, forward.workspace,
         forward.output.values, forward.output, forward.backend, forward.device)

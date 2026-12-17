@@ -211,7 +211,7 @@ const TEST_SUITE_SPECS = (
         "testsets/zernike_and_curvature.jl",
         fixtures=("ka_cpu_style_fixture.jl", "zernike_curvature_fields.jl"),
     ),
-    TestSuiteSpec("wfs-lift", "testsets/wfs_lift.jl"),
+    TestSuiteSpec("wfs-lift", "testsets/wfs_lift.jl"; fixtures=("lift_convolution.jl",)),
     TestSuiteSpec(
         "calibration-workflows",
         "testsets/calibration_workflows.jl",

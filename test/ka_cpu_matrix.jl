@@ -272,24 +272,24 @@ end
 
         lift_convolution_source = reshape(collect(1.0:25.0), 5, 5)
         lift_dense_kernel = [0.0 1.0 0.0; 1.0 4.0 1.0; 0.0 1.0 0.0]
-        dense_inv_norm = inv(sum(lift_dense_kernel))
+        lift_dense_kernel ./= sum(lift_dense_kernel)
         scalar_dense_convolution = similar(lift_convolution_source)
         ka_dense_convolution = similar(lift_convolution_source)
         AdaptiveOpticsSim.WavefrontSensors.conv2d_same!(
             SCALAR_CPU_STYLE,
             scalar_dense_convolution, lift_convolution_source,
-            lift_dense_kernel, dense_inv_norm)
+            lift_dense_kernel)
         AdaptiveOpticsSim.WavefrontSensors.conv2d_same!(
             KA_CPU_STYLE,
             ka_dense_convolution, lift_convolution_source,
-            lift_dense_kernel, dense_inv_norm)
+            lift_dense_kernel)
         mark_ka_cpu_kernel!(:lift_dense_convolution_kernel!)
         @test ka_dense_convolution == scalar_dense_convolution
 
         lift_row_kernel = [1.0, 2.0, 1.0]
         lift_column_kernel = [1.0, 0.5, 1.0]
-        separable_inv_norm = inv(sum(lift_row_kernel) *
-            sum(lift_column_kernel))
+        lift_row_kernel ./= sum(lift_row_kernel)
+        lift_column_kernel ./= sum(lift_column_kernel)
         scalar_separable_convolution = similar(lift_convolution_source)
         scalar_separable_scratch = similar(lift_convolution_source)
         ka_separable_convolution = similar(lift_convolution_source)
@@ -297,13 +297,11 @@ end
         AdaptiveOpticsSim.WavefrontSensors.conv2d_same_separable!(
             SCALAR_CPU_STYLE,
             scalar_separable_convolution, scalar_separable_scratch,
-            lift_convolution_source, lift_row_kernel, lift_column_kernel,
-            separable_inv_norm)
+            lift_convolution_source, lift_row_kernel, lift_column_kernel)
         AdaptiveOpticsSim.WavefrontSensors.conv2d_same_separable!(
             KA_CPU_STYLE,
             ka_separable_convolution, ka_separable_scratch,
-            lift_convolution_source, lift_row_kernel, lift_column_kernel,
-            separable_inv_norm)
+            lift_convolution_source, lift_row_kernel, lift_column_kernel)
         mark_ka_cpu_kernel!(:lift_row_convolution_kernel!,
             :lift_column_convolution_kernel!)
         @test ka_separable_convolution == scalar_separable_convolution

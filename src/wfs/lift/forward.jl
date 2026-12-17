@@ -134,63 +134,22 @@ end
 
 function _maybe_object_convolve!(kernel::LiFTDenseObjectKernel,
     workspace::LiFTForwardWorkspace, matrix::AbstractMatrix)
-    conv2d_same!(workspace.convolution_buffer, matrix, kernel.kernel,
-        kernel.inv_norm)
+    conv2d_same!(execution_style(matrix), workspace.convolution_buffer, matrix, kernel.kernel)
     copyto!(matrix, workspace.convolution_buffer)
     return matrix
 end
 
 function _maybe_object_convolve!(kernel::LiFTSeparableObjectKernel,
     workspace::LiFTForwardWorkspace, matrix::AbstractMatrix)
-    conv2d_same_separable!(workspace.convolution_buffer,
-        workspace.convolution_scratch, matrix, kernel.row, kernel.col,
-        kernel.inv_norm)
+    conv2d_same_separable!(execution_style(matrix), workspace.convolution_buffer,
+        workspace.convolution_scratch, matrix, kernel.row, kernel.col)
     copyto!(matrix, workspace.convolution_buffer)
     return matrix
 end
 
-function _lift_object_kernel(kernel::AbstractMatrix{T}) where {T<:AbstractFloat}
-    inv_norm = inv(T(sum(Array(kernel))))
-    row, col = _separable_kernel_factors(kernel)
-    if row === nothing
-        return LiFTDenseObjectKernel{T,typeof(kernel)}(kernel, inv_norm)
-    end
-    return LiFTSeparableObjectKernel{T,typeof(row)}(row, col, inv_norm)
-end
-
-function _separable_kernel_factors(kernel::AbstractMatrix{T}) where {T<:AbstractFloat}
-    F = svd(Matrix(kernel); full=false)
-    isempty(F.S) && return nothing, nothing
-    σ1 = F.S[1]
-    σ2 = length(F.S) >= 2 ? F.S[2] : zero(T)
-    tol = sqrt(eps(T)) * max(one(T), σ1)
-    σ2 <= tol || return nothing, nothing
-    scale = sqrt(σ1)
-    host_row = T.(F.U[:, 1] .* scale)
-    host_col = T.(F.V[:, 1] .* scale)
-    row = similar(kernel, T, length(host_row))
-    col = similar(kernel, T, length(host_col))
-    copyto!(row, host_row)
-    copyto!(col, host_col)
-    return row, col
-end
-
-function conv2d_same!(dest::AbstractMatrix{T}, src::AbstractMatrix{T},
-    kernel::AbstractMatrix) where {T<:AbstractFloat}
-    norm = backend_sum_value(kernel)
-    inv_norm = iszero(norm) ? one(T) : inv(T(norm))
-    return conv2d_same!(dest, src, kernel, inv_norm)
-end
-
-@inline function conv2d_same!(dest::AbstractMatrix{T},
-    src::AbstractMatrix{T}, kernel::AbstractMatrix,
-    inv_norm::T) where {T<:AbstractFloat}
-    return conv2d_same!(execution_style(dest), dest, src, kernel, inv_norm)
-end
-
+# All convolution weights are normalized once during LiFT preparation.
 function conv2d_same!(::ScalarCPUStyle, dest::AbstractMatrix{T},
-    src::AbstractMatrix{T}, kernel::AbstractMatrix,
-    inv_norm::T) where {T<:AbstractFloat}
+    src::AbstractMatrix{T}, kernel::AbstractMatrix{T}) where {T<:AbstractFloat}
     n, m = size(src)
     kh, kw = size(kernel)
     cx = div(kh, 2)
@@ -208,46 +167,23 @@ function conv2d_same!(::ScalarCPUStyle, dest::AbstractMatrix{T},
             end
         end
     end
-    @inbounds @simd for index in eachindex(dest)
-        dest[index] *= inv_norm
-    end
     return dest
 end
 
 function conv2d_same!(style::AcceleratorStyle,
     dest::AbstractMatrix{T}, src::AbstractMatrix{T},
-    kernel::AbstractMatrix, inv_norm::T) where {T<:AbstractFloat}
+    kernel::AbstractMatrix{T}) where {T<:AbstractFloat}
     n, m = size(src)
     kh, kw = size(kernel)
     launch_kernel!(style, lift_dense_convolution_kernel!, dest, src,
-        kernel, inv_norm, n, m, kh, kw; ndrange=(n, m))
+        kernel, n, m, kh, kw; ndrange=(n, m))
     return dest
-end
-
-function conv2d_same_separable!(dest::AbstractMatrix{T},
-    tmp::AbstractMatrix{T}, src::AbstractMatrix{T},
-    row_kernel::AbstractVector{T},
-    col_kernel::AbstractVector{T}) where {T<:AbstractFloat}
-    row_norm = backend_sum_value(row_kernel)
-    col_norm = backend_sum_value(col_kernel)
-    inv_norm = (iszero(row_norm) || iszero(col_norm)) ? one(T) :
-        inv(T(row_norm * col_norm))
-    return conv2d_same_separable!(dest, tmp, src, row_kernel,
-        col_kernel, inv_norm)
-end
-
-@inline function conv2d_same_separable!(dest::AbstractMatrix{T},
-    tmp::AbstractMatrix{T}, src::AbstractMatrix{T},
-    row_kernel::AbstractVector{T}, col_kernel::AbstractVector{T},
-    inv_norm::T) where {T<:AbstractFloat}
-    return conv2d_same_separable!(execution_style(dest), dest, tmp, src,
-        row_kernel, col_kernel, inv_norm)
 end
 
 function conv2d_same_separable!(::ScalarCPUStyle,
     dest::AbstractMatrix{T}, tmp::AbstractMatrix{T},
     src::AbstractMatrix{T}, row_kernel::AbstractVector{T},
-    col_kernel::AbstractVector{T}, inv_norm::T) where {T<:AbstractFloat}
+    col_kernel::AbstractVector{T}) where {T<:AbstractFloat}
     n, m = size(src)
     kr = length(row_kernel)
     kc = length(col_kernel)
@@ -274,22 +210,19 @@ function conv2d_same_separable!(::ScalarCPUStyle,
             end
         end
     end
-    @inbounds @simd for index in eachindex(dest)
-        dest[index] *= inv_norm
-    end
     return dest
 end
 
 function conv2d_same_separable!(style::AcceleratorStyle,
     dest::AbstractMatrix{T}, tmp::AbstractMatrix{T},
     src::AbstractMatrix{T}, row_kernel::AbstractVector{T},
-    col_kernel::AbstractVector{T}, inv_norm::T) where {T<:AbstractFloat}
+    col_kernel::AbstractVector{T}) where {T<:AbstractFloat}
     n, m = size(src)
     phase = begin_kernel_phase(style)
     queue_kernel!(phase, lift_row_convolution_kernel!, tmp, src,
         row_kernel, n, m, length(row_kernel); ndrange=(n, m))
     queue_kernel!(phase, lift_column_convolution_kernel!, dest, tmp,
-        col_kernel, inv_norm, n, m, length(col_kernel); ndrange=(n, m))
+        col_kernel, n, m, length(col_kernel); ndrange=(n, m))
     finish_kernel_phase!(phase)
     return dest
 end

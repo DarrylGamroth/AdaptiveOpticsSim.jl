@@ -135,20 +135,24 @@ function main()
     row_kernel = rand(rng, T, 9)
     col_kernel = rand(rng, T, 9)
 
+    style = AdaptiveOpticsSim.Backends.ScalarCPUStyle()
+    weights = kernel2d ./ sum(kernel2d)
+    row_weights = row_kernel ./ sum(row_kernel)
+    col_weights = col_kernel ./ sum(col_kernel)
     src_conv = rand(rng, T, 96, 96)
     legacy_conv = similar(src_conv)
     candidate_conv = similar(src_conv)
     legacy_conv2d_same!(legacy_conv, src_conv, kernel2d)
     AdaptiveOpticsSim.WavefrontSensors.conv2d_same!(
-        candidate_conv, src_conv, kernel2d)
+        style, candidate_conv, src_conv, weights)
+    @assert isapprox(legacy_conv, candidate_conv; rtol=32eps(T))
     conv_exact = legacy_conv == candidate_conv
     legacy_conv_result = measure_operation!(
         () -> legacy_conv2d_same!(legacy_conv, src_conv, kernel2d);
         samples=40)
     candidate_conv_result = measure_operation!(
         () -> AdaptiveOpticsSim.WavefrontSensors.conv2d_same!(
-            candidate_conv, src_conv,
-            kernel2d);
+            style, candidate_conv, src_conv, weights);
         samples=40)
 
     src_sep = rand(rng, T, 128, 128)
@@ -159,16 +163,15 @@ function main()
     legacy_conv2d_same_separable!(legacy_sep, legacy_tmp, src_sep,
         row_kernel, col_kernel)
     AdaptiveOpticsSim.WavefrontSensors.conv2d_same_separable!(
-        candidate_sep, candidate_tmp,
-        src_sep, row_kernel, col_kernel)
+        style, candidate_sep, candidate_tmp, src_sep, row_weights, col_weights)
+    @assert isapprox(legacy_sep, candidate_sep; rtol=32eps(T))
     sep_exact = legacy_sep == candidate_sep
     legacy_sep_result = measure_operation!(
         () -> legacy_conv2d_same_separable!(legacy_sep, legacy_tmp,
             src_sep, row_kernel, col_kernel))
     candidate_sep_result = measure_operation!(
         () -> AdaptiveOpticsSim.WavefrontSensors.conv2d_same_separable!(
-            candidate_sep,
-            candidate_tmp, src_sep, row_kernel, col_kernel))
+            style, candidate_sep, candidate_tmp, src_sep, row_weights, col_weights))
 
     src_elongation = rand(rng, T, 256, 256)
     legacy_elongation = similar(src_elongation)

@@ -50,7 +50,6 @@ import ..Backends:
     allocate_device_array,
     backend,
     backend_maximum_value,
-    backend_sum_value,
     begin_kernel_phase,
     compute_device,
     enqueue_fft_plan!,
