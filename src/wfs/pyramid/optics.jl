@@ -72,9 +72,12 @@ end
 
 function _build_pyramid_mask!(::AcceleratorStyle, mask,
     wfs::PyramidWFS, pupil::PupilFunction)
-    copyto!(mask, host_pyramid_mask(wfs, pupil))
+    _copy_pyramid_mask!(mask, host_pyramid_mask(wfs, pupil))
     return mask
 end
+
+_copy_pyramid_mask!(mask, host) = copyto!(mask, host)
+_copy_pyramid_mask!(mask::Transpose, host) = copyto!(parent(mask), permutedims(host))
 
 function host_pyramid_mask(wfs::PyramidWFS, pupil::PupilFunction)
     n = size(pyramid_propagation_workspace(wfs).pyramid_mask, 1)

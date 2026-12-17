@@ -98,9 +98,10 @@ end
 
 function compare!(timing, checks, label, graphs)
     a, b = map(inventory, graphs)
-    batch = pyramid_owner(graphs.control).prepared.workspace.modulation_batch
+    batch = pyramid_owner(graphs.combined).prepared.workspace.modulation_batch
+    @assert !isnothing(batch.fft_workspace.callbacks)
     batches = cld(length(batch.operating_weights), batch.batch_size)
-    @show label size(batch.fft_workspace.forward_input) batches a b
+    @show label size(batch.fft_workspace.tiled.forward_input) batches a b
     @assert a.logical == b.logical && a.other == b.other
     @assert a.kernels == b.kernels + 2 * batches
     GC.gc(true)
@@ -130,11 +131,9 @@ end
 function trial(timing, checks, root, target)
     println("Preparing ", root)
     flush(stdout)
-    control = configured_graph(root, target)
-    modified = recapture(configured_graph(root, target))
-    GC.@preserve modified begin
-        compare!(timing, checks, basename(root), (; control, combined=modified.replay))
-    end
+    control = recapture(configured_graph(root, target))
+    combined = configured_graph(root, target)
+    compare!(timing, checks, basename(root), (; control, combined))
 end
 
 function run_graphs(out, roots)

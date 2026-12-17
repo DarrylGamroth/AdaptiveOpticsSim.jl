@@ -1,4 +1,5 @@
 import AMDGPU
+import AdaptiveOpticsSim
 using AdaptiveOpticsSim: Backends
 
 const mask_library = ENV["MASK_LIBRARY"]
@@ -36,13 +37,16 @@ function masked_inverse(spectrum::AMDGPU.ROCArray{T,3},
     iszero(status) && load[] != C_NULL && store[] != C_NULL ||
         error("HIP callback lookup failed ($status)")
 
-    plan = Backends.plan_repeated_bfft_backend!(spectrum, (1,))
-    return callback_fft(plan, mask, MaskData(pointer(mask), Csize_t(length(mask))), load, store)
+    direction = AMDGPU.rocFFT.rocfft_transform_type_complex_inverse
+    descriptor = MaskData(pointer(mask), Csize_t(length(mask)))
+    return callback_fft(spectrum, direction, mask, descriptor, load, store)
 end
 
-function callback_fft(raw_plan, source, descriptor, load, store)
-    # Give each binding private execution info, even with a cached plan.
-    plan = Backends._prepare_inplace_fft(raw_plan)
+function callback_fft(spectrum, direction, source, descriptor, load, store)
+    # The standalone lifetime probe can be the first rocFFT user.
+    AMDGPU.rocFFT.rocfft_setup_once()
+    ext = Base.get_extension(AdaptiveOpticsSim, :AdaptiveOpticsSimAMDGPUExt)
+    plan = ext._pyramid_axis(spectrum, direction)
     data = AMDGPU.ROCArray([descriptor])
     context = Ref{Ptr{Cvoid}}(pointer(data))
     AMDGPU.rocFFT.rocfft_execution_info_set_load_callback(plan.info, load, context, 0)

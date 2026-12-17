@@ -134,6 +134,11 @@ struct PyramidModulationBatchWorkspace{C,P,V,Pf,Pb,F}
     fft_workspace::F
 end
 
+# Keep the logical (fx, fy) axes even when an FFT backend stores (fy, fx).
+_pyramid_mask_storage(batch::PyramidModulationBatchWorkspace, field) =
+    _pyramid_mask_storage(batch.fft_workspace, field)
+_pyramid_mask_storage(_, field) = similar(field)
+
 """
 Backend-bound FFT handles, caches, and replaceable single-writer scratch for
 pyramid-mask propagation. No field is a caller-visible optical product.
@@ -146,11 +151,12 @@ mutable struct PyramidPropagationWorkspace{T<:AbstractFloat,
     Pi,
     K<:AbstractVector{T},
     Kf<:AbstractMatrix{Complex{T}},
-    MB}
+    MB,
+    M<:AbstractMatrix{Complex{T}}}
     field::C
     focal_field::C
     pupil_field::C
-    pyramid_mask::C
+    pyramid_mask::M
     phasor::C
     intensity::R
     temp::R
@@ -557,7 +563,6 @@ function _prepare_pyramid_diffractive_storage(backend, ::Type{T}, tel,
     field = backend{Complex{T}}(undef, pad, pad)
     focal_field = similar(field)
     pupil_field = similar(field)
-    mask = similar(field)
     phasor = similar(field)
     intensity = backend{T}(undef, pad, pad)
     temp = similar(intensity)
@@ -571,6 +576,7 @@ function _prepare_pyramid_diffractive_storage(backend, ::Type{T}, tel,
     modulation_batch = _prepare_pyramid_modulation_batch(
         style, field, phase_mask, modulation,
         modulation_propagation_strategy)
+    mask = _pyramid_mask_storage(modulation_batch, field)
     elongation_kernel = backend{T}(undef, 1)
     lgs_kernel_fft = backend{Complex{T}}(undef, 0, 0)
     propagation_plan = PyramidPropagationPlan(
@@ -624,7 +630,8 @@ function ensure_pyramid_buffers!(wfs::PyramidWFS, pad::Int, pupil::PupilFunction
         propagation.field = similar(propagation.field, pad, pad)
         propagation.focal_field = similar(propagation.focal_field, pad, pad)
         propagation.pupil_field = similar(propagation.pupil_field, pad, pad)
-        propagation.pyramid_mask = similar(propagation.pyramid_mask, pad, pad)
+        propagation.pyramid_mask = _pyramid_mask_storage(
+            propagation.modulation_batch, propagation.field)
         propagation.phasor = similar(propagation.phasor, pad, pad)
         propagation.intensity = similar(propagation.intensity, pad, pad)
         propagation.temp = similar(propagation.temp, pad, pad)

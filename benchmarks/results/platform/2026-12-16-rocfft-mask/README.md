@@ -46,7 +46,10 @@ unscaled backward transforms and intensity kernel with amplitude scale 1/n².
 
 The [control](replay.jl) calls the package's separate mask implementation.
 The [candidate](masked_inverse.jl) binds the mask to private rocFFT execution
-info for the first inverse axis. Its [HIP callback](load_mask.cpp)
+info for the first inverse axis. The current drivers also use private native
+handles for each callback axis. The [integration tests](full/README.md)
+show why separate execution info alone is insufficient when a control
+uses the same plan again. The [HIP callback](load_mask.cpp)
 multiplies each spectral value by the corresponding complex transmission.
 A plane offset modulo the mask area works for any number of contiguous
 planes. Preparation stores the mask in the transposed spectrum's order.

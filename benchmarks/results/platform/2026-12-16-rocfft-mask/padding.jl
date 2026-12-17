@@ -24,7 +24,8 @@ function padding_variants(p, inverse)
         sizeof(eltype(source))::Csize_t)::Cint
     iszero(status) && load[] != C_NULL || error("HIP padding lookup failed ($status)")
     descriptor = PackedColumns(pointer(source), UInt32(n), UInt32(width))
-    forward = callback_fft(ws.fft_plan, source, descriptor, load, inverse.store)
+    direction = AMDGPU.rocFFT.rocfft_transform_type_complex_forward
+    forward = callback_fft(ws.field_stack, direction, source, descriptor, load, inverse.store)
     return inverse, PaddedTransform(forward, inverse)
 end
 

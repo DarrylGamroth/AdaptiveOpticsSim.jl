@@ -1,29 +1,33 @@
-# Recapture a second, independently prepared graph. Only the Pyramid
-# adapter changes during recording. Both graphs use ordinary step_graph!.
-include("../padding.jl")
+# Only the control is recaptured. The candidate is the package's own graph.
+import AdaptiveOpticsSim, AMDGPU
+using AdaptiveOpticsSim: Backends, Optics, WavefrontSensors
 using AdaptiveOpticsSim.AlgorithmGraphs
-const AG = AlgorithmGraphs
+using AMDGPU: HIP
+using FFTW, LinearAlgebra, Statistics
+include("../reference.jl")
 
-struct CallbackRate{O,T}
+const AG = AlgorithmGraphs
+const W = WavefrontSensors
+const AMD = Base.get_extension(AdaptiveOpticsSim, :AdaptiveOpticsSimAMDGPUExt)
+
+struct TiledRate{O}
     owner::O
-    transform::T
 end
 
-function W._pyramid_fft_mask_bfft!(ws::W.PyramidTransposeFFTWorkspace,
-        batch, mask, style, launch, op::PaddedTransform)
-    @assert ws.forward_input === op.forward.source
-    propagate!((; ws, batch), op, style)
-    return nothing
+function W._pyramid_fft_mask_bfft!(ws::AMD.ROCPyramidFFT,
+        batch, mask, style, launch, ::TiledRate)
+    return W._pyramid_fft_mask_bfft!(ws.tiled, batch, mask, style, launch,
+        Backends.enqueue_fft_plan!)
 end
 
 # The package's enqueuer fixes the FFT function. Supply the benchmark
 # transform to the same native-rate calculation and preserve output sampling.
-function AG.enqueue_captured_graph_node!(node::CallbackRate)
+function AG.enqueue_captured_graph_node!(node::TiledRate)
     owner = node.owner
     plan = owner.prepared
     AG._enqueue_pyramid_rate_field!(owner.field_input, plan, owner.amplitude_scale)
     native = W._pyramid_native_rate!(plan.front_end, plan.input,
-        Backends.launch_kernel_async!, node.transform)
+        Backends.launch_kernel_async!, node)
     W._enqueue_prepared_pyramid_lgs!(plan.plan.lgs_model)
     factor = W.pyramid_output_sampling_factor(plan.front_end, plan.input.metadata.dimensions[1])
     out = plan.output.values
@@ -32,7 +36,7 @@ function AG.enqueue_captured_graph_node!(node::CallbackRate)
     return nothing
 end
 
-AG.reset_graph_node!(node::CallbackRate) = AG.reset_graph_node!(node.owner)
+AG.reset_graph_node!(node::TiledRate) = AG.reset_graph_node!(node.owner)
 
 function pyramid_owner(graph)
     return only(node.owner for node in values(graph.nodes) if node.owner isa AG._PyramidRateOwner)
@@ -40,26 +44,18 @@ end
 
 function recapture(graph)
     owner = pyramid_owner(graph)
-    workspace = owner.prepared.workspace
-    batch = workspace.modulation_batch
-    ws = batch.fft_workspace
     return Backends._with_prepared_device_execution_context(graph.context) do
-        mask = permutedims(workspace.pyramid_mask)
-        inverse = masked_inverse(ws.field_stack, mask)
-        _, transform = padding_variants((; ws), inverse)
-        candidate = CallbackRate(owner, transform)
+        control = TiledRate(owner)
         owners = map(values(graph.nodes)) do node
-            node.owner === owner ? candidate : node.owner
+            node.owner === owner ? control : node.owner
         end
         GC.gc(true)
         captured = AG.GraphCore._capture_frame(owners, graph.delayed_links,
             graph.state.delayed_values, graph.context)
         execution = AG.GraphCore._PreparedCapturedGraphExecution(captured, length(owners))
-        replay = AG.PreparedAlgorithmGraph(graph.name, graph.target, graph.context,
+        return AG.PreparedAlgorithmGraph(graph.name, graph.target, graph.context,
             graph.nodes, execution, graph.delayed_links, graph.inputs, graph.outputs,
             graph.state)
-        # The HIP executable borrows the descriptors and transposed mask.
-        return (; replay, transform)
     end
 end
 

@@ -1,6 +1,69 @@
 # Combined rocFFT callbacks in captured simulation graphs
 
-## Results on Radeon 680M
+## Integrated AMDGPU extension on Radeon 680M
+
+The package selects the combined callbacks during preparation of eligible
+padded, transposed Float32 Pyramid FFTs. The [integrated samples](integrated.csv)
+cover two fresh processes with opposite instrument order. Each timing cell
+gives the median / inclusive p95 of 256 completed frames in milliseconds.
+
+| Graph | Tiled control | Integrated | Median reduction | Pairs won | HIP kernels |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| GPI2 | 50.914 / 52.748 | 44.278 / 46.091 | 13.03% | 32/32 | 243 → 241 |
+| Copper | 74.316 / 76.974 | 65.965 / 68.083 | 11.24% | 32/32 | 29 → 27 |
+
+The two passes gave GPI2 medians of 51.09 → 44.78 and 50.73 → 43.71 ms.
+Copper medians were 74.14 → 65.52 and 74.70 → 66.20 ms. Each timed
+block had five compute queues, one KFD client and zero sampled eviction
+time increase. Median block clocks were 2200 MHz for both methods and
+instruments in each pass.
+
+All 1,024 frames had zero device allocations. On the integrated path
+62 of 64 eight-frame blocks had zero Julia heap allocations. Two integrated
+blocks and four control blocks each recorded 128 host bytes, all with
+an AMDGPU memory-statistics refresh. Eager GC remained enabled.
+
+### Numerical and ownership checks
+
+The integrated runs reproduced all 308 [product digests](parity.csv) from
+the original experiment. Both graph pairs reset exactly and matched the
+CPU errors reported below. Every GPI2 and Copper node was captured. Each
+executable contained only kernel nodes and replayed with one HIP graph
+launch per frame.
+
+Two design decisions mattered during integration.
+
+- On rocFFT 1.0.36 a callback could affect subsequent ordinary execution
+  on the same native handle even with separate execution info. The first
+  GPI2 comparison failed at the photon-rate map. In a 96² three-plane
+  reproducer the tiled path after a callback differed from the original
+  tiled output by 1.42 in relative L₂ norm. It matched a twice-masked
+  reference to 1.83 × 10⁻⁷. With private native handles the difference
+  was zero, including captured execution. These handles bypass the
+  ordinary plan cache. The [regression](../../../../../test/amdgpu/pyramid_fft.jl)
+  exercises this sequence, GC, live mask updates and unpadded resizing.
+- A [first implementation](strided.csv) loaded the mask in its original
+  physical order. The strided inverse loads gave 55.53 vs 51.40 ms on
+  GPI2 and 85.36 vs 75.09 ms on Copper, losing all 16 pairs for each.
+  The extension now stores the single mask in spectrum order. A lazy
+  transpose exposes the original logical coordinates. The callback reads
+  the underlying device storage, so changing mask values in place remains
+  visible to captured replay. There is no second mask plane or per-frame
+  transpose of the mask.
+
+Julia 1.13.5 passed 396 checks in `wfs-pyramid-bi-o-edge`. The AMDGPU
+Pyramid FFT, captured WFS and Fresnel selectors reported 131 passing
+checks. A fresh process with the HIPRTC discovery result set to an empty
+path passed the 11 applicable fallback checks.
+
+During review the standalone mask and padding drivers also switched to
+private native handles. All six callback lifetime checks passed. Fresh
+runs reproduced both [mask](../accuracy.csv) and [padding](../padding-accuracy.csv)
+accuracy tables byte for byte, including Float64. Across 1,280 replays
+there were zero device allocations. Four of 160 blocks each recorded
+128 host bytes alongside a memory-statistics refresh.
+
+## Original prototype on Radeon 680M
 
 Both callbacks together reduced warmed frame time in every paired block
 on both graphs. Each timing cell gives pooled median / inclusive p95 in
@@ -44,20 +107,20 @@ passed in both processes.
 These are relative errors against the CPU reference described below.
 The timings measure the two callbacks together. They do not measure
 individual contributions, preparation cost or physical DRAM traffic.
-This is a benchmark-only prototype with no change to package dispatch.
+Commit `33770765` contains this original prototype and its reproduction commands.
 
 ## Method
 
-The [capture adapter](capture.jl) records the combined [lazy forward
-padding and inverse mask](../README.md) in the existing Pyramid rate node.
 Each pair uses two independently prepared systems with separate device
-buffers. The first keeps the package's original graph. The second records
-the same ordered owners and delayed links again on its prepared HIP stream,
-substituting a callback-aware Pyramid enqueuer during recording. It uses
-the same input scaling, modulation, intensity summation, output binning and
-detector path. Both run the ordinary synchronous `step_graph!` interface.
-The benchmark retains the callback tables, descriptor arrays and transposed
-mask until replay finishes. The input mask stays fixed throughout each run.
+buffers. For the integrated comparison, the candidate is the package's
+ordinary captured graph. The [control adapter](capture.jl) records the
+same ordered owners and delayed links again on its prepared HIP stream,
+selecting the tiled transpose and separate mask kernel. It retains the
+same physical mask layout, modulation, input scaling, intensity summation,
+binning and detector path. Both run the ordinary synchronous `step_graph!`
+interface. The extension owns all callback code and pointer tables.
+The original prototype used the opposite arrangement, with a custom
+candidate adapter and the unmodified package as control.
 
 The [driver](replay.jl) reads the configured GPI2 optical reference graph
 including its science relay and the REVOLT Copper production graph. Both
@@ -85,18 +148,18 @@ original graph outputs and both methods must agree again. The [product
 table](parity.csv) retains one copy of each common checksum and sum of
 absolute values. For intensity this sum is the total flux.
 
-The second pass also checks step 162 against the ComplexF64 FFTW reference
-from the [isolated experiment](../replay.jl). The CPU constructs the field
+The driver also checks step 162 against the ComplexF64 FFTW reference
+from the [isolated experiment](../reference.jl). The CPU constructs the field
 from the graph's pupil amplitude, OPD, wavelength, photon irradiance and
 pixel area, then uses explicit padding and normalized 2-D transforms. It
 shares the prepared modulation factors, weights, phasor and mask. This
 checks propagation through the native Pyramid image. The full detector
-and science outputs use the unmodified AMDGPU graph as their reference.
+and science outputs use the tiled AMDGPU graph as their reference.
 The relative error limit is 5 × 10⁻⁶.
 
 ## Reproduction
 
-AOS main at `25975e7a` plus this benchmark in AdaptiveOpticsSim.jl. The
+AOS main at `33770765` plus the integration in AdaptiveOpticsSim.jl. The
 unrelated FFT-pairs directory was already untracked. The adjacent
 adaptive-optics-simulations checkout was at `63de4419` with existing local
 edits. Verify the [configuration hashes](../../2026-12-16-radeon-queues/inputs.sha256).
@@ -111,11 +174,9 @@ here=benchmarks/results/platform/2026-12-16-rocfft-mask
 apps=$(realpath ../adaptive-optics-simulations)
 export JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 JULIA_LOAD_PATH="@:@stdlib"
 export ROCM_PATH=/opt/rocm HSA_OVERRIDE_GFX_VERSION=10.3.0
-export MASK_LIBRARY="$run/load.so"
-/opt/rocm/bin/hipcc --offload-arch=gfx1030 -O3 -ffp-contract=off -fPIC -shared \
-    "$here/load_mask.cpp" "$here/load_padded.cpp" -o "$MASK_LIBRARY"
 python3 -B "$here/full/run.py" "$run/env" "$run/first" "$apps/gpi2" "$apps/revolt-copper"
 python3 -B "$here/full/run.py" "$run/env" "$run/second" "$apps/revolt-copper" "$apps/gpi2"
 python3 -B "$here/full/report.py" "$run" "$run/first" "$run/second"
 cmp "$run/parity.csv" "$here/full/parity.csv"
+# Compare timings with integrated.csv. Wall times will vary.
 ```

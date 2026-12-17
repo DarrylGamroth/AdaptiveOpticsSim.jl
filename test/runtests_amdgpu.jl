@@ -7,3 +7,4 @@ include("gpu_hil_command_adoption.jl")
 run_gpu_hil_command_adoption(AMDGPU.ROCArray, AMDGPU.stream, AMDGPU.HIP.isdone)
 
 include("amdgpu/fresnel_fft.jl")
+include("amdgpu/pyramid_fft.jl")

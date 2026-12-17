@@ -355,7 +355,7 @@ function WavefrontSensors._prepare_pyramid_modulation_fft(
 )
     transpose = _split_pyramid_batch(stack, points, resolution) || Backends._prefer_transposed_fft(stack)
     return transpose ?
-        WavefrontSensors._prepare_pyramid_transpose_fft(stack, resolution) :
+        _prepare_roc_pyramid_fft(stack, resolution) :
         WavefrontSensors._prepare_pyramid_native_fft(stack)
 end
 
@@ -413,11 +413,12 @@ function Backends._prepare_inplace_fft(plan::AbstractFFTs.ScaledPlan{Complex{T},
     return _prepare_rocfft(plan.p, plan.scale)
 end
 
-# The final contiguous inverse axis restores the field's physical amplitude.
-# Keep this handle private. AMDGPU's FFT cache key does not include the scale.
-struct ScaledROCFFTAxis{T,W}
+# The AMDGPU cache key omits scaling and callbacks. rocFFT can retain a
+# callback on the native plan even with fresh execution info. Destroy these
+# handles in their own context instead of returning them to that cache.
+struct PrivateROCFFTAxis{T,N,W}
     handle::AMDGPU.rocFFT.rocfft_plan
-    sz::Dims{2}
+    sz::Dims{N}
     workarea::W
 end
 
@@ -427,7 +428,6 @@ function Optics._fresnel_backward_axis!(values::AMDGPU.ROCArray{Complex{T},2},
     dims == (1,) || return scale * Backends.plan_bfft_backend!(values, dims)
     fft = AMDGPU.rocFFT
     fft.rocfft_setup_once()
-    ctx = AMDGPU.context()
     precision = T === Float32 ? fft.rocfft_precision_single : fft.rocfft_precision_double
     handle = Ref{fft.rocfft_plan}()
     description = Ref{fft.rocfft_plan_description}()
@@ -440,23 +440,29 @@ function Optics._fresnel_backward_axis!(values::AMDGPU.ROCArray{Complex{T},2},
     finally
         fft.rocfft_plan_description_destroy(description[])
     end
+    return _private_rocfft_axis(values, handle[])
+end
+
+function _private_rocfft_axis(values::AMDGPU.ROCArray{Complex{T},N}, handle) where {T,N}
+    fft = AMDGPU.rocFFT
+    ctx = AMDGPU.context()
     try
         bytes = Ref{Csize_t}()
-        fft.rocfft_plan_get_work_buffer_size(handle[], bytes)
+        fft.rocfft_plan_get_work_buffer_size(handle, bytes)
         work = AMDGPU.ROCVector{Int8}(undef, Int(bytes[]))
-        plan = ScaledROCFFTAxis{T,typeof(work)}(handle[], size(values), work)
+        plan = PrivateROCFFTAxis{T,N,typeof(work)}(handle, size(values), work)
         prepared = _prepare_rocfft(plan, nothing)
         return finalizer(prepared) do p
             AMDGPU.context!(() -> fft.rocfft_plan_destroy(p.plan.handle), ctx)
         end
     catch
-        fft.rocfft_plan_destroy(handle[])
+        fft.rocfft_plan_destroy(handle)
         rethrow()
     end
 end
 
-function Backends.enqueue_fft_plan!(buffer::AMDGPU.ROCArray{Complex{T},2},
-        prepared::PreparedInplaceROCFFT{<:ScaledROCFFTAxis{T}}) where {T}
+function Backends.enqueue_fft_plan!(buffer::AMDGPU.ROCArray{Complex{T},N},
+        prepared::PreparedInplaceROCFFT{<:PrivateROCFFTAxis{T,N}}) where {T,N}
     size(buffer) == prepared.plan.sz || throw(DimensionMismatch("incorrect rocFFT axis grid"))
     return _enqueue_rocfft!(buffer, prepared)
 end
@@ -485,6 +491,9 @@ function _enqueue_rocfft!(buffer, prepared)
     end
     return buffer
 end
+
+include("amdgpu/hiprtc.jl")
+include("amdgpu/pyramid_fft.jl")
 
 Calibration.default_build_backend(::AMDGPU.ROCArray) =
     Calibration.GPUArrayBuildBackend(Backends.AMDGPUBackendTag)

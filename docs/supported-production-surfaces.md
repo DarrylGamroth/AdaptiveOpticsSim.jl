@@ -149,9 +149,18 @@ model. Prepared factors and pupil-phase scratch remain device-resident and bound
 to captured execution. CPU and Bi-O-edge dense modulation APIs are unchanged.
 
 On AMDGPU, a transposed Pyramid FFT packs the illuminated columns into the
-existing stack for the first axis transform. The transpose restores the zero
-padding before the second axis transform. Native two-dimensional plans keep
-the full input. Float32 Shack–Hartmann Fourier integration can share an
+existing stack for the first axis transform. For padded Float32 batches with
+scratch-free axis plans, the extension uses HIPRTC during preparation to
+compile two rocFFT load callbacks. The second forward axis reads packed
+columns and supplies zeros outside the pupil. The first inverse axis
+multiplies by the live focal-plane mask. The mask shares the spectrum's
+physical axis order. `pyramid_focal_mask` can therefore return a borrowed
+`Transpose` with the usual logical axes. The prepared workspace owns the
+device code and callback tables through capture and replay. The tiled
+transpose and separate mask kernel remain available when HIPRTC is absent
+or the plans are ineligible. Native two-dimensional plans keep the full input.
+See the [Radeon graph comparison](../benchmarks/results/platform/2026-12-16-rocfft-mask/full/README.md).
+Float32 Shack–Hartmann Fourier integration can share an
 intensity sample across several pixel sums, each in its original order.
 The [Radeon replay measurements](../benchmarks/results/platform/2026-12-15-radeon-memory/README.md)
 also cover the prepared Proper phase and mask storage policies.
