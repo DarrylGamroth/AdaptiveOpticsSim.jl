@@ -473,6 +473,26 @@ function _compare_captured_detector_replay!(definition, target)
     )
     @test captured_graph_node_count(captured_graph) == 1
 
+    owner = AlgorithmGraphs.prepared_graph_node(stream_graph, Val(:detector))
+    prepared, output = owner.prepared, owner.output
+    supports = Detectors._supports_enqueued_detector_acquisition
+    @test supports(prepared, owner.rng, output)
+    @test !supports(prepared, MersenneTwister(8), output)
+    @test !supports(prepared, owner.rng, Array(output))
+    host_counter = Backends._PreparedCounterRNG(owner.rng.plan,
+        Backends._CounterRandomState(UInt64[0]))
+    @test !supports(prepared, host_counter, output)
+    det = prepared.detector
+    if det.params.sensor isa CMOSSensor
+        scratch = det.workspace.noise_buffer
+        try
+            det.workspace.noise_buffer = similar(scratch, 1, 1)
+            @test !supports(prepared, owner.rng, output)
+        finally
+            det.workspace.noise_buffer = scratch
+        end
+    end
+
     first_frame = nothing
     for frame_index in 1:2
         step_graph!(stream_graph)
@@ -496,6 +516,41 @@ function _compare_captured_detector_replay!(definition, target)
         Array(graph_output(stream_graph, Val(:frame))) rtol = 2.0f-5 atol = 1.0f-6
     @test replayed_frame == first_frame
     return nothing
+end
+
+function test_detector_stage_storage(backend, BackendArray)
+    det = Detector(; noise=NoiseNone(), bits=8, full_well=255, exposure_duration=1,
+        qe=1, sensor=CMOSSensor(; T=Float32), response_model=NullFrameResponse(),
+        T=Float32, backend)
+    rate = Float32[0 0.5 1.5; 2.5 255 270]
+    input = BackendArray(rate)
+    capture!(det, input)
+    fill!(det.workspace.noise_buffer_host, NaN32)
+    fill!(det.workspace.output_buffer_host, 99)
+    @test Array(capture!(det, input)) == UInt8[0 0 2; 2 255 255]
+    @test all(isnan, det.workspace.noise_buffer_host)
+    @test all(==(99), det.workspace.output_buffer_host)
+
+    seed = UInt64(0x27)
+    for dims in ((3, 5), (2, 3, 5))
+        samples = BackendArray(fill(13f0, dims))
+        reference = copy(samples)
+        target = compute_device(samples)
+        rng = Backends._prepare_counter_rng(target, seed)
+        expected = Backends._prepare_counter_rng(target, seed)
+        host = Detectors._host_noise_buffer!(det, samples)
+        fill!(host, NaN32)
+        Detectors.poisson_noise_frame!(det, rng, samples)
+        Backends.poisson_noise!(expected, reference)
+        @test Array(samples) == Array(reference)
+        fill!(samples, NaN32)
+        Detectors.randn_frame_noise!(det, rng, samples)
+        Backends.randn_backend!(expected, reference)
+        @test Array(samples) == Array(reference)
+        @test only(Array(rng.state.draw_sequence)) == 2
+        @test all(isnan, host)
+        @test Detectors._host_noise_buffer!(det, samples) === host
+    end
 end
 
 function run_constant_poisson_frame_checks(BackendArray)
@@ -1723,6 +1778,7 @@ function run_gpu_detector_target(::Type{B}) where {B<:Backends.AbstractGPUBacken
     @testset "$(backend_label(B)) detector hardware target" begin
         test_uniform_conversion(BackendArray)
         test_detector_stream(backend_selector(B), BackendArray)
+        test_detector_stage_storage(backend_selector(B), BackendArray)
         run_constant_poisson_frame_checks(BackendArray)
         run_optional_cmos_family_checks(B, BackendArray)
         run_optional_shared_detector_ipc_checks(B, BackendArray)

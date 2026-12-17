@@ -89,6 +89,14 @@ end
     M<:ClippedGaussianMultiplicationApproximation,
 } = true
 
+# Only correlated CMOS readout consumes the detector's random scratch.
+_supports_detector_scratch(sensor, scratch, frame) = true
+function _supports_detector_scratch(sensor::CMOSSensor, scratch, frame)
+    iszero(sensor.column_readout_sigma) && iszero(sensor.row_readout_sigma) && return true
+    return size(scratch) == size(frame) && eltype(scratch) === eltype(frame) &&
+        compute_device(scratch) == compute_device(frame)
+end
+
 @inline _supports_enqueued_detector_models(args...) = false
 
 @inline function _supports_enqueued_detector_models(
@@ -111,12 +119,14 @@ end
     bits::Union{Nothing,Int},
     ::Type{<:AbstractFloat},
 ) = true
+# The fused store converts with unsafe_trunc after rounding. Every ADC
+# code must be representable both in the frame and in the destination.
 @inline _supports_enqueued_detector_output(
     ::AbstractMatrix{T},
     bits::Int,
     ::Type{F},
 ) where {T<:Integer,F<:AbstractFloat} =
-    bits <= 8 * sizeof(T) && bits <= precision(F)
+    0 < bits <= precision(F) && typemax(T) >= (UInt64(1) << bits) - 1
 @inline _supports_enqueued_detector_output(output, bits, frame_type) = false
 
 @inline function _supports_enqueued_detector_acquisition(
@@ -132,9 +142,11 @@ end
     rng::_PreparedCounterRNG,
     output,
 )
-    detector = prepared.detector
+    frame = prepared.detector.products.frame
+    sequence = rng.state.draw_sequence
+    length(sequence) == 1 && compute_device(sequence) == compute_device(frame) || return false
     return _supports_enqueued_detector_acquisition(
-        execution_style(detector.products.frame),
+        execution_style(frame),
         prepared,
         output,
     )
@@ -165,6 +177,7 @@ end
         eltype(input) === eltype(frame) === eltype(output) &&
         compute_device(input) == compute_device(frame) ==
             compute_device(output) &&
+        _supports_detector_scratch(params.sensor, detector.workspace.noise_buffer, frame) &&
         _supports_enqueued_detector_sensor(params.sensor) &&
         _supports_enqueued_detector_models(
             params.response_model,
@@ -184,7 +197,8 @@ end
             eltype(frame),
         ) &&
         (detector_output === nothing ||
-            compute_device(detector_output) == compute_device(frame))
+            (size(detector_output) == size(frame) &&
+                compute_device(detector_output) == compute_device(frame)))
 end
 
 @inline function _enqueue_detector_poisson_rate!(

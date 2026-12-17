@@ -2,7 +2,7 @@ module AdaptiveOpticsSimAMDGPUExt
 
 import AdaptiveOpticsSim
 import AdaptiveOpticsSim.AlgorithmGraphs as AOG
-import AdaptiveOpticsSim: Backends, Calibration, Optics, Tomography,
+import AdaptiveOpticsSim: Backends, Calibration, Detectors, Optics, Tomography,
     WavefrontSensors
 using AMDGPU
 using AbstractFFTs
@@ -470,18 +470,29 @@ WavefrontSensors.grouped_accumulation_strategy(
     ::Type{<:Backends.AcceleratorStyle{<:AMDGPU.ROCBackend}},
     ::Type{<:WavefrontSensors.BiOEdgeWFS},
 ) = WavefrontSensors.GroupedStaged2DStrategy()
-AdaptiveOpticsSim.Detectors.detector_execution_strategy(
-    ::Type{<:Backends.AcceleratorStyle{<:AMDGPU.ROCBackend}},
-    ::Type{<:AdaptiveOpticsSim.Detectors.Detector},
-) = AdaptiveOpticsSim.Detectors.DetectorHostMirrorStrategy()
-AdaptiveOpticsSim.Detectors._detector_value_strategy(
-    strategy::AdaptiveOpticsSim.Detectors.DetectorHostMirrorStrategy,
-    ::Backends.AcceleratorStyle{<:AMDGPU.ROCBackend},
-) = strategy
-AdaptiveOpticsSim.Detectors.can_apply_device_readout_correction(
-    ::Backends.AcceleratorStyle{<:AMDGPU.ROCBackend},
-    ::AdaptiveOpticsSim.Detectors.AbstractFrameReadoutCorrectionModel,
-) = false
+
+# Keep standalone Julia RNGs on their original host stream. A prepared
+# counter addresses the whole array with one draw, including a frame cube.
+Detectors._frame_noise_strategy(::Backends.AcceleratorStyle{AMDGPU.ROCBackend},
+    sampler, rng::AbstractRNG, storage) = Detectors.DetectorHostMirrorStrategy()
+Detectors._frame_noise_strategy(::Backends.AcceleratorStyle{AMDGPU.ROCBackend},
+    sampler, rng::Backends._PreparedCounterRNG, storage) = Detectors.DetectorEnqueuedNoise()
+Detectors._frame_noise_strategy(::Backends.AcceleratorStyle{AMDGPU.ROCBackend},
+    ::typeof(randn!), rng::Union{AMDGPU.rocRAND.RNG,AMDGPU.GPUArrays.RNG},
+    storage::AMDGPU.ROCArray) = Detectors.DetectorDirectStrategy()
+
+Detectors._readout_correction_strategy(::Backends.AcceleratorStyle{AMDGPU.ROCBackend},
+    model) = Detectors.DetectorHostMirrorStrategy()
+
+# Use the direct ADC write for exactly representable full-frame samples.
+# Keep the established mirror for cropped and general conversions.
+function Detectors._frame_output_strategy(::Backends.AcceleratorStyle{AMDGPU.ROCBackend},
+        output, params, frame)
+    direct = isnothing(params.readout_window) && (eltype(output) === eltype(frame) ||
+        Detectors._supports_enqueued_detector_output(output, params.bits, eltype(frame)))
+    return direct ? Detectors.DetectorDirectStrategy() : Detectors.DetectorHostMirrorStrategy()
+end
+
 AdaptiveOpticsSim.Detectors.counting_output_execution_strategy(
     ::Type{<:Backends.AcceleratorStyle{<:AMDGPU.ROCBackend}},
     ::Type{<:AdaptiveOpticsSim.Detectors.AbstractCountingDetector},
@@ -508,92 +519,6 @@ function Backends._randn_backend!(
     Backends._counter_randn_backend_async!(style, rng, out)
     AMDGPU.synchronize()
     return out
-end
-@inline function _prepared_randn_frame_noise!(
-    rng::Backends._PreparedCounterRNG,
-    out::AMDGPU.ROCArray{T,N},
-) where {T<:AbstractFloat,N}
-    Backends.randn_backend_async!(Backends.execution_style(out), rng, out)
-    return out
-end
-function AdaptiveOpticsSim.Detectors._randn_frame_noise!(
-    ::AdaptiveOpticsSim.Detectors.DetectorHostMirrorStrategy,
-    det::AdaptiveOpticsSim.Detectors.Detector,
-    rng::Backends._PreparedCounterRNG,
-    out::AMDGPU.ROCArray{T,2},
-) where {T<:AbstractFloat}
-    return _prepared_randn_frame_noise!(rng, out)
-end
-function AdaptiveOpticsSim.Detectors._randn_frame_noise!(
-    ::AdaptiveOpticsSim.Detectors.DetectorHostMirrorStrategy,
-    det::AdaptiveOpticsSim.Detectors.Detector,
-    rng::Backends._PreparedCounterRNG,
-    out::AMDGPU.ROCArray{T,3},
-) where {T<:AbstractFloat}
-    return _prepared_randn_frame_noise!(rng, out)
-end
-function AdaptiveOpticsSim.Detectors._randn_frame_noise!(
-    ::AdaptiveOpticsSim.Detectors.DetectorHostMirrorStrategy,
-    det::AdaptiveOpticsSim.Detectors.Detector,
-    rng::AbstractRNG,
-    out::AMDGPU.ROCArray{T,2},
-) where {T<:AbstractFloat}
-    Backends.randn_backend!(rng, out)
-    return out
-end
-function AdaptiveOpticsSim.Detectors._randn_frame_noise!(
-    ::AdaptiveOpticsSim.Detectors.DetectorHostMirrorStrategy,
-    det::AdaptiveOpticsSim.Detectors.Detector,
-    rng::AbstractRNG,
-    cube::AMDGPU.ROCArray{T,3},
-) where {T<:AbstractFloat}
-    Backends.randn_backend!(rng, cube)
-    return cube
-end
-function AdaptiveOpticsSim.Detectors._poisson_noise_frame!(
-    ::AdaptiveOpticsSim.Detectors.DetectorHostMirrorStrategy,
-    det::AdaptiveOpticsSim.Detectors.Detector,
-    rng::AbstractRNG,
-    img::AMDGPU.ROCArray{T,2},
-) where {T<:AbstractFloat}
-    host = AdaptiveOpticsSim.Detectors.detector_host_frame!(det, img)
-    Backends._poisson_noise!(Backends.ScalarCPUStyle(), rng, host)
-    copyto!(img, host)
-    return img
-end
-@inline function _prepared_poisson_noise_frame!(
-    rng::Backends._PreparedCounterRNG,
-    img::AMDGPU.ROCArray{T,N},
-) where {T<:AbstractFloat,N}
-    Backends.poisson_noise_async!(Backends.execution_style(img), rng, img)
-    return img
-end
-function AdaptiveOpticsSim.Detectors._poisson_noise_frame!(
-    ::AdaptiveOpticsSim.Detectors.DetectorHostMirrorStrategy,
-    det::AdaptiveOpticsSim.Detectors.Detector,
-    rng::Backends._PreparedCounterRNG,
-    img::AMDGPU.ROCArray{T,2},
-) where {T<:AbstractFloat}
-    return _prepared_poisson_noise_frame!(rng, img)
-end
-function AdaptiveOpticsSim.Detectors._poisson_noise_frame!(
-    ::AdaptiveOpticsSim.Detectors.DetectorHostMirrorStrategy,
-    det::AdaptiveOpticsSim.Detectors.Detector,
-    rng::AbstractRNG,
-    cube::AMDGPU.ROCArray{T,3},
-) where {T<:AbstractFloat}
-    host = AdaptiveOpticsSim.Detectors.detector_host_cube!(det, cube)
-    Backends._poisson_noise!(Backends.ScalarCPUStyle(), rng, host)
-    copyto!(cube, host)
-    return cube
-end
-function AdaptiveOpticsSim.Detectors._poisson_noise_frame!(
-    ::AdaptiveOpticsSim.Detectors.DetectorHostMirrorStrategy,
-    det::AdaptiveOpticsSim.Detectors.Detector,
-    rng::Backends._PreparedCounterRNG,
-    img::AMDGPU.ROCArray{T,3},
-) where {T<:AbstractFloat}
-    return _prepared_poisson_noise_frame!(rng, img)
 end
 function AdaptiveOpticsSim.Atmospheres.randn_phase_noise!(rng::AbstractRNG, out::AMDGPU.ROCArray{T,2}, host::Matrix{T}) where {T<:AbstractFloat}
     if size(host) != size(out)

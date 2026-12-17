@@ -1,8 +1,12 @@
-"""Internal zero-size strategy selecting direct or host-mirror detector work."""
+"""Execution of a single detector stage on its supplied storage."""
 abstract type AbstractDetectorExecutionStrategy end
 
+"""Pass storage directly to the backend operation."""
 struct DetectorDirectStrategy <: AbstractDetectorExecutionStrategy end
+"""Use detector-owned host scratch for this stage."""
 struct DetectorHostMirrorStrategy <: AbstractDetectorExecutionStrategy end
+"""Queue counter noise on the current stream without a standalone wait."""
+struct DetectorEnqueuedNoise <: AbstractDetectorExecutionStrategy end
 
 # Marsaglia-Tsang unit-scale Gamma sampler shared by detector multiplication
 # models. Shape values below one use the standard boosting identity.
@@ -28,10 +32,14 @@ struct DetectorHostMirrorStrategy <: AbstractDetectorExecutionStrategy end
     end
 end
 
-@inline detector_execution_strategy(style::AbstractExecutionStyle, det::Detector) =
-    detector_execution_strategy(typeof(style), typeof(det))
-
-@inline detector_execution_strategy(::Type{<:AbstractExecutionStyle}, ::Type{<:Detector}) = DetectorDirectStrategy()
+# Standalone stages may have different placement on the same detector.
+# Captured acquisitions have their own stricter fixed-storage contract.
+_frame_noise_strategy(style, sampler, rng, storage) = DetectorDirectStrategy()
+_frame_output_strategy(style, output, params, frame) = DetectorDirectStrategy()
+_readout_correction_strategy(::ScalarCPUStyle, model) = DetectorDirectStrategy()
+_readout_correction_strategy(::AcceleratorStyle, model) =
+    supports_batched_readout_correction(model) ? DetectorDirectStrategy() :
+    DetectorHostMirrorStrategy()
 
 @inline photon_noise_enabled(::Detector{NoiseNone}) = false
 @inline photon_noise_enabled(::Detector{NoisePhoton}) = true

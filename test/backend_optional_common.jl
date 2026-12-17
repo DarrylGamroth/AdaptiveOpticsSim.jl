@@ -2979,7 +2979,6 @@ function run_optional_backend_plan_checks(::Type{AdaptiveOpticsSim.Backends.AMDG
     @test form_wfs_optical_products!(sh_rate, pupil, sh_plan) === sh_rate
     @test sh_rate.values isa array_backend
     @test all(isfinite, Array(sh_rate.values))
-    @test AdaptiveOpticsSim.Detectors.detector_execution_strategy(typeof(AdaptiveOpticsSim.Backends.execution_style(det.products.frame)), typeof(det)) isa AdaptiveOpticsSim.Detectors.DetectorHostMirrorStrategy
     capture_photon_arrival_rate = array_backend{T}(undef, 4, 4)
     fill!(capture_photon_arrival_rate, T(10))
     captured = capture!(det_capture, capture_photon_arrival_rate;
@@ -2997,16 +2996,6 @@ function run_optional_backend_plan_checks(::Type{AdaptiveOpticsSim.Backends.AMDG
     gpu_poisson = capture!(gpu_poisson_det, array_backend(copy(poisson_input));
         rng=MersenneTwister(23))
     @test Array(gpu_poisson) == cpu_poisson
-    poisson_method = which(
-        AdaptiveOpticsSim.Detectors._poisson_noise_frame!,
-        (
-            AdaptiveOpticsSim.Detectors.DetectorHostMirrorStrategy,
-            typeof(gpu_poisson_det),
-            typeof(MersenneTwister(1)),
-            typeof(gpu_poisson_det.products.frame),
-        ),
-    )
-    @test occursin("AdaptiveOpticsSimAMDGPUExt", String(poisson_method.file))
     @test AdaptiveOpticsSim.Backends.reduction_execution_strategy(pyr_propagation.intensity) isa AdaptiveOpticsSim.Backends.HostMirrorReductionStrategy
     @test AdaptiveOpticsSim.Backends.backend_sum_value(
         capture_photon_arrival_rate) == T(160)
@@ -3048,16 +3037,6 @@ function run_optional_backend_plan_checks(::Type{AdaptiveOpticsSim.Backends.AMDG
             Int, Int, Int),
     )
     @test occursin("AdaptiveOpticsSimAMDGPUExt", String(geometric_method.file))
-    randn_method = which(
-        AdaptiveOpticsSim.Detectors._randn_frame_noise!,
-        (
-            AdaptiveOpticsSim.Detectors.DetectorHostMirrorStrategy,
-            typeof(det),
-            typeof(MersenneTwister(1)),
-            typeof(det.products.frame),
-        ),
-    )
-    @test occursin("AdaptiveOpticsSimAMDGPUExt", String(randn_method.file))
     run_optional_detector_readout_parity_checks(array_backend, backend)
     return nothing
 end
@@ -3085,7 +3064,6 @@ function run_optional_backend_plan_checks(::Type{AdaptiveOpticsSim.Backends.CUDA
         AdaptiveOpticsSim.Backends.execution_style(
             bio_propagation.intensity), bio) isa
         WavefrontSensors.GroupedStackReduceStrategy
-    @test AdaptiveOpticsSim.Detectors.detector_execution_strategy(typeof(AdaptiveOpticsSim.Backends.execution_style(det.products.frame)), typeof(det)) isa AdaptiveOpticsSim.Detectors.DetectorDirectStrategy
     @test AdaptiveOpticsSim.Backends.reduction_execution_strategy(pyr_propagation.intensity) isa AdaptiveOpticsSim.Backends.DirectReductionStrategy
     cpu_tel = Telescope(resolution=16, diameter=8.0f0,
         central_obstruction=0.0f0, T=T, backend=CPUBackend())

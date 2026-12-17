@@ -5,7 +5,8 @@ import KernelAbstractions
             (Backends.AbstractReductionExecutionStrategy,
                 (Backends.DirectReductionStrategy, Backends.HostMirrorReductionStrategy)),
             (Detectors.AbstractDetectorExecutionStrategy,
-                (Detectors.DetectorDirectStrategy, Detectors.DetectorHostMirrorStrategy)),
+                (Detectors.DetectorDirectStrategy, Detectors.DetectorHostMirrorStrategy,
+                 Detectors.DetectorEnqueuedNoise)),
             (WavefrontSensors.AbstractGroupedAccumulationStrategy,
                 (WavefrontSensors.GroupedDirectAccumulateStrategy,
                  WavefrontSensors.GroupedStackReduceStrategy,
@@ -30,9 +31,8 @@ end
     @test @inferred(Backends.reduction_execution_strategy(
         accelerated, values)) isa Backends.HostMirrorReductionStrategy
 
-    detector = Detector(noise=NoiseNone())
-    @test @inferred(Detectors.detector_execution_strategy(
-        scalar, detector)) isa Detectors.DetectorDirectStrategy
+    @test @inferred(Detectors._frame_noise_strategy(scalar, randn!, MersenneTwister(1),
+        values)) isa Detectors.DetectorDirectStrategy
     @test @inferred(Detectors.counting_output_execution_strategy(
         typeof(scalar),
         Detectors.SPADArrayDetector,

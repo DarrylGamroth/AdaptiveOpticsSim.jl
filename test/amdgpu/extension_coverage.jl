@@ -42,15 +42,23 @@ AMDGPU.functional() ||
         T=Float32,
         backend=Backends.AMDGPUBackend(),
     )
-    frame_noise = AMDGPU.zeros(Float32, 2, 2)
-    cube_noise = AMDGPU.zeros(Float32, 2, 2, 2)
-    host_strategy = AdaptiveOpticsSim.Detectors.DetectorHostMirrorStrategy()
-    AdaptiveOpticsSim.Detectors._randn_frame_noise!(
-        host_strategy, detector, MersenneTwister(33), frame_noise)
-    AdaptiveOpticsSim.Detectors._randn_frame_noise!(
-        host_strategy, detector, MersenneTwister(34), cube_noise)
-    @test all(isfinite, Array(frame_noise))
-    @test all(isfinite, Array(cube_noise))
+    # A host RNG consumes a full cube in Julia storage order. Splitting the
+    # cube into batches can change both pixel order and the next RNG draw.
+    D = AdaptiveOpticsSim.Detectors
+    for dims in ((5, 7), (3, 4, 5))
+        samples = AMDGPU.ROCArray(fill(12f0, dims))
+        reference = fill(12f0, dims)
+        rng = MersenneTwister(33)
+        expected = copy(rng)
+        D.poisson_noise_frame!(detector, rng, samples)
+        Backends.poisson_noise!(expected, reference)
+        @test Array(samples) == reference
+        @test rand(rng, UInt64) == rand(expected, UInt64)
+        D.randn_frame_noise!(detector, rng, samples)
+        randn!(expected, reference)
+        @test Array(samples) == reference
+        @test rand(rng, UInt64) == rand(expected, UInt64)
+    end
 
     frequencies = AMDGPU.ROCArray(Float32[-0.2, -0.1, 0.1, 0.2])
     phase_psd = AMDGPU.zeros(Float32, 4, 4)

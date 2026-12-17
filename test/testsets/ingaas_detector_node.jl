@@ -23,6 +23,12 @@ end
     graphs = AdaptiveOpticsSim.AlgorithmGraphs
     backend_module = AdaptiveOpticsSim.Backends
     style = backend_module.AcceleratorStyle(KernelAbstractions.CPU())
+    # The enqueued ADC uses unsafe_trunc. Check the largest positive code,
+    # including the signed destination's missing high bit.
+    @test detectors._supports_enqueued_detector_output(zeros(Int8, 1, 1), 7, Float32)
+    @test !detectors._supports_enqueued_detector_output(zeros(Int8, 1, 1), 8, Float32)
+    @test detectors._supports_enqueued_detector_output(zeros(UInt8, 1, 1), 8, Float32)
+    @test !detectors._supports_enqueued_detector_output(zeros(UInt16, 1, 1), 12, Float16)
     for T in (Float32, Float64)
         input = reshape(T.(1:15), 3, 5)
         graph = prepare_algorithm_graph(ingaas_test_graph_definition(input))

@@ -224,9 +224,23 @@ Prepared graphs provide a bounded capacity-one asynchronous submission
 boundary. The graph sequence and caller-visible output readiness publish only
 when the completion ticket is consumed. Atmosphere-layer accumulation and
 deformable-mirror staging use same-stream ordering on the covered accelerator
-paths. The qualified WFS FFT and detector acquisition paths enqueue directly
-on the retained device context; ordinary stream execution may still use a
-backend's documented detector host-mirror strategy.
+paths. Qualified WFS FFT and detector acquisition paths enqueue directly
+on the retained device context.
+
+Frame detector placement is selected per stage. Capture requires a one-word
+counter on the frame device, compatible input and output storage and a
+supported sensor with no readout correction. CMOS row or column noise also
+requires matching device scratch. A fused integer store requires the entire
+ADC range to fit the floating-point frame precision and the integer output.
+Unsupported combinations fail capture admission.
+
+For standalone Radeon frame acquisition, a prepared counter samples on
+device. A caller-supplied Julia host RNG keeps its sequence through host
+scratch. Native ROC Gaussian generators write directly to ROC arrays.
+Saturation, quantization and full-frame writes with representable ADC
+codes run on device. Non-null readout corrections, cropped output and
+general output conversions retain a host mirror. Counting detectors have
+their own output policy. See the [detector transfer traces](../benchmarks/results/platform/2026-12-17-detector-residency/README.md).
 
 `GroupedStreamGraphExecution` is supported on the host, CUDA, and AMDGPU for an
 explicit sequence of complete dependency groups. Hardware fixtures compare a

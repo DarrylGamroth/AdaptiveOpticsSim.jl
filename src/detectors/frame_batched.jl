@@ -157,13 +157,12 @@ function _batched_apply_readout_correction!(model::AbstractFrameReadoutCorrectio
     return _batched_apply_readout_correction!(execution_style(cube), model, cube, scratch)
 end
 
-function detector_host_cube!(det::Detector, cube::AbstractArray{T,3}) where {T<:AbstractFloat}
+function _host_noise_buffer!(det::Detector, cube::AbstractArray{T,3}) where {T<:AbstractFloat}
     host = det.workspace.batched_buffer_host
     if size(host) != size(cube)
         host = Array{T,3}(undef, size(cube))
         det.workspace.batched_buffer_host = host
     end
-    copyto!(host, cube)
     return host
 end
 
@@ -174,8 +173,7 @@ end
 function _batched_apply_readout_correction!(det::Detector,
     model::AbstractFrameReadoutCorrectionModel, cube::AbstractArray{T,3},
     scratch::AbstractArray{T,3}) where {T<:AbstractFloat}
-    strategy = detector_execution_strategy(
-        typeof(execution_style(cube)), typeof(det))
+    strategy = _readout_correction_strategy(execution_style(cube), model)
     return _batched_apply_readout_correction!(
         strategy, det, model, cube, scratch)
 end
@@ -189,7 +187,8 @@ end
 function _batched_apply_readout_correction!(::DetectorHostMirrorStrategy, det::Detector,
     model::AbstractFrameReadoutCorrectionModel, cube::AbstractArray{T,3},
     scratch::AbstractArray{T,3}) where {T<:AbstractFloat}
-    host = detector_host_cube!(det, cube)
+    host = _host_noise_buffer!(det, cube)
+    copyto!(host, cube)
     _batched_apply_readout_correction!(model, host)
     copyto!(cube, host)
     return cube

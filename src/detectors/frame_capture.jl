@@ -71,63 +71,39 @@ function detector_host_frame!(det::Detector, frame::AbstractMatrix{T}) where {T<
     return host
 end
 
-function _poisson_noise_frame!(::DetectorDirectStrategy, det::Detector, rng::AbstractRNG, img::AbstractMatrix{T}) where {T<:AbstractFloat}
-    poisson_noise!(rng, img)
-    return img
-end
-
-function _poisson_noise_frame!(::DetectorDirectStrategy, det::Detector, rng::AbstractRNG, cube::AbstractArray{T,3}) where {T<:AbstractFloat}
-    poisson_noise!(rng, cube)
-    return cube
-end
-
-function _poisson_noise_frame!(::DetectorHostMirrorStrategy, det::Detector, rng::AbstractRNG, img::AbstractMatrix{T}) where {T<:AbstractFloat}
-    host = detector_host_frame!(det, img)
-    _poisson_noise!(ScalarCPUStyle(), rng, host)
-    copyto!(img, host)
-    return img
-end
-
-function _poisson_noise_frame!(strategy::DetectorHostMirrorStrategy, det::Detector, rng::AbstractRNG, cube::AbstractArray{T,3}) where {T<:AbstractFloat}
-    for b in axes(cube, 1)
-        _poisson_noise_frame!(strategy, det, rng, @view(cube[b, :, :]))
-    end
-    return cube
-end
-
-function poisson_noise_frame!(det::Detector, rng::AbstractRNG, img::AbstractArray{T}) where {T<:AbstractFloat}
-    strategy = detector_execution_strategy(typeof(execution_style(img)), typeof(det))
+function poisson_noise_frame!(det::Detector, rng::AbstractRNG, img::AbstractArray{<:AbstractFloat})
+    strategy = _frame_noise_strategy(execution_style(img), poisson_noise!, rng, img)
     return _poisson_noise_frame!(strategy, det, rng, img)
 end
 
-function _randn_frame_noise!(::DetectorDirectStrategy, det::Detector, rng::AbstractRNG, out::AbstractMatrix{T}) where {T<:AbstractFloat}
-    randn_backend!(rng, out)
-    return out
+_poisson_noise_frame!(::DetectorDirectStrategy, det, rng, img) = poisson_noise!(rng, img)
+_poisson_noise_frame!(::DetectorEnqueuedNoise, det, rng::_PreparedCounterRNG, img) =
+    poisson_noise_async!(execution_style(img), rng, img)
+
+function _poisson_noise_frame!(::DetectorHostMirrorStrategy, det, rng, img)
+    host = _host_noise_buffer!(det, img)
+    copyto!(host, img)
+    _poisson_noise!(ScalarCPUStyle(), rng, host)
+    return copyto!(img, host)
 end
 
-function _randn_frame_noise!(::DetectorDirectStrategy, det::Detector, rng::AbstractRNG, cube::AbstractArray{T,3}) where {T<:AbstractFloat}
-    randn_backend!(rng, cube)
-    return cube
-end
-
-function _randn_frame_noise!(::DetectorHostMirrorStrategy, det::Detector, rng::AbstractRNG, out::AbstractMatrix{T}) where {T<:AbstractFloat}
-    host = detector_host_buffer!(det, T, size(out))
-    randn!(rng, host)
-    copyto!(out, host)
-    return out
-end
-
-function _randn_frame_noise!(strategy::DetectorHostMirrorStrategy, det::Detector, rng::AbstractRNG, cube::AbstractArray{T,3}) where {T<:AbstractFloat}
-    for b in axes(cube, 1)
-        _randn_frame_noise!(strategy, det, rng, @view(cube[b, :, :]))
-    end
-    return cube
-end
-
-function randn_frame_noise!(det::Detector, rng::AbstractRNG, out::AbstractArray{T}) where {T<:AbstractFloat}
-    strategy = detector_execution_strategy(typeof(execution_style(out)), typeof(det))
+function randn_frame_noise!(det::Detector, rng::AbstractRNG, out::AbstractArray{<:AbstractFloat})
+    strategy = _frame_noise_strategy(execution_style(out), randn!, rng, out)
     return _randn_frame_noise!(strategy, det, rng, out)
 end
+
+_randn_frame_noise!(::DetectorDirectStrategy, det, rng, out) = randn_backend!(rng, out)
+_randn_frame_noise!(::DetectorEnqueuedNoise, det, rng::_PreparedCounterRNG, out) =
+    randn_backend_async!(execution_style(out), rng, out)
+
+function _randn_frame_noise!(::DetectorHostMirrorStrategy, det, rng, out)
+    host = _host_noise_buffer!(det, out)
+    randn!(rng, host)
+    return copyto!(out, host)
+end
+
+_host_noise_buffer!(det, img::AbstractMatrix{T}) where {T} =
+    detector_host_buffer!(det, T, size(img))
 
 function capture_signal!(det::Detector{NoiseNone},
     photon_arrival_rate::AbstractMatrix{T}, rng::AbstractRNG,
@@ -208,44 +184,11 @@ end
 sensor_saturation_limit(det::Detector) = sensor_saturation_limit(det.params.sensor, det)
 sensor_saturation_limit(::AbstractFrameSensor, det::Detector) = det.params.full_well
 
-function _apply_saturation!(::DetectorDirectStrategy, det::Detector)
-    full_well = sensor_saturation_limit(det)
-    full_well === nothing && return det.products.frame
-    clamp_array!(det.products.frame, zero(eltype(det.products.frame)), full_well)
-    return det.products.frame
-end
-
-function _apply_saturation!(::DetectorHostMirrorStrategy, det::Detector)
-    full_well = sensor_saturation_limit(det)
-    full_well === nothing && return det.products.frame
-    host = detector_host_frame!(det, det.products.frame)
-    clamp!(host, zero(eltype(host)), full_well)
-    copyto!(det.products.frame, host)
-    return det.products.frame
-end
-
-function _apply_saturation!(::ScalarCPUStyle, det::Detector)
-    full_well = sensor_saturation_limit(det)
-    full_well === nothing && return det.products.frame
-    clamp!(det.products.frame, zero(eltype(det.products.frame)), full_well)
-    return det.products.frame
-end
-
-function _apply_saturation!(style::AcceleratorStyle, det::Detector)
-    full_well = sensor_saturation_limit(det)
-    full_well === nothing && return det.products.frame
-    _clamp_array!(style, det.products.frame, zero(eltype(det.products.frame)), full_well)
-    return det.products.frame
-end
-
-@inline _detector_value_strategy(strategy::DetectorDirectStrategy, ::AbstractExecutionStyle) = strategy
-@inline _detector_value_strategy(strategy::DetectorHostMirrorStrategy, ::ScalarCPUStyle) = strategy
-@inline _detector_value_strategy(::DetectorHostMirrorStrategy, style::AcceleratorStyle) = style
-
 function apply_saturation!(det::Detector)
-    style = execution_style(det.products.frame)
-    strategy = detector_execution_strategy(typeof(style), typeof(det))
-    return _apply_saturation!(_detector_value_strategy(strategy, style), det)
+    frame = det.products.frame
+    full_well = sensor_saturation_limit(det)
+    isnothing(full_well) && return frame
+    return clamp_array!(frame, zero(eltype(frame)), full_well)
 end
 
 apply_sensor_statistics!(sensor::AbstractFrameSensor, det::Detector,
@@ -274,53 +217,13 @@ end
 apply_sensor_readout_noise!(::AbstractFrameSensor, det::Detector,
     rng::AbstractRNG) = det.products.frame
 
-function _apply_quantization!(::DetectorDirectStrategy, det::Detector)
-    bits = det.params.bits
-    bits === nothing && return det.products.frame
-    levels = exp2(eltype(det.products.frame)(bits))
-    full_well = something(det.params.full_well)
-    det.products.frame .*= (levels - one(levels)) / full_well
-    clamp_array!(det.products.frame, zero(eltype(det.products.frame)), levels - one(levels))
-    return det.products.frame
-end
-
-function _apply_quantization!(::DetectorHostMirrorStrategy, det::Detector)
-    bits = det.params.bits
-    bits === nothing && return det.products.frame
-    host = detector_host_frame!(det, det.products.frame)
-    levels = exp2(eltype(host)(bits))
-    full_well = something(det.params.full_well)
-    host .*= (levels - one(levels)) / full_well
-    clamp!(host, zero(eltype(host)), levels - one(levels))
-    copyto!(det.products.frame, host)
-    return det.products.frame
-end
-
-function _apply_quantization!(::ScalarCPUStyle, det::Detector)
-    bits = det.params.bits
-    bits === nothing && return det.products.frame
-    levels = exp2(eltype(det.products.frame)(bits))
-    full_well = something(det.params.full_well)
-    det.products.frame .*= (levels - one(levels)) / full_well
-    clamp!(det.products.frame, zero(eltype(det.products.frame)), levels - one(levels))
-    return det.products.frame
-end
-
-function _apply_quantization!(style::AcceleratorStyle, det::Detector)
-    bits = det.params.bits
-    bits === nothing && return det.products.frame
-    levels = exp2(eltype(det.products.frame)(bits))
-    full_well = something(det.params.full_well)
-    det.products.frame .*= (levels - one(levels)) / full_well
-    _clamp_array!(style, det.products.frame, zero(eltype(det.products.frame)),
-        levels - one(levels))
-    return det.products.frame
-end
-
 function apply_quantization!(det::Detector)
-    style = execution_style(det.products.frame)
-    strategy = detector_execution_strategy(typeof(style), typeof(det))
-    return _apply_quantization!(_detector_value_strategy(strategy, style), det)
+    frame = det.products.frame
+    bits = det.params.bits
+    isnothing(bits) && return frame
+    upper = exp2(eltype(frame)(bits)) - one(eltype(frame))
+    frame .*= upper / something(det.params.full_well)
+    return clamp_array!(frame, zero(eltype(frame)), upper)
 end
 
 subtract_background_map!(::NoBackground, det::Detector) = det.products.frame
@@ -339,56 +242,6 @@ end
 readout_product_shape(det::Detector) = det.params.readout_window === nothing ?
     size(det.products.frame) :
     (length(det.params.readout_window.rows), length(det.params.readout_window.cols))
-
-function _copy_windowed_frame(frame::AbstractMatrix, det::Detector)
-    strategy = detector_execution_strategy(typeof(execution_style(frame)), typeof(det))
-    return _copy_windowed_frame(strategy, frame, det)
-end
-
-function _copy_windowed_frame(::DetectorDirectStrategy, frame::AbstractMatrix,
-    det::Detector)
-    window = det.params.readout_window
-    if window === nothing
-        return copy(frame)
-    end
-    return copy(@view(frame[window.rows, window.cols]))
-end
-
-function _copy_windowed_cube(cube::AbstractArray{T,3}, det::Detector) where {T}
-    strategy = detector_execution_strategy(typeof(execution_style(cube)), typeof(det))
-    return _copy_windowed_cube(strategy, cube, det)
-end
-
-function _copy_windowed_cube(::DetectorDirectStrategy, cube::AbstractArray{T,3},
-    det::Detector) where {T}
-    window = det.params.readout_window
-    if window === nothing
-        return copy(cube)
-    end
-    return copy(@view(cube[window.rows, window.cols, :]))
-end
-
-function _copy_windowed_frame(::DetectorHostMirrorStrategy, frame::AbstractMatrix,
-    det::Detector)
-    frame_host = Array(frame)
-    window = det.params.readout_window
-    selected = window === nothing ? frame_host :
-        copy(@view(frame_host[window.rows, window.cols]))
-    output = similar(frame, size(selected)...)
-    copyto!(output, selected)
-    return output
-end
-
-function _copy_windowed_cube(::DetectorHostMirrorStrategy, cube::AbstractArray{T,3},
-    det::Detector) where {T}
-    cube_host = Array(cube)
-    window = det.params.readout_window
-    selected = window === nothing ? cube_host :
-        copy(@view(cube_host[window.rows, window.cols, :]))
-    output = similar(cube, size(selected)...)
-    copyto!(output, selected)
-    return output
-end
 
 apply_readout_correction!(::NullFrameReadoutCorrection, frame::AbstractMatrix) = frame
 
@@ -564,19 +417,11 @@ end
 
 function _apply_readout_correction!(::DetectorHostMirrorStrategy, model::AbstractFrameReadoutCorrectionModel,
     frame::AbstractMatrix{T}, det::Detector) where {T<:AbstractFloat}
-    style = execution_style(frame)
-    if can_apply_device_readout_correction(style, model)
-        return _apply_readout_correction!(style, model, frame, det)
-    end
     host = detector_host_frame!(det, frame)
     apply_readout_correction!(model, host)
     copyto!(frame, host)
     return frame
 end
-
-can_apply_device_readout_correction(::ScalarCPUStyle, ::AbstractFrameReadoutCorrectionModel) = false
-can_apply_device_readout_correction(::AcceleratorStyle, model::AbstractFrameReadoutCorrectionModel) =
-    supports_batched_readout_correction(model)
 
 function _apply_readout_correction!(strategy::DetectorHostMirrorStrategy, model::AbstractFrameReadoutCorrectionModel,
     cube::AbstractArray{T,3}, det::Detector) where {T<:AbstractFloat}
@@ -587,7 +432,7 @@ function _apply_readout_correction!(strategy::DetectorHostMirrorStrategy, model:
 end
 
 function apply_readout_correction!(model::AbstractFrameReadoutCorrectionModel, frame::AbstractArray{T}, det::Detector) where {T<:AbstractFloat}
-    strategy = detector_execution_strategy(typeof(execution_style(frame)), typeof(det))
+    strategy = _readout_correction_strategy(execution_style(frame), model)
     return _apply_readout_correction!(strategy, model, frame, det)
 end
 
@@ -732,7 +577,7 @@ function write_output!(det::Detector)
         window === nothing && return det.products.frame
         throw(InvalidConfiguration("Detector readout_window requires an allocated output buffer"))
     end
-    strategy = detector_execution_strategy(typeof(execution_style(output)), typeof(det))
+    strategy = _frame_output_strategy(execution_style(output), output, det.params, det.products.frame)
     if window === nothing
         return _write_output!(strategy, det, output, det.products.frame)
     end

@@ -157,7 +157,6 @@
     det_tuple = Detector(exposure_duration=1.0, noise=(NoisePhoton(), NoiseReadout(0.5)),
         qe=1.0, binning=1)
     @test det_tuple.noise isa NoisePhotonReadout
-    @test AdaptiveOpticsSim.Detectors.detector_execution_strategy(AdaptiveOpticsSim.Backends.execution_style(det_tuple.products.frame), det_tuple) isa AdaptiveOpticsSim.Detectors.DetectorDirectStrategy
 
     det_sat = Detector(exposure_duration=1.0, noise=NoiseNone(), qe=1.0, binning=1, full_well=5.0)
     frame_sat = capture!(det_sat, fill(10.0, 4, 4); rng=MersenneTwister(2))
