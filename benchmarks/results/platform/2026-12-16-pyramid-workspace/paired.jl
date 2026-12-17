@@ -6,12 +6,12 @@ const variant = Ref(:current)
 const preparations = Ref(0)
 
 function W._prepare_pyramid_modulation_batch(style::Backends.AcceleratorStyle{AMDGPU.ROCBackend},
-        field::AMDGPU.ROCMatrix{ComplexF32}, mask, modulation, strategy::W.PyramidPupilTiltStrategy)
+        field::AMDGPU.ROCMatrix{ComplexF32}, mask, modulation, strategy::W.PyramidPupilTiltStrategy, phase_size)
     preparations[] += 1
     if variant[] === :current
-        signature = Tuple{Backends.AcceleratorStyle,Any,Any,Any,W.PyramidPupilTiltStrategy}
+        signature = Tuple{Backends.AcceleratorStyle,Any,Any,Any,W.PyramidPupilTiltStrategy,Tuple}
         return invoke(W._prepare_pyramid_modulation_batch, signature,
-            style, field, mask, modulation, strategy)
+            style, field, mask, modulation, strategy, phase_size)
     end
 
     # Reproduce bce21210 for centered AMDGPU fields outside the 512² exception.

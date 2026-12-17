@@ -110,11 +110,23 @@ end
         laser_launch_xy_m=(T(1), T(-0.5)), fwhm_spot_up=T(0.8), T=T)
     edge = BiOEdgeWFS(tel; pupil_samples=4, T)
     edge_ws = WavefrontSensors.bi_o_edge_propagation_workspace(edge)
-    n = size(edge_ws.field, 1)
+    n = size(edge_ws.focal_field, 1)
+    plain = BiOEdgeOpticalFrontEnd(edge, src)
+    plain_rate = photon_rate_map(plain, pupil)
+    plain_plan = prepare_wfs_optics(plain, pupil, plain_rate)
+    form_wfs_optical_products!(plain_rate, pupil, plain_plan)
+    expected_rate = copy(plain_rate.values)
+    @test isempty(edge_ws.fft_buffer)
     @test length(edge_ws.phasor) == 2n - 1
     expected_phases = Complex{T}[cispi(-BigFloat(n + 1) * s / n) for s in 0:(2n - 2)]
     @test maximum(abs, edge_ws.phasor .- expected_phases) <= 8eps(T)
     @test WavefrontSensors.ensure_lgs_kernel!(edge, pupil, lgs) === edge
+    @test size(edge_ws.fft_buffer) == size(edge_ws.temp) == (n, n)
+    @test isempty(edge_ws.scratch)
+    # Growing optional sodium storage must leave the original plan valid.
+    fill!(plain_rate.values, T(NaN))
+    form_wfs_optical_products!(plain_rate, pupil, plain_plan)
+    @test plain_rate.values == expected_rate
     cached = edge_ws.lgs_kernel_fft
     edge_tag = edge_ws.lgs_kernel_tag
     WavefrontSensors.ensure_lgs_kernel!(edge, pupil, lgs)

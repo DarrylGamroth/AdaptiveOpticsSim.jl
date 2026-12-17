@@ -44,12 +44,17 @@ end
 @inline wfs_optical_products(prepared::PreparedBiOEdgeOpticsBundle) =
     prepared.output
 
-@inline function _bi_o_edge_propagation_workspace_binding(workspace)
-    return (workspace.field, workspace.focal_field, workspace.pupil_field,
-        workspace.bi_o_edge_masks, workspace.phasor, workspace.intensity,
-        workspace.temp, workspace.scratch, workspace.asterism_stack,
-        workspace.fft_buffer, workspace.fft_plan, workspace.ifft_plan,
-        workspace.elongation_kernel, workspace.lgs_kernel_fft)
+# A different source can prepare additional scratch on the same sensor.
+# Bind only the buffers actually used by this plan.
+_edge_blur_binding(ws, ::NoPreparedFourPupilLGS) = ()
+_edge_blur_binding(ws, ::PreparedFourPupilElongation) = (ws.temp, ws.scratch)
+_edge_blur_binding(ws, ::PreparedFourPupilSodiumLayerProfile) = (ws.temp, ws.fft_buffer)
+
+@inline function _bi_o_edge_propagation_workspace_binding(ws, plan)
+    spectrum = plan.propagation.amplitude_mask.psf_centering ? ws.focal_field : ws.fft_buffer
+    return (ws.field, ws.focal_field, ws.pupil_field, ws.bi_o_edge_masks,
+        ws.phasor, ws.intensity, ws.fft_plan, ws.ifft_plan, spectrum,
+        _edge_blur_binding(ws, plan.lgs_model))
 end
 
 @inline modulated_wfs_propagation_storage(
@@ -145,10 +150,11 @@ function prepare_wfs_optics(front_end::BiOEdgeOpticalFrontEnd,
     propagation = front_end.propagation
     propagation_plan = bi_o_edge_propagation_plan(propagation)
     workspace = bi_o_edge_propagation_workspace(propagation)
+    _prepare_edge_blur!(workspace, lgs_model)
     plan = BiOEdgeOpticsPlan(propagation_plan, front_end.modulation,
         front_end.source, lgs_model, workspace.revision)
     return PreparedBiOEdgeOptics(plan, front_end, workspace, input, output,
-        _bi_o_edge_propagation_workspace_binding(workspace),
+        _bi_o_edge_propagation_workspace_binding(workspace, plan),
         input.metadata.backend, input.metadata.device)
 end
 
@@ -224,8 +230,8 @@ end
 function _bi_o_edge_native_rate!(front_end, input::ElectricField, lgs, execute!::E) where {E}
     out = bi_o_edge_propagation_workspace(front_end).intensity
     return _bi_o_edge_points!(out, front_end, size(input.values, 1),
-            lgs, execute!) do dest, point
-        _modulated_electric_field!(dest, input.values, front_end.modulation, point)
+            lgs, execute!) do point
+        _modulated_electric_field(input.values, front_end.modulation, point)
     end
 end
 
@@ -262,7 +268,7 @@ function validate_wfs_optics_binding(output::IntensityMap,
             "Bi-O-edge optical products do not match prepared storage"))
     workspace = bi_o_edge_propagation_workspace(plan.front_end)
     workspace === plan.workspace &&
-        _bi_o_edge_propagation_workspace_binding(workspace) ===
+        _bi_o_edge_propagation_workspace_binding(workspace, plan.plan) ===
             plan.workspace_binding &&
         workspace.revision == plan.plan.propagation_revision ||
         throw(WFSPreparationError(:wfs_optics, :prepared_binding,

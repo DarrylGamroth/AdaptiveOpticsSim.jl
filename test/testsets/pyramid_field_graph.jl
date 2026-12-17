@@ -49,7 +49,8 @@ end
         @test owner.prepared.output.values === output
         @test owner.prepared.front_end.source === nothing
         @test size(owner.prepared.input.values) == (n, n)
-        @test size(owner.prepared.workspace.points.field) == (2n, 2n)
+        @test isempty(owner.prepared.workspace.points.field)
+        @test size(owner.prepared.workspace.points.focal_field) == (2n, 2n)
         @test owner.prepared.input.metadata.sampling == (T(2) / n, T(2) / n)
         @test owner.prepared.input.metadata.spectral.wavelength_m == wavelength_m
         @test graph_node_capture_capability(owner) isa AlgorithmGraphs.GraphNodeCaptureUnsupported

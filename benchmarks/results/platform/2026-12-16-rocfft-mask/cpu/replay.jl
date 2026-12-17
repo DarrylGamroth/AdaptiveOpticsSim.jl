@@ -31,7 +31,7 @@ width(input::ElectricField) = size(input.values, 1)
 width(input::PupilFunction) = size(input.opd, 1)
 
 function modulate!(dest, front, input::ElectricField, k)
-    return W._modulated_electric_field!(dest, input.values, front.modulation, k)
+    return dest .= W._modulated_electric_field(input.values, front.modulation, k)
 end
 
 function modulate!(dest, front, input::PupilFunction, k)
@@ -40,7 +40,7 @@ function modulate!(dest, front, input::PupilFunction, k)
     amplitude = sqrt(T(W.photon_irradiance(front.source)) * T(dx * dy))
     cycles = T(2) / T(W.wavelength(front.source))
     phase = Base.broadcasted(cispi, Base.broadcasted(*, cycles, input.opd))
-    return W._modulated_pupil_field!(dest, input.amplitude, phase,
+    return dest .= W._modulated_pupil_field(input.amplitude, phase,
         front.modulation, k, amplitude)
 end
 

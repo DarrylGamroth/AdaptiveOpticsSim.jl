@@ -431,8 +431,12 @@ function _prepare_pyramid(product, tel::Telescope, source, previous;
         parent(geometry.pyramid_mask)
     modulation_data = _prepare_pyramid_modulation(modulation_propagation_strategy,
         operating_policy, resolution, storage, T)
+    # A graph receiving the complex field never computes an OPD phase.
+    # Keep the pupil width for FFT planning even when phase storage is empty.
+    field_input = product === PyramidOpticalFrontEnd && isnothing(source)
+    phase_size = (resolution, field_input ? 0 : resolution)
     batch = _prepare_pyramid_modulation_batch(execution_style(storage), storage,
-        phase_mask, modulation_data, modulation_propagation_strategy)
+        phase_mask, modulation_data, modulation_propagation_strategy, phase_size)
     mask = _pyramid_mask_layout(batch, storage)
     if isnothing(geometry)
         phasor = Optics._fraunhofer_centering_phases(storage, pad)
@@ -447,7 +451,7 @@ function _prepare_pyramid(product, tel::Telescope, source, previous;
         end
     end
     intensity = similar(storage, T)
-    workspace = _pyramid_workspace(product, plan, storage, resolution,
+    workspace = _pyramid_workspace(product, plan, storage, phase_size,
         mask, phasor, intensity, batch)
     propagation = PreparedPyramidPropagation(plan, workspace)
     front_end = PyramidOpticalFrontEnd(phase_mask, modulation_data, propagation,
@@ -466,28 +470,28 @@ function _pyramid_geometry(previous::PyramidOpticalFrontEnd, plan, resolution, p
     return (; ws.pyramid_mask, ws.phasor)
 end
 
-function _pyramid_point_storage(prototype, plan, resolution)
-    field = similar(prototype)
-    focal_field = similar(field)
-    pupil_field = similar(field)
+function _pyramid_point_storage(prototype, plan, resolution, phase_size)
+    field = similar(prototype, phase_size)
+    focal_field = similar(prototype)
+    pupil_field = similar(prototype)
     fft_plan = plan_repeated_fft_backend!(focal_field)
     ifft_plan = plan_repeated_ifft_backend!(pupil_field)
-    column_fft = plan.phase_mask.psf_centering && resolution < size(field, 1) ?
+    column_fft = plan.phase_mask.psf_centering && resolution < size(focal_field, 1) ?
         _pyramid_column_fft(focal_field, resolution) : nothing
     return (; field, focal_field, pupil_field, fft_plan, ifft_plan, column_fft)
 end
 
-function _pyramid_workspace(::Type{PyramidOpticalFrontEnd}, plan, prototype, resolution,
+function _pyramid_workspace(::Type{PyramidOpticalFrontEnd}, plan, prototype, phase_size,
         mask, phasor, intensity, batch)
     points = _pyramid_has_batches(batch) ? nothing :
-        _pyramid_point_storage(prototype, plan, resolution)
+        _pyramid_point_storage(prototype, plan, first(phase_size), phase_size)
     return PyramidRateWorkspace(points, mask, phasor, intensity, batch)
 end
 
-function _pyramid_workspace(::Type{PyramidWFS}, plan, prototype, resolution,
+function _pyramid_workspace(::Type{PyramidWFS}, plan, prototype, phase_size,
         mask, phasor, intensity, batch)
-    points = _pyramid_point_storage(prototype, plan, resolution)
     pad = size(prototype, 1)
+    points = _pyramid_point_storage(prototype, plan, first(phase_size), size(prototype))
     return PyramidPropagationWorkspace(points.field, points.focal_field, points.pupil_field,
         mask, phasor, intensity, similar(intensity), similar(intensity),
         similar(intensity, pad, pad, 1), points.fft_plan, points.ifft_plan, points.column_fft,

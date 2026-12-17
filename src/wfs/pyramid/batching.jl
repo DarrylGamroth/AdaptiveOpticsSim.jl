@@ -86,7 +86,7 @@ end
 
 @inline function _prepare_pyramid_modulation_batch(
     ::ScalarCPUStyle, field, phase_mask, modulation,
-    ::PyramidPupilTiltStrategy)
+    ::PyramidPupilTiltStrategy, phase_size)
     return NoPyramidModulationBatchWorkspace()
 end
 
@@ -127,12 +127,12 @@ end
 end
 
 function _prepare_pyramid_modulation_batch(style::AcceleratorStyle, field,
-        phase_mask, modulation, ::PyramidPupilTiltStrategy)
+        phase_mask, modulation, ::PyramidPupilTiltStrategy, phase_size)
     phase_mask.psf_centering || return NoPyramidModulationBatchWorkspace()
-    resolution = _modulation_resolution(modulation)
+    resolution = first(phase_size)
     points = modulation_point_count(modulation)
     choice = _pyramid_batch_selection(style, field, points, resolution)
-    phase = similar(field, resolution, resolution)
+    phase = similar(field, phase_size)
     weights = similar(field, real(eltype(field)), points)
     copyto!(weights, collect(modulation.amplitude_weights))
     return _pyramid_batch_workspace(field, choice, phase, weights)

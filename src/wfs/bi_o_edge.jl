@@ -22,7 +22,14 @@ include("bi_o_edge/stages.jl")
 end
 
 @inline function prepare_sensor!(wfs::BiOEdgeWFS,
-    pupil::PupilFunction, ::Asterism)
+    pupil::PupilFunction, ast::Asterism)
     prepare_bi_o_edge_sampling!(wfs, pupil)
+    ensure_bi_o_edge_asterism_stack!(wfs, length(ast.sources))
+    return wfs
+end
+
+function prepare_sensor!(wfs::BiOEdgeWFS, pupil::PupilFunction, src::LGSSource)
+    prepare_bi_o_edge_sampling!(wfs, pupil)
+    _bi_o_edge_profile(wfs, pupil, src)
     return wfs
 end

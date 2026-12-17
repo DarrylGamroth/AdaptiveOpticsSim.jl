@@ -597,7 +597,7 @@ function _require_exact_bi_o_edge_front_end_target(
             propagation.field,
             propagation.focal_field,
             propagation.pupil_field,
-            propagation.bi_o_edge_masks,
+            propagation.bi_o_edge_masks.profiles,
             propagation.phasor,
             propagation.intensity,
             propagation.temp,

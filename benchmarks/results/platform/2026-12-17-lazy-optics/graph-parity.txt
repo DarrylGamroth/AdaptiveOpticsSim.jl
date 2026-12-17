@@ -1,0 +1,27 @@
+cpu
+gpi2 compact=false mask_bytes=7372800 captured=0/12
+gpi2 compact=true mask_bytes=1843200 captured=0/12
+gpi2 sample=1 rel_l2=0.0 rel_flux=0.0
+gpi2 sample=2 rel_l2=0.0 rel_flux=0.0
+revolt-copper compact=false mask_bytes=8388608 captured=0/5
+revolt-copper compact=true mask_bytes=2097152 captured=0/5
+revolt-copper sample=1 rel_l2=0.0 rel_flux=0.0
+revolt-copper sample=2 rel_l2=0.0 rel_flux=0.0
+cu
+gpi2 compact=false mask_bytes=7372800 captured=12/12
+gpi2 compact=true mask_bytes=1843200 captured=12/12
+gpi2 sample=1 rel_l2=1.051129268724982e-6 rel_flux=8.130106914905557e-8
+gpi2 sample=2 rel_l2=3.0952994777858386e-6 rel_flux=8.014226265943303e-8
+revolt-copper compact=false mask_bytes=8388608 captured=5/5
+revolt-copper compact=true mask_bytes=2097152 captured=5/5
+revolt-copper sample=1 rel_l2=4.543411470645423e-7 rel_flux=3.0342124628046417e-7
+revolt-copper sample=2 rel_l2=4.4430070853064126e-7 rel_flux=2.951086280816338e-7
+amd
+gpi2 compact=false mask_bytes=7372800 captured=12/12
+gpi2 compact=true mask_bytes=1843200 captured=12/12
+gpi2 sample=1 rel_l2=8.342217553501919e-7 rel_flux=1.0135840771511767e-7
+gpi2 sample=2 rel_l2=1.2062689691238015e-6 rel_flux=9.993202614976433e-8
+revolt-copper compact=false mask_bytes=8388608 captured=5/5
+revolt-copper compact=true mask_bytes=2097152 captured=5/5
+revolt-copper sample=1 rel_l2=2.2809126563848206e-7 rel_flux=6.6051005771098e-8
+revolt-copper sample=2 rel_l2=2.595636424162152e-7 rel_flux=7.287734835130979e-8

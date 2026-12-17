@@ -13,16 +13,61 @@
 # as the Pyramid implementation, but the focal-plane filtering is performed
 # with the Bi-O-edge mask family rather than a pyramid phase ramp.
 #
-@kernel function bi_o_edge_masks_kernel!(masks, one_c, zero_c, half::Int, n::Int)
-    i, j = @index(Global, NTuple)
-    if i <= n && j <= n
-        left = j <= half
-        top = i <= half
-        @inbounds masks[i, j, 1] = left ? one_c : zero_c
-        @inbounds masks[i, j, 2] = left ? zero_c : one_c
-        @inbounds masks[i, j, 3] = top ? one_c : zero_c
-        @inbounds masks[i, j, 4] = top ? zero_c : one_c
+# The first pair splits along columns. The second pair uses the same
+# amplitude profiles along rows. Outside the grey segment the edge is sharp.
+struct _EdgeMasks{T,A<:AbstractMatrix{T}} <: AbstractArray{T,3}
+    profiles::A
+    grey_rows::UnitRange{Int}
+end
+
+Adapt.@adapt_structure _EdgeMasks
+Base.size(m::_EdgeMasks) = (size(m.profiles, 1), size(m.profiles, 1), 4)
+
+Base.@propagate_inbounds function Base.getindex(m::_EdgeMasks{T}, i::Int, j::Int,
+        branch::Int) where {T}
+    @boundscheck checkbounds(m, i, j, branch)
+    row, col = branch <= 2 ? (i, j) : (j, i)
+    left = isodd(branch)
+    if row in m.grey_rows
+        return @inbounds m.profiles[col, left ? 1 : 2]
     end
+    return T(left == (col <= size(m, 1) ÷ 2))
+end
+
+function _edge_masks(field, mask::BiOEdgeAmplitudeMask{T}) where {T}
+    n = size(field, 1)
+    half = n ÷ 2
+    profiles = Matrix{T}(undef, n, 2)
+    transmission = view(profiles, :, 1)
+    fill!(view(transmission, 1:half), one(T))
+    fill!(view(transmission, half+1:n), zero(T))
+    radius = round(Int, mask.diffraction_padding * mask.grey_width)
+    if radius > 0
+        # The sampled ramp includes the midpoint on both halves. A half
+        # containing just one pixel takes its starting value.
+        lo, hi = max(1, half - radius + 1), min(n, half + radius)
+        segment(a, b) = radius == 1 ? (a,) : range(a, b; length=radius)
+        ramp = Iterators.flatten((segment(one(T), T(0.5)), segment(T(0.5), zero(T))))
+        for (i, t) in zip(lo:hi, ramp)
+            transmission[i] = t
+        end
+    end
+    # Amplitude, not intensity, multiplies the spectrum. Preserve the
+    # sampled complement B = √(1 − A²) of the rounded first profile.
+    for i in 1:n
+        a = sqrt(transmission[i])
+        profiles[i, 1] = a
+        profiles[i, 2] = sqrt(max(zero(T), one(T) - a^2))
+    end
+    rows = if mask.grey_length === false
+        1:n
+    else
+        width = round(Int, mask.diffraction_padding * mask.grey_length)
+        (max(1, half - width) + 1):min(n, half + width)
+    end
+    storage = similar(field, T, n, 2)
+    copyto!(storage, profiles)
+    return _EdgeMasks(storage, rows)
 end
 
 """Run-immutable numerical contract for Bi-O-edge propagation."""
@@ -39,7 +84,7 @@ Bi-O-edge propagation. No field is a caller-visible optical product.
 """
 mutable struct BiOEdgePropagationWorkspace{T<:AbstractFloat,
     C<:AbstractMatrix{Complex{T}},
-    C3<:AbstractArray{Complex{T},3},
+    M<:_EdgeMasks{T},
     V<:AbstractVector{Complex{T}},
     R<:AbstractMatrix{T},
     RS<:AbstractArray{T,3},
@@ -50,7 +95,7 @@ mutable struct BiOEdgePropagationWorkspace{T<:AbstractFloat,
     field::C
     focal_field::C
     pupil_field::C
-    bi_o_edge_masks::C3
+    bi_o_edge_masks::M
     phasor::V
     intensity::R
     temp::R
@@ -197,7 +242,6 @@ function BiOEdgeWFS(tel::Telescope; pupil_samples::Int,
     wfs = BiOEdgeWFS{
         typeof(front_end),typeof(acquisition),typeof(selector),
     }(front_end, acquisition)
-    prepare_bi_o_edge_front_end!(wfs)
     return wfs
 end
 
@@ -212,16 +256,17 @@ function _prepare_bi_o_edge_diffractive_storage(backend, ::Type{T}, tel,
             amplitude_mask.n_pix_separation + 2 * edge) *
             tel.params.resolution / pupil_samples))
     end
-    field = backend{Complex{T}}(undef, pad, pad)
-    focal_field = similar(field)
-    pupil_field = similar(field)
-    masks = backend{Complex{T}}(undef, pad, pad, 4)
+    n = tel.params.resolution
+    field = backend{Complex{T}}(undef, n, n)
+    focal_field = similar(field, pad, pad)
+    pupil_field = similar(focal_field)
+    masks = _edge_masks(focal_field, amplitude_mask)
     phasor = Optics._fraunhofer_centering_phases(field, pad)
     intensity = backend{T}(undef, 2 * pad, 2 * pad)
-    temp = backend{T}(undef, pad, pad)
+    temp = similar(intensity, 0, 0)
     scratch = similar(temp)
-    asterism_stack = backend{T}(undef, 2 * pad, 2 * pad, 1)
-    fft_buffer = similar(field)
+    asterism_stack = similar(intensity, 2 * pad, 2 * pad, 0)
+    fft_buffer = amplitude_mask.psf_centering ? similar(field, 0, 0) : similar(focal_field)
     fft_plan = plan_fft_backend!(focal_field)
     ifft_plan = plan_ifft_backend!(pupil_field)
     elongation_kernel = backend{T}(undef, 1)
@@ -232,7 +277,7 @@ function _prepare_bi_o_edge_diffractive_storage(backend, ::Type{T}, tel,
         field, focal_field, pupil_field,
         masks, phasor, intensity, temp, scratch, asterism_stack, fft_buffer,
         fft_plan, ifft_plan, elongation_kernel, lgs_kernel_fft, UInt(0), pad,
-        1, UInt(0))
+        0, UInt(0))
     propagation = PreparedBiOEdgePropagation(
         propagation_plan, propagation_workspace)
     prepared_modulation = Optics.prepare_separable_focal_plane_modulation(operating_policy,
@@ -246,11 +291,6 @@ function _prepare_bi_o_edge_diffractive_storage(backend, ::Type{T}, tel,
         BiOEdgeAcquisitionWorkspace(nominal),
         BiOEdgeAcquisitionProducts(camera_frame))
     return front_end, acquisition
-end
-
-function prepare_bi_o_edge_front_end!(wfs::BiOEdgeWFS)
-    build_bi_o_edge_masks!(wfs)
-    return nothing
 end
 
 function BiOEdgeOpticalFrontEnd(sensor::BiOEdgeWFS,
@@ -270,7 +310,24 @@ end
         source)
 end
 
-@inline ensure_bi_o_edge_lgs_kernel!(::NoSodiumLayerProfileStyle, wfs::BiOEdgeWFS, pupil::PupilFunction, src::LGSSource) = wfs
+# Size optional LGS scratch during preparation. Elongation needs a real
+# scratch image. Sodium convolution needs a second complex FFT plane.
+_prepare_edge_blur!(ws, ::NoPreparedFourPupilLGS) = nothing
+
+function _prepare_edge_blur!(ws, ::Union{PreparedFourPupilElongation,NoSodiumLayerProfileStyle})
+    isempty(ws.temp) && (ws.temp = similar(ws.intensity, size(ws.focal_field)))
+    isempty(ws.scratch) && (ws.scratch = similar(ws.temp))
+    return nothing
+end
+
+function _prepare_edge_blur!(ws, ::Union{PreparedFourPupilSodiumLayerProfile,SampledSodiumLayerProfileStyle})
+    isempty(ws.temp) && (ws.temp = similar(ws.intensity, size(ws.focal_field)))
+    isempty(ws.fft_buffer) && (ws.fft_buffer = similar(ws.focal_field))
+    return nothing
+end
+
+ensure_bi_o_edge_lgs_kernel!(style::NoSodiumLayerProfileStyle, wfs, pupil, src) =
+    _prepare_edge_blur!(bi_o_edge_propagation_workspace(wfs), style)
 @inline ensure_bi_o_edge_lgs_kernel!(::SampledSodiumLayerProfileStyle, wfs::BiOEdgeWFS, pupil::PupilFunction, src::LGSSource) =
     ensure_lgs_kernel!(wfs, pupil, src)
 
@@ -300,115 +357,32 @@ end
     return propagation.temp
 end
 
-function build_bi_o_edge_masks!(wfs::BiOEdgeWFS)
-    masks = bi_o_edge_propagation_workspace(wfs).bi_o_edge_masks
-    copyto!(masks, host_bi_o_edge_masks(wfs))
-    return masks
-end
-
-function host_bi_o_edge_masks(wfs::BiOEdgeWFS)
-    propagation = bi_o_edge_propagation_workspace(wfs)
-    T = eltype(propagation.intensity)
-    n = size(propagation.bi_o_edge_masks, 1)
-    host = Array{Complex{T}}(undef, n, n, 4)
-    build_bi_o_edge_masks_host!(host, wfs)
-    return host
-end
-
-function build_bi_o_edge_masks_host!(masks::AbstractArray{Complex{T},3}, wfs::BiOEdgeWFS) where {T<:AbstractFloat}
-    n = size(masks, 1)
-    half = n ÷ 2
-    bw = zeros(T, n)
-    bw[1:half] .= one(T)
-    r = round(Int, wfs.front_end.amplitude_mask.diffraction_padding * wfs.front_end.amplitude_mask.grey_width)
-    if r > 0
-        gradient = vcat(segment_values(one(T), T(0.5), r), segment_values(T(0.5), zero(T), r))
-        lo = max(1, half - r + 1)
-        hi = min(n, half + r)
-        bw[lo:hi] .= gradient[1:(hi - lo + 1)]
-    end
-    X = repeat(reshape(bw, 1, :), n, 1)
-    A = sqrt.(X)
-    if wfs.front_end.amplitude_mask.grey_length !== false
-        r_grey = wfs.front_end.amplitude_mask.diffraction_padding
-        r_length = round(Int, r_grey * wfs.front_end.amplitude_mask.grey_length)
-        top_stop = max(1, half - r_length)
-        bot_start = min(n + 1, half + r_length + 1)
-        if top_stop >= 1
-            A[1:top_stop, 1:half] .= one(T)
-            A[1:top_stop, half+1:end] .= zero(T)
-        end
-        if bot_start <= n
-            A[bot_start:end, 1:half] .= one(T)
-            A[bot_start:end, half+1:end] .= zero(T)
-        end
-    end
-    B = sqrt.(max.(zero(T), one(T) .- A .^ 2))
-    C = permutedims(A)
-    D = permutedims(B)
-    @views begin
-        masks[:, :, 1] .= complex.(A, zero(T))
-        masks[:, :, 2] .= complex.(B, zero(T))
-        masks[:, :, 3] .= complex.(C, zero(T))
-        masks[:, :, 4] .= complex.(D, zero(T))
-    end
-    return masks
-end
-
-segment_values(a::T, b::T, n::Int) where {T<:AbstractFloat} =
-    n == 1 ? reshape(fill(a, 1), :) : range(a, b; length=n)
-
-function _build_bi_o_edge_masks!(::ScalarCPUStyle, masks::AbstractArray{Complex{T},3}, ::Type{T}) where {T<:AbstractFloat}
-    one_c = complex(one(T), zero(T))
-    zero_c = complex(zero(T), zero(T))
-    n = size(masks, 1)
-    half = n ÷ 2
-    @inbounds for i in 1:n, j in 1:n
-        left = j <= half
-        top = i <= half
-        masks[i, j, 1] = left ? one_c : zero_c
-        masks[i, j, 2] = left ? zero_c : one_c
-        masks[i, j, 3] = top ? one_c : zero_c
-        masks[i, j, 4] = top ? zero_c : one_c
-    end
-    return masks
-end
-
-function _build_bi_o_edge_masks!(style::AcceleratorStyle, masks::AbstractArray{Complex{T},3}, ::Type{T}) where {T<:AbstractFloat}
-    n = size(masks, 1)
-    half = n ÷ 2
-    one_c = complex(one(T), zero(T))
-    zero_c = complex(zero(T), zero(T))
-    launch_kernel!(style, bi_o_edge_masks_kernel!, masks, one_c, zero_c, half, n; ndrange=(n, n))
-    return masks
-end
-
 function ensure_bi_o_edge_buffers!(wfs::BiOEdgeWFS, pad::Int, pupil::PupilFunction)
     propagation = bi_o_edge_propagation_workspace(wfs)
     acquisition = bi_o_edge_acquisition_products(wfs)
-    if size(propagation.field) != (pad, pad)
+    if size(propagation.focal_field) != (pad, pad)
         propagation.revision += UInt(1)
-        propagation.field = similar(propagation.field, pad, pad)
+        propagation.field = similar(propagation.field, size(pupil.opd))
         propagation.focal_field = similar(propagation.focal_field, pad, pad)
         propagation.pupil_field = similar(propagation.pupil_field, pad, pad)
-        propagation.bi_o_edge_masks = similar(propagation.bi_o_edge_masks,
-            pad, pad, 4)
+        propagation.bi_o_edge_masks = _edge_masks(propagation.focal_field,
+            wfs.front_end.amplitude_mask)
         propagation.phasor = Optics._fraunhofer_centering_phases(propagation.field, pad)
         propagation.intensity = similar(propagation.intensity,
             2 * pad, 2 * pad)
-        propagation.temp = similar(propagation.temp, pad, pad)
-        propagation.scratch = similar(propagation.scratch, pad, pad)
+        propagation.temp = similar(propagation.temp, 0, 0)
+        propagation.scratch = similar(propagation.scratch, 0, 0)
         acquisition.frame = similar(acquisition.frame, 2 * pad, 2 * pad)
         propagation.asterism_stack = similar(propagation.asterism_stack,
             2 * pad, 2 * pad, propagation.asterism_capacity)
-        propagation.fft_buffer = similar(propagation.fft_buffer, pad, pad)
+        propagation.fft_buffer = wfs.front_end.amplitude_mask.psf_centering ?
+            similar(propagation.field, 0, 0) : similar(propagation.focal_field)
         propagation.fft_plan = plan_fft_backend!(propagation.focal_field)
         propagation.ifft_plan = plan_ifft_backend!(propagation.pupil_field)
         propagation.lgs_kernel_fft = similar(propagation.focal_field,
             eltype(propagation.focal_field), 0, 0)
         propagation.lgs_kernel_tag = UInt(0)
         propagation.effective_resolution = pad
-        build_bi_o_edge_masks!(wfs)
     end
     return wfs
 end

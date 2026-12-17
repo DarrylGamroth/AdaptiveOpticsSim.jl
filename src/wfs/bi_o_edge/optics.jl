@@ -23,23 +23,18 @@ end
 
 # Share Fₖ = fft(Eₖ) across the four masks. Each detector quadrant receives
 # Σₖ |ifft(Mᵦ Fₖ)|², with any LGS blur applied before accumulation.
-function _bi_o_edge_points!(modulate!::F, out, front_end, resolution,
+function _bi_o_edge_points!(incident::F, out, front_end, resolution,
         lgs, execute!::E) where {F,E}
     ws = bi_o_edge_propagation_workspace(front_end)
     centered = front_end.amplitude_mask.psf_centering
     pad = size(ws.focal_field, 1)
     active = div(pad - resolution, 2) .+ (1:resolution)
-    pupil = view(ws.focal_field, active, active)
     spectrum = centered ? ws.focal_field : ws.fft_buffer
     # The other FFT buffer is free for convolution until the next tilt.
     buffer = centered ? ws.fft_buffer : ws.focal_field
     fill!(out, zero(eltype(out)))
     for point in 1:modulation_point_count(front_end.modulation)
-        fill!(ws.focal_field, zero(eltype(ws.focal_field)))
-        modulate!(pupil, point)
-        if centered
-            pupil .*= view(Optics._CenteringPhasor(ws.phasor), active, active)
-        end
+        _prepare_focal_fft_input!(ws.focal_field, incident(point), active, ws.phasor, centered)
         execute!(ws.focal_field, ws.fft_plan)
         centered || fftshift2d!(spectrum, ws.focal_field)
         for branch in 1:4
@@ -59,8 +54,8 @@ function _bi_o_edge_pupil_intensity!(out, front_end, pupil, scale, cycles, lgs,
     phase = _pupil_phase!(ws, pupil.opd, cycles)
     modulation = front_end.modulation
     return _bi_o_edge_points!(out, front_end, size(pupil.opd, 1),
-            lgs, execute!) do dest, point
-        _modulated_pupil_field!(dest, pupil.amplitude, phase, modulation, point, scale)
+            lgs, execute!) do point
+        _modulated_pupil_field(pupil.amplitude, phase, modulation, point, scale)
     end
 end
 
@@ -82,10 +77,11 @@ function _bi_o_edge_profile(wfs, pupil, src::LGSSource)
     return (; style, wfs, src)
 end
 
-function apply_lgs_elongation!(::NoSodiumLayerProfileStyle,
+function apply_lgs_elongation!(style::NoSodiumLayerProfileStyle,
     intensity::AbstractMatrix{T}, wfs::BiOEdgeWFS, ::PupilFunction,
     src::LGSSource) where {T<:AbstractFloat}
     propagation = bi_o_edge_propagation_workspace(wfs)
+    _prepare_edge_blur!(propagation, style)
     propagation.elongation_kernel = apply_elongation!(
         intensity,
         lgs_elongation_factor(src),
@@ -113,6 +109,7 @@ end
 
 function ensure_lgs_kernel!(wfs::BiOEdgeWFS, pupil::PupilFunction, src::LGSSource)
     propagation = bi_o_edge_propagation_workspace(wfs)
+    _prepare_edge_blur!(propagation, sodium_layer_profile_style(src))
     return _ensure_four_pupil_lgs_kernel!(wfs, pupil, src, propagation,
         propagation.fft_buffer)
 end

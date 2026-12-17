@@ -258,8 +258,8 @@ function _pyramid_native_rate!(front_end::PyramidOpticalFrontEnd, input::Electri
             launch, execute_fft!)
     end
 
-    return _pyramid_points!(out, front_end, resolution, front_end.modulation) do dest, point
-        _modulated_electric_field!(dest, input.values, front_end.modulation, point)
+    return _pyramid_points!(out, front_end, resolution, front_end.modulation) do point
+        _modulated_electric_field(input.values, front_end.modulation, point)
     end
 end
 

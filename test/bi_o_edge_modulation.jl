@@ -1,3 +1,17 @@
+# Independent dense reference for a sharp split and for a six-pixel
+# transition ending four rows either side of the center.
+function reference_edge_masks(::Type{T}, n, grey) where {T}
+    half = n ÷ 2
+    transmission = T[j <= half for i in 1:n, j in 1:n]
+    if grey
+        ramp = T[1, 0.75, 0.5, 0.5, 0.25, 0]
+        transmission[half-3:half+4, half-2:half+3] .= transpose(ramp)
+    end
+    a = sqrt.(transmission)
+    b = sqrt.(one(T) .- transmission)
+    return cat(a, b, transpose(a), transpose(b); dims=3)
+end
+
 # Compute each tilt explicitly on the host with a dense phase and a full FFT.
 # Keep the four masks distinct so a swapped tile or a stale spectrum is visible.
 function dense_edge_reference(field, policy, masks, centered)
@@ -42,17 +56,20 @@ function check_edge_replay(rate, input, plan, stats, expected, cleared, rtol)
             WavefrontSensors.enqueue_wfs_optical_products!(rate, input, plan)
         end
     end
+    GC.gc(true)
     for (values, reference) in ((zero(original), cleared), (original, expected))
         copyto!(storage, values)
         fill!(rate.values, NaN)
         Backends.synchronize_backend!(style)
-        edge_replay!(graph, context)
+        GC.@preserve plan edge_replay!(graph, context)
         actual = Array(rate.values)
         @test all(isfinite, actual)
         @test actual ≈ reference rtol=rtol
     end
     calls = stats.alloc_count
-    @test (@allocated edge_replay!(graph, context)) == 0
+    GC.@preserve plan begin
+        @test (@allocated edge_replay!(graph, context)) == 0
+    end
     @test stats.alloc_count == calls
 end
 
@@ -69,12 +86,22 @@ function check_edge_modulation(backend, stats=nothing)
         field = ElectricField(pupil, source; T)
         copyto!(field.values, incident)
         path = ((1.3, 0.7, 0.0), (-0.4, 1.1, 2.0), (-0.9, -0.5, 1.0))
+        grey = centered
         sensor = BiOEdgeWFS(tel; pupil_samples=n, psf_centering=centered,
+            grey_width=grey ? 1.5 : 0, grey_length=grey ? 2 : false,
             user_modulation_path=path, T, backend)
         modulation = sensor.front_end.modulation
         @test modulation isa Optics.PreparedSeparableFocalPlaneModulation
         ws = sensor.front_end.propagation.workspace
-        masks = Array(ws.bi_o_edge_masks)
+        @test size(ws.field) == (n, n)
+        @test isempty(ws.asterism_stack)
+        @test isempty(ws.temp) && isempty(ws.scratch)
+        @test isempty(ws.fft_buffer) == centered
+        masks = reference_edge_masks(T, 2n, grey)
+        @test size(ws.bi_o_edge_masks.profiles) == (2n, 2)
+        if isnothing(stats)
+            @test Array(ws.bi_o_edge_masks) ≈ masks rtol=2eps(T)
+        end
         expected = dense_edge_reference(incident, modulation.policy, masks, centered)
         rtol = T === Float32 ? 3e-5 : 2e-12
         for (input, src) in ((pupil, source), (field, nothing))

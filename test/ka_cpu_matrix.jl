@@ -1431,20 +1431,6 @@ end
 
     end
 
-    @testset "Bi-O-edge kernels" begin
-        tel = Telescope(resolution=16, diameter=8.0, central_obstruction=0.0)
-        wfs = BiOEdgeWFS(tel; pupil_samples=4)
-        propagation = WavefrontSensors.bi_o_edge_propagation_workspace(wfs)
-
-        scalar_masks = similar(propagation.bi_o_edge_masks)
-        ka_masks = similar(propagation.bi_o_edge_masks)
-        WavefrontSensors._build_bi_o_edge_masks!(SCALAR_CPU_STYLE, scalar_masks, Float64)
-        WavefrontSensors._build_bi_o_edge_masks!(KA_CPU_STYLE, ka_masks, Float64)
-        mark_ka_cpu_kernel!(:bi_o_edge_masks_kernel!)
-        @test ka_cpu_close(ka_masks, scalar_masks)
-
-    end
-
     @testset "Elongation kernel" begin
         intensity = reshape(collect(range(0.0, 1.0; length=64)), 8, 8)
         scalar_intensity = copy(intensity)

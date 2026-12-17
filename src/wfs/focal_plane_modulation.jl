@@ -78,20 +78,32 @@ end
 
 # Eₖ = √flux √wₖ A exp(i tiltₖ) exp(2πi OPD/λ). Apply √wₖ once so
 # the corresponding intensity contributes wₖ |E|².
-@inline function _modulated_pupil_field!(out, amplitude, phase, modulation, point,
+@inline function _modulated_pupil_field(amplitude, phase, modulation, point,
         amplitude_scale)
     weight = modulation.amplitude_weights[point]
     tilt = _modulation_tilt(modulation, point)
-    @. out = amplitude_scale * weight * amplitude * tilt * phase
-    return out
+    return Base.broadcasted(*, amplitude_scale, weight, amplitude, tilt, phase)
 end
 
 # An incident electric field already contains its amplitude and OPD phase.
-@inline function _modulated_electric_field!(out, field, modulation, point)
+@inline function _modulated_electric_field(field, modulation, point)
     weight = modulation.amplitude_weights[point]
     tilt = _modulation_tilt(modulation, point)
-    @. out = weight * field * tilt
-    return out
+    return Base.broadcasted(*, weight, field, tilt)
+end
+
+# Materialize the weighted pupil only at the FFT input. The previous
+# spectrum also occupies the padding, so it must be cleared on every tilt.
+function _prepare_focal_fft_input!(field, pupil, active, phasor, centered)
+    fill!(field, zero(eltype(field)))
+    dest = view(field, active, active)
+    if centered
+        center = view(Optics._CenteringPhasor(phasor), active, active)
+        @. dest = pupil * center
+    else
+        dest .= pupil
+    end
+    return field
 end
 
 function _enqueue_binned_rate!(output, native, factor)
@@ -323,7 +335,7 @@ function prepare_four_pupil_lgs(::SampledSodiumLayerProfileStyle, source::LGSSou
         throw(WFSPreparationError(:wfs_optics, :plane_metadata,
             "LGS pupil input requires equal metric sampling on both axes"))
     propagation = four_pupil_propagation_workspace(front_end)
-    pad = size(propagation.field, 1)
+    pad = size(propagation.focal_field, 1)
     pupil_diameter = metadata.sampling[1] * resolution
     padding = pad / resolution
     pixel_scale = lgs_pixel_scale(pupil_diameter, padding, wavelength_m)

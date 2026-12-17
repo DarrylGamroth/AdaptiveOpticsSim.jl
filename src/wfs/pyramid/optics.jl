@@ -64,16 +64,21 @@ function _build_pyramid_mask!(::ScalarCPUStyle, mask::AbstractMatrix{Complex{T}}
     return mask
 end
 
-function _pyramid_forward!(ws, pupil, active, centered)
+# On the CPU, separating modulation and centering gives faster loops.
+# The inverse FFT destination is idle until the forward transform finishes.
+function _pyramid_fft_pupil(::ScalarCPUStyle, scratch, active, incident)
+    pupil = view(scratch, active, active)
+    pupil .= incident
+    return pupil
+end
+
+_pyramid_fft_pupil(::AcceleratorStyle, scratch, active, incident) = incident
+
+function _pyramid_forward!(ws, incident, active, centered)
     points = _pyramid_point_storage(ws)
-    fill!(points.focal_field, zero(eltype(points.focal_field)))
-    dest = view(points.focal_field, active, active)
-    if centered
-        phase = view(Optics._CenteringPhasor(ws.phasor), active, active)
-        @. dest = pupil * phase
-    else
-        copyto!(dest, pupil)
-    end
+    style = execution_style(points.focal_field)
+    pupil = _pyramid_fft_pupil(style, points.pupil_field, active, incident)
+    _prepare_focal_fft_input!(points.focal_field, pupil, active, ws.phasor, centered)
     columns = points.column_fft
     if !isnothing(columns) && columns.active == active
         execute_fft_plan!(view(points.focal_field, :, active), columns.first_axis)
@@ -87,18 +92,14 @@ end
 # For each weighted pupil Eₖ, propagate through the focal mask M.
 # I = Σₖ |ifft(M .* fft(Eₖ))|². Centering is handled in _pyramid_forward!
 # or with an explicit shift of the spectrum. Only intensities add here.
-function _pyramid_points!(modulate!::F, out, front_end, resolution, modulation) where {F}
+function _pyramid_points!(incident::F, out, front_end, resolution, modulation) where {F}
     ws = pyramid_propagation_workspace(front_end)
     points = _pyramid_point_storage(ws)
     centered = front_end.phase_mask.psf_centering
-    active = div(size(points.field, 1) - resolution, 2) .+ (1:resolution)
-    # The forward FFT consumes the modulated pupil before the inverse FFT
-    # needs its destination. The unmodulated OPD phase stays in points.field.
-    pupil = view(points.pupil_field, active, active)
+    active = div(size(points.focal_field, 1) - resolution, 2) .+ (1:resolution)
     fill!(out, zero(eltype(out)))
     for point in 1:modulation_point_count(modulation)
-        modulate!(pupil, point)
-        spectrum = _pyramid_forward!(ws, pupil, active, centered)
+        spectrum = _pyramid_forward!(ws, incident(point), active, centered)
         if centered
             @. points.pupil_field = spectrum * ws.pyramid_mask
         else
@@ -191,8 +192,8 @@ function _pyramid_pupil_intensity!(out, front_end, pupil, modulation,
     end
 
     phase = _pupil_phase!(_pyramid_point_storage(propagation), pupil.opd, opd_to_cycles)
-    return _pyramid_points!(out, front_end, resolution, modulation) do dest, point
-        _modulated_pupil_field!(dest, pupil.amplitude, phase, modulation,
+    return _pyramid_points!(out, front_end, resolution, modulation) do point
+        _modulated_pupil_field(pupil.amplitude, phase, modulation,
             point, amplitude_scale)
     end
 end
@@ -239,7 +240,6 @@ function pyramid_modulation_frame!(out::AbstractMatrix{T}, wfs::PyramidWFS, pupi
         throw(DimensionMismatchError("modulation frame size must match pyramid sampling"))
     end
     active = div(pad - n, 2) .+ (1:n)
-    modulated = view(propagation.pupil_field, active, active)
     modulation = pyramid_operating_modulation(wfs)
     amp_scale, cycles = _square_pupil_scales(pupil, src, T)
     phase = _pupil_phase!(propagation, pupil.opd, cycles)
@@ -247,7 +247,7 @@ function pyramid_modulation_frame!(out::AbstractMatrix{T}, wfs::PyramidWFS, pupi
 
     fill!(out, zero(T))
     for p in 1:modulation_point_count(modulation)
-        _modulated_pupil_field!(modulated, amplitude, phase,
+        modulated = _modulated_pupil_field(amplitude, phase,
             modulation, p, amp_scale)
         centered = wfs.front_end.phase_mask.psf_centering
         _pyramid_forward!(propagation, modulated, active, centered)

@@ -33,10 +33,9 @@ if backend == "cpu" && experiment == "--paired"
     function W._pyramid_pupil_intensity!(out, front, pupil,
             modulation::O.PreparedFocalPlaneModulation, scale, cycles,
             launch::L, execute!::F) where {L,F}
-        return W._pyramid_points!(out, front, size(pupil.opd, 1), modulation) do dest, k
-            weight = modulation.amplitude_weights[k]
-            @views @. dest = scale * weight * pupil.amplitude *
-                modulation.phases[:, :, k] * cispi(cycles * pupil.opd)
+        return W._pyramid_points!(out, front, size(pupil.opd, 1), modulation) do k
+            phase = Base.broadcasted(cispi, Base.broadcasted(*, cycles, pupil.opd))
+            return W._modulated_pupil_field(pupil.amplitude, phase, modulation, k, scale)
         end
     end
 end
