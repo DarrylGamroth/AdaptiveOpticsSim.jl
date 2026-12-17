@@ -1,12 +1,16 @@
-# One process per queue policy. Use the existing AMD-capable clocked replay
+# One process per backend. Use the existing clocked replay
 # for the dual-camera case, with its original command and timestamp checks.
 using SHA, FITSIO
-import AMDGPU
 const directory = pop!(ARGS)
-@assert first(ARGS) == "amdgpu"
 include("../../../cuda/instruments/clocked_exposures.jl")
 
+const on_host = BACKEND == "cpu"
+const execution = on_host ? StreamGraphExecution() : CapturedGraphExecution()
+allocation_counts() = on_host ? (0, 0) : (AllocStats.alloc_count, AllocStats.alloc_bytes)
+refresh_stamp() = BACKEND == "amdgpu" ? AMDGPU.memory_stats().last_updated : 0
+
 function captured(graph)
+    on_host && return 0
     n = captured_graph_node_count(graph)
     @assert n == length(graph.nodes) > 0
     return n
@@ -18,6 +22,9 @@ function product!(io, label, name, input)
     digest = bytes2hex(sha256(reinterpret(UInt8, vec(x))))
     println(io, join((label, name, eltype(x), join(size(x), 'x'),
         sum(Float64, abs.(x)), digest), ','))
+    if get(ENV, "SAVE_PRODUCTS", "0") == "1"
+        write(joinpath(directory, "$label-$name.bin"), x)
+    end
     return x
 end
 
@@ -31,21 +38,25 @@ end
 
 function time_blocks!(step!::F, verify!::G, io, label, nodes, count) where {F,G}
     times = zeros(Int, count)
-    stats = AMDGPU.memory_stats()
     GC.gc(true)
     record_block!(times, step!)
     verify!(count)
     # Compile the allocation probe too, before collecting the paired blocks.
     @allocated record_block!(times, step!)
     verify!(count)
+    if get(ENV, "COORDINATED", "0") == "1"
+        println("READY ", label)
+        flush(stdout)
+        @assert readline() == "run"
+    end
     for block in 1:4
-        last_update = stats.last_updated
-        calls, bytes = AllocStats.alloc_count, AllocStats.alloc_bytes
+        last_update = refresh_stamp()
+        calls, bytes = allocation_counts()
         start = time_ns()
         host = @allocated record_block!(times, step!)
         stop = time_ns()
-        events, device = AllocStats.alloc_count - calls, AllocStats.alloc_bytes - bytes
-        refresh = last_update != stats.last_updated
+        events, device = allocation_counts() .- (calls, bytes)
+        refresh = last_update != refresh_stamp()
         verify!(count)
         for (i, ns) in pairs(times)
             println(io, join((label, block, i, nodes, start, stop, ns, host, events,
@@ -55,6 +66,11 @@ function time_blocks!(step!::F, verify!::G, io, label, nodes, count) where {F,G}
         println(label, " block ", block, " median ", median(times) / 1e6,
             " ms, host=", host, ", device=", device, ", refresh=", refresh)
         flush(stdout)
+    end
+    if get(ENV, "COORDINATED", "0") == "1"
+        println("DONE ", label)
+        flush(stdout)
+        @assert readline() == "next"
     end
 end
 
@@ -95,7 +111,7 @@ function sensor_trial(io, checks, label, target)
     path, plant = configured(joinpath(SIMULATIONS, name))
     model = get(plant, "graph", "production")
     system = IC.prepare_system(path; settings=plant["settings"], simulation_graph=model,
-        target, execution=CapturedGraphExecution())
+        target, execution)
     names = if label == "gpi2"
         (:photon_rate, :frame, :pupil_opd, :detector_frame, :science_relay_intensity)
     elseif label == "classic"
@@ -110,7 +126,7 @@ function camera_trial(io, checks, label, target)
     path, _ = configured(joinpath(SIMULATIONS, "cal2"))
     branch = replace(label, "cal2-" => "")
     graph = IC.prepare_system(path; simulation_graph=branch,
-        target, execution=CapturedGraphExecution()).graph
+        target, execution).graph
     n = size(graph_input(graph, :pupil_amplitude), 1)
     x = ((1:n) .- (n + 1) / 2) ./ n
     amplitude = Float32.(hypot.(x, transpose(x)) .< 0.5)
@@ -154,11 +170,13 @@ function exposure_trial(io, checks, label, target)
 end
 
 function main()
-    @assert Threads.nthreads() == 1 && AMDGPU.EAGER_GC[]
+    @assert Threads.nthreads() == 1
+    BACKEND == "amdgpu" && @assert AMDGPU.EAGER_GC[]
     BLAS.set_num_threads(1)
     Backends.set_fft_provider_threads!(1)
-    target = Backends.compute_device(AMDGPU.zeros(Float32, 1))
-    @show getpid() VERSION pkgversion(AMDGPU) pkgdir(AdaptiveOpticsSim) AMDGPU.device()
+    target = on_host ? CPU : Backends.compute_device(DeviceArray(zeros(Float32, 1)))
+    @show getpid() VERSION BACKEND pkgdir(AdaptiveOpticsSim)
+    on_host || @show pkgversion(Accelerator) Accelerator.device()
     for label in split(ENV["CASES"], ',')
         println("Preparing ", label)
         flush(stdout)
@@ -170,10 +188,12 @@ function main()
             end
         end
         GC.gc(true)
-        AMDGPU.reclaim()
+        on_host || Accelerator.reclaim()
         println("Verified ", label)
         flush(stdout)
     end
 end
 
-main()
+if abspath(PROGRAM_FILE) == @__FILE__
+    main()
+end
