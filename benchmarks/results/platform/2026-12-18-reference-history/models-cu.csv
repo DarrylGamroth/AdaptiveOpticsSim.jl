@@ -1,0 +1,13 @@
+arm,method,penalty,negative_pixels,relative_arithmetic
+low,mean,0.0,0,0.0
+low,current,100.0,0,0.0
+low,history,10.0,0,0.0
+low,commands,10.0,0,0.0
+f,mean,0.0,0,0.0
+f,current,1.0,0,0.0
+f,history,1.0,0,0.0
+f,commands,1.0,0,0.0
+u,mean,0.0,0,0.0
+u,current,1.0,0,0.0
+u,history,1.0,0,0.0
+u,commands,1.0,0,0.0

@@ -9,7 +9,7 @@ function score_windows(io, traces, seed, branch, method, blocks, kind)
             time_s = (phase_offset(seed) + t * SAMPLES) * period_s
             fit = window_fit(view(blocks, t-width+1:t), branch, kind, time_s)
             # Only the synthetic reference has a nonzero noiseless null.
-            bias = method == :telemetry ? last(fit.null) : 0.0
+            bias = length(fit.null) == TRIALS + 1 ? last(fit.null) : 0.0
             return (; fit..., null=fit.null[1:TRIALS], bias)
         end
         metrics = window_scores(results)
@@ -26,7 +26,7 @@ function score_windows(io, traces, seed, branch, method, blocks, kind)
     end
 end
 
-function score_tracks(label, scratch, folder)
+function score_tracks(label, scratch, folder; methods=METHODS)
     open(joinpath(folder, "scores-$label.csv"), "w") do io
         open(joinpath(folder, "estimates-$label.csv"), "w") do traces
             head = "seed,camera,method,kind,width_ms"
@@ -35,7 +35,7 @@ function score_tracks(label, scratch, folder)
             for seed in TEST, branch in (:low, :scc)
                 data = [deserialize(joinpath(scratch, "projection-$label-$seed-$i-$branch.bin"))
                     for i in 1:BLOCKS]
-                for method in METHODS, kind in (:fixed, :drift)
+                for method in methods, kind in (:fixed, :drift)
                     blocks = [b[method] for b in data]
                     score_windows(io, traces, seed, branch, method, blocks, kind)
                 end

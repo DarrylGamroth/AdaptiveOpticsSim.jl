@@ -20,10 +20,10 @@ function check_predictions(scratch, folder)
     end
 end
 
-function check_recovery(folder)
+function check_recovery(folder; methods=METHODS)
     rows(label) = split.(readlines(joinpath(folder, "scores-$label.csv"))[2:end], ',')
     cpu = rows("cpu")
-    expected = length(TEST) * 2 * length(METHODS) * (length(PREFIXES) + length(DRIFT_WIDTHS))
+    expected = length(TEST) * 2 * length(methods) * (length(PREFIXES) + length(DRIFT_WIDTHS))
     @assert length(cpu) == expected == length(unique(row[1:5] for row in cpu))
     open(joinpath(folder, "parity.csv"), "w") do io
         println(io, "backend,rows,max_clean_delta_nm,max_scaled_delta,max_projection_error")

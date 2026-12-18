@@ -30,7 +30,8 @@ function controller(root)
 end
 
 function corrected_frames(g, ctrl, support, folder; warm=128, count=320,
-        record_residual=(step, residual) -> nothing)
+        record_residual=(step, residual) -> nothing,
+        record_command=(step, w, t, tilt) -> nothing)
     (; regions, selected, background, flat, K, bias, W, reverse_woofer, T, R, select, tip, subtract, filter) = ctrl
     command = zeros(Float32, size(K, 1))
     previous = zeros(Float32, 2)
@@ -68,6 +69,8 @@ function corrected_frames(g, ctrl, support, folder; warm=128, count=320,
             t = T * (select * command)
             wc = clamp.(w, -3.4f-6, 3.4f-6)
             tc = clamp.(t, -1f-6, 1f-6)
+            # This command enters the plant at the next step.
+            i >= warm && i < warm + count && record_command(i - warm + 1, wc, tc, tilt)
             command .+= reverse_woofer * (wc - w) + transpose(select) * (R * (tc - t))
             for (name, cmd) in ((:woofer, wc), (:tweeter, tc), (:tiptilt, tilt))
                 AlgorithmGraphs.copyto_graph_input!(g, name, cmd)
