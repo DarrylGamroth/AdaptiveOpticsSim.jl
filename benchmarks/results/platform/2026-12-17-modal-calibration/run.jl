@@ -30,7 +30,7 @@ include("holdouts.jl")
 include("validation.jl")
 include("paired.jl")
 include("replay.jl")
-include("solvers.jl")
+include("dense.jl")
 using TOML
 
 function main(device, sync, backend, root, scratch, out, folder)
@@ -106,6 +106,6 @@ else
         replay_cases(reg, basis, frames[1:60], caldir, (128,), folder, backend)
     end
     map_errors(device, folder, scratch, backend, caldir, sizes)
-    solver_study(device, sync, folder, backend, deserialize(joinpath(scratch, "sp.bin")),
+    dense_study(device, sync, folder, backend, deserialize(joinpath(scratch, "sp.bin")),
         scratch, caldir, (28, 156, 540, 1411))
 end

@@ -73,5 +73,5 @@ function measured_bundle(source, config, out)
     @assert isempty(files)
     open(io -> TOML.print(io, doc), joinpath(out, "spiderman-config.toml"), "w")
     println("orders ", size(M), " hidden ", size(joint.hidden), " low ", size(L))
-    return (; low, high, fitted, D, L, M, A, gain, decoded, target, fit, project=analysis * fitted)
+    return (; low, high, fitted, D, L, M, A, gain, decoded, target, fit)
 end

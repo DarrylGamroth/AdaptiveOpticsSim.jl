@@ -24,18 +24,8 @@ include("fit.jl")
     @test_throws ArgumentError smooth_modes([0 0; 0 1; 3 3])
 end
 
-include("solvers.jl")
 include("replay.jl")
 @testset "Reconstruction and bounded replay" begin
-    D = [1.0 0; 0 2; 0 1]
-    y = [0.2, -0.3, 0.5]
-    for λ in (0.0, 0.4)
-        scale = inv.(sqrt.(vec(sum(abs2, D; dims=1)) .+ λ^2))
-        work = (; r=zero(y), q=zero(y), z=zero(scale), p=zero(scale),
-            direction=zero(scale), scale)
-        got = cgls!(zero(scale), D, y, λ^2, work, 2)
-        @test got ≈ (D' * D + λ^2 * I) \ (D' * y)
-    end
     a = zeros(2)
     @test integrate!(a, [1.0 0; 0 -1], [6.0, 2.0]) == (6.0, 1)
     @test a ≈ [-0.2, 0.1]

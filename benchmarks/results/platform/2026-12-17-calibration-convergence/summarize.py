@@ -89,7 +89,7 @@ for path in sorted(root.rglob("*.csv")):
             assert len(rows) == 3
             print(path.relative_to(root), k, arm,
                   *(round(median(float(r[f]) for r in rows), 2)
-                    for f in ("dense_us", "active_us", "sparse_us", "cgls_us")))
+                    for f in ("dense_us", "active_us", "sparse_us")))
     elif path.name == "pixels.csv":
         for key, rows in groups(path, "instrument", "branch", "modes").items():
             print(path.name, *key, rows[0]["kept"], rows[0]["original"],

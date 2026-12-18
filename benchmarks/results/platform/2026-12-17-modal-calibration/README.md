@@ -1,5 +1,9 @@
 # Representative SPIDERS and CAL2 calibrations
 
+The historical iterative comparison is reproducible at revision `4b1c8c7e`.
+Current scripts omit that experiment and retain its recorded timings.
+
+
 **Keep correction disabled for the proposed CAL2 maps.** The existing eight
 modes exercise the interface. The larger experiments below measure physical
 capacity, recovery and contrast. None meets the 5% reconstruction requirement

@@ -11,12 +11,6 @@ include("solvers.jl")
     y = Float32[5, 6, 2, 0.3]
     expected = [3.0]
     @test result.K * y ≈ expected
-    forward = Float32.(D)
-    scratch = (; residual=similar(y), p=zeros(Float32, 2), q=similar(y),
-        z=zeros(Float32, 2), invnorm=Float32[inv(sqrt(2)), inv(sqrt(5))])
-    x = similar(scratch.p)
-    @test iterative!(x, forward, y, 2:2, expected, scratch) == 2
-    @test x ≈ [2, 3] rtol=1e-5
     G = [1.0 0.25; 0.125 1.0]
     K = fit_branch(D, 1:2, 1e-4).K
     @test sum((G' * G) .* (K * K')) ≈ sum(norm(G * column)^2 for column in eachcol(K))

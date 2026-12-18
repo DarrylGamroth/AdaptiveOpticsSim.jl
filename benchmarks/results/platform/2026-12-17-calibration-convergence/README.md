@@ -1,5 +1,9 @@
 # CAL2 and SPIDERS calibration convergence
 
+The historical iterative comparison is reproducible at revision `4b1c8c7e`.
+Current scripts omit that experiment and retain its recorded timings.
+
+
 The two eight-mode calibrations recover their original test signals.
 Their behavior diverges with broader wavefront structure.
 

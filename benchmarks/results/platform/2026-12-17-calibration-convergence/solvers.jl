@@ -1,36 +1,5 @@
 using SparseArrays
 
-# Right-scaled CGLS. Work on D and its adjoint directly. Stop against the
-# known offline answer to give iteration an optimistic accuracy comparison.
-function iterative!(x, D, y, owned, exact, scratch)
-    (; residual, p, q, z, invnorm) = scratch
-    fill!(x, 0)
-    copyto!(residual, y)
-    mul!(z, transpose(D), residual)
-    z .*= invnorm
-    copyto!(p, z)
-    gamma = dot(z, z)
-    tol = 1e-3 * norm(exact)
-    for iter in 1:2length(x)
-        z .= p .* invnorm
-        mul!(q, D, z)
-        alpha = gamma / dot(q, q)
-        x .+= alpha .* z
-        residual .-= alpha .* q
-        error2 = 0.0
-        @inbounds for j in eachindex(owned)
-            error2 += abs2(x[owned[j]] - exact[j])
-        end
-        sqrt(error2) <= tol && return iter
-        mul!(z, transpose(D), residual)
-        z .*= invnorm
-        next = dot(z, z)
-        p .= z .+ (next / gamma) .* p
-        gamma = next
-    end
-    return 0
-end
-
 function elapsed(run!::F, n) where {F}
     start = time_ns()
     for _ in 1:n
@@ -75,11 +44,6 @@ function evaluate_solver(io, s, data, k, arm)
     response_loss = norm(transpose(approx - compact) * D) / sqrt(length(owned))
     short = zeros(Float32, length(owned))
     output = zeros(Float32, k)
-    x = similar(output)
-    forward = Float32.(D)
-    scratch = (; residual=zeros(Float32, length(pixels)), p=similar(x),
-        q=zeros(Float32, length(pixels)), z=similar(x),
-        invnorm=Float32.(inv.(sqrt.(vec(sum(abs2, D; dims=1))))))
     rng = Xoshiro(20261217)
     for trial in 1:3
         y = noisy_measurement(rng, data, pixels)
@@ -91,7 +55,6 @@ function evaluate_solver(io, s, data, k, arm)
             copyto!(output, first(owned), short, 1, length(owned))
         end
         sparse! = () -> mul!(short, transpose(sparse_map), y)
-        solve! = () -> iterative!(x, forward, y, owned, exact, scratch)
         dense!()
         baseline = copy(output)
         active!()
@@ -99,20 +62,18 @@ function evaluate_solver(io, s, data, k, arm)
         direct_error = relative(output[owned], exact)
         sparse!()
         sparse_error = relative(short, exact)
-        iters = solve!()
-        iterative_error = relative(x[owned], exact)
-        times = timings((dense!, active!, sparse!, solve!), (12, 12, 4, 1))
+        times = timings((dense!, active!, sparse!), (12, 12, 4))
         bytes = sizeof(sparse_map.nzval) + sizeof(sparse_map.rowval) + sizeof(sparse_map.colptr)
         println(io, join((s.name, label, k, trial, length(owned), sizeof(full),
             sizeof(compact), bytes, nnz(sparse_map)/length(compact), response_loss, direct_error,
-            sparse_error, iters, iterative_error, times...), ','))
+            sparse_error, times...), ','))
     end
     flush(io)
 end
 
 function solvers(s, data, folder, sizes)
     open(joinpath(folder, "$(s.name)-solvers.csv"), "w") do io
-        println(io, "instrument,branch,modes,trial,owned,full_bytes,active_bytes,sparse_bytes,density,response_loss,direct_err,sparse_err,iters,cgls_err,dense_us,active_us,sparse_us,cgls_us")
+        println(io, "instrument,branch,modes,trial,owned,full_bytes,active_bytes,sparse_bytes,density,response_loss,direct_err,sparse_err,dense_us,active_us,sparse_us")
         for k in sizes, arm in reconstructors(s, data, k)
             evaluate_solver(io, s, data, k, arm)
         end
