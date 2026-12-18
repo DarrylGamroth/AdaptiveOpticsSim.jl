@@ -1,0 +1,2 @@
+instrument,branch,modes,pixels,owned,rank,condition,derivative,recovery,noise_nm_per_unit,zero_D,zero_active_K
+cal2,llowfs,4,50176,4,4,2.845187946065756,8.600751868346957e-5,7.531131281354789e-16,88.82594537529135,1.992984693877551e-5,0.0
