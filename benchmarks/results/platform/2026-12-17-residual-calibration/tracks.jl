@@ -1,4 +1,5 @@
-function fast_track(root, reg, ctrl, target, execution, seed, steps, folder)
+function fast_track(root, reg, ctrl, target, execution, seed, steps, folder;
+        record_residual=(step, residual) -> nothing)
     declaration = IC.load_simulation(joinpath(root, "gpi2/generated/simulation.yaml"))
     configured = IC.settings(declaration, Dict("atmosphere" => Dict("rng_seed" => seed)))
     document = IC.graph_document(declaration, configured; simulation_graph="production")
@@ -8,7 +9,7 @@ function fast_track(root, reg, ctrl, target, execution, seed, steps, folder)
     g = IC.prepare_system((; declaration, configured, document); target, execution).graph
     check_capture(execution, g)
     return corrected_frames(g, ctrl, reg.support, mkpath(joinpath(folder, "seed-$seed"));
-        warm=128, count=steps)
+        warm=128, count=steps, record_residual)
 end
 
 function generate_tracks(root, reg, ctrl, target, execution, folder, scratch, seeds)

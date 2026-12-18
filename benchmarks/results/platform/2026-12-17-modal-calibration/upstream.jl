@@ -29,7 +29,8 @@ function controller(root)
     return (; regions, selected, background, flat, K, bias, W, reverse_woofer, T, R, select, tip, subtract, filter)
 end
 
-function corrected_frames(g, ctrl, support, folder; warm=128, count=320)
+function corrected_frames(g, ctrl, support, folder; warm=128, count=320,
+        record_residual=(step, residual) -> nothing)
     (; regions, selected, background, flat, K, bias, W, reverse_woofer, T, R, select, tip, subtract, filter) = ctrl
     command = zeros(Float32, size(K, 1))
     previous = zeros(Float32, 2)
@@ -54,6 +55,7 @@ function corrected_frames(g, ctrl, support, folder; warm=128, count=320)
             if i > 1
                 y = calibrated[selected] ./ previous_mean
                 residual = K * y + bias
+                i > warm && record_residual(i - warm, residual)
                 command .-= 0.3f0 .* residual
             end
             previous_mean = level

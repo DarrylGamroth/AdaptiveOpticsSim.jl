@@ -19,9 +19,9 @@ end
 
 # The two experiments share the same unperturbed atmosphere and measured
 # sensitivity. Neither injection contributes to the calibration probes.
-function inputs(frames, fields)
+function inputs(frames, fields; offset=0)
     function add(t, modes)
-        a = collect(signal((t - 0.5) * period_s))
+        a = collect(signal((offset + t - 0.5) * period_s))
         δ = fields[:, modes] * a[modes]
         return Float32.(frames[t] .+ reshape(δ, size(frames[t])))
     end
@@ -37,18 +37,19 @@ function camera_samples(s, camera, pupils, fields, t)
 end
 
 # Retain only integrated images and the response to DC, sine and cosine.
-function arm_data(s, camera, pupils, fields, times, width, anchor)
+function arm_data(s, camera, pupils, fields, times, width, anchor; offset=0)
     samples = [camera_samples(s, camera, pupils, fields, t) for t in times]
     if !isnothing(anchor)
         serialize(anchor, first(samples))
     end
     D = stack(x -> x.D, samples)
-    A = design_block(D, times, width, 0)
+    A = design_block(D, times .+ offset, width, 0)
     function integrate(name)
         images = [sample.images[name] for sample in samples]
         return [average_image(chunk) for chunk in Iterators.partition(images, width)]
     end
-    return (; A, base=integrate(:base), fixed=integrate(:fixed), drift=integrate(:drift))
+    images = NamedTuple{keys(pupils)}(map(integrate, keys(pupils)))
+    return (; A, images...)
 end
 
 function observe_cycles(reg, caldir, scratch)
