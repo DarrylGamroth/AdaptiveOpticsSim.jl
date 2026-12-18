@@ -386,6 +386,7 @@ const REVIEWED_SUPPORTED_API = (
             :PixelIntegrationNode, :PixelIntegrationNodeConfig,
             :ShackHartmannRateNode,
             :ShackHartmannRateNodeConfig, :prepared_graph_node,
+            :prepare_differential_intensity, :differential_intensity!,
             :PreparedGraphOutputSnapshot, :prepare_graph_output_snapshot,
             :try_snapshot!, :poll_snapshot!,
             :snapshot_values, :snapshot_metadata, :release_snapshot!,

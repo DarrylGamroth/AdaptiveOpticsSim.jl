@@ -50,6 +50,7 @@ export step_graph_at!, model_time_sequence, model_time_exhausted
 
 public copyto_graph_input!
 public prepared_graph_node
+public prepare_differential_intensity, differential_intensity!
 public PreparedGraphOutputSnapshot, prepare_graph_output_snapshot
 public try_snapshot!, poll_snapshot!
 public snapshot_values, snapshot_metadata, release_snapshot!

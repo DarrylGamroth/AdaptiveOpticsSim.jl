@@ -24,3 +24,4 @@ include("compiled_paths.jl")
 
 include("field_response.jl")
 test_proper_response(Array)
+include("differential.jl")

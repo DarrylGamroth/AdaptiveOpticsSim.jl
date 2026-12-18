@@ -899,6 +899,38 @@ PipeWire remains a separate Julia-host/module adapter problem. This graph-node
 adapter does not turn Julia code into a native FGN shared-library plugin or
 make a particular FGN implementation part of the AOS API.
 
+## Signed intensity changes for calibration
+
+For a fixed monochromatic train, subtracting two bright images can bury
+small signals in rounding error. Prepare a private owner per optical
+configuration from a graph with bound pupil OPD (metres) and amplitude.
+The CPU interface accepts a scalar Proper intensity node with an optional
+terminal pixel integrator. Use independent dense matrices of the train's
+precision. Geometry remains Float64.
+
+```julia
+using AdaptiveOpticsSim, Proper
+import AdaptiveOpticsSim.AlgorithmGraphs as AG
+
+owner = AG.prepare_differential_intensity(definition)
+change = similar(delta_opd, size(owner))
+AG.differential_intensity!(change, owner, delta_opd)
+```
+
+Let P propagate the complex field, E₀ = P(A exp(iφ₀)) and
+h = π ΔOPD / λ. Propagating signed amplitude 2 A sin(h) at phase φ₀ + h
+gives B. The new field is E₀ + i B, so the exact intensity change is
+|B|² − 2 Im(conj(E₀) B). The overlap integrator sums the signed changes
+on the detector grid. Ordinary intensity graphs retain nonnegative flux
+validation. No linear approximation in ΔOPD is required.
+
+Each call uses an increment relative to the same snapshot. Reprepare
+after changing amplitude, baseline OPD, wavelength, prescription or pixel
+geometry. Prepare a separate owner per concurrent worker and per chop
+phase. Combine registered intensities downstream. This calculation needs
+the coherent model and cannot recover fields from recorded images or
+include moving screens, spectral mixtures or nonlinear detector effects.
+
 ## NCPA Ownership
 
 Use the native `NCPA` or `OPDMap` model for a static or slowly varying

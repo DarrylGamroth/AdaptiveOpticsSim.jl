@@ -232,7 +232,12 @@ function _integrate_pixels!(::ScalarCPUStyle, owner::_PixelIntegrationOwner)
         valid &= _valid_pixel_flux(input[i])
     end
     _check_pixel_flux(valid)
-    rows, columns = owner.plan.rows, owner.plan.columns
+    return _integrate_signed_pixels!(output, input, owner.plan)
+end
+
+# The overlap operator is linear. The ordinary camera still validates flux.
+function _integrate_signed_pixels!(output, input, plan)
+    rows, columns = plan.rows, plan.columns
     for column in axes(output, 2), row in axes(output, 1)
         output[row, column] = _integrated_flux(input, row, column,
             rows.offsets, rows.indices, rows.weights,

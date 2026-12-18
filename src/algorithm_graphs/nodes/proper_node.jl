@@ -174,3 +174,31 @@ end
 function _compiled_optical_paths_node(::Type,name,config,props,bindings)
     throw(AlgorithmGraphError("compiled optical paths require Proper.jl"))
 end
+
+"""
+    prepare_differential_intensity(definition::AlgorithmGraphDefinition)
+
+Snapshot a fixed monochromatic Proper intensity train and its bound reference
+pupil (OPD in metres and dimensionless amplitude) on CPU. An optional terminal
+pixel integration node uses the declared cell overlaps. Load Proper first.
+The two inputs must be independent dense CPU matrices. Reject moving screens,
+resampled pupils, detector effects, delays, spectral mixtures and other nodes.
+
+The returned owner caches a coherent reference and reuses mutable scratch.
+Prepare a new owner after changing the reference, wavelength, prescription
+or pixel grid. Use one owner per simultaneous calculation. The original
+definition remains usable for ordinary absolute intensity measurements.
+"""
+function prepare_differential_intensity end
+
+"""
+    differential_intensity!(output, owner, delta_opd)
+
+Write the signed intensity change from an incremental pupil OPD in metres
+relative to the prepared reference. Use a CPU matrix of `size(owner)` with
+the train precision for the output. The input has the pupil dimensions and
+the same precision. Supply finite values and independent storage. No previous
+increment is retained. The output has the ordinary graph's pixel ordering
+and intensity units, before noise, clipping or quantization.
+"""
+function differential_intensity! end
