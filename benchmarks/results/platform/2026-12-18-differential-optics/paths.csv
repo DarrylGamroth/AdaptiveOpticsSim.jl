@@ -1,0 +1,3 @@
+model,paths,distinct_dm_prefixes,fast_paths,channels,grid,image
+fitted,15,3,13,8,512,221
+fitted-no-ghosts,3,3,1,8,512,221
