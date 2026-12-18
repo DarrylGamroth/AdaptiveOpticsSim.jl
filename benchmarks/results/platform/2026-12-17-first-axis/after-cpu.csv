@@ -1,0 +1,65 @@
+revision,device,graph,stage,block,host_bytes,device_calls,refresh,ns
+after,cpu,spiders-llowfs,graph,1,0,0,false,201154225 202529069 194821042 188887427
+after,cpu,spiders-llowfs,control_graph,1,0,0,false,198883041 199122649 195820734 203449814
+after,cpu,spiders-llowfs,control_graph,2,0,0,false,197473029 209922438 202390460 201311368
+after,cpu,spiders-llowfs,graph,2,0,0,false,187518464 196616275 199149429 198566097
+after,cpu,spiders-llowfs,graph,3,0,0,false,191299515 193712605 196764472 200300334
+after,cpu,spiders-llowfs,control_graph,3,0,0,false,201799273 200155053 199619880 196260628
+after,cpu,spiders-llowfs,control_graph,4,0,0,false,208158804 198613005 196189736 196431247
+after,cpu,spiders-llowfs,graph,4,0,0,false,191711057 190905938 185494062 194652857
+after,cpu,spiders-llowfs,fft,1,0,0,false,3824384 3815406
+after,cpu,spiders-llowfs,control_fft,1,0,0,false,9449469 8490884
+after,cpu,spiders-llowfs,control_fft,2,0,0,false,8572467 8775116
+after,cpu,spiders-llowfs,fft,2,0,0,false,3847617 3678911
+after,cpu,spiders-llowfs,fft,3,0,0,false,3594683 3590766
+after,cpu,spiders-llowfs,control_fft,3,0,0,false,8580873 8597914
+after,cpu,spiders-llowfs,control_fft,4,0,0,false,8565854 8328029
+after,cpu,spiders-llowfs,fft,4,0,0,false,3757508 3618918
+after,cpu,cal2-scc,graph,1,0,0,false,10514133576
+after,cpu,cal2-scc,control_graph,1,0,0,false,10360031235
+after,cpu,cal2-scc,control_graph,2,0,0,false,10227196000
+after,cpu,cal2-scc,graph,2,0,0,false,9919051186
+after,cpu,cal2-scc,graph,3,0,0,false,9687583840
+after,cpu,cal2-scc,control_graph,3,0,0,false,9743282203
+after,cpu,cal2-scc,control_graph,4,0,0,false,9914740174
+after,cpu,cal2-scc,graph,4,0,0,false,9850753573
+after,cpu,cal2-scc,fft,1,0,0,false,42072606 42621665
+after,cpu,cal2-scc,control_fft,1,0,0,false,144164221 146661042
+after,cpu,cal2-scc,control_fft,2,0,0,false,146105630 144028557
+after,cpu,cal2-scc,fft,2,0,0,false,40727584 41519068
+after,cpu,cal2-scc,fft,3,0,0,false,41695999 41379466
+after,cpu,cal2-scc,control_fft,3,0,0,false,147748371 147918059
+after,cpu,cal2-scc,control_fft,4,0,0,false,147163844 149242481
+after,cpu,cal2-scc,fft,4,0,0,false,41741684 40914304
+after,cpu,cal2-llowfs,graph,1,0,0,false,13673605750
+after,cpu,cal2-llowfs,control_graph,1,0,0,false,15398540825
+after,cpu,cal2-llowfs,control_graph,2,0,0,false,15329380175
+after,cpu,cal2-llowfs,graph,2,0,0,false,14757067291
+after,cpu,cal2-llowfs,graph,3,0,0,false,17972915651
+after,cpu,cal2-llowfs,control_graph,3,0,0,false,24011897560
+after,cpu,cal2-llowfs,control_graph,4,0,0,false,23313041958
+after,cpu,cal2-llowfs,graph,4,0,0,false,21357744856
+after,cpu,cal2-llowfs,fft,1,0,0,false,103770871 101917869
+after,cpu,cal2-llowfs,control_fft,1,0,0,false,373433859 386745255
+after,cpu,cal2-llowfs,control_fft,2,0,0,false,378069587 389419377
+after,cpu,cal2-llowfs,fft,2,0,0,false,106863347 104783479
+after,cpu,cal2-llowfs,fft,3,0,0,false,100319182 98476058
+after,cpu,cal2-llowfs,control_fft,3,0,0,false,398558644 367957994
+after,cpu,cal2-llowfs,control_fft,4,0,0,false,408515004 415803623
+after,cpu,cal2-llowfs,fft,4,0,0,false,106603380 108117387
+after,cpu,cal2-scc_unfringed,graph,1,0,0,false,18433652623
+after,cpu,cal2-scc_unfringed,control_graph,1,0,0,false,19315172785
+after,cpu,cal2-scc_unfringed,control_graph,2,0,0,false,21468639307
+after,cpu,cal2-scc_unfringed,graph,2,0,0,false,27133352082
+after,cpu,cal2-scc_unfringed,graph,3,0,0,false,20275116344
+after,cpu,cal2-scc_unfringed,control_graph,3,0,0,false,19734183906
+after,cpu,cal2-scc_unfringed,control_graph,4,0,0,false,19937958303
+after,cpu,cal2-scc_unfringed,graph,4,0,0,false,14428648819
+after,cpu,cal2-scc_unfringed,fft,1,0,0,false,51424815 49050787
+after,cpu,cal2-scc_unfringed,control_fft,1,0,0,false,190964121 267889827
+after,cpu,cal2-scc_unfringed,control_fft,2,0,0,false,246742222 248301113
+after,cpu,cal2-scc_unfringed,fft,2,0,0,false,67298387 69540609
+after,cpu,cal2-scc_unfringed,fft,3,0,0,false,67369450 69048476
+after,cpu,cal2-scc_unfringed,control_fft,3,0,0,false,260011937 263108798
+after,cpu,cal2-scc_unfringed,control_fft,4,0,0,false,246599775 255839057
+after,cpu,cal2-scc_unfringed,fft,4,0,0,false,73033323 71277163

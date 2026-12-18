@@ -253,12 +253,12 @@ function _step_opd_optic!(workspace, input, step, mask, interpolation::BilinearI
     return nothing
 end
 
-function _propagate_train_field!(owner::RuntimeOPDTrainOwner, ::Nothing,
+function _propagate_train_field!(owner::RuntimeOPDTrainOwner, execution::Union{Nothing,PupilExecution},
         check::C=_train_checkpoint(owner)) where {C}
     train = owner.train
     _begin_optical_train!(owner)
     workspace = train.workspace
-    _step_mixed_train!(workspace, train.plan.steps, workspace.masks, check,
+    _step_mixed_train!(workspace, train.plan.steps, _train_optics(workspace, execution), check,
         owner.inputs, owner.interpolation)
     return nothing
 end

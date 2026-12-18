@@ -1,0 +1,37 @@
+device,graph,sample,reference,field_l2,image_l2,relative_flux_error
+cpu,spiders-llowfs,flat,original CPU,4.9398875e-7,1.0859217197911375e-7,3.0626573639101076e-8
+cpu,spiders-llowfs,tilt,original CPU,4.9261627e-7,1.0447615841946536e-7,1.4739384474240583e-9
+cpu,spiders-llowfs,64 modes,same device dense,5.018189e-7,1.2366905e-7,3.3206824068265917e-8
+cpu,cal2-scc,flat,original CPU,1.2789299e-6,3.303971545448508e-7,7.130989726076864e-9
+cpu,cal2-scc,tilt,original CPU,1.2791756e-6,3.0293767209193183e-7,4.475642083445196e-9
+cpu,cal2-scc,64 modes,same device dense,9.639397e-7,2.9338824e-7,2.0314394610920772e-10
+cpu,cal2-llowfs,flat,original CPU,7.032627e-7,1.7698356735655077e-7,1.2603245516906557e-8
+cpu,cal2-llowfs,tilt,original CPU,6.9938636e-7,1.7164242298505428e-7,5.0552270930125796e-9
+cpu,cal2-llowfs,64 modes,same device dense,7.0932686e-7,1.6909972e-7,2.760444983707089e-9
+cpu,cal2-scc_unfringed,flat,original CPU,1.2759868e-6,3.244349553951628e-7,1.5773446234584896e-8
+cpu,cal2-scc_unfringed,tilt,original CPU,1.2790639e-6,3.0885931906179327e-7,3.035078845012086e-8
+cpu,cal2-scc_unfringed,64 modes,same device dense,9.650433e-7,2.9167694e-7,2.3418606831526745e-8
+cu,spiders-llowfs,flat,original CPU,1.5924037e-6,2.675228586490548e-6,2.714994160024478e-6
+cu,spiders-llowfs,tilt,original CPU,1.6382165e-6,2.743695517935757e-6,2.799447107868597e-6
+cu,spiders-llowfs,64 modes,same device dense,5.1343653e-7,1.12708214e-7,2.1270700312214785e-8
+cu,cal2-scc,flat,original CPU,7.226501e-6,1.0609288313867802e-5,9.970847181824367e-6
+cu,cal2-scc,tilt,original CPU,7.236468e-6,1.0468461530652336e-5,9.997526817403025e-6
+cu,cal2-scc,64 modes,same device dense,9.776593e-7,2.766796e-7,1.1043869041493792e-8
+cu,cal2-llowfs,flat,original CPU,3.4415891e-6,5.803478023126269e-6,5.837767047149909e-6
+cu,cal2-llowfs,tilt,original CPU,3.4335897e-6,5.805015243906026e-6,5.85080334507818e-6
+cu,cal2-llowfs,64 modes,same device dense,7.24408e-7,1.6234651e-7,2.691474820792905e-9
+cu,cal2-scc_unfringed,flat,original CPU,7.228238e-6,1.062097041204888e-5,9.980296892436038e-6
+cu,cal2-scc_unfringed,tilt,original CPU,7.243568e-6,1.0486166387868985e-5,1.0013297560707235e-5
+cu,cal2-scc_unfringed,64 modes,same device dense,9.775034e-7,2.7805032e-7,6.3184375509450774e-9
+amd,spiders-llowfs,flat,original CPU,6.851017e-7,6.777308933574269e-7,6.44323241382298e-7
+amd,spiders-llowfs,tilt,original CPU,6.944388e-7,6.856060654669998e-7,6.705832990196681e-7
+amd,spiders-llowfs,64 modes,same device dense,5.835754e-7,1.3321598e-7,4.4882609850915856e-8
+amd,cal2-scc,flat,original CPU,1.9957574e-6,1.818502460646012e-6,1.5628347010924982e-6
+amd,cal2-scc,tilt,original CPU,1.9486888e-6,1.712607681218311e-6,1.5086980120279964e-6
+amd,cal2-scc,64 modes,same device dense,1.0781966e-6,3.0540244e-7,2.3408595173357583e-8
+amd,cal2-llowfs,flat,original CPU,1.6838894e-6,2.5750413268006677e-6,2.571104266492016e-6
+amd,cal2-llowfs,tilt,original CPU,1.6830837e-6,2.5770582197924955e-6,2.584653108628319e-6
+amd,cal2-llowfs,64 modes,same device dense,8.2660483e-7,1.7875125e-7,4.97495822315841e-9
+amd,cal2-scc_unfringed,flat,original CPU,1.9980862e-6,1.8539068146241562e-6,1.5797338853432284e-6
+amd,cal2-scc_unfringed,tilt,original CPU,1.945729e-6,1.6779090876487054e-6,1.4875478940697875e-6
+amd,cal2-scc_unfringed,64 modes,same device dense,1.0760499e-6,2.9887866e-7,1.1287126788772639e-8

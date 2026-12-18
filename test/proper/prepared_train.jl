@@ -191,10 +191,92 @@ function check_padded_entrance(array, target, execution)
     end
 end
 
+function check_first_transform(array, target, execution)
+    ext = Base.get_extension(AdaptiveOpticsSim, :AdaptiveOpticsSimProperExt)
+    backend = AdaptiveOpticsSim.Backends
+    @testset "Only the entrance FFT skips zero lines on $array" begin
+        # A nonzero support bound must come from preparation. A dark
+        # frame cannot make an interpolated or live input eligible.
+        function selected_step(steps...; pupil_only=true)
+            plan = (; steps, resolution=1024, pupil_resolution=102)
+            return ext._pupil_fft_step((; plan, workspace=(; pupil_only)))
+        end
+        forward = (op=:propagate,)
+        @test isnothing(selected_step(forward; pupil_only=false))
+        @test isnothing(selected_step((op=:add_opd,), forward))
+        @test isnothing(selected_step((op=:sampled_mask,), forward))
+        @test selected_step((op=:multiply,), (op=:propagate_to_focus,), forward) == 2
+
+        # One drift uses a transfer pair. A lens before the other causes
+        # a waist transition. A second propagation must always be dense.
+        for p in (103, 102)
+            n = 1024
+            drift = (op="propagate", distance_m=0.0014)
+            first_optic = isodd(p) ? (op="circular_aperture", radius_m=0.006) :
+                (op="lens", focal_length_m=0.768)
+            config = (; resolution=n, pupil_resolution=p, diameter_m=0.012,
+                wavelength_um=1.55, output_quantity=:intensity,
+                steps=(first_optic, drift, (op="propagate", distance_m=0.028)))
+            node = proper_optical_train_node_factory(; T=Float32)(:train, config, (;))
+            graph_def = algorithm_graph((node,);
+                inputs=(graph_input(:opd, :train => :pupil_opd, array(zeros(Float32, p, p))),
+                    graph_input(:amplitude, :train => :pupil_amplitude, array(ones(Float32, p, p)))),
+                outputs=(graph_output(:image, :train => :output),))
+            graph = prepare_algorithm_graph(graph_def; target, execution)
+            train = AlgorithmGraphs.prepared_graph_node(graph, :train)
+            w = train.workspace
+            @test ext._pupil_fft_step(train) == 2
+            @test captured_graph_node_count(graph) == (array === Array ? 0 : 1)
+            cache = AdaptiveOpticsSim.Optics._optical_train_cache(target, w.wavefront.field)
+            if array === Array || !isnothing(cache)
+                @test !isnothing(w.execution)
+                propagation = if w.execution isa ext.PupilExecution
+                    w.execution.optics[2].propagation
+                else
+                    first(filter(ext._has_transforms, w.execution.segments)).propagation
+                end
+                @test first(propagation).forward isa ext.PupilFFT
+                @test all(t -> !(t.forward isa ext.PupilFFT), Base.tail(propagation))
+                strips = first(propagation).forward.first_axis
+                if first(strips) isa ext.PupilRows
+                    @test (first(strips).scratch === last(strips).scratch) == iseven(p)
+                end
+            else
+                @test isnothing(w.execution)
+            end
+            # Compare against the independent, ordinary Proper executor.
+            # Both paths reuse the same live field and output.
+            for k in (1, 2)
+                opd = Float32[1e-8 * (k*i - 2j) for i in 1:p, j in 1:p]
+                amplitude = Float32[(i + k*j) / (3p) for i in 1:p, j in 1:p]
+                AlgorithmGraphs.copyto_graph_input!(graph, :opd, opd)
+                AlgorithmGraphs.copyto_graph_input!(graph, :amplitude, amplitude)
+                expected = backend._with_prepared_device_execution_context(graph.context) do
+                    ext._step_train_execution!(train, nothing)
+                    backend._synchronize_context!(graph.context)
+                    ref = copy(Array(w.wavefront.field))
+                    fill!(w.wavefront.field, ComplexF32(NaN, NaN))
+                    fill!(train.output, NaN32)
+                    return ref
+                end
+                step_graph!(graph)
+                actual = Array(w.wavefront.field)
+                @test actual ≈ expected rtol=3e-5
+                @test Array(train.output) ≈ ext.fftshift(abs2.(expected)) rtol=3e-5
+                @test sum(abs2, actual) ≈ sum(abs2, expected) rtol=3e-5
+                reset_graph!(graph)
+                @test all(iszero, Array(train.output))
+            end
+        end
+    end
+end
+
 function check_prepared_train(array,target;captured=false)
     ext=Base.get_extension(AdaptiveOpticsSim,:AdaptiveOpticsSimProperExt)
     backend=AdaptiveOpticsSim.Backends
-    check_padded_entrance(array, target, captured ? CapturedGraphExecution() : StreamGraphExecution())
+    execution = captured ? CapturedGraphExecution() : StreamGraphExecution()
+    check_padded_entrance(array, target, execution)
+    check_first_transform(array, target, execution)
     @testset "Optical geometry reuse on $array" begin
         fixture = prepared_train_fixture(array, target, Float32, 16)
         definition = fixture.definition()

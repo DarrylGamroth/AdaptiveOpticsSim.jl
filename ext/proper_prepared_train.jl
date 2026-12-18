@@ -138,8 +138,7 @@ Base.@nospecializeinfer function _prepare_train_execution(@nospecialize(owner), 
             pending = ()
         elseif step.op in (:propagate, :propagate_to_focus)
             _restore_wavefront_geometry!(geometry, owner.surfaces[index])
-            distance = step.op === :propagate ? step.distance_m :
-                Proper.prop_get_distancetofocus(geometry) + step.offset_m
+            distance = _train_distance(geometry, step)
             current = _prepare_train_propagations!(wf, geometry, distance, context, cache)
             for p in current
                 if isnothing(p)
@@ -187,6 +186,7 @@ Base.@nospecializeinfer function _prepare_train_execution(@nospecialize(owner), 
         end
     end
     segments = (segments..., TrainPropagationSegment(propagation, multipliers, pending, nothing))
+    segments = _prune_first_segment(segments, owner, target)
     execution = PreparedTrainExecution(segments, last(owner.surfaces), wf.field, similar(wf.field, 0, 0),
         Proper._prepare_phase(wf))
     AOG.reset_graph_node!(owner)

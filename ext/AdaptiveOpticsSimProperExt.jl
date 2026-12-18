@@ -2,6 +2,7 @@ module AdaptiveOpticsSimProperExt
 
 using AdaptiveOpticsSim
 import Adapt
+import LinearAlgebra
 using Proper
 using PrecompileTools: @compile_workload
 using FFTW: fft, fftshift, ifftshift
@@ -163,11 +164,12 @@ function _mask_snapshot(array, ::Type{T}, quantity) where {T}
     return snapshot
 end
 
+_train_distance(wf, step) = step.op === :propagate ? step.distance_m :
+    Proper.prop_get_distancetofocus(wf) + step.offset_m
+
 function _train_surface!(wf, step, args...)
-    if step.op === :propagate
-        Proper.prop_propagate(wf, step.distance_m, args...)
-    elseif step.op === :propagate_to_focus
-        Proper.prop_propagate(wf, Proper.prop_get_distancetofocus(wf)+step.offset_m, args...)
+    if step.op in (:propagate, :propagate_to_focus)
+        Proper.prop_propagate(wf, _train_distance(wf, step), args...)
     elseif step.op === :lens
         Proper.prop_lens(wf, step.focal_length_m, args...)
     elseif step.op === :circular_aperture
@@ -270,6 +272,10 @@ function AOG.graph_node_ports(::Type{OpticalTrainNode{T}}, plan::OpticalTrainPla
         AOG.graph_port_contract(:pupil_amplitude, :input, :data, T, pupil, plan.schemas[2], :column_major),
         AOG.graph_port_contract(:output, :output, :data, _output_type(T, plan.output_quantity), output, plan.schemas[3], :column_major))
     return (ports..., _runtime_opd_ports(T, plan)...)
+end
+
+struct PupilExecution{M}
+    optics::M
 end
 
 struct OpticalTrainWorkspace{W,C,A,M,E}
@@ -572,10 +578,11 @@ function _form_entrance_field!(owner, phase)
     return nothing
 end
 
-function _propagate_train_field!(owner::OpticalTrainOwner, ::Nothing,
+function _propagate_train_field!(owner::OpticalTrainOwner, execution::Union{Nothing,PupilExecution},
         check::C=_train_checkpoint(owner)) where {C}
     _begin_optical_train!(owner)
-    _step_train_optics!(owner.workspace, owner.plan.steps, owner.workspace.masks, check)
+    optics = _train_optics(owner.workspace, execution)
+    _step_train_optics!(owner.workspace, owner.plan.steps, optics, check)
     return nothing
 end
 
@@ -631,6 +638,7 @@ include("proper_spectrum.jl")
 include("proper_shared_prefix.jl")
 include("proper_pixels.jl")
 include("proper_prepared_train.jl")
+include("proper_pupil_fft.jl")
 include("compiled_paths.jl")
 include("compiled_paths_node.jl")
 

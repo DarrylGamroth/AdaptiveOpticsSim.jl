@@ -1,0 +1,17 @@
+revision,device,graph,stage,block,host_bytes,device_calls,refresh,ns
+before,cpu,spiders-llowfs,graph,1,0,0,false,523013303 497604015 499746467 498965244
+before,cpu,spiders-llowfs,graph,2,0,0,false,500738493 530271850 489461522 532765078
+before,cpu,spiders-llowfs,graph,3,0,0,false,526986510 391889185 330720296 324118617
+before,cpu,spiders-llowfs,graph,4,0,0,false,325946329 325857632 322422672 322211737
+before,cpu,cal2-scc,graph,1,0,0,false,21214219478
+before,cpu,cal2-scc,graph,2,0,0,false,20243357886
+before,cpu,cal2-scc,graph,3,0,0,false,16404829180
+before,cpu,cal2-scc,graph,4,0,0,false,13230747187
+before,cpu,cal2-llowfs,graph,1,0,0,false,17559791807
+before,cpu,cal2-llowfs,graph,2,0,0,false,15371311981
+before,cpu,cal2-llowfs,graph,3,0,0,false,15559838416
+before,cpu,cal2-llowfs,graph,4,0,0,false,15537253943
+before,cpu,cal2-scc_unfringed,graph,1,0,0,false,10484297753
+before,cpu,cal2-scc_unfringed,graph,2,0,0,false,10618307948
+before,cpu,cal2-scc_unfringed,graph,3,0,0,false,11219287439
+before,cpu,cal2-scc_unfringed,graph,4,0,0,false,11288303775
