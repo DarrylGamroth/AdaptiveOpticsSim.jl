@@ -1,0 +1,17 @@
+artifact,outputs,inputs,nonzeros,zero_rows,unit_rows,sha256
+gpi2/calibration/artifacts/reconstructor,1509,11104,16755935,0,0,2a3a8d14176cf224887be016d5865563dd03d4c8fca87d056771903eb8b0d0bf
+revolt-classic/calibration/artifacts/interaction-matrix,376,212,6319,8,0,2bfb4e53bd09e65a3f27e19bb18a58638465ae945350ef6592f836f4956d39e3
+revolt-classic/calibration/artifacts/reconstructor,212,376,79712,0,0,5b28f8157d2472aedeed95c1e099ef12a22120dec2188c683ed635c241a66c22
+revolt-copper/calibration/rtc/reconstructor,253,3600,900000,3,0,3b9cb17b2885812be95bc935ae30ccc77f386d5437458977f7b59e137681fdd0
+gpi2/calibration/artifacts/tweeter-selection,1412,1509,1412,0,1412,56abb2896b17e241586432ee867e9288646aa39f7ea73e24d78a9152f404ae83
+gpi2/calibration/artifacts/tweeter-vdm-to-pdm,2304,2304,2304,0,2304,0bbe7eaa88eadebfa10c740048b6335eedfa2a25d94245dd3265cd33f8dc79a2
+gpi2/calibration/artifacts/tweeter-active-to-full,2304,1412,430659,588,1412,faa6c288a53adda31c0b858c8068eef8a10fb948356f211e8e3ec0ee36db22cc
+revolt-classic/calibration/artifacts/active-to-full,277,212,12192,0,212,2f5e2455efae0a7cfad945b444cd8c61ed34b0dcd9a4f138bef7e74ef7aa67d3
+spiders/generated/dual-calibration/scc/artifacts/scc-reconstructor,10,12703,101624,2,0,19ab96a80b16fc5af76eaf3aeac6498b411974512b7ee3bcf863d071f25d38dd
+spiders/generated/dual-calibration/scc/artifacts/scc-interaction-matrix,12703,10,127030,0,0,4d390d54c3e8aa28c190aab40691a6810e6065f7364bb21161c738192d6a59aa
+spiders/generated/scc-fitted-exposure-calibration/scc/artifacts/scc-reconstructor,8,12703,101624,0,0,4930bfcc5ef370b628000d5a3bc78c6b72b9e080af21bb0235ffe5d952ba9fb7
+spiders/generated/scc-fitted-exposure-calibration/scc/artifacts/scc-interaction-matrix,12703,8,101624,0,0,189aa99375447a3f7a246e3cd152eda2783034dd3b85ace374b626259347bbd1
+cal2/generated/calibration/llowfs/artifacts/llowfs-reconstructor,8,1048576,4194304,4,0,f3e7588b2ca7e5f65060eb12816fdb571225893bb58c2063831f5b4a6817fd40
+cal2/generated/calibration/llowfs/artifacts/llowfs-interaction-matrix,1048576,8,8388521,0,0,25b331a782dc9566a2eae1dcfad7a142dfec549a1f9662907bca42916d95789d
+cal2/generated/calibration/scc/artifacts/scc-reconstructor,8,1048576,4194304,4,0,42e0bc16e89cf5649446167865d14fb09dee3309948312d1589525d1143623ae
+cal2/generated/calibration/scc/artifacts/scc-interaction-matrix,1048576,8,8388574,0,0,694ee22220ca4de9d13e8758927e1fb4354445978e8273fc0c98e0ae405e4822
