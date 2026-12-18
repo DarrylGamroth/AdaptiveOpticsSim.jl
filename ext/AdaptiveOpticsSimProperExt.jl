@@ -639,6 +639,7 @@ include("proper_shared_prefix.jl")
 include("proper_pixels.jl")
 include("proper_prepared_train.jl")
 include("proper_pupil_fft.jl")
+include("proper_differential.jl")
 include("compiled_paths.jl")
 include("compiled_paths_node.jl")
 
