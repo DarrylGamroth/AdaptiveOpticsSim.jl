@@ -296,20 +296,25 @@ end
     wfs = calibration_contract_wfs(tel)
     measurement = calibration_contract_measurement(wfs)
     measure_callback = calibration_contract_callback(wfs)
-    basis = modal_basis(dm, tel; n_modes=2)
+    fixture = TOML.parsefile(joinpath(@__DIR__, "..", "fixtures",
+        "aos_s6_misregistration_cpu.toml"))
+    # The frozen responses depend on the orientation of both probe commands.
+    M2C = reshape(Float64.(fixture["case"]["modal_to_command"]),
+        length(dm.state.coefs), fixture["case"]["mode_count"])
+    @test M2C' * M2C ≈ I atol=2e-14
     fields = collect(Calibration.MISREG_FIELDS)
     meta, meta_fd, meta_ad = mktempdir() do root
         cd(root) do
             @test isempty(readdir())
             local_meta = Calibration.compute_meta_sensitivity_matrix(
-                measure_callback, tel, dm, measurement, basis.M2C[:, 1:2];
+                measure_callback, tel, dm, measurement, M2C;
                 n_mis_reg=2)
             local_fd = Calibration.compute_meta_sensitivity_matrix(
-                measure_callback, tel, dm, measurement, basis.M2C[:, 1:2];
+                measure_callback, tel, dm, measurement, M2C;
                 n_mis_reg=length(fields), field_order=fields,
                 sensitivity=:finite_difference)
             local_ad = Calibration.compute_meta_sensitivity_matrix(
-                measure_callback, tel, dm, measurement, basis.M2C[:, 1:2];
+                measure_callback, tel, dm, measurement, M2C;
                 n_mis_reg=length(fields), field_order=fields)
             @test isempty(readdir())
             return local_meta, local_fd, local_ad
@@ -332,8 +337,6 @@ end
     @test isapprox(meta_ad.J, meta_fd.J; rtol=2e-3, atol=1e-9)
 
     @testset "Frozen S6 CPU source characterization" begin
-        fixture = TOML.parsefile(joinpath(@__DIR__, "..", "fixtures",
-            "aos_s6_misregistration_cpu.toml"))
         @test fixture["schema"] == "test.adaptive-optics-sim/misregistration-cpu/1"
         @test fixture["source_revision"] ==
             "7071c4eb61bf691ef845721fec141a38d0906873"
@@ -368,7 +371,10 @@ end
         d_observed = fixture_matrix("D_observed")
         @test meta_ad.D0 ≈ d0 rtol=1e-12 atol=1e-22
         @test meta_fd.D0 ≈ d0 rtol=1e-12 atol=1e-22
-        @test meta_ad.J ≈ j_ad rtol=1e-12 atol=1e-22
+        # AD differentiates the mirror. The WFS directional difference uses
+        # h = √ε, so BLAS rounding in the two responses scales as ε/h.
+        directional_rtol = sqrt(eps(Float64))
+        @test meta_ad.J ≈ j_ad rtol=directional_rtol atol=1e-22
         @test meta_fd.J ≈ j_fd rtol=1e-12 atol=1e-22
         @test meta_ad.field_units == Tuple([
             fixture["field_units"][field] for field in fixture["field_order"]
@@ -386,19 +392,25 @@ end
             influence_model=influence_model(dm),
             misregistration=observed_misregistration)
         observed_matrix = interaction_matrix(measure_callback, observed_dm, measurement,
-            PupilFunction(tel), basis.M2C[:, 1:2];
+            PupilFunction(tel), M2C;
             amplitude=fixture["calibration_amplitude"])
         @test observed_matrix.matrix ≈ d_observed rtol=1e-12 atol=1e-22
 
-        for (name, source_meta) in (("ad", meta_ad),
-                ("finite_difference", meta_fd))
+        # Replay the frozen Jacobian at full precision as well as testing
+        # the live WFS derivative. Inversion can amplify its error by κ(J).
+        for (name, source_meta, J, wfs_rtol) in (
+                ("ad", meta_ad, j_ad, 0.0),
+                ("ad", meta_ad, meta_ad.J, directional_rtol),
+                ("finite_difference", meta_fd, meta_fd.J, 0.0))
             inverse = fixture["inverse"]
             diagnostics = fixture["inverse_diagnostics"][name]
-            singular_values = svdvals(source_meta.J)
-            @test singular_values ≈ diagnostics["singular_values"] rtol=1e-12 atol=1e-22
+            inverse_rtol = wfs_rtol * diagnostics["condition_number"]
+            singular_values = svdvals(J)
+            @test isapprox(singular_values, diagnostics["singular_values"];
+                rtol=max(1e-12, wfs_rtol), atol=1e-22)
             specification = AOCMisregistration.MetaSensitivityEstimateSpecification(
                 source_meta.D0,
-                source_meta.J,
+                J,
                 collect(source_meta.field_order),
                 collect(source_meta.field_units),
             )
@@ -415,12 +427,12 @@ end
             @test plan.inverse_method.n_trunc == inverse["n_trunc"]
             @test AOCMisregistration.effective_rank(result) ==
                 diagnostics["effective_rank"]
-            @test AOCMisregistration.condition_number(result) ≈
-                diagnostics["condition_number"]
+            @test isapprox(AOCMisregistration.condition_number(result),
+                diagnostics["condition_number"]; rtol=max(sqrt(eps(Float64)), inverse_rtol))
 
             delta = AOCMisregistration.parameter_offsets(result)
             expected_delta = fixture["unrounded_delta"][name]["values"]
-            @test delta ≈ expected_delta rtol=1e-12 atol=1e-15
+            @test delta ≈ expected_delta rtol=max(1e-12, inverse_rtol) atol=1e-15
 
             estimated = Misregistration()
             for (index, field) in enumerate(source_meta.field_order)
@@ -464,7 +476,7 @@ end
             end
 
             reacquired_meta = Calibration.compute_meta_sensitivity_matrix(
-                measure_callback, tel, dm, measurement, basis.M2C[:, 1:2];
+                measure_callback, tel, dm, measurement, M2C;
                 misregistration_zero=updated_zero,
                 n_mis_reg=length(fields),
                 field_order=fields,
@@ -497,7 +509,7 @@ end
     mktempdir() do root
         cache_path = joinpath(root, "meta-sensitivity.bin")
         @test_throws MethodError Calibration.compute_meta_sensitivity_matrix(
-            measure_callback, tel, dm, measurement, basis.M2C[:, 1:2];
+            measure_callback, tel, dm, measurement, M2C;
             n_mis_reg=2,
             cache_path=cache_path)
         @test !isdefined(Calibration, :SPRINT)
@@ -512,7 +524,7 @@ end
     measured_dm = DeformableMirror(tel; topology=sampled_topology,
         influence_model=MeasuredInfluenceFunctions(Array(dm.state.modes[:, 1:2])))
     @test_throws UnsupportedAlgorithm Calibration.compute_meta_sensitivity_matrix(
-        measure_callback, tel, measured_dm, measurement, basis.M2C[:, 1:2]; n_mis_reg=2)
+        measure_callback, tel, measured_dm, measurement, M2C; n_mis_reg=2)
 end
 
 @testset "Calibration workflow contracts" begin

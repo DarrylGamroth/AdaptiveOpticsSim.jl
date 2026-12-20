@@ -39,6 +39,14 @@ influence_width = 0.4
 mode_count = 2
 wfs_rows = 8
 
+# Dimensionless actuator commands by mode, column-major. Captured from the
+# Julia 1.13.5 run matching the frozen S6 responses. The second eigenvalue
+# is repeated, so different BLAS kernels can select different directions.
+modal_to_command = [
+    0.4999999999999991, 0.49999999999999967, 0.49999999999999556, 0.5000000000000053,
+    -5.703553948577245e-15, 0.7071067811865475, -0.7071067811865475, 0.0,
+]
+
 [observed_misregistration]
 shift_x = 0.02
 shift_y = -0.015
