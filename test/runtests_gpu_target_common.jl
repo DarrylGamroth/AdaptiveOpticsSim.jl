@@ -176,6 +176,11 @@ function run_gpu_backend_target(::Type{B}) where {B<:Backends.AbstractGPUBackend
         run_captured_wfs_replay_smoke(B)
         check_pyramid_reuse(Backends.gpu_backend_array_type(B))
         check_opd_composition(Backends.gpu_backend_array_type(B))
+        # CUDA synchronization also frees resources retired by earlier fixtures.
+        # Drain them before the Bi-O-edge graph lifetime and allocation checks.
+        if B === Backends.CUDABackendTag
+            CUDA.reclaim()
+        end
         check_edge_modulation(backend_selector(B), grouped_allocation_stats(B))
         test_grouped_sources(backend_selector(B), grouped_allocation_stats(B))
         run_pyramid_fft_checks(Backends.gpu_backend_array_type(B))
