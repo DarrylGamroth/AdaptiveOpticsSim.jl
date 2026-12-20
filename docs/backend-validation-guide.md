@@ -12,7 +12,7 @@ against the declared CPU result.
 ## Paired calibration validation
 
 The root, CPU, CUDA and AMDGPU test environments and the corresponding
-benchmarks resolve AOC 0.18.3 or later in the 0.18 series from the
+benchmarks resolve AOC 0.18.4 or later in the 0.18 series from the
 project registry. Update the registry before resolving these environments.
 
 To test local edits to AOC, resolve both worktrees together in a separate
@@ -186,9 +186,10 @@ and cost for each geometry, precision and noise model.
 
 The paired `codex/wp7-12` worktrees started clean at public AOC
 `ec5f521380f030f645765c19a0bce4ce40f04514` and AOS
-`5f19707739cf3415e1dec69c7ca30e34cfce6c8d`. The new methods require
-the matching AOC checkout until a release includes them. Use the paired
-environment above and run from AOS with one Julia and one BLAS thread.
+`5f19707739cf3415e1dec69c7ca30e34cfce6c8d`. AOS 0.4.8 requires
+AOC 0.18.4 or later in the 0.18 series. To reproduce the development
+checks, use the paired environment above and run from AOS with one Julia
+and one BLAS thread.
 
 ```sh
 export JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
