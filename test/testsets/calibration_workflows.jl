@@ -396,12 +396,21 @@ end
             amplitude=fixture["calibration_amplitude"])
         @test observed_matrix.matrix ≈ d_observed rtol=1e-12 atol=1e-22
 
-        # Replay the frozen Jacobian at full precision as well as testing
-        # the live WFS derivative. Inversion can amplify its error by κ(J).
-        for (name, source_meta, J, wfs_rtol) in (
-                ("ad", meta_ad, j_ad, 0.0),
-                ("ad", meta_ad, meta_ad.J, directional_rtol),
-                ("finite_difference", meta_fd, meta_fd.J, 0.0))
+        # Finite differences also subtract nearby WFS responses, with larger
+        # steps per field. Inversion can amplify either derivative error by κ(J).
+        fd_step = minimum(abs(misregistration_component(meta_fd.epsilon, field))
+            for field in fields)
+        fd_rtol = eps(Float64) / fd_step
+        for (name, source_meta, frozen_J, derivative_rtol) in (
+                ("ad", meta_ad, j_ad, directional_rtol),
+                ("finite_difference", meta_fd, j_fd, fd_rtol)),
+                replay in (true, false)
+            # Replay all stored inputs at the original tolerance, then check
+            # the complete live measurement and inversion on this CPU.
+            J = replay ? frozen_J : source_meta.J
+            baseline = replay ? d0 : source_meta.D0
+            observed_slopes = replay ? d_observed : observed_matrix.matrix
+            wfs_rtol = replay ? 0.0 : derivative_rtol
             inverse = fixture["inverse"]
             diagnostics = fixture["inverse_diagnostics"][name]
             inverse_rtol = wfs_rtol * diagnostics["condition_number"]
@@ -409,7 +418,7 @@ end
             @test isapprox(singular_values, diagnostics["singular_values"];
                 rtol=max(1e-12, wfs_rtol), atol=1e-22)
             specification = AOCMisregistration.MetaSensitivityEstimateSpecification(
-                source_meta.D0,
+                baseline,
                 J,
                 collect(source_meta.field_order),
                 collect(source_meta.field_units),
@@ -417,8 +426,7 @@ end
             plan = AdaptiveOpticsCalibration.prepare(
                 AOCMisregistration.MetaSensitivityEstimate(), specification)
             result = AdaptiveOpticsCalibration.process(plan,
-                AOCMisregistration.MetaSensitivityEstimateInputs(
-                    observed_matrix.matrix))
+                AOCMisregistration.MetaSensitivityEstimateInputs(observed_slopes))
             @test plan.inverse_method isa AOCReconstructors.TSVDInverse
             @test nameof(typeof(plan.inverse_method)) ==
                 Symbol(inverse["method"])
