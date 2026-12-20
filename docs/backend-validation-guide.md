@@ -11,8 +11,12 @@ against the declared CPU result.
 
 ## Paired calibration validation
 
-For development before AOC 0.18.3 is registered, resolve both worktrees
-together. Start from their common parent. Use separate Julia processes for
+The root, CPU, CUDA and AMDGPU test environments and the corresponding
+benchmarks use the same public AOC commit. Remove the AOC entries under
+`[sources]` in those seven projects once 0.18.3 is registered.
+
+To test local edits to AOC, resolve both worktrees together in a separate
+environment. Start from their common parent. Use separate Julia processes for
 CPU and CUDA so backend loading matches the dedicated test environments.
 
 ```sh

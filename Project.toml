@@ -45,6 +45,9 @@ AdaptiveOpticsSimMetalExt = "Metal"
 AdaptiveOpticsSimProperExt = "Proper"
 AdaptiveOpticsSimYAMLExt = "YAML"
 
+[sources]
+AdaptiveOpticsCalibration = {url = "https://github.com/DarrylGamroth/AdaptiveOpticsCalibration.git", rev = "bbad2f9d7aa63b0e1ebc36153c3da9cab4a60585"}
+
 [compat]
 AMDGPU = "2.13.1"
 AbstractFFTs = "1.5"
