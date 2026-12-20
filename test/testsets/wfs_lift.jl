@@ -415,3 +415,6 @@ end
         tel, src, basis, diversity; diversity_opd=diversity,
         focal_resolution=8, object_kernel=fill(-1.0, 3, 3))
 end
+
+include("../matrix_free_lift.jl")
+MatrixFreeLiFTTests.exercise(Array, AdaptiveOpticsSim.Backends.CPUBackend())

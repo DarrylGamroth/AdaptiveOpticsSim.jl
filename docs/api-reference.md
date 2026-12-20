@@ -413,6 +413,51 @@ unscaled convention as the measured dense builder. The returned host
 `grid_mask` identifies the column-major fit order. An unconverged solve
 throws. No command matrix, slope reordering or DM fitting is implicit.
 
+### Calibration with bounded storage
+
+For WP7–12 use the [paired AOC environment](backend-validation-guide.md#paired-calibration-validation).
+The published AOC 0.18.3 predates these methods. The examples use a
+model-based preparation, the same WFS geometry and a matching DM.
+
+~~~julia
+prepared = TM.prepare_tomographic_reconstruction(TM.ModelBasedTomography(),
+    atmosphere, asterism, wfs, tomography; rtol=1e-8, max_iterations=160,
+    radial_samples=4097)
+fit = AOC.Reconstructors.IterativeFit(rtol=1e-8, max_iterations=100)
+action = TM.prepare_tomographic_commands(prepared, dm, wfs, fit;
+    slope_order=TM.SimulationSlopes(), scaling_factor=1.65e7)
+result = action(slopes)
+commands = result.commands
+~~~
+
+Select slope order and scaling to match the existing command builder.
+The returned command vector already includes its negative sign. The
+`phase` and `fit` results report the two residuals separately.
+For CUDA pass the same GPU build backend to both preparations and supply
+device slopes. A single fit can also use `TM.masked_influence(dm, mask)`
+directly with the AOC solver. The mask is a square host array with the
+original column-major row convention. The solver requires a positive
+iteration limit. Damping and iteration tolerance have different meanings
+from the dense singular-value cutoff.
+
+* For signed zonal or Hadamard acquisition, pass the probe and optional
+  modal basis to `Calibration.interaction_matrix(measure!, mirror, measurement,
+  pupil, probe, basis)`. The callback and failure restoration match
+  `push_pull_observations`. Only the derivative is returned.
+* `Calibration.partial_kl_basis(mirror, tel, atm, seed; n_modes, rtol,
+  max_iterations)` takes a command-by-trial block on the mirror device.
+  Apply its `synthesis` with AOC to obtain just the desired OPD. A
+  representative starting span matters, particularly for clustered modes.
+* `WavefrontSensors.prepare_lift_step(forward, coefficients, modes, variance;
+  rtol, max_iterations)` prepares a single physical photon-rate update.
+  Mode indices are a host vector. Coefficients in metres and squared
+  photon-rate variances share the forward backend. Pass an image to AOC
+  and add the returned `commands` at the selected mode indices.
+* `Calibration.prepare_influence_correction(mirror, X, Y; rtol, max_rank,
+  local_correction)` pairs actuator commands with sampled OPDs in metres.
+  The optional local map supplies known defects. Apply the returned plan
+  or its adjoint with AOC. Use independent probes and noise to choose rank.
+
 ## Algorithm Graphs
 
 ~~~julia

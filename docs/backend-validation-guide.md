@@ -25,7 +25,7 @@ julia --startup-file=no --project="$env" -e '
     using Pkg
     Pkg.develop([PackageSpec(path="AdaptiveOpticsCalibration"),
                  PackageSpec(path="AdaptiveOpticsSim.jl")])
-    Pkg.add(["Aqua", "CUDA", "FixedSizeArrays", "KernelAbstractions",
+    Pkg.add(["Aqua", "CUDA", "FFTW", "FixedSizeArrays", "KernelAbstractions",
              "SpecialFunctions", "Statistics", "SparseArrays"])
 '
 cd AdaptiveOpticsSim.jl
@@ -181,6 +181,87 @@ Device allocator traffic was not measured. Dense CPU setup took about
 in both cases. Consider the iterative path when covariance storage limits
 setup and the workload tolerates repeated evaluations. Recheck convergence
 and cost for each geometry, precision and noise model.
+
+### WP7–12 bounded calibration
+
+The paired `codex/wp7-12` worktrees started clean at public AOC
+`ec5f521380f030f645765c19a0bce4ce40f04514` and AOS
+`5f19707739cf3415e1dec69c7ca30e34cfce6c8d`. The new methods require
+the matching AOC checkout until a release includes them. Use the paired
+environment above and run from AOS with one Julia and one BLAS thread.
+
+```sh
+export JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+export POCL_CACHE_DIR="$env/pocl"
+mkdir -p "$POCL_CACHE_DIR"
+julia --startup-file=no --project="$env" test/runtests.jl ka-cpu tomography quality core-optics calibration-workflows wfs-lift
+julia --startup-file=no --project="$env" -e '
+    include("test/cuda/iterative_tomography.jl")
+    include("test/cuda/operator_calibration.jl")
+    include("test/matrix_free_lift.jl")
+    MatrixFreeLiFTTests.exercise(CUDA.CuArray, AdaptiveOpticsSim.Backends.CUDABackend())
+'
+julia --startup-file=no --project="$env" benchmarks/bounded_calibration.jl cuda
+```
+
+Julia 1.13.5 passed 3,272 checks in these CPU suites and 114 in the
+focused CUDA tests with scalar indexing disabled. One CPU run encountered
+a PoCL program creation error during detector compilation. The complete
+selection passed on rerun with its own cache as shown above. AOC's `MIGRATION.md`
+records the independent SPECULA comparisons and their limits.
+
+The Float64 medians below cover three preparations and seven warmed
+applications. Device timings include synchronization. The host was a
+Ryzen 7 6800H. CUDA.jl 6.6.0 and KernelAbstractions 0.10.9 ran on an
+RTX 3080 with driver 620.70.06. The final column measures Julia host
+allocation during one application. Device allocator traffic was unmeasured.
+
+| Operation | CPU setup (µs) | CUDA setup (µs) | CPU apply (µs) | CUDA apply (µs) | CPU / CUDA host bytes |
+|---|---:|---:|---:|---:|---:|
+| WP7 masked mirror fit | 1.01 | 29.2 | 1,381 | 8,168 | 0 / 43,072 |
+| WP8 signed decoding | 0.17 | 10.5 | 256 | 577 | 67,896 / 28,432 |
+| WP9 partial KL and synthesis | 35,287 | 157,463 | 24.9 | 155 | 0 / 6,240 |
+| WP10 direct covariance | 2,406 | 2,676 | 734,950 | 70,869 | 48 / 281,568 |
+| WP10 tabulated covariance | 3,725 | 4,025 | 350,742 | 37,066 | 48 / 392,080 |
+| WP11 weighted LiFT step | 39.5 | 214 | 662 | 2,797 | 96 / 67,728 |
+| WP12 corrected influence | 87.7 | 574 | 24.1 | 105 | 0 / 4,480 |
+
+Storage figures count selected array payloads in bytes. They exclude
+allocator overhead, input and output, borrowed models, library temporaries
+and setup scratch. They cannot establish peak memory or a crossover size.
+
+* **WP7.** A 448×16 mirror takes 3,840 bytes of geometry and 7,552
+  bytes of solver scratch. The sampled map and its inverse take 114,688
+  bytes. Seven iterations matched dense least squares within 3.12 × 10⁻¹¹
+  relative error. Tests check masked row order, adjoint products and
+  signed commands for three slope layouts.
+* **WP8.** For 31 commands, 256 measurements and 64 exposures the plan
+  holds 744 bytes. Two response vectors take 4,096 bytes compared with
+  131,072 for replay. Both methods return the full 256×31 derivative.
+  Timing includes synthetic data generation. Separate optical tests
+  interrupt a signed pair and check restoration.
+* **WP9.** On a 16×16 pupil with 16 actuators and six starting columns,
+  two modes converged in 34 iterations. The fraction of synthesized
+  field norm outside the dense subspace was below 9.13 × 10⁻⁵. Keep 256
+  bytes of commands and 2,176 bytes of synthesis scratch. Retaining
+  sampled modes with commands would take 4,352 bytes. The small Ritz
+  problems run on CPU. Leading-mode coverage depends on the starting block.
+* **WP10.** Use the 162-sample, 64-slope case above. Adding 4,097 radial
+  values and their scale costs 32,784 bytes. Solver scratch stays at
+  8,392 bytes. Iteration counts rose from 43 to 57 on CPU and 42 to 56
+  on CUDA. All direct relative residuals were below 7.34 × 10⁻⁹ at
+  tolerance 10⁻⁸. The stored inverse still applies faster.
+* **WP11.** Two of three modes on a 16×16 image use 4,136 bytes of
+  plan arrays and 8,240 bytes of vector scratch including one 2,048-byte
+  column. This excludes physical propagation workspace. Two explicit
+  Jacobians alone take 8,192 bytes. With few modes, regenerating columns
+  can cost time without saving memory. Tests compare a physical
+  perturbation and a weighted dense step in both precisions.
+* **WP12.** A 256×16 analytic mirror with a gain error on the first
+  actuator used three calibration probes and a rank-one correction.
+  The factors take 2,176 bytes and scratch takes 2,056 bytes. A sampled
+  map takes 32,768 bytes. Select rank using independent commands and
+  noise tests for the intended optics.
 
 ## Test Selection
 

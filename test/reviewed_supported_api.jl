@@ -261,7 +261,7 @@ const REVIEWED_SUPPORTED_API = (
         (),
         public_advanced =
         (
-            :AbstractPyramidModulationPropagationStrategy, :BiOEdgeOpticsBundlePlan,
+            :prepare_lift_step, :AbstractPyramidModulationPropagationStrategy, :BiOEdgeOpticsBundlePlan,
             :BiOEdgeOpticsPlan, :CurvatureOpticsPlan, :LiFTForwardPlan, :LiFTForwardWorkspace,
             :PreparedBiOEdgeOptics, :PreparedBiOEdgeOpticsBundle, :PreparedCurvatureOptics,
             :PreparedPyramidOptics, :PreparedPyramidOpticsBundle,
@@ -295,7 +295,7 @@ const REVIEWED_SUPPORTED_API = (
         public_advanced =
         (
             :ModalOPDExpansionPlan, :combine_basis!, :compute_meta_sensitivity_matrix, :interaction_matrix!,
-            :PairwiseObservations, :pairwise_observations, :prepare_projected_reconstruction,
+            :PairwiseObservations, :pairwise_observations, :partial_kl_basis, :prepare_influence_correction, :prepare_projected_reconstruction,
         ),
         public_extension =
         (),
@@ -312,7 +312,7 @@ const REVIEWED_SUPPORTED_API = (
         exported_integration =
         (),
         public_advanced =
-        (:prepare_tomographic_reconstruction,),
+        (:masked_influence, :prepare_tomographic_commands, :prepare_tomographic_reconstruction),
         public_extension =
         (),
     ),

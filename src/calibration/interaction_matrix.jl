@@ -98,31 +98,36 @@ _command_scratch(::AbstractCalibrationCommandPlan, coefs) = nothing
 stage_calibration_command!(coefs, plan::AbstractCalibrationCommandPlan, k, amplitude,
     ::Nothing) = stage_calibration_command!(coefs, plan, k, amplitude)
 
-function validate_interaction_matrix_output(out::AbstractMatrix,
+_output_alias(::Nothing, other) = false
+_output_alias(out, other) = Base.mightalias(out, other)
+
+function validate_interaction_matrix_output(out::Union{Nothing,AbstractMatrix},
     dm::DeformableMirror, measurement::WFSMeasurement,
     pupil::PupilFunction, plan::AbstractCalibrationCommandPlan)
     values = measurement_storage(measurement)
-    size(out, 1) == length(values) ||
-        throw(DimensionMismatchError("interaction-matrix output row count must match WFS measurement"))
-    size(out, 2) == calibration_command_count(plan) ||
-        throw(DimensionMismatchError("interaction-matrix output column count must match calibration commands"))
-    eltype(out) == eltype(dm.state.coefs) ||
-        throw(InvalidConfiguration("interaction-matrix output element type must match DM coefficients"))
+    if !isnothing(out)
+        size(out, 1) == length(values) ||
+            throw(DimensionMismatchError("interaction-matrix output row count must match WFS measurement"))
+        size(out, 2) == calibration_command_count(plan) ||
+            throw(DimensionMismatchError("interaction-matrix output column count must match calibration commands"))
+        eltype(out) == eltype(dm.state.coefs) ||
+            throw(InvalidConfiguration("interaction-matrix output element type must match DM coefficients"))
+    end
     typeof(backend(dm.state.coefs)) === typeof(backend(values)) &&
         compute_device(dm.state.coefs) == compute_device(values) ||
         throw(InvalidConfiguration(
             "DM coefficients and WFS measurement must share a backend and device"))
-    Base.mightalias(out, values) && throw(InvalidConfiguration(
+    _output_alias(out, values) && throw(InvalidConfiguration(
         "interaction-matrix output must not alias WFS measurement storage"))
     commands = calibration_command_storage(plan)
     if commands !== nothing
-        (Base.mightalias(out, commands) ||
+        (_output_alias(out, commands) ||
          Base.mightalias(values, commands)) && throw(InvalidConfiguration(
             "interaction-matrix output or WFS measurement must not alias calibration commands"))
     end
     for storage in (dm.state.coefs, dm.state.actuator_coefs,
                     dm.state.opd, pupil.opd)
-        (Base.mightalias(out, storage) ||
+        (_output_alias(out, storage) ||
          Base.mightalias(values, storage)) && throw(InvalidConfiguration(
             "interaction-matrix output or WFS measurement must not alias DM or pupil storage"))
     end
@@ -150,8 +155,17 @@ end
 function _fill_interaction_matrix!(measure!, out::AbstractMatrix, dm::DeformableMirror,
         measurement::WFSMeasurement, pupil::PupilFunction, plan::AbstractCalibrationCommandPlan,
         amplitude; restore_measurement=false)
-    values = measurement_storage(measurement)
     validate_interaction_matrix_output(out, dm, measurement, pupil, plan)
+    _acquisition_cycle(measure!, dm, measurement, pupil, plan, amplitude, restore_measurement) do read!
+        for k in axes(out, 2)
+            read!(view(out, :, k), k)
+        end
+    end
+    return InteractionMatrix(out, amplitude)
+end
+
+function _acquisition_cycle(consume, measure!, dm, measurement, pupil, plan, amplitude, restore_measurement)
+    values = measurement_storage(measurement)
     saved_values = restore_measurement ? copy(values) : nothing
     coefs = dm.state.coefs
     scratch = _command_scratch(plan, coefs)
@@ -160,13 +174,13 @@ function _fill_interaction_matrix!(measure!, out::AbstractMatrix, dm::Deformable
     surface_base = copy(dm.state.opd)
     actuator_coefs_base = copy(dm.state.actuator_coefs)
     try
-        @inbounds for k in axes(out, 2)
+        return consume() do dest, k
             stage_calibration_command!(coefs, plan, k, amplitude, scratch)
             update_surface!(dm)
             apply_surface!(pupil, dm, DMReplace())
             measure!(measurement, pupil)
             WavefrontSensors.validate_wfs_measurement(measurement)
-            copyto!(@view(out[:, k]), values)
+            copyto!(dest, values)
         end
     finally
         copyto!(coefs, coefs_base)
@@ -175,7 +189,6 @@ function _fill_interaction_matrix!(measure!, out::AbstractMatrix, dm::Deformable
         copyto!(pupil.opd, opd_base)
         isnothing(saved_values) || copyto!(values, saved_values)
     end
-    return InteractionMatrix(out, amplitude)
 end
 
 """

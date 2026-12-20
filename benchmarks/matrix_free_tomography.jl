@@ -69,18 +69,20 @@ function compare(lenslets, build_backend, device, synchronize, projection_bytes)
         host_allocated_bytes=(@allocated action!())))
 end
 
-BLAS.set_num_threads(1)
-for n in (2, 4)
-    compare(n, S.Calibration.NativeBuildBackend(), Array, () -> nothing,
-        P -> sizeof(P.colptr) + sizeof(rowvals(P)) + sizeof(nonzeros(P)))
-end
-if ARGS == ["cuda"]
-    import CUDA
-    CUDA.functional() || error("CUDA hardware required")
-    CUDA.allowscalar(false)
-    gpu = S.Calibration.GPUArrayBuildBackend(S.Backends.CUDABackendTag)
+if abspath(PROGRAM_FILE) == @__FILE__
+    BLAS.set_num_threads(1)
     for n in (2, 4)
-        compare(n, gpu, CUDA.CuArray, CUDA.synchronize,
-            P -> sizeof(P.rowPtr) + sizeof(P.colVal) + sizeof(nonzeros(P)))
+        compare(n, S.Calibration.NativeBuildBackend(), Array, () -> nothing,
+            P -> sizeof(P.colptr) + sizeof(rowvals(P)) + sizeof(nonzeros(P)))
+    end
+    if ARGS == ["cuda"]
+        import CUDA
+        CUDA.functional() || error("CUDA hardware required")
+        CUDA.allowscalar(false)
+        gpu = S.Calibration.GPUArrayBuildBackend(S.Backends.CUDABackendTag)
+        for n in (2, 4)
+            compare(n, gpu, CUDA.CuArray, CUDA.synchronize,
+                P -> sizeof(P.rowPtr) + sizeof(P.colVal) + sizeof(nonzeros(P)))
+        end
     end
 end

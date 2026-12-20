@@ -1013,6 +1013,15 @@ end
         @test ka_cpu_close(commands, -0.25 .* expected)
         mark_ka_cpu_kernel!(:dm_gaussian_adjoint_kernel!)
 
+        mirror = TomographyDMParams(heights_m=[0.0], pitch_m=[0.5], cross_coupling=0.2,
+            n_actuators=[2], valid_actuators=trues(2, 2))
+        map = Tomography.masked_influence(mirror, trues(3, 3))
+        matrix = Tomography.influence_functions(mirror; resolution=3)
+        out = zeros(9)
+        Tomography._apply_mirror!(KA_CPU_STYLE, out, map, ones(4), false)
+        @test ka_cpu_close(out, matrix * ones(4))
+        mark_ka_cpu_kernel!(:_mirror_fit_kernel!)
+
         dm_scalar.state.coefs .= collect(range(-0.1, 0.1; length=length(dm_scalar.state.coefs)))
         dm_ka.state.coefs .= dm_scalar.state.coefs
         AdaptiveOpticsSim.Optics.prepare_actuator_commands!(dm_scalar)

@@ -22,6 +22,8 @@ import ..Backends:
     ScalarCPUStyle,
     backend_symmetric_product,
     execution_style,
+    compute_device,
+    launch_kernel!,
     launch_kernel_async!
 
 import ..Optics:
@@ -49,6 +51,7 @@ include("geometry.jl")
 include("fitting.jl")
 include("reconstructors.jl")
 include("iterative.jl")
+include("command_action.jl")
 include("api.jl")
 
 end # module Tomography

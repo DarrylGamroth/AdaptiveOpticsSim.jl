@@ -252,3 +252,34 @@ The result is a masked fit vector and convergence diagnostics. DM fitting,
 slope reordering and feedback remain separate. The dense builder keeps
 its existing return type and diagnostics. Compare both paths before
 choosing between repeated solves and a stored reconstructor.
+
+### WP7–12 physical calibration paths
+
+WP7 keeps double-Gaussian centers, stretch, signed lobes and pupil row
+ordering in AOS. Sample only supported rows for explicit inverse requests.
+An optional operator maps actuator commands to masked wavefront samples
+and provides its transpose. AOC fits a vector without forming a fitting
+matrix. Apply the negative command scale once after fitting and preserve
+the selected slope order before tomography.
+
+WP8 stages each signed command in acquisition order. AOC consumes the
+pair immediately while AOS owns measurement validation and restoration
+of commands, mirror surface, pupil and measurement on every exit. Request
+the full observation product explicitly when diagnostic replay is needed.
+
+WP9 applies the atmospheric OPD spectrum on the same doubled grid as the
+dense builder. Keep wavelength conversion, FFT cell area, support count,
+piston constraint and pupil order. Use a partial AOC eigensolve and
+synthesize sampled modes on demand. WP10 reuses the transformed guide
+coordinates and noise model with optional tabulation. Direct residual
+checks and the final fit use the original covariance evaluator.
+
+WP11 uses the physical LiFT adapter to generate analytic derivative
+columns in selected mode order. AOC computes a weighted coefficient step
+in the physical photon-rate domain. WP12 combines the nominal influence
+model with local calibration and a bounded empirical residual. Decide
+whether to retain a correction on independent disturbances and noise.
+
+These are calibration options. Keep existing dense products, defaults,
+feedback and graph execution unchanged. Synchronize device measurements
+and account separately for host decisions and reduced host solves.

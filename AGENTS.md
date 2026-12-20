@@ -184,3 +184,16 @@
 #   including finite heights, multiple layers and guide registrations.
 #   Check held-out measurements, noise and residuals. Record synchronized
 #   timings, memory, iteration counts and limits before changing defaults.
+
+# WP7–12 calibration validation
+# - WP7 owns masked mirror geometry and command sign, order and units here.
+#   Test the double Gaussian and dense TSVD reference independently.
+# - WP8 shares the acquisition loop and restores every physical buffer on
+#   success and failure. Compare pairwise decoding to complete observations.
+# - WP9 keeps the spectral grid, support and OPD normalization here. Check
+#   leading eigenspaces, piston and lazy synthesis, including CUDA.
+# - WP10 retains an exact covariance reference and checks the true residual.
+# - WP11 exercises the physical LiFT adapter against explicit derivatives.
+# - WP12 evaluates held-out optical fields and noise on independent inputs.
+# - Keep optional approximations explicit. Record CPU and synchronized CUDA
+#   accuracy, setup, storage and latency. No change to feedback or capture.

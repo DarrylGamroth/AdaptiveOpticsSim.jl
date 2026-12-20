@@ -121,7 +121,7 @@ function push_pull_observations(measure!, dm::DeformableMirror,
 end
 
 function _acquire_probes(measure!, dm, measurement, pupil, generation, estimation,
-        geometry, basis)
+        geometry, basis; decode=false)
     coefs = dm.state.coefs
     T = eltype(coefs)
     style = execution_style(coefs)
@@ -129,7 +129,6 @@ function _acquire_probes(measure!, dm, measurement, pupil, generation, estimatio
     eltype(pupil.opd) === T && eltype(measurement_storage(measurement)) === T ||
         throw(InvalidConfiguration("mirror, pupil and WFS precision must match"))
     spec = InteractionMatrices.ResponseSpecification(count)
-    plan = AdaptiveOpticsCalibration.prepare(estimation, _calibration_target(style, coefs, spec))
     probes = AdaptiveOpticsCalibration.prepare(ProbeBases.ProbeBlocks(generation),
         _calibration_target(style, coefs, geometry))
     commands = _signed_commands(probes, basis, coefs)
@@ -139,6 +138,16 @@ function _acquire_probes(measure!, dm, measurement, pupil, generation, estimatio
                 throw(InvalidConfiguration("modal transform aliases mutable optical storage"))
         end
     end
+    if decode
+        plan = AdaptiveOpticsCalibration.prepare(InteractionMatrices.PairwiseDecode(estimation),
+            (spec, coefs))
+        # Validate measurement and command bindings without an exposure table.
+        validate_interaction_matrix_output(nothing, dm, measurement, pupil, commands)
+        return _acquisition_cycle(measure!, dm, measurement, pupil, commands, one(T), true) do read!
+            AdaptiveOpticsCalibration.process(plan, read!)
+        end
+    end
+    plan = AdaptiveOpticsCalibration.prepare(estimation, _calibration_target(style, coefs, spec))
     out = similar(pupil.opd, count, probes.exposure_count)
     raw = _fill_interaction_matrix!(measure!, out, dm, measurement, pupil, commands,
         one(T); restore_measurement=true)
@@ -186,4 +195,45 @@ function prepare_projected_reconstruction(observations::PushPullObservations,
         valid, command_modes, calibration_slopes)
     method = _AOC_RECONSTRUCTORS.ProjectedAction(; rtol, folded)
     return AdaptiveOpticsCalibration.prepare(method, (inputs, response))
+end
+
+"""
+    interaction_matrix(measure!, dm, measurement, pupil, probe[, basis])
+
+Decode a signed zonal or Hadamard cycle directly into an AOC derivative
+product. Only two response vectors are staged. The physical state is
+restored on all exits. Use push_pull_observations for exposure replay.
+"""
+function interaction_matrix(measure!, dm::DeformableMirror, measurement::WFSMeasurement,
+        pupil::PupilFunction, probe::StructuredProbe, basis::Union{Nothing,ModalBasis}=nothing)
+    T = eltype(dm.state.coefs)
+    Base.require_one_based_indexing(probe.amplitudes)
+    backend(probe.amplitudes) isa CPUBackend ||
+        throw(UnsupportedAlgorithm("probe specifications must use host storage"))
+    generation, estimation = _probe_methods(probe, Vector{T}(probe.amplitudes))
+    return _acquire_probes(measure!, dm, measurement, pupil, generation, estimation,
+        nothing, basis; decode=true)
+end
+
+"""
+    prepare_influence_correction(dm, commands, wavefronts; rtol, max_rank, local_correction=nothing)
+
+Fit a bounded empirical residual to measured OPD columns in metres after
+applying the nominal mirror and optional local influence correction. Supply
+command columns and wavefronts in the mirror precision and storage backend.
+Returns an AOC forward action with an adjoint. The mirror geometry and local
+map are borrowed read-only. Validate on independent commands before use.
+"""
+function prepare_influence_correction(dm::DeformableMirror, commands::AbstractMatrix,
+        wavefronts::AbstractMatrix; rtol, max_rank, local_correction=nothing)
+    R = AdaptiveOpticsCalibration.Reconstructors
+    A = dm.state.modes
+    for array in (commands, wavefronts)
+        compute_device(array) == compute_device(dm.state.coefs) ||
+            throw(InvalidConfiguration("calibration device mismatch"))
+    end
+    method = R.EmpiricalCorrection(; rtol, max_rank)
+    plan = AdaptiveOpticsCalibration.prepare(method, (A, local_correction))
+    fitted = AdaptiveOpticsCalibration.process(plan, (commands, wavefronts))
+    return AdaptiveOpticsCalibration.prepare(R.ResidualAction(), fitted)
 end

@@ -1088,19 +1088,12 @@ function assemble_reconstructor_and_fitting(
         reconstructor.reconstructor[:, 1:2*n_valid] :
         reconstructor.reconstructor
     ordered = prepare_slope_order(slope_order, base, n_valid; n_channels=n_channels)
-    fit = isnothing(fitting) ?
-        TomographyFitting(
-            dm;
-            regularization=regularization,
-            resolution=size(reconstructor.grid_mask, 1),
-            w1=w1,
-            w2=w2,
-            sigma1=sigma1,
-            sigma2=sigma2,
-            stretch_factor=stretch_factor,
-        ) :
-        fitting
-    modes = fit.influence_functions[vec(reconstructor.grid_mask), :]
+    # Only the masked inverse is used. Avoid sampling off-pupil pixels
+    # and computing a full-grid SVD before the supported fit.
+    mask = Array(reconstructor.grid_mask)
+    modes = isnothing(fitting) ?
+        masked_influence(dm, mask; w1, w2, sigma1, sigma2, stretch_factor) :
+        fitting.influence_functions[vec(mask), :]
     masked_fitting = TomographyFitting(modes; regularization=regularization, resolution=size(reconstructor.grid_mask, 1))
     fitting_matrix = materialize_build(build_backend, reconstructor.reconstructor, masked_fitting.fitting_matrix)
     matrix = -(fitting_matrix * ordered) * T(scaling_factor)

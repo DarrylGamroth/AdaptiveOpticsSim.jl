@@ -230,3 +230,19 @@ function PhaseRetrieval.analytic_photon_rate_jacobian!(jacobian::AbstractMatrix{
     end
     return jacobian
 end
+
+"""
+    prepare_lift_step(forward, coefficients, modes, variance; rtol, max_iterations, damping=0)
+
+Prepare a weighted matrix-free LiFT increment in selected mode order.
+Supply full metre coefficients, host mode indices and positive squared
+photon-rate uncertainties on the model device. Apply AOC process to a
+physical photon-rate image. Add the returned commands at the selected
+indices before preparing the next linearization.
+"""
+function prepare_lift_step(forward::PreparedLiFTForward, coefficients, modes, variance;
+        rtol, max_iterations, damping=0)
+    method = PhaseRetrieval.LiFTStep(; rtol, max_iterations, damping)
+    return AdaptiveOpticsCalibration.prepare(method,
+        (LiFTForwardModel(forward), coefficients, modes, variance))
+end

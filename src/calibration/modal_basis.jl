@@ -185,16 +185,7 @@ function projected_atmospheric_opd_covariance(
 
     corrector_count = size(sampled_influences, 2)
     spectral_resolution = Base.Checked.checked_mul(2, resolution)
-    freqs = Vector{T}(undef, spectral_resolution)
-    fftfreq!(freqs, spectral_resolution; d=sampling_m)
-    radial_frequency = Matrix{T}(undef, spectral_resolution, spectral_resolution)
-    @inbounds for column in 1:spectral_resolution, row in 1:spectral_resolution
-        radial_frequency[row, column] = hypot(freqs[row], freqs[column])
-    end
-    r0, L0, reference_wavelength_m = atmospheric_spectrum_parameters(atm)
-    opd_scale = (T(reference_wavelength_m) / T(2π))^2
-    opd_psd = phase_spectrum(radial_frequency, T(r0), T(L0))
-    opd_psd .*= opd_scale
+    opd_psd = _opd_spectrum(resolution, sampling_m, atm)
 
     # Apply Fᴴ diag(PSD) F one input column at a time. The normalized
     # inverse transform needs the grid area to recover the adjoint of F.
@@ -365,4 +356,62 @@ function modal_basis_components(method::KarhunenLoeveBasis, dm::DeformableMirror
         ),
     )
     return _materialize_modal_basis(product, dm.state.opd, tel, n_modes)
+end
+
+function _opd_spectrum(resolution, sampling_m::T, atm) where {T}
+    spectral_resolution = Base.Checked.checked_mul(2, resolution)
+    freqs = Vector{T}(undef, spectral_resolution)
+    fftfreq!(freqs, spectral_resolution; d=sampling_m)
+    radial_frequency = Matrix{T}(undef, spectral_resolution, spectral_resolution)
+    @inbounds for column in 1:spectral_resolution, row in 1:spectral_resolution
+        radial_frequency[row, column] = hypot(freqs[row], freqs[column])
+    end
+    r0, L0, reference_wavelength_m = atmospheric_spectrum_parameters(atm)
+    opd_scale = (T(reference_wavelength_m) / T(2π))^2
+    opd_psd = phase_spectrum(radial_frequency, T(r0), T(L0))
+    opd_psd .*= opd_scale
+    return opd_psd
+end
+
+"""
+    partial_kl_basis(dm, tel, atm, seed; n_modes, rtol, max_iterations)
+
+Find leading piston-free finite-mirror modes with a caller-supplied block
+of starting command columns on the mirror device. Use independent starting
+directions and oversample clustered modes. Return the AOC partial KL
+product, including a synthesis plan, command columns, host variances and
+residual. The spectral density is prepared on CPU. FFTs and large actions
+use the mirror device, with reduced Ritz solves on CPU.
+"""
+function partial_kl_basis(dm::DeformableMirror, tel::Telescope, atm::AbstractAtmosphere,
+        seed::AbstractMatrix{T}; n_modes, rtol, max_iterations) where {T<:AbstractFloat}
+    M = dm.state.modes
+    n = tel.params.resolution
+    sampling_x, sampling_y = tel.aperture.sampling_m
+    sampling_x == sampling_y && sampling_x > 0 ||
+        throw(InvalidConfiguration("KL requires positive square pupil sampling"))
+    eltype(M) === T && compute_device(seed) == compute_device(dm.state.coefs) ||
+        throw(InvalidConfiguration("KL seed must match mirror precision and device"))
+    mask = similar(seed, Bool, n*n)
+    copyto!(mask, vec(Array(pupil_mask(tel))))
+    method = _AOC_MODAL_BASES.PartialKL(n_modes; rtol, max_iterations)
+    plan = AdaptiveOpticsCalibration.prepare(method, (M, mask))
+    psd = _opd_spectrum(n, T(sampling_x), atm)
+    spectral = similar(seed, T, size(psd))
+    copyto!(spectral, psd)
+    buffer = similar(seed, Complex{T}, size(psd))
+    forward, backward = plan_fft_backend!(buffer), plan_ifft_backend!(buffer)
+    region = (div(n, 2) + 1):(div(n, 2) + n)
+    interior = view(buffer, region, region)
+    scale = T(length(buffer)) * inv(T(2n) * T(sampling_x))^2
+    function covariance!(out, x)
+        fill!(buffer, zero(Complex{T}))
+        interior .= reshape(x, n, n)
+        execute_fft_plan!(buffer, forward)
+        buffer .*= spectral
+        execute_fft_plan!(buffer, backward)
+        reshape(out, n, n) .= scale .* real.(interior)
+        return out
+    end
+    return AdaptiveOpticsCalibration.process(plan, (covariance!, seed))
 end

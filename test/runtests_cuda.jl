@@ -23,3 +23,6 @@ run_gpu_hil_command_adoption(CUDA.CuArray, CUDA.stream, CUDA.isdone)
 
 include("cuda/operator_calibration.jl")
 include("cuda/iterative_tomography.jl")
+
+include("matrix_free_lift.jl")
+MatrixFreeLiFTTests.exercise(CUDA.CuArray, AdaptiveOpticsSim.Backends.CUDABackend())

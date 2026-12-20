@@ -64,6 +64,34 @@ function exercise(device, build_backend)
         P = dense.operators.gamma
         phase = [sin(i / 7) + 0.4 * cos(i / 3) for i in axes(P, 2)]
         signal = P * phase
+        fast = TM.prepare_tomographic_reconstruction(method, physical...; opts..., radial_samples=2049)
+        estimate = C.process(fast.plan, device(signal))
+        @test estimate.relative_residual <= opts.rtol
+        @test Array(estimate.estimate) ≈ dense.reconstructor * signal rtol=2e-6
+        subset = Bool[1 0 1; 1 0 0; 0 0 0]
+        masked = TM.masked_influence(dm, subset; build_backend)
+        sampled = TM.influence_functions(dm; resolution=3)[vec(subset), :]
+        u, v = [1.0, -0.5, 0.3, 2.0], [0.3, 1.0, -1.5]
+        @test Array(mul!(device(zeros(3)), masked, device(u))) ≈ sampled * u
+        @test Array(mul!(device(zeros(4)), masked', device(v))) ≈ sampled' * v
+        @test_throws S.InvalidConfiguration TM.masked_influence(dm, falses(3, 3))
+        @test_throws S.InvalidConfiguration TM.masked_influence(dm, trues(2, 3))
+        @test_throws S.InvalidConfiguration TM.masked_influence(dm, subset; sigma1=-1)
+        M = TM.masked_influence(dm, prepared.grid_mask; build_backend)
+        D = TM.influence_functions(dm; resolution=size(prepared.grid_mask, 1))[vec(prepared.grid_mask), :]
+        x = collect(1.0:size(D, 2))
+        y = device(zeros(size(D, 1)))
+        @test Array(mul!(y, M, device(x))) ≈ D * x
+        @test Array(mul!(device(zeros(length(x))), M', y)) ≈ D' * D * x
+        for order in (SimulationSlopes(), InterleavedSlopes(), InvertedSlopes())
+            reference = assemble_reconstructor_and_fitting(dense, dm; slope_order=order)
+            fit = C.Reconstructors.IterativeFit(rtol=1e-9, max_iterations=40)
+            action = TM.prepare_tomographic_commands(prepared, dm, wfs, fit;
+                slope_order=order, build_backend)
+            output = action(device(signal))
+            @test output.fit.relative_residual <= 1e-9
+            @test Array(output.commands) ≈ reference.matrix * signal rtol=2e-6
+        end
         noise = [0.03 * cos(i / 4) for i in axes(P, 1)]
         workspace = C.allocate_workspace(plan)
         result = C.allocate_result(plan)

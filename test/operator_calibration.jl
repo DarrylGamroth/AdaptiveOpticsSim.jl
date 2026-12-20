@@ -53,6 +53,13 @@ function exercise(device, selector)
         modes = Array(kl.basis)[support, :]
         @test modes' * modes / count(support) ≈ I atol=3f-5
         @test maximum(abs, sum(modes; dims=1)) / count(support) < 2f-5
+        block = device(Matrix{T}(I, n, n - 1))
+        partial = S.Calibration.partial_kl_basis(dm, tel, atmosphere, block;
+            n_modes=2, rtol=2f-4, max_iterations=10)
+        approx = D * Array(partial.modal_to_command)
+        @test approx[support, :] * approx[support, :]' ≈ modes * modes' rtol=2f-4
+        @test Array(C.process(partial.synthesis, device(x[1:2]))) ≈ approx * x[1:2] rtol=1f-5
+        @test partial.relative_residual <= 2f-4
         synthesis = C.prepare(MB.ModalSynthesis(), (M, basis.M2C))
         @test Array(C.process(synthesis, device(x[1:2]))) ≈ D * V * x[1:2] rtol=1f-5
 
@@ -62,7 +69,10 @@ function exercise(device, selector)
             obs = push_pull_observations(measure!, dm, measurement, pupil, probe, basis)
             expected = C.process(C.prepare(probe), nothing).commands * V' * D'
             @test Array(obs.responses) ≈ expected rtol=1f-5
+            streamed = interaction_matrix(measure!, dm, measurement, pupil, probe, basis)
             decoded = interaction_matrix(obs)
+            @test Array(streamed.matrix) ≈ Array(decoded.matrix) rtol=1f-5
+            @test streamed.status === IM.StructuredValid
             @test decoded.status === IM.StructuredValid
             @test Array(decoded.matrix) ≈ D * V rtol=1f-5
         end
@@ -73,6 +83,20 @@ function exercise(device, selector)
         @test Array(interaction_matrix(obs).matrix) ≈
             D * C.prepare(spatial, spec).basis' rtol=1f-5
         fail! = (w, p) -> (fill!(measurement_storage(w), 42f0); error("failed exposure"))
+        exposures = Ref(0)
+        function interrupted!(w, p)
+            exposures[] += 1
+            return exposures[] == 2 ? fail!(w, p) : measure!(w, p)
+        end
+        initial = copy(dm.state.actuator_coefs)
+        @test_throws ErrorException interaction_matrix(interrupted!, dm, measurement, pupil,
+            PB.HadamardPushPull(T[1, 2]), basis)
+        @test exposures[] == 2
+        @test Array(dm.state.actuator_coefs) == Array(initial)
+        @test all(==(-2f0), Array(measurement_storage(measurement)))
+        @test all(iszero, Array(pupil.opd))
+        @test all(iszero, Array(dm.state.coefs))
+        @test all(iszero, Array(dm.state.opd))
         @test_throws ErrorException push_pull_observations(fail!, dm, measurement, pupil,
             PB.HadamardPushPull(T[1, 2]), basis)
         @test all(==(-2f0), Array(measurement_storage(measurement)))
@@ -147,6 +171,19 @@ function exercise(device, selector)
         observed = push_pull_observations(biased!, dm, measurement, pupil,
             PB.ZonalPushPull(fill(0.125f0, n)))
         measured = interaction_matrix(observed).matrix
+        # Local actuator defect plus a separate low-rank optical residual.
+        local_map = zeros(T, m, n)
+        local_map[1, 2] = 0.03f0
+        calibration = Matrix{T}(I, n, n)
+        calibration[1, 1] = 2
+        target = D + local_map
+        target[:, 1] .+= 0.1f0 .* direction
+        hybrid = S.Calibration.prepare_influence_correction(dm, device(calibration),
+            device(target * calibration); local_correction=device(local_map),
+            rtol=1f-5, max_rank=1)
+        @test Array(C.process(hybrid, cmd)) ≈ target * x rtol=1f-5
+        @test Array(C.process(hybrid', samples)) ≈ target' * v rtol=1f-5
+        @test length(C.allocate_workspace(hybrid).rank) == 1
         nominal = pinv(D)
         method = C.Reconstructors.EmpiricalCorrection(rtol=1f-5)
         correction = C.prepare(method, device(nominal))

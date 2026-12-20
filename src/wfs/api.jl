@@ -105,3 +105,5 @@ public lift_forward_workspace
 public wfs_optical_products
 public wfs_acquisition_plan
 public validate_wfs_target
+
+public prepare_lift_step

@@ -15,6 +15,7 @@ using LinearAlgebra
 using Random
 using Statistics
 
+import ..AdaptiveOpticsCalibration
 import ..AdaptiveOpticsCalibration: PhaseRetrieval
 
 import ..AdaptiveOpticsSim:
