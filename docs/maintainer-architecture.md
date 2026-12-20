@@ -210,3 +210,23 @@ Use simulated measurements and independent pupil truth to test correction
 of an analytic model with empirical residuals. Fit on one set of directions,
 test on other disturbances and noise, and check convergence under a stated
 feedback law. Control, acceptance and timing policy stay outside calibration.
+
+### WP5 projected reconstruction
+
+`Calibration.prepare_projected_reconstruction` decodes signed observations.
+Use derivatives in measurement units per applied command coordinate. Raw
+one-sided responses carry a probe amplitude and cannot be substituted.
+Pass the validity mask, noise covariance, nuisance columns and either
+command modes or unsuppressed calibration slopes in the same ordering.
+A modal probe returns modal coordinates. Apply its synthesis before sending
+actuator commands to the mirror.
+
+The cold bridge copies a device derivative to the CPU once and delegates
+the fit to AOC. The prepared action lives on the observation backend.
+It maps residual measurements to commands with positive sign. The caller
+subtracts the estimated correction. Folding removes the specified command
+span after nuisance rejection. Compare independent optical residuals and
+noise response with the dense CPU inverse, including masked channels and
+an injected nuisance. Keep the original coordinates and normalization
+for the adjoint. Measure storage and synchronized latency before choosing
+a representation. This operation does not change the feedback law.

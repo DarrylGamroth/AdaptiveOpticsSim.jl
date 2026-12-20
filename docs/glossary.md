@@ -473,3 +473,10 @@ are separate from this operation.
 
 The measured output minus the modeled output for the same calibration
 input, coordinates, reference and units.
+
+### Projected reconstruction
+
+A noise-weighted fit after removing specified nuisance directions in
+measurement space. Optional command folding removes a separate calibrated
+span from the estimated correction. A valid measurement mask defines the
+rows that participate in the fit.

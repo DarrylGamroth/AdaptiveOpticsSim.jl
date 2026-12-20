@@ -26,7 +26,7 @@ julia --startup-file=no --project="$env" -e '
     Pkg.develop([PackageSpec(path="AdaptiveOpticsCalibration"),
                  PackageSpec(path="AdaptiveOpticsSim.jl")])
     Pkg.add(["Aqua", "CUDA", "FixedSizeArrays", "KernelAbstractions",
-             "SpecialFunctions", "Statistics"])
+             "SpecialFunctions", "Statistics", "SparseArrays"])
 '
 cd AdaptiveOpticsSim.jl
 julia --startup-file=no --project="$env" test/runtests.jl quality core-optics calibration-workflows optics-ncpa
@@ -51,6 +51,82 @@ under delay, saturation or atmospheric disturbances. The 32-by-32 pupil test
 checks the repeated modal eigenspace independently of eigenvector rotation.
 The direct spectral quadrature fixture checks the FFT scale and wavelength.
 See AOC's migration notes for the SPECULA application cross-checks.
+
+### WP5 projected reconstruction
+
+The clean public worktrees under `wp-calibration` on `codex/wp5-projected`
+started at AOS `685ee6cc` and AOC `bbad2f9`. The seven source pins
+select AOC `1ccc8a2` for `ProjectedAction`. Publish that AOC commit before
+publishing AOS. For local validation use the paired environment above.
+The local pair excludes unrelated CAL2 results and private reconstructor edits.
+
+On Julia 1.13.5 the four CPU selectors passed 1,434 checks. The CUDA
+operator selector passed 54 checks on the RTX 3080 with CUDA.jl 6.6.0,
+KernelAbstractions 0.10.9, driver 620.70.06 and scalar indexing disabled.
+The 16×16 pupil fixture decodes four unequal signed command amplitudes,
+removes a common measurement offset and rejects masked samples. A held-out
+command and additive noise test the dense and factored predictions. After
+one unit-gain physical subtraction the ordinary residual is zero to the
+test tolerance. Folding leaves the OPD of the specified command component.
+These checks use a linear, delay-free sensor and mirror.
+
+Run `julia --startup-file=no --project="$env" benchmarks/projected_reconstruction.jl cuda`
+from AOS with one Julia thread. This synthetic Float32 benchmark uses 512
+measurements, 64 commands, diagonal unit variance, a constant nuisance
+and one folded command. It compares a reused action workspace to one
+precomputed dense folded matrix. The table shows microseconds per call
+after 20 warmups, over 1,000 individual calls, synchronized on CUDA.
+The CPU was a Ryzen 7 6800H with one BLAS thread.
+
+| Device | Retained rank | Action median | Action p99 | Dense median | Dense p99 |
+|---|---:|---:|---:|---:|---:|
+| CPU | 8 | 0.270 | 0.281 | 1.072 | 1.392 |
+| CPU | 64 | 1.302 | 1.352 | 1.072 | 1.112 |
+| CUDA | 8 | 30.096 | 40.456 | 17.343 | 26.209 |
+| CUDA | 64 | 29.986 | 40.115 | 17.283 | 24.025 |
+
+Rank 8 and rank 64 required 18,944 and 147,968 bytes for factors and mask,
+plus 2,080 and 2,304 scratch bytes respectively. The dense matrix occupied
+131,072 bytes. Both CPU applications allocated zero host bytes in the warmed
+sample. CUDA calls allocated 1,280 host bytes for the action and 560 for
+dense multiplication, excluding synchronization. Device allocator traffic
+was not measured. CPU preparation medians over 11 fits were 0.99 and
+1.04 ms in the CPU run, excluding transfers. The lower rank saved storage
+on both devices and time on CPU. Dense application was faster on this GPU
+at both ranks. Choose using representative dimensions and retained rank.
+
+#### Choosing a representation
+
+Choose the retained rank from the optical error and noise requirements
+first. For m measurements, n commands and rank r before folding, a dense
+matrix has mn coefficients. The two factors have r(m + n). The corresponding
+multiply counts cross at r = mn/(m + n), before masking and launch costs.
+
+For Float32, the current factored path uses 4r(m + n) + m bytes including
+the Boolean mask. One workspace adds 4(m + r) bytes. At 512 × 64 this saves
+memory through rank 55 including scratch, or 56 for stored factors and mask
+alone. Each concurrent application needs its own workspace.
+
+A separate sweep used the same benchmark with ranks 1, 4, 8, 16, 24, 32,
+36, 40, 44, 46, 48, 50, 52, 54, 56, 60 and 64. For each device, run
+`compare(device, synchronize, r)` in ascending, descending and ascending
+order. The following values are medians of the three run medians in µs.
+
+| CPU rank | Factored | Dense |
+|---|---:|---:|
+| 8 | 0.280 | 1.092 |
+| 32 | 0.732 | 1.092 |
+| 44 | 0.942 | 1.092 |
+| 48 | 1.042 | 1.102 |
+| 50 | 1.132 | 1.092 |
+| 52 | 1.092 | 1.102 |
+| 54 | 1.203 | 1.102 |
+| 64 | 1.312 | 1.112 |
+
+On this CPU, factored won at every sampled rank through 48. Results at
+52 varied by run. Dense won at 50 and all sampled ranks from 54 onward.
+On the RTX 3080, dense was faster at every sampled rank, including one.
+Recheck the crossover for other dimensions, batching or device backends.
 
 ## Test Selection
 

@@ -80,6 +80,60 @@ function exercise(device, selector)
         @test all(iszero, Array(dm.state.coefs))
         @test all(iszero, Array(dm.state.opd))
 
+        @testset "Projected correction from signed optical measurements" begin
+            R = C.Reconstructors
+            # Unequal amplitudes expose missing demodulation. Mask to the pupil.
+            signed = push_pull_observations(measure!, dm, measurement, pupil,
+                PB.ZonalPushPull(T[0.25, 0.5, 0.125, 0.375]))
+            covariance = Diagonal(T[1 + (i % 5) / 8 for i in 1:m])
+            nuisance = ones(T, m, 1)
+            B = reshape(T[1, -1, 0, 0], n, 1)
+            rtol = T(1e-4)
+            inputs = R.ProjectedReconstructorInputs(D, Matrix(covariance), nuisance;
+                valid=support, command_modes=B)
+            reference = C.process(C.prepare(R.ProjectedReconstructor(; rtol),
+                R.ReconstructorSpecification(m, n, T)), inputs)
+            disturbed = D * x .+ T(0.3) .+ T(1e-3) .* v
+            signal = device(disturbed)
+            for folded in (false, true)
+                plan = S.Calibration.prepare_projected_reconstruction(signed,
+                    covariance, nuisance; valid=support, rtol, folded,
+                    calibration_slopes=D * B)
+                scratch = C.allocate_workspace(plan)
+                inverse = folded ? reference.folded : reference.matrix
+                estimate = C.allocate_result(plan)
+                @test estimate isa typeof(cmd)
+                fill!(estimate, T(NaN))
+                @test C.process!(estimate, scratch, plan, signal) === estimate
+                @test Array(estimate) ≈ inverse * disturbed rtol=5f-5
+                @test Array(C.process(plan, device(v))) ≈ inverse * v rtol=5f-5
+                @test norm(Array(C.process(plan, device(nuisance[:, 1])))) < 5f-5
+                @test Array(mul!(y, C.reconstructor(plan)', cmd)) ≈ inverse' * x rtol=5f-5
+                if folded
+                    @test norm(B' * Array(estimate)) < 5f-5
+                end
+
+                # Test physical subtraction on a fresh DM disturbance. A folded
+                # correction leaves the calibrated command component untouched.
+                copyto!(dm.state.coefs, cmd)
+                update_surface!(dm)
+                measure!(measurement, dm.state)
+                slopes = measurement_storage(measurement)
+                slopes .+= T(0.3)
+                C.process!(estimate, scratch, plan, slopes)
+                dm.state.coefs .-= estimate
+                update_surface!(dm)
+                retained = folded ? B * (B \ x) : zeros(T, n)
+                @test vec(Array(dm.state.opd))[support] ≈ (D * retained)[support] atol=5f-5
+            end
+            fill!(signed.responses, T(NaN))
+            @test_throws S.InvalidConfiguration S.Calibration.prepare_projected_reconstruction(
+                signed, covariance, nuisance; valid=support, rtol, command_modes=B)
+            fill!(dm.state.coefs, zero(T))
+            update_surface!(dm)
+            fill!(measurement_storage(measurement), -2f0)
+        end
+
         # Simulate a 25% sensor gain error along one normalized pupil direction.
         # Calibrate only that direction, then use a different command and noise.
         direction = normalize(D[:, 1])

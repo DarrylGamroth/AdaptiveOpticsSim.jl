@@ -327,6 +327,13 @@ stage one exposure at a time. Place the measurement, pupil, mirror and any
 modal transform on the same device. AOC estimates the derivative from the
 complete set of signed observations.
 
+`Calibration.prepare_projected_reconstruction(observations, C, N; valid, rtol,
+command_modes=B, folded=true)` returns a prepared AOC action. C is the host
+noise covariance and N contains nuisance measurements. Supply either B or
+`calibration_slopes`. Apply the result with AOC `process!` to a residual WFS
+vector on the observation backend. See the [paired validation guide](backend-validation-guide.md#paired-calibration-validation)
+for the local WP5 dependency.
+
 `KarhunenLoeveBasis` is owned by
 `AdaptiveOpticsCalibration.ModalBases`. AOS supplies the physical DM map,
 pupil measure and atmospheric OPD covariance. Cold eigensolves use host

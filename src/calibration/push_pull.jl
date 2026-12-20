@@ -159,3 +159,31 @@ before reading the matrix with
 function interaction_matrix(observations::PushPullObservations)
     return AdaptiveOpticsCalibration.process(observations.plan, observations.responses)
 end
+
+"""
+    prepare_projected_reconstruction(observations, covariance, nuisance;
+        valid, rtol, folded=false, command_modes=nothing, calibration_slopes=nothing)
+
+Decode signed observations and prepare an AOC projected action on their backend.
+Supply host covariance in squared measurement units, nuisance directions and
+a Boolean mask in WFS order. Give exactly one command basis in the probed
+coordinates or its unsuppressed sensor responses. Folding removes that span
+from the returned correction. A modal acquisition yields modal coefficients.
+
+Preparation copies the decoded device derivative to the host for the fit.
+Use AOC `process!` with a residual measurement vector in the original units.
+The caller owns reference subtraction, command sign and feedback.
+"""
+function prepare_projected_reconstruction(observations::PushPullObservations,
+        covariance, nuisance; valid, rtol, folded=false, command_modes=nothing,
+        calibration_slopes=nothing)
+    product = interaction_matrix(observations)
+    product.status === InteractionMatrices.StructuredValid ||
+        throw(InvalidConfiguration("invalid projected calibration response: $(product.status)"))
+    response = InteractionMatrices.interaction_matrix(product)
+    host = prepare_build_matrix(default_runtime_calibration_build_backend(response), response)
+    inputs = _AOC_RECONSTRUCTORS.ProjectedReconstructorInputs(host, covariance, nuisance;
+        valid, command_modes, calibration_slopes)
+    method = _AOC_RECONSTRUCTORS.ProjectedAction(; rtol, folded)
+    return AdaptiveOpticsCalibration.prepare(method, (inputs, response))
+end

@@ -4,3 +4,4 @@ export PushPullObservations, push_pull_observations
 export ModalBasis, KarhunenLoeveBasis
 export modal_basis, basis_from_m2c
 public PairwiseObservations, pairwise_observations
+public prepare_projected_reconstruction

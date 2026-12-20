@@ -295,7 +295,7 @@ const REVIEWED_SUPPORTED_API = (
         public_advanced =
         (
             :ModalOPDExpansionPlan, :combine_basis!, :compute_meta_sensitivity_matrix, :interaction_matrix!,
-            :PairwiseObservations, :pairwise_observations,
+            :PairwiseObservations, :pairwise_observations, :prepare_projected_reconstruction,
         ),
         public_extension =
         (),

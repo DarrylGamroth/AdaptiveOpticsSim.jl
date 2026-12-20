@@ -167,3 +167,11 @@
 #   observations separate from transient probe storage.
 # - Compare modal and hybrid calculations on held-out optical data against
 #   dense CPU references. Document numerical precision, devices and limits.
+
+# Projected reconstruction
+# - Decode signed observations and require a valid derivative before fitting.
+#   Preserve measurement order, masks and command coordinates. AOC owns
+#   whitening, nuisance rejection, singular cutoffs and command folding.
+# - Test independent optical disturbances and noise, command recovery,
+#   nuisance rejection, folded residual OPD and the adjoint on CPU and CUDA.
+#   Record CPU fitting separately from warmed, synchronized device actions.
