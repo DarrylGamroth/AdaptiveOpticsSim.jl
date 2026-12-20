@@ -1,6 +1,6 @@
 name = "AdaptiveOpticsSim"
 uuid = "002fb5eb-ad68-44a0-adbe-b299bfc2febc"
-version = "0.4.6"
+version = "0.4.7"
 authors = ["AdaptiveOpticsSim.jl Contributors"]
 
 [deps]
@@ -44,9 +44,6 @@ AdaptiveOpticsSimJSON3Ext = "JSON3"
 AdaptiveOpticsSimMetalExt = "Metal"
 AdaptiveOpticsSimProperExt = "Proper"
 AdaptiveOpticsSimYAMLExt = "YAML"
-
-[sources]
-AdaptiveOpticsCalibration = {url = "https://github.com/DarrylGamroth/AdaptiveOpticsCalibration.git", rev = "6bff1ea21daf6c5c69aca3ce343106f2bb11c055"}
 
 [compat]
 AMDGPU = "2.13.1"

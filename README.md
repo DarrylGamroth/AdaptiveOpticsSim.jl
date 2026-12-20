@@ -10,8 +10,6 @@ explicit optical products, prepared workspaces, and backend-portable
 algorithms.
 
 AdaptiveOpticsSim requires Julia 1.13 or newer and AdaptiveOpticsCalibration 0.18.x starting at 0.18.3.
-Until 0.18.3 is registered, the checkout and its calibration test and benchmark
-environments use the [WP6 AOC revision](https://github.com/DarrylGamroth/AdaptiveOpticsCalibration/commit/6bff1ea21daf6c5c69aca3ce343106f2bb11c055).
 To test local changes in both packages, follow the
 [paired validation instructions](docs/backend-validation-guide.md#paired-calibration-validation).
 

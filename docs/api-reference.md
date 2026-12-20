@@ -389,8 +389,9 @@ inverse; AOS retains the physical `TomographyFitting` adapter and its legacy
 threshold convention. The GPU covariance build path retains its existing solve
 pending separate accelerator qualification.
 
-For an individual fit, use the paired WP6 AOC environment described in the
-[validation guide](backend-validation-guide.md#wp6-matrix-free-tomography).
+For an individual fit, use AOC 0.18.3 or later in the 0.18 series.
+The [validation guide](backend-validation-guide.md#wp6-matrix-free-tomography)
+compares its storage and latency with the dense builder.
 With the same atmosphere, asterism, WFS and optimization geometry as the
 dense builder, prepare the action once.
 

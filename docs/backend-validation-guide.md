@@ -12,8 +12,8 @@ against the declared CPU result.
 ## Paired calibration validation
 
 The root, CPU, CUDA and AMDGPU test environments and the corresponding
-benchmarks use the same public AOC commit. Remove the AOC entries under
-`[sources]` in those seven projects once 0.18.3 is registered.
+benchmarks resolve AOC 0.18.3 or later in the 0.18 series from the
+project registry. Update the registry before resolving these environments.
 
 To test local edits to AOC, resolve both worktrees together in a separate
 environment. Start from their common parent. Use separate Julia processes for
@@ -132,9 +132,9 @@ Recheck the crossover for other dimensions, batching or device backends.
 The clean `wp-calibration/AdaptiveOpticsSim.jl` and
 `wp-calibration/AdaptiveOpticsCalibration` worktrees on
 `codex/wp6-tomography` started at public AOS `3cd97968` and AOC `1ccc8a2`.
-All seven environments pin AOC `6bff1ea` for the new solver. Publish
-that commit before publishing AOS. For local validation use the paired
-development environment above.
+WP6 was validated against AOC `6bff1ea`. AOS 0.4.7 uses the same solver
+from the registered AOC 0.18.3 release. To reproduce the paired development
+checks, set up the environment above.
 Run these commands from AOS with one Julia and one BLAS thread.
 
 ```sh
