@@ -26,7 +26,7 @@ AMDGPU.allowscalar(false)
 
         # Compiling the exception path must still preserve error reporting.
         @roc groupsize=1 divide_kernel!(out, ROCArray(Int64[1]), ROCArray(Int64[0]))
-        @test_throws r"GPU Kernel Exception" AMDGPU.synchronize()
+        @test_throws AMDGPU.KernelException AMDGPU.synchronize()
         @roc groupsize=1 divide_kernel!(out, ROCArray(Int64[6]), ROCArray(Int64[2]))
         @test Array(out)[1] == 3
     end
