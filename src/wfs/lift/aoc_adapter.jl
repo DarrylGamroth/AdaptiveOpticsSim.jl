@@ -232,16 +232,25 @@ function PhaseRetrieval.analytic_photon_rate_jacobian!(jacobian::AbstractMatrix{
 end
 
 """
-    prepare_lift_step(forward, coefficients, modes, variance; rtol, max_iterations, damping=0)
+    prepare_lift_step(forward, coefficients, modes, variance; rtol, max_iterations, damping=0, directional=false)
 
 Prepare a weighted matrix-free LiFT increment in selected mode order.
 Supply full metre coefficients, host mode indices and positive squared
 photon-rate uncertainties on the model device. Apply AOC process to a
 physical photon-rate image. Add the returned commands at the selected
-indices before preparing the next linearization.
+indices before preparing the next linearization. Set directional=true for
+a forward and real adjoint FFT per product on unmapped point sources.
 """
 function prepare_lift_step(forward::PreparedLiFTForward, coefficients, modes, variance;
-        rtol, max_iterations, damping=0)
+        rtol, max_iterations, damping=0, directional::Bool=false)
+    if directional
+        f, prediction = _freeze_derivative(forward, coefficients, modes)
+        typeof(variance) === typeof(prediction) && compute_device(variance) == forward.device ||
+            throw(InvalidConfiguration("variance storage mismatch"))
+        method = PhaseRetrieval.DirectionalLiFTStep(; rtol, max_iterations, damping)
+        return AdaptiveOpticsCalibration.prepare(method,
+            (() -> _fourier_map(f, Val(:rate)), prediction, variance, length(modes)))
+    end
     method = PhaseRetrieval.LiFTStep(; rtol, max_iterations, damping)
     return AdaptiveOpticsCalibration.prepare(method,
         (LiFTForwardModel(forward), coefficients, modes, variance))

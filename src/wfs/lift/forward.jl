@@ -277,16 +277,8 @@ function focal_field_from_opd!(dest::AbstractMatrix{Complex{T}},
     execute_fft_plan!(ws.fft_buffer, ws.fft_plan)
     ws.fft_buffer ./= T(n_pad)
 
-    shift_pix = if n_pad % 2 == image_size % 2
-        0
-    elseif iseven(n_pad)
-        1
-    else
-        -1
-    end
-    start = Int(ceil(n_pad / 2)) - div(image_size, 2) + (1 - (n_pad % 2))
-    stop = Int(ceil(n_pad / 2)) + div(image_size, 2) + shift_pix
-    @views copyto!(dest, ws.fft_buffer[start:stop, start:stop])
+    crop = _lift_focal_region(n_pad, image_size)
+    @views copyto!(dest, ws.fft_buffer[crop, crop])
     return oversampling
 end
 
@@ -340,4 +332,17 @@ end
 function conjugate_field!(dest::AbstractMatrix{Complex{T}}, src::AbstractMatrix{Complex{T}}) where {T<:AbstractFloat}
     @. dest = conj(src)
     return dest
+end
+
+function _lift_focal_region(n_pad, image_size)
+    shift_pix = if n_pad % 2 == image_size % 2
+        0
+    elseif iseven(n_pad)
+        1
+    else
+        -1
+    end
+    start = Int(ceil(n_pad / 2)) - div(image_size, 2) + (1 - (n_pad % 2))
+    stop = Int(ceil(n_pad / 2)) + div(image_size, 2) + shift_pix
+    return start:stop
 end

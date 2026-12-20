@@ -9,3 +9,5 @@ public prepare_projected_reconstruction
 public prepare_influence_correction
 
 public partial_kl_basis
+
+public estimate_registration, prepare_weighted_fit, prepare_mirror_representation

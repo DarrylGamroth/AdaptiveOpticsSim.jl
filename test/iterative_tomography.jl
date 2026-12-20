@@ -64,6 +64,17 @@ function exercise(device, build_backend)
         P = dense.operators.gamma
         phase = [sin(i / 7) + 0.4 * cos(i / 3) for i in axes(P, 2)]
         signal = P * phase
+        @test_throws ArgumentError TM.prepare_tomographic_reconstruction(
+            method, physical...; opts..., fft_covariance=true)
+        common = copy(fixture["physical_source"])
+        common["lenslet_grid_rotations_rad"] = [0.0, 0.0]
+        aligned = geometry(common)
+        inputs = (method, atmosphere, asterism, aligned.wfs, tomography)
+        regular = TM.prepare_tomographic_reconstruction(inputs...; opts..., fft_covariance=true, preconditioner_block=4)
+        direct = TM.prepare_tomographic_reconstruction(inputs...; opts...)
+        grid_result = C.process(regular.plan, device(signal))
+        @test grid_result.relative_residual <= opts.rtol
+        @test Array(grid_result.estimate) ≈ Array(C.process(direct.plan, device(signal)).estimate) rtol=2e-6
         fast = TM.prepare_tomographic_reconstruction(method, physical...; opts..., radial_samples=2049)
         estimate = C.process(fast.plan, device(signal))
         @test estimate.relative_residual <= opts.rtol

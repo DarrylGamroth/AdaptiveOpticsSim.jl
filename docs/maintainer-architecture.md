@@ -283,3 +283,34 @@ whether to retain a correction on independent disturbances and noise.
 These are calibration options. Keep existing dense products, defaults,
 feedback and graph execution unchanged. Synchronize device measurements
 and account separately for host decisions and reduced host solves.
+
+### WP13–18 calibration and representation choices
+
+AOS keeps the physical side of each prepared calibration. AOC owns the
+linear algebra and validation of mathematical inputs. Keep these opt-in
+methods independent of simulation stepping, feedback and graph capture.
+
+* **WP13.** Evaluate positive and negative applied actuator probes in
+  metres of mirror OPD. Stream the half differences into the AOC empirical
+  fit, restore mirror buffers and keep the analytic influence map read-only.
+* **WP14.** Give AOC the column-major support and transformed guide
+  coordinates. Use FFT covariance only on a validated shared lattice.
+  Guide translations are allowed. Different lattice vectors require
+  direct products. Preserve cone geometry, offsets, noise and output
+  scaling. Group consecutive rows only on request for block Jacobi.
+* **WP15.** Compose the physical response with measurement and command
+  transforms. A positive fit is separate from the controller sign.
+* **WP16.** Freeze the pupil at the operating OPD. Propagate one perturbation
+  and reverse the crop, Fourier normalization, pupil phase and modal
+  expansion for its real adjoint. Intensity uses 2 Re(conj(E) δE).
+  Preserve selected metre coefficients and physical photon rates.
+  The directional path assumes a point source and identity mapping.
+  Use pre-binning complex samples for EFC. A pure phase change conserves
+  total power, so verify controllability on the intended focal region.
+* **WP17.** Form central differences per command block at the requested
+  registration zero point. Supply ordered physical fields and units and
+  compare measured and reference response columns in the same units.
+* **WP18.** Bind construction to the selected device and supplied costs.
+  Prepare only the chosen optical representation. Timing must include
+  synchronization and separate setup from repeated application. No online
+  switching or universal crossover threshold is implied.

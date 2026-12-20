@@ -106,4 +106,4 @@ public wfs_optical_products
 public wfs_acquisition_plan
 public validate_wfs_target
 
-public prepare_lift_step
+public prepare_lift_step, prepare_field_control

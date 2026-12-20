@@ -487,3 +487,13 @@ A tomographic prediction obtained by applying the atmospheric covariance
 to vectors and solving in measurement coordinates. The model projection
 is a sparse gradient. Measured tomography retains the supplied interaction
 matrix. The predicted fit samples use the same mask as the dense builder.
+
+### Operator calibration
+
+A **directional derivative** maps a coefficient increment to a first-order
+field or photon-rate change at a fixed operating point. Its **real adjoint**
+uses the real part of the complex field inner product for real commands.
+A **common guide lattice** has the same two sample increments for all
+guides in each layer, allowing separate translations. **Streaming QR**
+retains an upper triangular factor across successive sensitivity blocks
+within a single estimate.

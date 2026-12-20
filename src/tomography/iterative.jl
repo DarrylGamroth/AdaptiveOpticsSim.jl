@@ -14,7 +14,7 @@ end
 
 function _prepare_covariance_action(P, mask, atmosphere::TomographyAtmosphereParams{T},
         asterism::LGSAsterismParams{T}, wfs::LGSWFSParams{T}, tomography::TomographyParams{T},
-        noise_model, scale, rtol, max_iterations, build_backend, radial_samples) where {T}
+        noise_model, scale, rtol, max_iterations, build_backend, radial_samples, fft_covariance, preconditioner_block) where {T}
     _require_aoc_von_karman_precision(T)
     size(mask, 1) == size(mask, 2) || throw(DimensionMismatchError("grid mask must be square"))
     positions = findall(vec(mask))
@@ -28,9 +28,14 @@ function _prepare_covariance_action(P, mask, atmosphere::TomographyAtmospherePar
     variances(signal) = diag(tomography_noise_covariance(NativeBuildBackend(), noise_model, signal))
     spec = domain.VonKarmanTomographySpecification(geometry, P, variances;
         fit_weights=_equal_fit_source_weights(tomography), output_scale=scale)
-    method = radial_samples === 0 ?
-        domain.VonKarmanTomography(; rtol, max_iterations) :
+    method = if fft_covariance || preconditioner_block != 1
+        domain.VonKarmanTomography(; rtol, max_iterations, radial_samples, preconditioner_block,
+            grid_mask=fft_covariance ? mask : nothing)
+    elseif radial_samples === 0
+        domain.VonKarmanTomography(; rtol, max_iterations)
+    else
         domain.VonKarmanTomography(; rtol, max_iterations, radial_samples)
+    end
     plan = AdaptiveOpticsCalibration.prepare(method, _tomography_target(build_backend, spec))
     return (; plan, grid_mask=copy(mask))
 end
@@ -45,7 +50,11 @@ Prepare an AOC matrix-free solve and return `(; plan, grid_mask)`. The mask
 is in host column-major pupil order. Apply AOC `process` or `process!` to a
 measurement vector on the selected backend. The result contains `estimate`,
 `iterations` and `relative_residual`. An unconverged solve throws. Set radial_samples ≥ 2 for tabulated
-intermediate products with direct residual verification.
+intermediate products with direct residual verification. Alternatively set
+fft_covariance=true for padded convolution on a common guide lattice. Use
+the direct path for differing rotations or unequal layer sample increments.
+preconditioner_block sets the number of contiguous measurement rows per
+Jacobi block and defaults to one.
 
 The model accepts simulation slopes (x then y per guide) and produces masked
 wavefront samples in metres. A supplied host projection maps guide phase
@@ -58,11 +67,12 @@ function prepare_tomographic_reconstruction(::ModelBasedTomography,
         atmosphere::TomographyAtmosphereParams{T}, asterism::LGSAsterismParams{T},
         wfs::LGSWFSParams{T}, tomography::TomographyParams{T};
         rtol, max_iterations, noise_model::AbstractTomographyNoiseModel=RelativeSignalNoise(0.1),
-        build_backend::AbstractBuildBackend=NativeBuildBackend(), radial_samples=0) where {T}
+        build_backend::AbstractBuildBackend=NativeBuildBackend(), radial_samples=0,
+        fft_covariance::Bool=false, preconditioner_block::Integer=1) where {T}
     asterism.n_lgs > 0 || throw(InvalidConfiguration("at least one guide source required"))
     P, mask = _model_projection(wfs, asterism)
     return _prepare_covariance_action(P, mask, atmosphere, asterism, wfs, tomography,
-        noise_model, asterism.wavelength_m / T(2), rtol, max_iterations, build_backend, radial_samples)
+        noise_model, asterism.wavelength_m / T(2), rtol, max_iterations, build_backend, radial_samples, fft_covariance, preconditioner_block)
 end
 
 function prepare_tomographic_reconstruction(::InteractionMatrixTomography,
@@ -71,7 +81,8 @@ function prepare_tomographic_reconstruction(::InteractionMatrixTomography,
         wfs::LGSWFSParams{T}, tomography::TomographyParams{T};
         rtol, max_iterations, α::Real=10,
         noise_model::AbstractTomographyNoiseModel=RelativeSignalNoise(1e-3 * α),
-        build_backend::AbstractBuildBackend=NativeBuildBackend(), radial_samples=0) where {T}
+        build_backend::AbstractBuildBackend=NativeBuildBackend(), radial_samples=0,
+        fft_covariance::Bool=false, preconditioner_block::Integer=1) where {T}
     return _prepare_covariance_action(P, grid_mask, atmosphere, asterism, wfs, tomography,
-        noise_model, one(T), rtol, max_iterations, build_backend, radial_samples)
+        noise_model, one(T), rtol, max_iterations, build_backend, radial_samples, fft_covariance, preconditioner_block)
 end

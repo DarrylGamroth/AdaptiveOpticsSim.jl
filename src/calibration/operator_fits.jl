@@ -1,0 +1,140 @@
+"""
+    prepare_influence_correction(measure!, dm, commands; rtol, max_rank, local_correction=nothing)
+
+Acquire opposite actuator columns once. The callback measure!(out, dm)
+writes the full mirror OPD in metres in column-major order. The applied
+actuator values must equal the prescribed signed perturbations. Mirror
+buffers are restored on all exits. The returned plan borrows its geometry.
+"""
+function prepare_influence_correction(measure!, dm::DeformableMirror, commands::AbstractMatrix;
+        rtol, max_rank, local_correction=nothing)
+    state = dm.state
+    compute_device(commands) == compute_device(state.coefs) ||
+        throw(InvalidConfiguration("probe device mismatch"))
+    R = _AOC_RECONSTRUCTORS
+    if !isnothing(local_correction)
+        compute_device(local_correction) == compute_device(state.coefs) ||
+            throw(InvalidConfiguration("local correction device mismatch"))
+        any(a -> Base.mightalias(a, local_correction), (state.coefs, state.actuator_coefs, state.opd)) &&
+            throw(InvalidConfiguration("local correction overlaps mirror state"))
+    end
+    method = R.StreamedCorrection(; rtol, max_rank)
+    plan = AdaptiveOpticsCalibration.prepare(method, (state.modes, local_correction, commands))
+    saved = map(copy, (state.coefs, state.actuator_coefs, state.opd))
+    function read_pair!(out, j, sign)
+        state.coefs .= sign .* view(plan.commands, :, j)
+        update_surface!(dm)
+        state.actuator_coefs == state.coefs ||
+            throw(InvalidConfiguration("probe changed by actuator model"))
+        measure!(out, dm)
+        return out
+    end
+    try
+        fit = AdaptiveOpticsCalibration.process(plan, read_pair!)
+        return AdaptiveOpticsCalibration.prepare(R.ResidualAction(), fit)
+    finally
+        copyto!(state.coefs, saved[1])
+        copyto!(state.actuator_coefs, saved[2])
+        copyto!(state.opd, saved[3])
+    end
+end
+
+"""
+    prepare_weighted_fit(dm, whitening, transform; rtol, max_iterations, damping=1)
+
+Prepare an AOC weighted least-squares fit on the physical mirror influence
+operator. Inputs are full pupil samples in metres. Provide whitening and
+command factors on the mirror device. Use the returned commands with the
+controller's chosen sign.
+"""
+function prepare_weighted_fit(dm::DeformableMirror, whitening, transform;
+        rtol, max_iterations, damping=1)
+    prototype = dm.state.coefs
+    for factor in (whitening, transform)
+        compute_device(factor) == compute_device(prototype) ||
+            throw(InvalidConfiguration("weight device mismatch"))
+    end
+    method = _AOC_RECONSTRUCTORS.WeightedFit(; rtol, max_iterations, damping)
+    return AdaptiveOpticsCalibration.prepare(method,
+        (dm.state.modes, whitening, transform, prototype))
+end
+
+"""
+    prepare_mirror_representation(dm, choice, measurements; alternatives=(;))
+
+Choose an influence representation using AOC RepresentationChoice and
+measured costs keyed by compute_device(dm.state.coefs). The native map
+is borrowed and the dense map is sampled on request. Named zero-argument
+alternative builders can provide validated hybrid or factored maps.
+All candidates must implement the same actuator-to-OPD response.
+"""
+function prepare_mirror_representation(dm::DeformableMirror, choice, measurements;
+        alternatives=(;))
+    isempty(intersect(keys(alternatives), (:native, :dense))) ||
+        throw(InvalidConfiguration("reserved mirror representation"))
+    device = compute_device(dm.state.coefs)
+    plan = AdaptiveOpticsCalibration.prepare(choice, (measurements, device))
+    builders = (; native=() -> dm.state.modes,
+        dense=() -> Optics.materialize_influence_matrix(dm), alternatives...)
+    selected = AdaptiveOpticsCalibration.process(plan, builders)
+    A = selected.product
+    size(A) == size(dm.state.modes) && eltype(A) === eltype(dm.state.coefs) &&
+        compute_device(similar(A, eltype(A), 0)) == device ||
+        throw(InvalidConfiguration("incompatible mirror representation"))
+    return selected
+end
+
+"""
+    estimate_registration(measure!, observed!, tel, dm, measurement, basis;
+        misregistration_zero, epsilon, field_order, amplitude)
+
+Estimate raw registration offsets with one response column per QR update.
+observed!(out, j) supplies the raw response to amplitude * basis[:,j].
+The reference and central differences use the same measurement convention.
+Use deterministic optical callbacks. Returns ordered labels, units and
+the AOC estimate, including rank and condition diagnostics on the host.
+"""
+function estimate_registration(measure!, observed!, tel::Telescope, dm::DeformableMirror,
+        measurement::WFSMeasurement, basis::AbstractMatrix;
+        misregistration_zero, epsilon, field_order, amplitude)
+    T = eltype(dm.state.coefs)
+    A = T(amplitude)
+    isfinite(A) && !iszero(A) || throw(InvalidConfiguration("invalid calibration amplitude"))
+    fields = Tuple(field_order)
+    units = _misregistration_field_units(fields)
+    model = influence_model(dm)
+    supports_dm_misregistration_identification(model, topology(dm)) ||
+        throw(UnsupportedAlgorithm("registration requires a grid-backed Gaussian mirror"))
+    pupil = PupilFunction(tel; T)
+    m = _interaction_measurement_length(measurement, pupil)
+    domain = AdaptiveOpticsCalibration.Misregistration
+    plan = AdaptiveOpticsCalibration.prepare(domain.StreamingRegistration(),
+        (pupil.opd, m, size(basis, 2), fields, units))
+    mirror(mis) = DeformableMirror(tel; topology=topology(dm), influence_model=model,
+        misregistration=mis, T)
+    reference = mirror(misregistration_zero)
+    pairs = map(fields) do field
+        step = T(misregistration_component(epsilon, field))
+        base = T(misregistration_component(misregistration_zero, field))
+        isfinite(step) && !iszero(step) && base + step != base - step ||
+            throw(InvalidConfiguration("invalid registration step"))
+        pos = mirror(update_misregistration(misregistration_zero, field, base + step))
+        neg = mirror(update_misregistration(misregistration_zero, field, base - step))
+        (pos, neg, step)
+    end
+    function response(mirror, j)
+        return vec(interaction_matrix(measure!, mirror, measurement, pupil,
+            view(basis, :, j:j); amplitude=A).matrix)
+    end
+    function read_block!(block, j)
+        y = view(block, :, size(block, 2))
+        observed!(y, j)
+        y .-= response(reference, j)
+        for (i, (pos, neg, step)) in enumerate(pairs)
+            view(block, :, i) .= (response(pos, j) .- response(neg, j)) ./ (2 * step)
+        end
+        return block
+    end
+    estimate = AdaptiveOpticsCalibration.process(plan, read_block!)
+    return (; estimate, field_order=fields, field_units=units)
+end

@@ -264,6 +264,97 @@ and setup scratch. They cannot establish peak memory or a crossover size.
   map takes 32,768 bytes. Select rank using independent commands and
   noise tests for the intended optics.
 
+### WP13–18 streaming and directional methods
+
+Development started from clean `codex/wp13-18` worktrees under
+`wp-calibration` at public AOC `f0ac9dd9de293235a28e1e3656ec2943908c5c25`
+and AOS `404d96790a8fd2bfbfd57095031ae846ede6c4ba`. Resolve both local
+edits together using the paired environment above. The published AOC
+0.18.4 lacks the new methods. Repeat the WP7–12 CPU and CUDA test commands
+above and run the following benchmark from AOS, with the same thread
+settings and PoCL cache.
+
+```sh
+julia --startup-file=no --project="$env" benchmarks/operator_fits.jl cuda
+```
+
+The test host ran Julia 1.13.5 on a Ryzen 7 6800H and a GeForce RTX 3080
+with CUDA.jl 6.6.0, driver 620.70.06, KernelAbstractions 0.10.9 and
+FFTW.jl 1.10.0. CUDA scalar indexing was disabled. The six CPU
+suites passed 3,340 checks and the three focused CUDA groups passed 178.
+After adding the full-grid and dark-hole tests, the optical group passed
+76 checks per backend in isolated Julia processes, including 20 new
+checks per backend. The group covers both Float32 and Float64, full
+binned and cropped unbinned grids, real adjoints, field differences and
+rejection of object blur. AOC's `MIGRATION.md` records the independent
+SPECULA results, input mappings and reference limits.
+
+The table gives warmed Float64 medians in microseconds with one Julia
+thread and one BLAS thread. Each row uses three plan preparations and
+seven applications. CUDA samples include synchronization. Applications
+reuse numerical workspaces where supported. Host bytes are Julia
+allocations for one warmed application. They exclude device allocations.
+
+| Case | CPU setup | CPU apply | CUDA setup | CUDA apply | Host bytes CPU / CUDA |
+|---|---:|---:|---:|---:|---:|
+| WP13 batch | 0.02 | 152 | 0.42 | 976 | 351,240 / 37,056 |
+| WP13 streamed pairs | 11.3 | 154 | 612 | 843 | 58,784 / 57,120 |
+| WP14 direct | 2,312 | 651,505 | 2,466 | 70,091 | 48 / 275,056 |
+| WP14 FFT | 5,425 | 48,676 | 5,610 | 24,213 | 2,608 / 675,824 |
+| WP14 FFT, four-row blocks | 16,082 | 49,380 | 16,344 | 28,146 | 3,376 / 918,944 |
+| WP15 weighted fit | 0.49 | 1,055 | 68.0 | 6,104 | 0 / 149,120 |
+| WP16 LiFT columns | 37.1 | 600 | 527 | 2,595 | 96 / 67,728 |
+| WP16 directional LiFT | 41.0 | 29.6 | 548 | 990 | 1,200 / 51,088 |
+| WP16 directional EFC | 44.5 | 44.5 | 289 | 945 | 256 / 51,776 |
+| WP17 registration QR | 0.02 | 101 | 0.79 | 1,615 | 24,248 / 70,832 |
+
+Array payloads below exclude library work areas, memory pools and plan
+metadata. Scalar reductions can synchronize GPU execution. The toy sizes
+illustrate trade-offs for these workloads only.
+
+* **WP13.** A 1,024×32 response history occupies 262,144 bytes. The rank-four
+  stream uses three columns (24,576 bytes), 33,792 bytes of output factors
+  and 10,240 bytes of probes and weights. The benchmark replays a common
+  fixture and excludes physical acquisition. The stream moves the probe
+  SVD into setup. Batch repeats it each cycle.
+* **WP14.** Two aligned guides, two layers and four lenslets across the
+  pupil give 64 measurements. The host prepares 75,280 bytes of spectrum
+  and indices for placement on the target device. FFT buffers add 73,984
+  bytes. Four-row blocks add 2,048 bytes of values plus sparse indices.
+  Direct, FFT and blocked FFT used 40, 40 and 52 iterations on CPU and
+  41, 44 and 56 on CUDA. Direct relative residuals stayed below 10⁻⁸
+  and relative differences from the direct estimate below 1.6 × 10⁻⁸.
+  Blocking increased setup time and iterations on this ordering.
+* **WP15.** The 256×16 mirror fit took 21 iterations with relative normal
+  residual below 1.4 × 10⁻⁹ and 8,704 bytes of vector scratch. A prepared
+  32,768-byte dense inverse applied in 0.36 µs on CPU and 20.9 µs on CUDA.
+  Its construction was excluded. For this small repeated fit dense wins.
+* **WP16.** Two selected modes on a 16×16 pupil took two iterations for
+  both LiFT methods and EFC. Relative normal residuals were below 3 × 10⁻¹⁶.
+  Creating LiFT scratch for columns versus directional products took 12.1
+  versus 17.8 µs on CPU and 322 versus 91.4 µs on CUDA. EFC used a
+  16,384-byte FFT buffer plus propagation and solve scratch. The corresponding
+  two-column field Jacobian would occupy 32,768 bytes. The initial uniform
+  zero-field target exhausted the iteration budget. Pure pupil phase
+  perturbations conserve power on a complete FFT grid, leaving a vanishing
+  gradient. The measured case uses a one-sided 14×7 dark hole with the
+  same 10⁻⁸ tolerance. Tests check the power derivative and a masked dense
+  least-squares solution.
+* **WP17.** Sixteen blocks of 256 rows recovered rank three. A single
+  8,320-byte QR stack replaces 131,072 bytes of augmented responses.
+  The benchmark replays the full fixture, excluding optical acquisition.
+  CUDA transfers the final 4×4 factor to the host for TSVD. A direct
+  host least-squares solve on the full fixture took 32.5 µs in the CPU run.
+* **WP18.** For the same 256×16 mirror, 21 warmed products and five
+  materializations supplied costs. The existing analytic map needed zero
+  additional retained bytes and took 23.2 µs on CPU and 39.9 µs on CUDA.
+  The sampled matrix added 32,768 bytes, cost 17.6 and 12.0 µs to build
+  and took 0.32 and 17.2 µs per product. With that incremental budget
+  and a 10⁻⁸ error limit both devices chose dense for one and 1,000 uses.
+  Relative discrepancies on the probe were below 2.2 × 10⁻¹⁶. Use
+  representative held-out probes and include peak storage when choosing
+  a representation for another workload.
+
 ## Test Selection
 
 Tests are registered in `test/test_selection.jl`.

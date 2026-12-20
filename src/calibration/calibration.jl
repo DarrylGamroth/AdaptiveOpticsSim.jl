@@ -73,6 +73,7 @@ include("pairwise.jl")
 include("fitting_error.jl")
 include("misregistration_identification.jl")
 include("ad_sensitivities.jl")
+include("operator_fits.jl")
 include("api.jl")
 
 end # module Calibration

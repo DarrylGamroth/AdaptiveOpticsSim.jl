@@ -65,6 +65,50 @@ function exercise(device, selector)
 
         measurement = WFSMeasurement(device(fill(-2f0, m)); units=:metre, kind=:phase)
         measure! = (w, p) -> copyto!(measurement_storage(w), vec(p.opd))
+        C13 = S.Calibration
+        X = device(Matrix(Diagonal(T[4, 3, 2, 1])))
+        initial = copy(dm.state.coefs)
+        count_pairs = Ref(0)
+        function opd!(out, mirror)
+            count_pairs[] += 1
+            out .= vec(mirror.state.opd) .+ 0.1f0
+        end
+        action = C13.prepare_influence_correction(opd!, dm, X; rtol=1f-5, max_rank=2)
+        @test count_pairs[] == 8
+        @test Array(C.process(action, cmd)) ≈ D * x rtol=1f-5
+        @test_throws ErrorException C13.prepare_influence_correction(
+            (dest, mirror) -> error("interrupted"), dm, X; rtol=1f-5, max_rank=2)
+        @test Array(dm.state.coefs) == Array(initial)
+        @test all(iszero, Array(dm.state.opd))
+        transform = device(fill(T(0.3), n))
+        whitening = device(ones(T, m))
+        weighted = C13.prepare_weighted_fit(dm, whitening, transform; rtol=1f-5, max_iterations=20)
+        @test Array(C.process(weighted, samples).commands) ≈
+            (D' * D + I / 0.3f0^2) \ (D' * v) rtol=1f-4
+        cost(t, b) = (; setup=1, apply=t, bytes=b, error=0, backend=S.Backends.compute_device(X))
+        costs = (native=cost(4, 1024), dense=cost(1, sizeof(D)))
+        for (budget, name) in ((1024, :native), (sizeof(D), :dense))
+            choice = C.Reconstructors.RepresentationChoice(uses=2, max_bytes=budget, max_error=0)
+            mirror = C13.prepare_mirror_representation(dm, choice, costs)
+            @test mirror.name === name
+            @test Array(mul!(y, mirror.product, cmd)) ≈ D * x rtol=1f-5
+        end
+
+        # Generate held-out responses by physically shifting a different mirror.
+        shifted = DeformableMirror(tel; n_act=2, influence_width=0.4, T=T,
+            misregistration=Misregistration(shift_x=0.001, shift_y=-0.002, T=T))
+        observed = interaction_matrix(measure!, shifted, measurement, pupil, X; amplitude=1).matrix
+        observed!(dest, j) = copyto!(dest, view(observed, :, j))
+        args = (; misregistration_zero=Misregistration(T=T),
+            epsilon=Misregistration(shift_x=0.003, shift_y=0.003, T=T),
+            field_order=(:shift_y, :shift_x), amplitude=1)
+        registration = C13.estimate_registration(measure!, observed!, tel, dm, measurement, X; args...)
+        @test registration.field_order == args.field_order
+        @test C.Misregistration.effective_rank(registration.estimate) == 2
+        @test C.Misregistration.parameter_offsets(registration.estimate) ≈ T[-0.002,0.001] rtol=0.02
+        @test_throws ErrorException C13.estimate_registration(measure!,
+            (dest, j) -> error("lost"), tel, dm, measurement, X; args...)
+        @test all(==(-2f0), Array(measurement_storage(measurement)))
         for probe in (PB.ZonalPushPull(T[0.25, 0.5]), PB.HadamardPushPull(T[0.25, 0.5]))
             obs = push_pull_observations(measure!, dm, measurement, pupil, probe, basis)
             expected = C.process(C.prepare(probe), nothing).commands * V' * D'

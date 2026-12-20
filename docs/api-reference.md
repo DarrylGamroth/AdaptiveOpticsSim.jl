@@ -459,6 +459,56 @@ from the dense singular-value cutoff.
   The optional local map supplies known defects. Apply the returned plan
   or its adjoint with AOC. Use independent probes and noise to choose rank.
 
+### Streaming and directional calibration
+
+The following opt-in methods require the paired WP13–18 AOC implementation.
+Use `AdaptiveOpticsCalibration.process(plan, input)` for numerical products.
+
+* `Calibration.prepare_influence_correction(measure!, dm, commands; rtol,
+  max_rank, local_correction=nothing)` uses prescribed actuator columns and
+  their negatives. Write one raw full OPD in metres to `measure!(out, dm)`.
+  A change in applied command invalidates the cycle. The mirror's command,
+  actuator and OPD buffers are restored even on failure. The plan borrows
+  the influence model and local correction. Keep both fixed.
+* `Tomography.prepare_tomographic_reconstruction` accepts
+  `fft_covariance=true` for guides sharing each layer's lattice. Translations
+  and holes in the common mask are supported. For differently rotated grids
+  leave the flag off. Choose FFT or `radial_samples`, and optionally set
+  `preconditioner_block` to group consecutive slopes for block Jacobi.
+  The solver checks the original system before accepting an estimate.
+* `Calibration.prepare_weighted_fit(dm, W, B; rtol, max_iterations, damping=1)`
+  fits a full OPD vector s. It returns `commands` a = Bz minimizing
+  ‖W(Da − s)‖² + damping² ‖z‖². Positive vectors specify diagonal factors.
+  Supply the whitening factor and prior square root on the mirror device.
+* `WavefrontSensors.prepare_lift_step` accepts `directional=true` to
+  propagate one perturbation or adjoint by FFT. Use an identity mapping
+  and a point source without object blur. For electric field conjugation,
+  `WavefrontSensors.prepare_field_control(forward, coefficients, modes,
+  target, weights, command_weights; regularization, rtol, max_iterations)`
+  uses the same optics. Supply a complex target and nonnegative intensity
+  weights on the pre-binning focal grid. Process a measured complex field.
+  The positive command weights penalize squared stroke. There are no box
+  constraints. Use a controllable region such as a one-sided dark hole.
+  With a pure phase perturbation the total intensity on a full unitary FFT
+  grid is conserved. Targeting zero across that grid can yield a vanishing
+  gradient and an ill-conditioned relative stopping test.
+  Both return selected increments in metres. Use a fresh
+  plan and workspace when relinearizing. Keep the borrowed basis fixed.
+* `Calibration.estimate_registration(measure!, observed!, tel, dm, measurement,
+  basis; misregistration_zero, epsilon, field_order, amplitude)` takes a
+  grid-backed Gaussian mirror. Write one raw response to `amplitude * basis[:, j]`
+  in `observed!(out, j)`. Use the same measurement units and ordering as
+  `measure!`. The result includes `field_order`, `field_units` and a host
+  `estimate` with AOC parameter offsets and rank diagnostics.
+* `Calibration.prepare_mirror_representation(dm, choice, measurements;
+  alternatives=(;))` accepts an AOC `Reconstructors.RepresentationChoice`.
+  Key measurements by `:native`, `:dense` or names in `alternatives`.
+  Each value supplies `setup`, `apply`, `bytes`, `error` and `backend`
+  from `Backends.compute_device(dm.state.coefs)`. Supply zero-argument
+  builders for other measured representations, including factored or hybrid
+  maps. Only the selected builder runs. Compare equivalent responses for
+  the same device and workload, including setup and peak live storage.
+
 ## Algorithm Graphs
 
 ~~~julia

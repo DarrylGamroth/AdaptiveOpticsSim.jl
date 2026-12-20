@@ -197,3 +197,17 @@
 # - WP12 evaluates held-out optical fields and noise on independent inputs.
 # - Keep optional approximations explicit. Record CPU and synchronized CUDA
 #   accuracy, setup, storage and latency. No change to feedback or capture.
+
+# WP13–18 physical calibration
+# - Keep optical acquisition, coordinate registration and Fourier scaling
+#   in AOS. Delegate fits, convergence and selection criteria to AOC.
+# - Stream WP13 signed OPD pairs and WP17 finite-difference blocks with
+#   deterministic order. Test optical restoration on every exit.
+# - Verify WP14 on a masked common grid against direct products. Preserve
+#   arbitrary geometry via the existing direct solver.
+# - Check WP15 on physical operators. Check WP16 against perturbed fields,
+#   dense selected Jacobian columns and real dot products on CPU and CUDA.
+# - WP18 uses explicit backend measurements and builds one representation
+#   before execution. Keep dense defaults and graph execution unchanged.
+# - Record paired revisions, environment, rank, residuals, memory and
+#   synchronized CPU/CUDA timings. Separate scientific from runtime claims.

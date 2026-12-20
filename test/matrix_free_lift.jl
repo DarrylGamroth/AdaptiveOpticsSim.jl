@@ -8,13 +8,14 @@ using AdaptiveOpticsSim.WavefrontSensors
 const PR = C.PhaseRetrieval
 
 function exercise(storage, backend)
-    @testset "Matrix-free physical LiFT $T" for T in (Float32, Float64)
+    @testset "Matrix-free physical LiFT $T padding $zero_padding" for T in (Float32, Float64),
+            zero_padding in (1, 2)
         src = Source(; band=:I, magnitude=0, T)
         tel = Telescope(; resolution=8, diameter=8, T, backend)
         basis = reshape(T[sin(i/11) + cos(i/5) for i in 1:192], 8, 8, 3)
         diversity = T(5e-8) .* basis[:, :, 3]
         forward = prepare_lift_forward_model(tel, src, storage(basis), storage(zeros(T, 8, 8));
-            diversity_opd=storage(diversity), focal_resolution=8)
+            diversity_opd=storage(diversity), focal_resolution=8, zero_padding)
         model = LiFTForwardModel(forward)
         scratch = PR.allocate_model_workspace(model)
         x = storage(zeros(T, 3))
@@ -34,6 +35,71 @@ function exercise(storage, backend)
         rtol = T === Float32 ? 5f-5 : 1e-10
         plan = S.WavefrontSensors.prepare_lift_step(forward, x, modes, storage(sigma.^2);
             rtol, max_iterations=12)
+        WFS = S.WavefrontSensors
+        step = WFS.prepare_lift_step(forward, x, modes, storage(sigma.^2);
+            rtol, max_iterations=16, directional=true)
+        fast = C.process(step, image)
+        @test Array(fast.commands) ≈ expected rtol=5rtol
+        @test fast.relative_residual <= rtol
+        frozen, prediction = WFS._freeze_derivative(forward, x, modes)
+        @test Array(prediction) ≈ base
+        for kind in (Val(:field), Val(:rate))
+            op = WFS._fourier_map(frozen, kind)
+            q = T[-0.4, 0.7]
+            v = T.(sin.(1:size(op, 1)))
+            fwd = Array(mul!(storage(similar(v)), op, storage(q)))
+            reverse = Array(mul!(storage(similar(q)), op', storage(v)))
+            @test abs(dot(fwd, v) - dot(q, reverse)) <= 10rtol * norm(fwd) * norm(v)
+            if kind == Val(:rate)
+                @test fwd ≈ Array(J) * q rtol=5rtol
+            else
+                # Compare the field derivative with two independent propagations.
+                h = T === Float32 ? T(2e-9) : T(1e-11)
+                dx = T[q[2], q[1], 0]
+                plus = first(WFS._freeze_derivative(forward, storage(h .* dx), modes))
+                minus = first(WFS._freeze_derivative(forward, storage(-h .* dx), modes))
+                diff = vec((Array(plus.focal) - Array(minus.focal)) / (2h))
+                @test fwd ≈ vcat(real.(diff), imag.(diff)) rtol=(T === Float32 ? 1f-3 : 1e-6)
+                grid = size(frozen.focal)
+                weights = storage(ones(T, grid))
+                target = storage(zeros(Complex{T}, grid))
+                plan_efc = WFS.prepare_field_control(forward, x, modes, target,
+                    weights, storage(ones(T, 2)); regularization=0, rtol, max_iterations=16)
+                # A field error along q should be cancelled with the opposite increment.
+                n = length(diff)
+                error_field = reshape(complex.(fwd[1:n], fwd[n+1:2n]), grid)
+                control = C.process(plan_efc, storage(error_field))
+                @test Array(control.commands) ≈ -q rtol=10rtol
+                # Parseval's identity makes the total power derivative zero
+                # on the complete grid for a pure pupil phase perturbation.
+                E = vec(Array(frozen.focal))
+                field = vcat(real.(E), imag.(E))
+                G = hcat([Array(mul!(storage(similar(v)), op, storage(copy(e))))
+                    for e in eachcol(Matrix{T}(I, 2, 2))]...)
+                if grid == (frozen.padding, frozen.padding)
+                    @test norm(G' * field) <= 128eps(T) * norm(G) * norm(field)
+                    @test norm(vec(sum(Array(J); dims=1))) <= 128eps(T) * norm(G) * norm(field)
+                end
+                # A one-sided dark hole has a nonzero, controllable gradient.
+                mask = zeros(T, grid)
+                mask[:, div(grid[2], 2)+2:end] .= one(T)
+                active = findall(!iszero, vcat(vec(mask), vec(mask)))
+                expected_field = G[active, :] \ (-field[active])
+                dark = WFS.prepare_field_control(forward, x, modes, target,
+                    storage(mask), storage(ones(T, 2)); regularization=0, rtol, max_iterations=16)
+                trial = C.process(dark, frozen.focal)
+                @test Array(trial.commands) ≈ expected_field rtol=10rtol
+                @test norm(G[active, :] * Array(trial.commands) + field[active]) < norm(field[active])
+                @test C.process(dark, target).iterations == 0
+            end
+        end
+        @test_throws S.InvalidConfiguration WFS.prepare_lift_step(forward, x, [2, 2],
+            storage(sigma.^2); rtol, max_iterations=16, directional=true)
+        blurred = prepare_lift_forward_model(tel, src, storage(basis), storage(zeros(T, 8, 8));
+            diversity_opd=storage(diversity), focal_resolution=8, zero_padding,
+            object_kernel=ones(T, 3, 3))
+        @test_throws S.UnsupportedAlgorithm WFS.prepare_lift_step(blurred, x, modes,
+            storage(sigma.^2); rtol, max_iterations=16, directional=true)
         w = C.allocate_workspace(plan)
         @test size(w.column) == (64, 1)
         result = C.allocate_result(plan)

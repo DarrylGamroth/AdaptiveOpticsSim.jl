@@ -5,7 +5,7 @@ import AdaptiveOpticsCalibration as C
 import AdaptiveOpticsSim as S
 using AdaptiveOpticsSim.Tomography
 
-function scenario(lenslets)
+function scenario(lenslets; rotation=0.03)
     atm = TomographyAtmosphereParams(zenith_angle_deg=10.0, layer_altitudes_m=[0.0, 1200.0],
         L0=25.0, r0_zenith=0.2, fractional_cn2=[0.4, 0.6], reference_wavelength_m=500e-9,
         wind_direction_deg=[0.0, 90.0], wind_speed=[5.0, 10.0])
@@ -13,7 +13,7 @@ function scenario(lenslets)
         base_height_m=90_000.0, n_lgs=2)
     wfs = LGSWFSParams(pupil_diameter_m=8.0, n_lenslets=lenslets, n_px=4,
         field_stop_size_arcsec=2.0, valid_lenslet_map=trues(lenslets, lenslets),
-        lenslet_grid_rotations_rad=[0.0, 0.03],
+        lenslet_grid_rotations_rad=[0.0, rotation],
         lenslet_grid_offsets_fraction=[0.0 0.02; 0.0 -0.01])
     tomo = TomographyParams(n_fit_src=2, fov_optimization_arcsec=2.0,
         fit_src_height_m=120_000.0)
