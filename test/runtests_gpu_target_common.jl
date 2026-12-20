@@ -1311,10 +1311,14 @@ function run_dependency_ordered_graph_execution_smoke(
         @test keys(graph.nodes) == (:first, :second)
         @test graph_input(graph, :input) === input
         @test graph_input(graph, :offset) === offset
-        @test AlgorithmGraphs.prepared_graph_node(graph, Val(:second)).uncompensated_opd ===
-            AlgorithmGraphs.prepared_graph_node(graph, Val(:first)).pupil_opd
         result = graph_output(graph, Val(:result))
         delayed = only(graph.state.delayed_values)
+        # The first sum has one consumer and no observer. Its operands stay
+        # bound to the original input and the previous frame's delay buffer.
+        @test AlgorithmGraphs.prepared_graph_node(graph, Val(:first)) isa
+            AlgorithmGraphs._DeferredOPDSum
+        second = AlgorithmGraphs.prepared_graph_node(graph, Val(:second))
+        @test second.uncompensated_opd === Base.broadcasted(+, input, delayed)
         for _ in 1:2
             reset_graph!(graph)
             @test graph_output(graph, Val(:result)) === result
