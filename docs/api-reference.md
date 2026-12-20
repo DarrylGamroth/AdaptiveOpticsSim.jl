@@ -389,7 +389,7 @@ inverse; AOS retains the physical `TomographyFitting` adapter and its legacy
 threshold convention. The GPU covariance build path retains its existing solve
 pending separate accelerator qualification.
 
-For an individual fit, use AOC 0.18.4 or later in the 0.18 series.
+For an individual fit, use AOC 0.18.5 or later in the 0.18 series.
 The [validation guide](backend-validation-guide.md#wp6-matrix-free-tomography)
 compares its storage and latency with the dense builder.
 With the same atmosphere, asterism, WFS and optimization geometry as the
@@ -415,7 +415,7 @@ throws. No command matrix, slope reordering or DM fitting is implicit.
 
 ### Calibration with bounded storage
 
-AOS 0.4.8 uses these methods from the registered AOC 0.18.4 release.
+AOS 0.4.9 uses these methods from the registered AOC 0.18.5 release.
 See the [validation guide](backend-validation-guide.md#paired-calibration-validation)
 for paired development and benchmarks. The examples use a
 model-based preparation, the same WFS geometry and a matching DM.
@@ -461,7 +461,7 @@ from the dense singular-value cutoff.
 
 ### Streaming and directional calibration
 
-The following opt-in methods require the paired WP13–18 AOC implementation.
+AOS 0.4.9 adds these opt-in methods with AOC 0.18.5.
 Use `AdaptiveOpticsCalibration.process(plan, input)` for numerical products.
 
 * `Calibration.prepare_influence_correction(measure!, dm, commands; rtol,

@@ -12,7 +12,7 @@ against the declared CPU result.
 ## Paired calibration validation
 
 The root, CPU, CUDA and AMDGPU test environments and the corresponding
-benchmarks resolve AOC 0.18.4 or later in the 0.18 series from the
+benchmarks resolve AOC 0.18.5 or later in the 0.18 series from the
 project registry. Update the registry before resolving these environments.
 
 To test local edits to AOC, resolve both worktrees together in a separate
@@ -268,9 +268,9 @@ and setup scratch. They cannot establish peak memory or a crossover size.
 
 Development started from clean `codex/wp13-18` worktrees under
 `wp-calibration` at public AOC `f0ac9dd9de293235a28e1e3656ec2943908c5c25`
-and AOS `404d96790a8fd2bfbfd57095031ae846ede6c4ba`. Resolve both local
-edits together using the paired environment above. The published AOC
-0.18.4 lacks the new methods. Repeat the WP7–12 CPU and CUDA test commands
+and AOS `404d96790a8fd2bfbfd57095031ae846ede6c4ba`. AOS 0.4.9 requires
+AOC 0.18.5 or a later 0.18.x release. To reproduce the paired validation,
+use the environment above. Repeat the WP7–12 CPU and CUDA test commands
 above and run the following benchmark from AOS, with the same thread
 settings and PoCL cache.
 
