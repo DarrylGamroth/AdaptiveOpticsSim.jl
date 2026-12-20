@@ -1001,6 +1001,18 @@ end
         mark_ka_cpu_kernel!(:dm_materialize_gaussian_kernel!)
         @test ka_cpu_close(ka_modes, scalar_modes)
 
+        # Use asymmetric pupil samples so reversing the pixel order changes the fit.
+        samples = sin.(collect(axes(scalar_modes, 1)) ./ 3)
+        expected = transpose(scalar_modes) * samples
+        commands = fill(NaN, length(expected))
+        AdaptiveOpticsSim.Optics._gaussian_adjoint!(
+            KA_CPU_STYLE, commands, dm_ka.state.modes, samples, 1.0, 0.0)
+        @test ka_cpu_close(commands, expected)
+        AdaptiveOpticsSim.Optics._gaussian_adjoint!(
+            KA_CPU_STYLE, commands, dm_ka.state.modes, samples, -0.5, 0.25)
+        @test ka_cpu_close(commands, -0.25 .* expected)
+        mark_ka_cpu_kernel!(:dm_gaussian_adjoint_kernel!)
+
         dm_scalar.state.coefs .= collect(range(-0.1, 0.1; length=length(dm_scalar.state.coefs)))
         dm_ka.state.coefs .= dm_scalar.state.coefs
         AdaptiveOpticsSim.Optics.prepare_actuator_commands!(dm_scalar)
