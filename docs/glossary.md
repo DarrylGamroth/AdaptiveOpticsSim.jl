@@ -462,3 +462,14 @@ maps a vector of modal errors to weighted quadratic leakage. Record the
 mode normalization, reference peak and coefficient units with the matrix.
 The full intensity expansion at a nonzero reference can also include a
 field Hessian term.
+
+### Influence adjoint
+
+The transpose of the real map from actuator commands to sampled optical
+path difference under the Euclidean inner product. Pupil quadrature weights
+are separate from this operation.
+
+### Empirical residual
+
+The measured output minus the modeled output for the same calibration
+input, coordinates, reference and units.

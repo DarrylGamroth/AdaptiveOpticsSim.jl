@@ -51,9 +51,23 @@ function dm_basis(dm::DeformableMirror, tel::Telescope)
     return reshape(sampled_influence_matrix(dm), n, n, n_modes)
 end
 
+_command_modes(M::AbstractMatrix, V::AbstractMatrix) = M * V
+
+function _command_modes(M::Optics.GaussianInfluenceOperator{T},
+        V::AbstractMatrix{T}) where {T}
+    Base.require_one_based_indexing(V)
+    size(V, 1) == size(M, 2) ||
+        throw(DimensionMismatchError("modal transform must match mirror coordinates"))
+    modes = similar(M, T, (size(M, 1), size(V, 2)))
+    for k in axes(V, 2)
+        mul!(view(modes, :, k), M, view(V, :, k))
+    end
+    return modes
+end
+
 function basis_from_m2c(dm::DeformableMirror, tel::Telescope, M2C::AbstractMatrix)
     n = tel.params.resolution
-    basis_mat = sampled_influence_matrix(dm) * M2C
+    basis_mat = _command_modes(dm.state.modes, M2C)
     return reshape(basis_mat, n, n, size(M2C, 2))
 end
 
@@ -182,42 +196,34 @@ function projected_atmospheric_opd_covariance(
     opd_psd = phase_spectrum(radial_frequency, T(r0), T(L0))
     opd_psd .*= opd_scale
 
-    transformed_influences = Matrix{Complex{T}}(
-        undef,
-        spectral_resolution * spectral_resolution,
-        corrector_count,
-    )
+    # Apply Fᴴ diag(PSD) F one input column at a time. The normalized
+    # inverse transform needs the grid area to recover the adjoint of F.
     buffer = zeros(Complex{T}, spectral_resolution, spectral_resolution)
     fft_plan = plan_fft_backend!(buffer)
+    inverse_plan = plan_ifft_backend!(buffer)
     support_weight = inv(T(support_count))
     offset = (spectral_resolution - resolution) ÷ 2
-    @inbounds for corrector in 1:corrector_count
+    frequency_step = inv(T(spectral_resolution) * sampling_m)
+    scale = support_weight * T(length(buffer)) * frequency_step^2
+    filtered = zeros(T, sample_count)
+    covariance = Matrix{T}(undef, corrector_count, corrector_count)
+    for k in 1:corrector_count
         fill!(buffer, zero(Complex{T}))
-        for column in 1:resolution, row in 1:resolution
-            sample = (column - 1) * resolution + row
-            if pupil_support[sample]
-                buffer[offset + row, offset + column] = complex(
-                    support_weight * sampled_influences[sample, corrector],
-                    zero(T),
-                )
+        for j in 1:resolution, i in 1:resolution
+            r = (j - 1) * resolution + i
+            if pupil_support[r]
+                buffer[offset + i, offset + j] = support_weight * sampled_influences[r, k]
             end
         end
         execute_fft_plan!(buffer, fft_plan)
-        @views transformed_influences[:, corrector] .= reshape(buffer, :)
-    end
-
-    psd_vector = reshape(opd_psd, :)
-    weighted = similar(transformed_influences)
-    @inbounds for corrector in 1:corrector_count
-        destination = view(weighted, :, corrector)
-        transformed = view(transformed_influences, :, corrector)
-        for index in eachindex(psd_vector)
-            destination[index] = transformed[index] * psd_vector[index]
+        buffer .*= opd_psd
+        execute_fft_plan!(buffer, inverse_plan)
+        for j in 1:resolution, i in 1:resolution
+            r = (j - 1) * resolution + i
+            filtered[r] = pupil_support[r] ? scale * real(buffer[offset + i, offset + j]) : zero(T)
         end
+        mul!(view(covariance, :, k), adjoint(sampled_influences), filtered)
     end
-    frequency_step = inv(T(spectral_resolution) * sampling_m)
-    covariance = real(adjoint(transformed_influences) * weighted)
-    covariance .*= frequency_step^2
     @inbounds for column in axes(covariance, 2)
         for row in 1:column
             value = (covariance[row, column] + covariance[column, row]) / T(2)
@@ -291,6 +297,12 @@ function _materialize_modal_basis(product, sampled_influences::AbstractMatrix,
     return modal_to_command, basis
 end
 
+# Host cold solve. Gaussian indexing uses the retained host geometry, even
+# for a device mirror. Only selected modes and the command transform return
+# to the mirror backend.
+_host_influences(M::Optics.GaussianInfluenceOperator) = M
+_host_influences(M::AbstractMatrix) = prepare_build_matrix(CPUBuildBackend(), M)
+
 function modal_basis_components(
     method::_AOC_MODAL_BASES.InfluenceFunctionEigenbasis,
     dm::DeformableMirror,
@@ -298,9 +310,9 @@ function modal_basis_components(
     ::Union{Nothing,AbstractAtmosphere};
     n_modes::Int,
 )
-    sampled_influences = sampled_influence_matrix(dm)
+    sampled_influences = dm.state.modes
     T = eltype(sampled_influences)
-    host_influences = prepare_build_matrix(CPUBuildBackend(), sampled_influences)
+    host_influences = _host_influences(sampled_influences)
     support = vec(Array(pupil_mask(tel)))
     specification = _AOC_MODAL_BASES.SampledInfluenceBasisSpecification(
         size(host_influences, 1),
@@ -311,7 +323,7 @@ function modal_basis_components(
     )
     plan = AdaptiveOpticsCalibration.prepare(method, specification)
     product = AdaptiveOpticsCalibration.process(plan, host_influences)
-    return _materialize_modal_basis(product, sampled_influences, tel, n_modes)
+    return _materialize_modal_basis(product, dm.state.opd, tel, n_modes)
 end
 
 function modal_basis_components(method::KarhunenLoeveBasis, dm::DeformableMirror,
@@ -323,8 +335,8 @@ end
 function modal_basis_components(method::KarhunenLoeveBasis, dm::DeformableMirror,
     tel::Telescope, atm::AbstractAtmosphere;
     n_modes::Int)
-    sampled_influences = sampled_influence_matrix(dm)
-    host_influences = prepare_build_matrix(CPUBuildBackend(), sampled_influences)
+    sampled_influences = dm.state.modes
+    host_influences = _host_influences(sampled_influences)
     support = vec(Array(pupil_mask(tel)))
     sampling_x, sampling_y = tel.aperture.sampling_m
     sampling_x == sampling_y || throw(InvalidConfiguration(
@@ -352,5 +364,5 @@ function modal_basis_components(method::KarhunenLoeveBasis, dm::DeformableMirror
             projected_covariance,
         ),
     )
-    return _materialize_modal_basis(product, sampled_influences, tel, n_modes)
+    return _materialize_modal_basis(product, dm.state.opd, tel, n_modes)
 end

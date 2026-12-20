@@ -1,0 +1,125 @@
+module OperatorCalibrationTests
+
+using Test, LinearAlgebra
+import AdaptiveOpticsCalibration as C
+import AdaptiveOpticsSim as S
+using AdaptiveOpticsSim.Optics
+using AdaptiveOpticsSim.Calibration
+using AdaptiveOpticsSim.WavefrontSensors: WFSMeasurement, measurement_storage
+
+const PB = C.ProbeBases
+const MB = C.ModalBases
+const IM = C.InteractionMatrices
+
+function exercise(device, selector)
+    @testset "Analytic influence and streamed acquisition ($selector)" begin
+        T = Float32
+        tel = Telescope(resolution=16, diameter=8, central_obstruction=0.0,
+            T=T, backend=selector)
+        dm = DeformableMirror(tel; n_act=2, influence_width=0.4, T=T)
+        pupil = PupilFunction(tel; T=T)
+        M = dm.state.modes
+        @test M isa S.Optics.GaussianInfluenceOperator
+        m, n = size(M)
+        @test n == 4
+        D = Array(S.Optics.materialize_influence_matrix(dm))
+        x = T[1, 2, -1, 0.5]
+        v = T[sin(i / 8) for i in 1:m]
+        cmd, samples = device(x), device(v)
+        y, z = similar(samples), similar(cmd)
+        fill!(y, T(NaN))
+        fill!(z, T(NaN))
+        @test mul!(y, M, cmd) === y
+        @test mul!(z, M', samples) === z
+        @test Array(y) ≈ D * x rtol=5f-6
+        @test Array(z) ≈ D' * v rtol=5f-6
+        @test dot(Array(y), v) ≈ dot(x, Array(z)) atol=1f-5
+        mul!(z, M', samples, 2f0, -0.5f0)
+        @test Array(z) ≈ 1.5f0 * (D' * v) rtol=5f-6
+        @test_throws S.DimensionMismatchError mul!(y, M', samples)
+        @test_throws S.InvalidConfiguration mul!(view(samples, 1:n), M', samples)
+
+        gram = C.prepare(MB.InfluenceGram(), M)
+        @test Array(C.process(gram, cmd)) ≈ D' * D * x rtol=1f-5
+        basis = modal_basis(dm, tel; n_modes=2, projector=false)
+        V = Array(basis.M2C)
+        @test reshape(Array(basis_from_m2c(dm, tel, basis.M2C)), :, 2) ≈ D * V rtol=1f-5
+        atmosphere = S.Atmospheres.KolmogorovAtmosphere(tel; r0=0.2f0, L0=25f0,
+            reference_wavelength_m=500f-9, T=T)
+        kl = modal_basis(dm, tel; n_modes=2, projector=false, method=MB.KarhunenLoeveBasis(),
+            atm=atmosphere)
+        @test Array(kl.basis) ≈ D * Array(kl.M2C) rtol=1f-5
+        support = vec(Array(S.Optics.pupil_mask(tel)))
+        modes = Array(kl.basis)[support, :]
+        @test modes' * modes / count(support) ≈ I atol=3f-5
+        @test maximum(abs, sum(modes; dims=1)) / count(support) < 2f-5
+        synthesis = C.prepare(MB.ModalSynthesis(), (M, basis.M2C))
+        @test Array(C.process(synthesis, device(x[1:2]))) ≈ D * V * x[1:2] rtol=1f-5
+
+        measurement = WFSMeasurement(device(fill(-2f0, m)); units=:metre, kind=:phase)
+        measure! = (w, p) -> copyto!(measurement_storage(w), vec(p.opd))
+        for probe in (PB.ZonalPushPull(T[0.25, 0.5]), PB.HadamardPushPull(T[0.25, 0.5]))
+            obs = push_pull_observations(measure!, dm, measurement, pupil, probe, basis)
+            expected = C.process(C.prepare(probe), nothing).commands * V' * D'
+            @test Array(obs.responses) ≈ expected rtol=1f-5
+            decoded = interaction_matrix(obs)
+            @test decoded.status === IM.StructuredValid
+            @test Array(decoded.matrix) ≈ D * V rtol=1f-5
+        end
+        spec = PB.SpatialSinusoidalSpecification(T[0 0; 0.125 0; 0.25 0; 0.375 0], T[1 0])
+        spatial = PB.SpatialSinusoidalPushPull(T[0.25, 0.5];
+            normalization=:peak, minimum_sampled_peak=1e-6)
+        obs = push_pull_observations(measure!, dm, measurement, pupil, spatial, spec)
+        @test Array(interaction_matrix(obs).matrix) ≈
+            D * C.prepare(spatial, spec).basis' rtol=1f-5
+        fail! = (w, p) -> (fill!(measurement_storage(w), 42f0); error("failed exposure"))
+        @test_throws ErrorException push_pull_observations(fail!, dm, measurement, pupil,
+            PB.HadamardPushPull(T[1, 2]), basis)
+        @test all(==(-2f0), Array(measurement_storage(measurement)))
+        @test all(iszero, Array(pupil.opd))
+        @test all(iszero, Array(dm.state.coefs))
+        @test all(iszero, Array(dm.state.opd))
+
+        # Simulate a 25% sensor gain error along one normalized pupil direction.
+        # Calibrate only that direction, then use a different command and noise.
+        direction = normalize(D[:, 1])
+        gain = device(direction)
+        function biased!(w, p)
+            signal = measurement_storage(w)
+            copyto!(signal, vec(p.opd))
+            projection = dot(gain, signal)
+            signal .+= (0.25f0 * projection) .* gain
+        end
+        observed = push_pull_observations(biased!, dm, measurement, pupil,
+            PB.ZonalPushPull(fill(0.125f0, n)))
+        measured = interaction_matrix(observed).matrix
+        nominal = pinv(D)
+        method = C.Reconstructors.EmpiricalCorrection(rtol=1f-5)
+        correction = C.prepare(method, device(nominal))
+        fitted = C.process(correction, (measured[:, 1:1], device(Matrix{T}(I, n, 1))))
+        truth = D + 0.25f0 .* direction * (direction' * D)
+        @test Array(measured) ≈ truth rtol=1f-5
+        ideal = pinv(truth)
+        noise = 0.001f0 .* v
+        held = truth * x + noise
+        mul!(z, fitted, device(held))
+        @test norm(D * (Array(z) - x)) < norm(D * (nominal * held - x))
+        @test Array(z) ≈ ideal * held rtol=1f-5
+        mul!(z, fitted, device(noise))
+        @test Array(z) ≈ ideal * noise rtol=2f-5
+
+        # Zero-delay integral feedback on an independent static disturbance.
+        # With unit calibrated response and gain 1/2 the OPD halves per frame.
+        residual = device(x)
+        for frame in 1:6
+            copyto!(dm.state.coefs, residual)
+            update_surface!(dm)
+            biased!(measurement, dm.state)
+            mul!(z, fitted, measurement_storage(measurement))
+            residual .-= 0.5f0 .* z
+            @test D * Array(residual) ≈ (0.5f0^frame) .* (D * x) rtol=5f-5
+        end
+    end
+end
+
+end

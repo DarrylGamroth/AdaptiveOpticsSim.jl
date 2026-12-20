@@ -183,3 +183,30 @@ versions with release evidence.
 3. [`extension-guide.md`](extension-guide.md)
 4. [`supported-production-surfaces.md`](supported-production-surfaces.md)
 5. [`release-validation-runbook.md`](release-validation-runbook.md)
+
+## Matrix-free calibration with AdaptiveOpticsCalibration
+
+AOS owns the physical command-to-OPD map M, including registration, pupil
+mask and units. Its Euclidean adjoint Mᵀ maps sampled pupil values back to
+command coordinates. Both actions must use the same Gaussian centers,
+width and column-major pixel order. An adjoint is not an inverse. AOC owns
+the mathematics of Gram actions, modal expansion and inverse calibration.
+Preserve the regular-grid separable surface path and sampled data support.
+
+Use AOC signed exposure indices when staging zonal and balanced Hadamard
+commands. A modal transform acts on one probe at a time. The simulator
+owns the measurement callback, exposure association and restoration of
+the DM, measurement and pupil on failure. A complete observation product
+still stores all responses. A spatial probe measures a directional response,
+which alone cannot identify the full zonal interaction matrix.
+
+For analytic influence functions, form corrector metrics without keeping
+the full pupil-by-actuator table. The KL covariance uses the doubled grid,
+pupil normalization, spectral cell area and atmospheric OPD spectrum.
+AOC may solve a dense corrector problem and return the requested modes.
+Keep cold host solves explicit and distinguish them from device map actions.
+
+Use simulated measurements and independent pupil truth to test correction
+of an analytic model with empirical residuals. Fit on one set of directions,
+test on other disturbances and noise, and check convergence under a stated
+feedback law. Control, acceptance and timing policy stay outside calibration.

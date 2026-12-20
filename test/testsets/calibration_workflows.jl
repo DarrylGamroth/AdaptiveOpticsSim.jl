@@ -1,4 +1,6 @@
 include("../push_pull.jl")
+include("../operator_calibration.jl")
+OperatorCalibrationTests.exercise(Array, CPUBackend())
 include("../calibration_measurement.jl")
 test_calibration_measurement(CPUBackend())
 
@@ -258,6 +260,34 @@ calibration_contract_callback(wfs::CalibrationContractWFS) =
     )
     @test eltype(atmospheric_basis_f32.M2C) === Float32
     @test eltype(atmospheric_basis_f32.basis) === Float32
+end
+
+@testset "Tiled influence Gram preserves the retained subspace" begin
+    tel = Telescope(resolution=32, diameter=8.0, central_obstruction=0.0)
+    dm = DeformableMirror(tel; n_act=2, influence_width=0.4)
+    basis = modal_basis(dm, tel; n_modes=2, projector=false)
+    sampled_influences = Matrix(sampled_influence_matrix(dm))
+    direct_plan = AdaptiveOpticsCalibration.prepare(
+        AOCModalBases.InfluenceFunctionEigenbasis(),
+        AOCModalBases.SampledInfluenceBasisSpecification(
+            size(sampled_influences)..., 3, vec(pupil_mask(tel)), Float64))
+    direct_basis = AdaptiveOpticsCalibration.process(direct_plan, sampled_influences)
+    direct_m2c = AOCModalBases.modal_to_command(direct_basis)
+    # The two-axis symmetric mirror has a repeated second eigenvalue.
+    # A two-mode selection splits this cluster, so compare the full
+    # eigenspace as well as the individual eigen-equations and OPD.
+    values = AOCModalBases.gram_eigenvalues(direct_basis)
+    @test values[2] ≈ values[3]
+    complete = modal_basis(dm, tel; n_modes=3, projector=false)
+    @test complete.M2C * complete.M2C' ≈ direct_m2c * direct_m2c' atol=2e-12
+    for selected in (basis, complete)
+        V = selected.M2C
+        @test V' * V ≈ I atol=2e-12
+        @test sampled_influences' * sampled_influences * V ≈
+            V * Diagonal(values[1:size(V, 2)]) atol=2e-12
+        samples = sampled_influences * V
+        @test selected.basis ≈ samples .- mean(samples[vec(pupil_mask(tel)), :]; dims=1) atol=2e-12
+    end
 end
 
 @testset "Mis-registration identification" begin

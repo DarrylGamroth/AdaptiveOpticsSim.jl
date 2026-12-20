@@ -154,3 +154,16 @@
 # - docs/model-validity-matrix.md
 # - docs/supported-production-surfaces.md
 # - docs/deterministic-simulation.md
+
+# Calibration through AdaptiveOpticsCalibration (AOC)
+# - Keep the physical influence geometry, propagation, realized commands and
+#   simulated acquisition here. AOC owns probe equations, modal algebra and
+#   empirical calibration products. Keep this dependency one-way.
+# - Preserve lazy Gaussian influences across the calibration boundary.
+#   Compare M and Mᵀ to independently sampled columns and test the dot product
+#   identity with scalar indexing disabled on CUDA.
+# - Reuse the calibration command staging and restoration path. Test exposure
+#   order and failure restoration, including modal commands. Keep complete
+#   observations separate from transient probe storage.
+# - Compare modal and hybrid calculations on held-out optical data against
+#   dense CPU references. Document numerical precision, devices and limits.

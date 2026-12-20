@@ -9,6 +9,45 @@ successful array allocation is not enough. Covered accelerator paths must run on
 real hardware with scalar indexing disabled, preserve residency, and compare
 against the declared CPU result.
 
+## Paired calibration validation
+
+For development before AOC 0.18.3 is registered, resolve both worktrees
+together. Start from their common parent. Use separate Julia processes for
+CPU and CUDA so backend loading matches the dedicated test environments.
+
+```sh
+env=$(mktemp -d)
+julia --startup-file=no --project="$env" -e '
+    using Pkg
+    Pkg.develop([PackageSpec(path="AdaptiveOpticsCalibration"),
+                 PackageSpec(path="AdaptiveOpticsSim.jl")])
+    Pkg.add(["Aqua", "CUDA", "FixedSizeArrays", "KernelAbstractions",
+             "SpecialFunctions", "Statistics"])
+'
+cd AdaptiveOpticsSim.jl
+julia --startup-file=no --project="$env" test/runtests.jl quality core-optics calibration-workflows optics-ncpa
+julia --startup-file=no --project="$env" test/cuda/operator_calibration.jl
+```
+
+The paired worktrees on `codex/matrix-free-calibration` started at AOS
+`bcbbbd94` and public AOC `c46eddd`. They exclude existing simulator benchmark
+and review edits. Julia 1.13.5, CUDA.jl 6.6.0 and KernelAbstractions 0.10.9
+were used with an NVIDIA GeForce RTX 3080, driver 620.70.06. The CPU selectors
+passed 1,388 checks. The CUDA operator selector passed 38 with device scalar
+indexing disabled. This includes the returned device products of cold host
+modal and KL solves.
+
+The 16-by-16 pupil fixture introduces 25% excess gain along one normalized
+influence column. Only that direction calibrates the residual. Tests compare
+a different command plus sinusoidal noise and the response to noise alone
+to an independently fitted dense inverse. Under zero-delay negative feedback
+with gain 0.5, the OPD halves on each of six iterations. This checks sign,
+command ordering and a controlled linear case. It does not establish stability
+under delay, saturation or atmospheric disturbances. The 32-by-32 pupil test
+checks the repeated modal eigenspace independently of eigenvector rotation.
+The direct spectral quadrature fixture checks the FFT scale and wavelength.
+See AOC's migration notes for the SPECULA application cross-checks.
+
 ## Test Selection
 
 Tests are registered in `test/test_selection.jl`.

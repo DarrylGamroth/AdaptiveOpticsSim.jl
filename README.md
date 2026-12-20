@@ -9,7 +9,8 @@ offline CPU/GPU studies. The maintained design uses idiomatic Julia dispatch,
 explicit optical products, prepared workspaces, and backend-portable
 algorithms.
 
-AdaptiveOpticsSim requires Julia 1.13 or newer and AdaptiveOpticsCalibration 0.18.x starting at 0.18.1.
+AdaptiveOpticsSim requires Julia 1.13 or newer and AdaptiveOpticsCalibration 0.18.x starting at 0.18.3.
+For local development before release, develop both package paths in one Julia environment.
 
 ## Installation
 
@@ -136,8 +137,8 @@ solves, products, and diagnostics through its direct API. The
 combined Subaru AO188/AO3k model likewise moves to a downstream instrument
 package.
 
-For a signed CPU calibration, use one probe method for generation and
-normalization. The callback writes each WFS measurement into its supplied
+For signed CPU or CUDA calibration, use one probe method for generation and
+normalization. AOS requests each signed command from AOC on demand. The callback writes each WFS measurement into its supplied
 buffer. The WFS, pupil and mirror use the same precision. An optional modal
 basis maps the two probe coordinates to mirror commands in this example.
 

@@ -94,6 +94,10 @@ end
     return coefs
 end
 
+_command_scratch(::AbstractCalibrationCommandPlan, coefs) = nothing
+stage_calibration_command!(coefs, plan::AbstractCalibrationCommandPlan, k, amplitude,
+    ::Nothing) = stage_calibration_command!(coefs, plan, k, amplitude)
+
 function validate_interaction_matrix_output(out::AbstractMatrix,
     dm::DeformableMirror, measurement::WFSMeasurement,
     pupil::PupilFunction, plan::AbstractCalibrationCommandPlan)
@@ -150,13 +154,14 @@ function _fill_interaction_matrix!(measure!, out::AbstractMatrix, dm::Deformable
     validate_interaction_matrix_output(out, dm, measurement, pupil, plan)
     saved_values = restore_measurement ? copy(values) : nothing
     coefs = dm.state.coefs
+    scratch = _command_scratch(plan, coefs)
     opd_base = copy(pupil.opd)
     coefs_base = copy(coefs)
     surface_base = copy(dm.state.opd)
     actuator_coefs_base = copy(dm.state.actuator_coefs)
     try
         @inbounds for k in axes(out, 2)
-            stage_calibration_command!(coefs, plan, k, amplitude)
+            stage_calibration_command!(coefs, plan, k, amplitude, scratch)
             update_surface!(dm)
             apply_surface!(pupil, dm, DMReplace())
             measure!(measurement, pupil)

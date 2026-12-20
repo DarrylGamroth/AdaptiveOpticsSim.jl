@@ -15,7 +15,7 @@ AdaptiveOpticsSim = {path = "../.."}
 
 [compat]
 AMDGPU = "2.13.1"
-AdaptiveOpticsCalibration = "0.18.1"
+AdaptiveOpticsCalibration = "0.18.3"
 AdaptiveOpticsSim = "0.4"
 FixedSizeArrays = "1.3"
 KernelAbstractions = "0.10.1"

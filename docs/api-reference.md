@@ -318,10 +318,21 @@ restore the measurement vector on success or failure. Use
 to fill `out` and keep the final measurement. The callback owns any additional
 sensor, detector or estimator state.
 
+With `push_pull_observations`, supply a host zonal or Hadamard probe and
+an optional `ModalBasis`. A spatial sinusoidal probe takes a
+`SpatialSinusoidalSpecification` instead of a modal transform. Its calibrated
+columns are derivatives along the normalized sine and cosine modes. Use
+mirror precision for the spatial geometry and amplitudes. All three paths
+stage one exposure at a time. Place the measurement, pupil, mirror and any
+modal transform on the same device. AOC estimates the derivative from the
+complete set of signed observations.
+
 `KarhunenLoeveBasis` is owned by
-`AdaptiveOpticsCalibration.ModalBases`. AOS supplies the sampled physical DM,
-pupil measure, and atmospheric OPD covariance, then materializes the accepted
-calibration product on the plant's runtime backend.
+`AdaptiveOpticsCalibration.ModalBases`. AOS supplies the physical DM map,
+pupil measure and atmospheric OPD covariance. Cold eigensolves use host
+geometry or measured samples. AOS returns the requested modes and command
+transform on the runtime backend. Use `basis_from_m2c` when the sampled
+modes themselves are required.
 
 For NCPA, acquire a physical sampled basis in AOS, pass that basis, explicit
 modal coefficients, and pupil support to

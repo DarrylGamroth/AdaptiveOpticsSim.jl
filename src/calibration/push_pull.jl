@@ -9,7 +9,7 @@ storage and does not borrow the WFS buffer.
 """
 struct PushPullObservations{
     R<:AbstractMatrix,
-    P<:Union{InteractionMatrices.ZonalPushPullPlan,InteractionMatrices.HadamardPushPullPlan},
+    P<:AdaptiveOpticsCalibration.AbstractCalibrationPlan,
     U,
     M<:WFSMeasurementMetadata,
 }
@@ -26,27 +26,60 @@ _probe_methods(::ProbeBases.ZonalPushPull, a) =
 _probe_methods(::ProbeBases.HadamardPushPull, a) =
     (ProbeBases.HadamardPushPull(a), InteractionMatrices.HadamardPushPull(a))
 
-_mirror_probes(::Nothing, commands) = transpose(commands)
-function _mirror_probes(basis::ModalBasis, commands)
-    matrix = modal_to_command(basis)
-    backend(matrix) isa CPUBackend ||
-        throw(UnsupportedAlgorithm("push–pull acquisition requires a CPU modal basis"))
-    size(matrix, 2) == size(commands, 2) ||
-        throw(DimensionMismatchError("probe count must match the modal basis columns"))
-    eltype(matrix) === eltype(commands) ||
-        throw(InvalidConfiguration("modal basis and mirror precision must match"))
-    all(isfinite, matrix) || throw(InvalidConfiguration("modal basis must be finite"))
-    probes = matrix * transpose(commands)
-    all(isfinite, probes) || throw(InvalidConfiguration("nonfinite modal probe commands"))
-    return probes
+# One caller-local buffer for staging modal commands. The immutable plan
+# retains no measurement or mirror binding.
+struct SignedCommands{P,M} <: AbstractCalibrationCommandPlan
+    probes::P
+    transform::M
 end
+
+calibration_command_count(plan::SignedCommands) = plan.probes.exposure_count
+calibration_command_storage(plan::SignedCommands) = plan.transform
+
+function stage_calibration_command!(coefs, plan::SignedCommands{P,Nothing}, k::Int,
+        amplitude) where {P}
+    return AdaptiveOpticsCalibration.process!(coefs, plan.probes, k)
+end
+
+_command_scratch(plan::SignedCommands{P,<:AbstractMatrix}, coefs) where {P} =
+    similar(coefs, plan.probes.corrector_count)
+
+function stage_calibration_command!(coefs, plan::SignedCommands, k::Int, amplitude,
+        modal::AbstractVector)
+    AdaptiveOpticsCalibration.process!(modal, plan.probes, k)
+    mul!(coefs, plan.transform, modal)
+    all(isfinite, coefs) || throw(InvalidConfiguration("nonfinite modal probe commands"))
+    return coefs
+end
+
+function _signed_commands(probes, ::Nothing, coefs)
+    probes.corrector_count == length(coefs) ||
+        throw(DimensionMismatchError("probe width must match mirror commands"))
+    return SignedCommands(probes, nothing)
+end
+
+function _signed_commands(probes, basis::ModalBasis, coefs)
+    matrix = modal_to_command(basis)
+    size(matrix) == (length(coefs), probes.corrector_count) ||
+        throw(DimensionMismatchError("probe count must match the modal basis columns"))
+    compute_device(matrix) == compute_device(coefs) && eltype(matrix) === eltype(coefs) ||
+        throw(InvalidConfiguration("modal basis and mirror must share precision and device"))
+    Base.mightalias(matrix, coefs) &&
+        throw(InvalidConfiguration("modal transform must not alias mirror commands"))
+    all(isfinite, matrix) || throw(InvalidConfiguration("modal basis must be finite"))
+    return SignedCommands(probes, matrix)
+end
+
+_calibration_target(::ScalarCPUStyle, coefs, spec) = spec
+_calibration_target(::AcceleratorStyle, coefs, spec) =
+    AdaptiveOpticsCalibration.KernelExecution(spec, KernelAbstractions.get_backend(coefs))
 
 """
     push_pull_observations(measure!, dm, measurement, pupil, probe[, basis])
 
-Acquire a CPU cycle from an `AdaptiveOpticsCalibration.ProbeBases.ZonalPushPull`
+Acquire a cycle on the mirror device from an `AdaptiveOpticsCalibration.ProbeBases.ZonalPushPull`
 or `HadamardPushPull` method. The optional `ModalBasis` maps probe coordinates
-to mirror commands. The probe already supplies signed amplitudes, so the
+to mirror commands. Only one signed exposure is staged at a time. The probe supplies amplitudes, so the
 acquisition multiplier is one. The mirror, pupil and measurement buffer
 must have the same floating-point element type. The callback and restoration
 follow `interaction_matrix(measure!, dm, measurement, pupil)`. Commands are
@@ -59,22 +92,56 @@ product's status before using it for reconstruction.
 function push_pull_observations(measure!, dm::DeformableMirror,
     measurement::WFSMeasurement, pupil::PupilFunction, probe::StructuredProbe,
     basis::Union{Nothing,ModalBasis}=nothing)
-    backend(dm.state.coefs) isa CPUBackend && backend(probe.amplitudes) isa CPUBackend &&
-        backend(pupil.opd) isa CPUBackend ||
-        throw(UnsupportedAlgorithm("push–pull acquisition requires CPU storage"))
     T = eltype(dm.state.coefs)
     Base.require_one_based_indexing(probe.amplitudes)
-    amplitudes = Vector{T}(probe.amplitudes)
-    generation, estimation = _probe_methods(probe, amplitudes)
+    backend(probe.amplitudes) isa CPUBackend ||
+        throw(UnsupportedAlgorithm("probe specifications must use host storage"))
+    generation, estimation = _probe_methods(probe, Vector{T}(probe.amplitudes))
+    return _acquire_probes(measure!, dm, measurement, pupil, generation, estimation,
+        nothing, basis)
+end
+
+"""
+    push_pull_observations(measure!, dm, measurement, pupil, probe, geometry)
+
+Acquire spatial sinusoidal probes in sine/cosine order. Each decoded column
+is the response to one normalized direction per command unit. Supply positions,
+frequencies and amplitudes in the mirror precision.
+"""
+function push_pull_observations(measure!, dm::DeformableMirror,
+        measurement::WFSMeasurement, pupil::PupilFunction,
+        probe::ProbeBases.SpatialSinusoidalPushPull,
+        geometry::ProbeBases.SpatialSinusoidalSpecification)
+    T = eltype(dm.state.coefs)
+    eltype(probe.amplitudes) === eltype(geometry.actuator_positions) ===
+        eltype(geometry.spatial_frequencies) === T ||
+        throw(InvalidConfiguration("spatial probe precision must match the DM"))
+    return _acquire_probes(measure!, dm, measurement, pupil, probe,
+        InteractionMatrices.ZonalPushPull(probe.amplitudes), geometry, nothing)
+end
+
+function _acquire_probes(measure!, dm, measurement, pupil, generation, estimation,
+        geometry, basis)
+    coefs = dm.state.coefs
+    T = eltype(coefs)
+    style = execution_style(coefs)
     count = _interaction_measurement_length(measurement, pupil)
     eltype(pupil.opd) === T && eltype(measurement_storage(measurement)) === T ||
         throw(InvalidConfiguration("mirror, pupil and WFS precision must match"))
-    plan = AdaptiveOpticsCalibration.prepare(estimation,
-        InteractionMatrices.ResponseSpecification(count))
-    sequence = AdaptiveOpticsCalibration.process(
-        AdaptiveOpticsCalibration.prepare(generation), nothing)
-    commands = _mirror_probes(basis, ProbeBases.probe_commands(sequence))
-    raw = interaction_matrix(measure!, dm, measurement, pupil, commands; amplitude=one(T))
+    spec = InteractionMatrices.ResponseSpecification(count)
+    plan = AdaptiveOpticsCalibration.prepare(estimation, _calibration_target(style, coefs, spec))
+    probes = AdaptiveOpticsCalibration.prepare(ProbeBases.ProbeBlocks(generation),
+        _calibration_target(style, coefs, geometry))
+    commands = _signed_commands(probes, basis, coefs)
+    if !isnothing(commands.transform)
+        for source in (dm.state.opd, dm.state.actuator_coefs, pupil.opd)
+            Base.mightalias(commands.transform, source) &&
+                throw(InvalidConfiguration("modal transform aliases mutable optical storage"))
+        end
+    end
+    out = similar(pupil.opd, count, probes.exposure_count)
+    raw = _fill_interaction_matrix!(measure!, out, dm, measurement, pupil, commands,
+        one(T); restore_measurement=true)
     # Acquisition stores exposures as columns. AOC processes exposure rows.
     return PushPullObservations(transpose(raw.matrix), plan,
         measurement_units(measurement), measurement_metadata(measurement))

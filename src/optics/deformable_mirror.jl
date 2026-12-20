@@ -53,6 +53,23 @@ end
     end
 end
 
+# Each lane owns one command. Traverse supported pixels in the same order
+# as the host reference, with no device atomics or sampled influence table.
+@kernel function dm_gaussian_adjoint_kernel!(out, pupil, coords, samples,
+        center, scale, width, alpha, beta, n)
+    k = @index(Global, Linear)
+    T = eltype(out)
+    value = zero(T)
+    @inbounds for j in 1:n, i in 1:n
+        if pupil[i, j]
+            dx = (T(i) - center) * scale - coords[1, k]
+            dy = (T(j) - center) * scale - coords[2, k]
+            value += exp(-(dx * dx + dy * dy) * width) * samples[(j - 1) * n + i]
+        end
+    end
+    @inbounds out[k] = iszero(beta) ? alpha * value : alpha * value + beta * out[k]
+end
+
 @kernel function dm_apply_pupil_kernel!(opd, pupil)
     i, j = @index(Global, NTuple)
     if i <= size(opd, 1) && j <= size(opd, 2)
@@ -174,6 +191,9 @@ end
 Base.size(operator::GaussianInfluenceOperator) =
     (operator.resolution * operator.resolution,
         size(operator.coordinates_host, 2))
+Base.dataids(M::GaussianInfluenceOperator) = (
+    Base.dataids(M.pupil_host)..., Base.dataids(M.coordinates_host)...,
+    Base.dataids(M.pupil_backend)..., Base.dataids(M.coordinates_backend)...)
 Base.IndexStyle(::Type{<:GaussianInfluenceOperator}) = IndexLinear()
 
 Base.@propagate_inbounds function Base.getindex(
@@ -950,6 +970,11 @@ end
 
 @inline function _check_gaussian_mul_dimensions(y::AbstractVector,
     operator::GaussianInfluenceOperator, x::AbstractVector)
+    Base.require_one_based_indexing(y, x)
+    compute_device(y) == compute_device(x) ||
+        throw(InvalidConfiguration("Gaussian influence arrays must share a device"))
+    (Base.mightalias(y, x) || Base.mightalias(y, operator)) &&
+        throw(InvalidConfiguration("Gaussian influence output must own disjoint storage"))
     length(y) == size(operator, 1) ||
         throw(DimensionMismatchError(
             "Gaussian influence output length $(length(y)) does not match $(size(operator, 1))"))
@@ -988,6 +1013,8 @@ end
 function _mul_gaussian_influence!(style::AcceleratorStyle,
     y::AbstractVector{T}, operator::GaussianInfluenceOperator{T},
     x::AbstractVector{T}, alpha::T, beta::T) where {T<:AbstractFloat}
+    compute_device(y) == compute_device(operator.pupil_backend) ||
+        throw(InvalidConfiguration("Gaussian product requires colocated geometry"))
     n = operator.resolution
     n_commands = size(operator, 2)
     launch_kernel!(style, dm_apply_gaussian_operator_kernel!, y,
@@ -1028,6 +1055,46 @@ function LinearAlgebra.mul!(y::AbstractVector{T},
     operator::GaussianInfluenceOperator{T},
     x::AbstractVector{T}) where {T<:AbstractFloat}
     return mul!(y, operator, x, one(T), zero(T))
+end
+
+function _gaussian_adjoint!(::ScalarCPUStyle, out, operator, samples, alpha, beta)
+    @inbounds for k in eachindex(out)
+        value = zero(eltype(out))
+        for i in eachindex(samples)
+            value += operator[i, k] * samples[i]
+        end
+        out[k] = iszero(beta) ? alpha * value : alpha * value + beta * out[k]
+    end
+    return out
+end
+
+function _gaussian_adjoint!(style::AcceleratorStyle, out, operator, samples, alpha, beta)
+    compute_device(out) == compute_device(operator.pupil_backend) ||
+        throw(InvalidConfiguration("Gaussian adjoint requires colocated geometry"))
+    launch_kernel!(style, dm_gaussian_adjoint_kernel!, out, operator.pupil_backend,
+        operator.coordinates_backend, samples, operator.center, operator.inv_scale,
+        operator.inv_two_sigma2, alpha, beta, operator.resolution; ndrange=length(out))
+    return out
+end
+
+function LinearAlgebra.mul!(out::AbstractVector{T},
+        map::Adjoint{T,<:GaussianInfluenceOperator{T}}, samples::AbstractVector{T},
+        alpha::Number, beta::Number) where {T<:AbstractFloat}
+    operator = parent(map)
+    Base.require_one_based_indexing(out, samples)
+    (length(samples), length(out)) == size(operator) ||
+        throw(DimensionMismatchError("Gaussian adjoint requires one value per pupil sample"))
+    compute_device(samples) == compute_device(out) ||
+        throw(InvalidConfiguration("Gaussian adjoint arrays must share a device"))
+    (Base.mightalias(out, samples) || Base.mightalias(out, operator)) &&
+        throw(InvalidConfiguration("Gaussian adjoint output must own disjoint storage"))
+    return _gaussian_adjoint!(execution_style(out), out, operator, samples, T(alpha), T(beta))
+end
+
+function LinearAlgebra.mul!(out::AbstractVector{T},
+        map::Adjoint{T,<:GaussianInfluenceOperator{T}},
+        samples::AbstractVector{T}) where {T<:AbstractFloat}
+    return mul!(out, map, samples, one(T), zero(T))
 end
 
 @inline function _apply_opd_separable!(::ScalarCPUStyle,
