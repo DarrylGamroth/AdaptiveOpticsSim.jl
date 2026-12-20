@@ -48,6 +48,7 @@ include("parameters.jl")
 include("geometry.jl")
 include("fitting.jl")
 include("reconstructors.jl")
+include("iterative.jl")
 include("api.jl")
 
 end # module Tomography

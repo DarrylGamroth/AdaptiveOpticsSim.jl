@@ -175,3 +175,12 @@
 # - Test independent optical disturbances and noise, command recovery,
 #   nuisance rejection, folded residual OPD and the adjoint on CPU and CUDA.
 #   Record CPU fitting separately from warmed, synchronized device actions.
+
+# Matrix-free von Kármán tomography
+# - Use AOC for covariance actions and iterative solves. Keep transformed
+#   guide and fit geometry, projection order, noise models, fit averaging
+#   and physical scaling here. Preserve sparse gradients on CPU and CUDA.
+# - Compare model and measured projections with dense AOS reconstructions,
+#   including finite heights, multiple layers and guide registrations.
+#   Check held-out measurements, noise and residuals. Record synchronized
+#   timings, memory, iteration counts and limits before changing defaults.

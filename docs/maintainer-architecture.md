@@ -230,3 +230,25 @@ noise response with the dense CPU inverse, including masked channels and
 an injected nuisance. Keep the original coordinates and normalization
 for the adjoint. Measure storage and synchronized latency before choosing
 a representation. This operation does not change the feedback law.
+
+### WP6 matrix-free covariance tomography
+
+`Tomography.prepare_tomographic_reconstruction` prepares an opt-in AOC
+solve and returns the masked pupil ordering. Reuse the same slant ranges,
+finite-height cone factors, source shifts, rotation and lenslet offsets as
+the dense model. Guide samples follow the column-major mask within each
+source. Average the fit directions with the existing equal weights.
+
+For model tomography use the sparse block gradient in simulation order
+(x then y for each guide). Scale the fit by λ/2 to obtain the same metres
+as the dense builder. For measured tomography use the supplied measurement
+rows and guide-phase columns without extra wavelength or probe scaling.
+Use the existing diagonal noise policies, including the signal-relative
+model evaluated from the projected signal diagonal.
+
+AOC applies Cxx and Cox from the transformed coordinates and solves the
+positive-noise system with Jacobi-preconditioned conjugate gradients.
+The result is a masked fit vector and convergence diagnostics. DM fitting,
+slope reordering and feedback remain separate. The dense builder keeps
+its existing return type and diagnostics. Compare both paths before
+choosing between repeated solves and a stored reconstructor.

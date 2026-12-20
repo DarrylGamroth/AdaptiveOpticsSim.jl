@@ -6,7 +6,7 @@ HdrHistogram = "d0b8ac25-3072-4075-acf5-4a93ba78f71f"
 KernelAbstractions = "63c18a36-062a-441e-b654-da1e3ab1ce7c"
 
 [sources]
-AdaptiveOpticsCalibration = {url = "https://github.com/DarrylGamroth/AdaptiveOpticsCalibration.git", rev = "1ccc8a238eebb79501bcd2f21f7cea7bcb9d66a0"}
+AdaptiveOpticsCalibration = {url = "https://github.com/DarrylGamroth/AdaptiveOpticsCalibration.git", rev = "6bff1ea21daf6c5c69aca3ce343106f2bb11c055"}
 AdaptiveOpticsSim = {path = ".."}
 
 [compat]

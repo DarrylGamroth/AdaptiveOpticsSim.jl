@@ -11,7 +11,7 @@ Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 
 [sources]
-AdaptiveOpticsCalibration = {url = "https://github.com/DarrylGamroth/AdaptiveOpticsCalibration.git", rev = "1ccc8a238eebb79501bcd2f21f7cea7bcb9d66a0"}
+AdaptiveOpticsCalibration = {url = "https://github.com/DarrylGamroth/AdaptiveOpticsCalibration.git", rev = "6bff1ea21daf6c5c69aca3ce343106f2bb11c055"}
 AdaptiveOpticsSim = {path = "../.."}
 
 [compat]

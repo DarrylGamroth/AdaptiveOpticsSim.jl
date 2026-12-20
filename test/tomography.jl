@@ -1,3 +1,6 @@
+include("iterative_tomography.jl")
+IterativeTomographyTests.exercise(Array, Calibration.NativeBuildBackend())
+
 function aoc_covariance_reconstructor(
     projection::AbstractMatrix{T},
     phase_covariance::AbstractMatrix{T},
@@ -421,39 +424,8 @@ end
     @test source["fit_src_height_m"] < Inf
     @test source["fractional_cn2"] == [0.4, 0.6]
 
-    atmosphere = TomographyAtmosphereParams(
-        zenith_angle_deg=source["zenith_angle_deg"],
-        layer_altitudes_m=source["layer_altitudes_m"],
-        L0=source["L0_m"],
-        r0_zenith=source["r0_zenith_m"],
-        fractional_cn2=source["fractional_cn2"],
-        reference_wavelength_m=500e-9,
-        wind_direction_deg=[0.0, 90.0],
-        wind_speed=[5.0, 10.0],
-    )
-    asterism = LGSAsterismParams(
-        radius_arcsec=source["lgs_radius_arcsec"],
-        wavelength_m=589e-9,
-        base_height_m=source["lgs_base_height_m"],
-        n_lgs=source["n_lgs"],
-    )
-    wfs = LGSWFSParams(
-        pupil_diameter_m=source["pupil_diameter_m"],
-        n_lenslets=source["n_lenslets"],
-        n_px=4,
-        field_stop_size_arcsec=2.0,
-        valid_lenslet_map=trues(2, 2),
-        lenslet_grid_rotations_rad=source["lenslet_grid_rotations_rad"],
-        lenslet_grid_offsets_fraction=reshape(
-            source["lenslet_grid_offsets_fraction"], 2, source["n_lgs"]),
-    )
-    tomography = TomographyParams(
-        n_fit_src=source["n_fit_src"],
-        fov_optimization_arcsec=source["fov_optimization_arcsec"],
-        fit_src_height_m=source["fit_src_height_m"],
-    )
-    grid_mask = reshape(Bool.(source["grid_mask"]),
-        Tuple(Int.(source["grid_mask_shape"])))
+    (; atmosphere, asterism, wfs, tomography, grid_mask) =
+        IterativeTomographyTests.geometry(source)
     expected_cxx = reshape(fixture["cxx"]["values"],
         Tuple(Int.(fixture["cxx"]["shape"])))
     expected_cox = reshape(fixture["cox"]["values"],

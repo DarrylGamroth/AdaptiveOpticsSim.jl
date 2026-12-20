@@ -312,7 +312,7 @@ const REVIEWED_SUPPORTED_API = (
         exported_integration =
         (),
         public_advanced =
-        (),
+        (:prepare_tomographic_reconstruction,),
         public_extension =
         (),
     ),

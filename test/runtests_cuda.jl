@@ -22,3 +22,4 @@ include("gpu_hil_command_adoption.jl")
 run_gpu_hil_command_adoption(CUDA.CuArray, CUDA.stream, CUDA.isdone)
 
 include("cuda/operator_calibration.jl")
+include("cuda/iterative_tomography.jl")

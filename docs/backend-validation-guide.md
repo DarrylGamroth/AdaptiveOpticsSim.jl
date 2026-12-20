@@ -55,9 +55,8 @@ See AOC's migration notes for the SPECULA application cross-checks.
 ### WP5 projected reconstruction
 
 The clean public worktrees under `wp-calibration` on `codex/wp5-projected`
-started at AOS `685ee6cc` and AOC `bbad2f9`. The seven source pins
-select AOC `1ccc8a2` for `ProjectedAction`. Publish that AOC commit before
-publishing AOS. For local validation use the paired environment above.
+started at AOS `685ee6cc` and AOC `bbad2f9`. The seven WP5 source pins
+selected AOC `1ccc8a2` for `ProjectedAction`. For local validation use the paired environment above.
 The local pair excludes unrelated CAL2 results and private reconstructor edits.
 
 On Julia 1.13.5 the four CPU selectors passed 1,434 checks. The CUDA
@@ -127,6 +126,61 @@ On this CPU, factored won at every sampled rank through 48. Results at
 52 varied by run. Dense won at 50 and all sampled ranks from 54 onward.
 On the RTX 3080, dense was faster at every sampled rank, including one.
 Recheck the crossover for other dimensions, batching or device backends.
+
+### WP6 matrix-free tomography
+
+The clean `wp-calibration/AdaptiveOpticsSim.jl` and
+`wp-calibration/AdaptiveOpticsCalibration` worktrees on
+`codex/wp6-tomography` started at public AOS `3cd97968` and AOC `1ccc8a2`.
+All seven environments pin AOC `6bff1ea` for the new solver. Publish
+that commit before publishing AOS. For local validation use the paired
+development environment above.
+Run these commands from AOS with one Julia and one BLAS thread.
+
+```sh
+julia --startup-file=no --project="$env" test/runtests.jl quality tomography
+julia --startup-file=no --project="$env" test/cuda/iterative_tomography.jl
+julia --startup-file=no --project="$env" benchmarks/matrix_free_tomography.jl cuda
+```
+
+Julia 1.13.5 passed 265 CPU checks including Aqua and 18 CUDA checks
+with scalar indexing disabled. The two-guide fixture uses two layers,
+registered pupils, four finite-height fit sources, a held-out phase and
+additive slope noise. The measured projection test uses frozen
+covariances from AOS `21ebf111d9b9b3ff37531cf67a7c8deaf19d62a5`.
+The model projection checks sparse storage, signal-relative noise and
+the wavelength conversion.
+
+The following Float64 model results use the same physical parameters and
+fully illuminated 2×2 or 4×4 lenslets per guide. The input is sin(i/3)
+in simulation order, tolerance 10⁻⁸ and limit 160 iterations. Relative
+error compares the fit with a dense CPU reconstruction. Medians cover
+five preparations, eleven solves and 101 stored inverse applications
+after warmup. Device timings include synchronization. The CPU was a
+Ryzen 7 6800H. CUDA.jl 6.6.0 and KernelAbstractions 0.10.9 ran on an
+RTX 3080 with driver 620.70.06.
+
+| Device | Guide samples | Measurements | Iterations | True residual | Relative fit error | Prepare (ms) | Solve (ms) | Dense apply (µs) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| CPU | 50 | 16 | 17 | 2.54e-9 | 6.51e-9 | 0.627 | 29.84 | 0.090 |
+| CUDA | 50 | 16 | 17 | 3.17e-9 | 1.36e-8 | 0.761 | 7.76 | 23.18 |
+| CPU | 162 | 64 | 43 | 1.79e-9 | 1.57e-9 | 2.369 | 698.95 | 0.461 |
+| CUDA | 162 | 64 | 41 | 9.49e-9 | 1.69e-8 | 2.497 | 71.21 | 17.05 |
+
+| Guide samples | CPU plan (B) | CUDA plan (B) | Scratch (B) | Dense Cxx + averaged Cox (B) | Stored inverse (B) |
+|---|---:|---:|---:|---:|---:|
+| 50 | 7,816 | 6,900 | 2,440 | 30,000 | 3,200 |
+| 162 | 27,144 | 23,796 | 8,392 | 314,928 | 41,472 |
+
+The plan totals count array payloads, including sparse indices. Scratch
+covers one solve. These figures exclude allocator overhead, inputs,
+output and temporary library storage. Julia host allocations per warmed
+solve were 48 bytes on CPU and 122,752 or 275,040 bytes for CUDA calls.
+Device allocator traffic was not measured. Dense CPU setup took about
+4.6 and 46.9 ms respectively. The stored inverse was faster to apply
+in both cases. Consider the iterative path when covariance storage limits
+setup and the workload tolerates repeated evaluations. Recheck convergence
+and cost for each geometry, precision and noise model.
 
 ## Test Selection
 

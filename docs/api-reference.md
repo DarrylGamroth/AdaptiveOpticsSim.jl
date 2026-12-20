@@ -389,6 +389,29 @@ inverse; AOS retains the physical `TomographyFitting` adapter and its legacy
 threshold convention. The GPU covariance build path retains its existing solve
 pending separate accelerator qualification.
 
+For an individual fit, use the paired WP6 AOC environment described in the
+[validation guide](backend-validation-guide.md#wp6-matrix-free-tomography).
+With the same atmosphere, asterism, WFS and optimization geometry as the
+dense builder, prepare the action once.
+
+~~~julia
+import AdaptiveOpticsCalibration as AOC
+import AdaptiveOpticsSim.Tomography as TM
+
+prepared = TM.prepare_tomographic_reconstruction(TM.ModelBasedTomography(),
+    atmosphere, asterism, wfs, tomography; rtol=1e-8, max_iterations=160)
+fit = AOC.process(prepared.plan, slopes)
+wavefront_m = fit.estimate
+~~~
+
+The example uses Float64 simulation slopes in x then y order within each
+guide. Select tolerance for the working precision. For a measured response,
+pass `TM.InteractionMatrixTomography(), P, grid_mask` before the physical
+parameters. Use a host matrix and host mask. The result then has the same
+unscaled convention as the measured dense builder. The returned host
+`grid_mask` identifies the column-major fit order. An unconverged solve
+throws. No command matrix, slope reordering or DM fitting is implicit.
+
 ## Algorithm Graphs
 
 ~~~julia

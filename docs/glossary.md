@@ -480,3 +480,10 @@ A noise-weighted fit after removing specified nuisance directions in
 measurement space. Optional command folding removes a separate calibrated
 span from the estimated correction. A valid measurement mask defines the
 rows that participate in the fit.
+
+### Matrix-free covariance tomography
+
+A tomographic prediction obtained by applying the atmospheric covariance
+to vectors and solving in measurement coordinates. The model projection
+is a sparse gradient. Measured tomography retains the supplied interaction
+matrix. The predicted fit samples use the same mask as the dense builder.

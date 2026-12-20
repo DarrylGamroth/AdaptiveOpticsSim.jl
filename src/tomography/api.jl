@@ -4,3 +4,4 @@ export ModelBasedTomography, InteractionMatrixTomography
 export SimulationSlopes, InterleavedSlopes, InvertedSlopes
 export build_reconstructor, assemble_reconstructor_and_fitting
 export zenith_angle_deg, wind_direction_deg
+public prepare_tomographic_reconstruction

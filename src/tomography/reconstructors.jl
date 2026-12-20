@@ -1172,9 +1172,7 @@ function build_reconstructor(
     noise_model::AbstractTomographyNoiseModel=RelativeSignalNoise(0.1),
     build_backend::AbstractBuildBackend=NativeBuildBackend(),
 ) where {T<:AbstractFloat}
-    gamma_single, grid_mask = sparse_gradient_matrix(valid_lenslet_support(wfs); over_sampling=2)
-    gamma_t = SparseMatrixCSC{T, Int}(gamma_single)
-    gamma = blockdiag(ntuple(_ -> gamma_t, asterism.n_lgs)...)
+    gamma, grid_mask = _model_projection(wfs, asterism)
     cxx = auto_correlation(build_backend, atmosphere, asterism, wfs, grid_mask)
     cross = cross_correlation(build_backend, atmosphere, asterism, wfs, tomography;
         grid_mask=grid_mask)
