@@ -2199,3 +2199,69 @@ frame used 186 ms of CPU time and allocated 568,320 bytes versus
 125 ms and zero bytes serially. For four independent CAL2 graphs the
 four-way outer team still beat four FFT workers at equal core count.
 These fixture-specific results do not justify a global policy.
+
+### WP43 CPU intensity and complete Fourier frames
+
+Use [the image replay](../benchmarks/cpu/intensity.jl) with the WP38
+environment on the same housekeeping cores. Julia 1.13.5 used LLVM
+20.1.8, FFTW.jl 1.10.0 and FFTW runtime 3.3.11. Retain one FFT and BLAS
+worker. Select only the process-local JIT target. Native is znver5.
+The comparison target znver3 supports AVX2. Library dispatch is separate.
+Each process runs 31 warmed trials per configuration. Raw timings are in
+[the CPU tables](../benchmarks/results/cpu/) under `intensity-*`.
+
+```sh
+for n in 1 4; do
+    for cpu in native znver3; do
+        taskset -c 8-$((7+n)) julia --startup-file=no --project="$work/env" \
+            --compiled-modules=existing --pkgimages=existing -t"$n",0 --gcthreads=1 \
+            -C"$cpu" benchmarks/cpu/intensity.jl "$work/intensity-$cpu$n.csv"
+    done
+done
+```
+
+The camera stages a masked complex entrance, executes an in-place FFT
+and converts the scaled amplitude to intensity. Compare with an
+independent Float64 component-wise intensity equation and the incident
+energy. Test changed signs, 127² tails, strided output, rejected overlap
+at the replay boundary and a poisoned destination. Test relative
+intensity and flux within 100 machine epsilons. A 512² frame exercises
+a different FFT layout. The four-core test processes four independent
+frames and includes task submission and join.
+
+For concrete Matrix inputs the scalar CPU `_intensity_async!` broadcast
+generated LLVM vectors of 16 floats or 8 doubles. Native assembly
+included `vmulps zmm7, zmm0, zmm8` and `vmulpd zmm7, zmm0, zmm8`.
+The comparison showed YMM and narrower instructions. The 127² FFT
+used Bluestein and the 512² plans used AVX2 codelets on this host.
+Use `FFTW.sprint_plan` and follow the registration pointers with
+`objdump -M intel -d` on the FFTW_jll shared libraries. Float32
+`fftwf_codelet_q1fv_8_avx2` registered a routine containing
+`vaddps ymm1, ymm0, ymm2`. Float64 `fftw_codelet_n2fv_32_avx2`
+registered one with `vsubpd ymm8, ymm2, ymm0`. This identifies emitted
+code. No retired-instruction, bandwidth or fixed-clock counters were
+collected. Intensity reads two components and writes one scalar per
+pixel with no special alignment guarantee.
+
+| 512² median | Native Float32 | znver3 Float32 | Native Float64 | znver3 Float64 |
+|---|---:|---:|---:|---:|
+| Intensity µs | 23.05 | 26.51 | 41.42 | 54.27 |
+| One frame ms | 6.493 | 6.562 | 4.646 | 4.663 |
+| Four concurrent frames ms | 6.698 | 6.511 | 5.948 | 5.001 |
+
+The single-worker actions allocated zero warmed bytes. Four independent
+tasks added 1952 bytes per batch. The isolated intensity reduction did
+not translate into a consistent full-frame advantage. In particular the
+four-frame Float64 median increased on the native target. These runs
+cannot assign that variation to vector width. Keep the existing portable
+implementation and target selection. See the [paired AOC study](https://github.com/DarrylGamroth/AdaptiveOpticsCalibration/issues/12)
+for masked grid products and complete solves.
+
+For portable correctness on rtc CPU 12, run the same Julia executable
+under Debian QEMU user 10.0.13 with `-cpu Haswell-v4` and the same
+environment. Pass `--startup-file=no --compiled-modules=existing --pkgimages=existing -Cgeneric -t1,0 --gcthreads=1 --compile=min -O0`
+to Julia and `benchmarks/cpu/intensity.jl output.csv check` as the
+script and arguments. Julia reported haswell and both precisions passed
+on 13². Random123 warned that its optional accelerated generators were
+unavailable. This replay uses Xoshiro. No emulator timing or physical
+non-AVX-512 performance claim follows.
