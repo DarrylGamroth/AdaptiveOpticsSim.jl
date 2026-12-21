@@ -1,0 +1,2 @@
+case,cores,lanes,fft,completed,samples,setup_s,retained_B,peak_RSS_B,min_ms,median_ms,max_ms,cpu_ms,alloc_B,gc_ms,per_s
+campaign,1,1,1,17,5,0.256543801,1359768,851165184,35.169753,35.408715,35.854944,35.39599999999954,8.5074488e7,2.141212,480.1077926719453

@@ -1,0 +1,2 @@
+case,cores,lanes,fft,completed,samples,setup_s,retained_B,peak_RSS_B,min_ms,median_ms,max_ms,cpu_ms,alloc_B,gc_ms,per_s
+frozen,1,1,1,4,6,5.543889741,238732721,1682083840,3450.955406,3459.2546254999997,3465.2727720000003,3458.6664999999994,448.0,0.0,1.1563184654040437

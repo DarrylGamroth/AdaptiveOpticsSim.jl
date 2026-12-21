@@ -1884,3 +1884,192 @@ The CUDA ranking varies with grid and precision and the cooperative
 wait obscures small differences. Require a repeat in the target camera
 with its actual support contract and synchronization before adoption.
 No later drift can reuse this entrance guarantee.
+
+### WP38–40 CPU budget, chopped cameras and independent cases
+
+These are unpaced replays on rtc, starting from clean AOS 75b96bc8 in
+`rtc-main/AdaptiveOpticsSim.jl` on `codex/cpu-budget`, registered AOC
+0.18.9 (3a48b621) and adaptive-optics-simulations df6460e. The Ryzen 9
+9950X3D has eight housekeeping cores on one 32 MiB L3. Select contiguous
+subsets of CPUs 8–15. SMT is enabled but the runs exclude siblings 24–31.
+Linux 6.12.122 used amd-pstate-epp, powersave governor, performance EPP
+and boost. Frequency was dynamic. Other jobs shared the host, including
+a CPU test process during part of the chopped run. Results describe
+elapsed work under those conditions. They establish no deadline or tail
+guarantee. Never widen affinity to run these commands.
+
+Use Julia 1.13.5, Proper 0.4.7, FFTW.jl 1.10.0 with FFTW_jll 3.3.12,
+OpenBLAS 0.3.30, KernelAbstractions 0.10.9, AdaptiveOpticsSimPipeWireHIL
+0.6.2 and PipeWireAORTC 0.10.0. Julia LTS 1.10.14 is outside package
+compatibility. From the AOS root with the simulations checkout adjacent,
+create a scratch environment and run one process at a time.
+
+```sh
+export JULIA_KA_CPU_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+export CUDA_VISIBLE_DEVICES=-1 HIP_VISIBLE_DEVICES=-1
+export SIMULATIONS="$(realpath ../adaptive-optics-simulations)"
+export PIPEWIREAO_PREFIX="$HOME/.local"
+work=$(mktemp -d)
+mkdir "$work/ins"
+julia --startup-file=no --project="$work/env" -e '
+    using Pkg
+    Pkg.develop(path=pwd())
+    Pkg.add(["AdaptiveOpticsCalibration","FFTW","KernelAbstractions","YAML",
+        "Proper","FITSIO","DelimitedFiles","PipeWireAORTC","AdaptiveOpticsSimPipeWireHIL"])'
+cpu_replay() {
+    n=$1
+    script=$2
+    shift 2
+    taskset -c 8-$((7+n)) julia --startup-file=no -t"$n",0 --gcthreads=1 \
+        --project="$work/env" "benchmarks/cpu/$script.jl" "$work/$script$n.csv" "$@"
+}
+for n in 1 2 4 8; do
+    cpu_replay "$n" offline "$work/reference"
+    cpu_replay "$n" campaign
+done
+cpu_replay 4 chopped
+cpu_replay 2 observations
+```
+
+The [CSV tables](../benchmarks/results/cpu/) use one row per configuration.
+A trial includes task launch and join. Wall times are min, median and max
+in ms. Process CPU time sums all threads. Allocation and GC columns
+are medians per trial. Retained bytes use Julia summarysize on prepared
+owners and exclude library internals. Peak RSS is a process high-water
+mark including compilation, validation and earlier configurations.
+Preparation is one observation and can include compilation. Each series
+warms once after correctness checks. Each process has one default Julia
+thread per selected core, zero interactive threads and one GC thread.
+The default lane limit is one. The bounded runner uses independent
+task-owned slots and joins failed siblings before returning. It rejects
+zero or oversized limits. There is no package-wide scheduler change.
+
+#### Frozen CAL2 reference
+
+Use a 240² synthetic pupil and four 1024² Float64 graphs for LLOWFS,
+both SCC phases and ideal science. The denominator is four images per
+batch. Save complex fields and intensities from the original serial
+injection path for both OPD signs. Compare every replay, including
+reset, with relative field and image tolerances of 1e-9 and flux 1e-10.
+Materialize the FFT plans inside the requested planning scope. Preparing
+only the graph can leave the first propagation to choose the worker
+count after the scope exits. The first exploratory FFT timings with
+deferred planning were discarded.
+
+| Cores | Concurrent graphs | Branch median s | Serial graphs with threaded FFTs s |
+|---:|---:|---:|---:|
+| 1 | 1 | 3.459 | 3.459 |
+| 2 | 2 | 1.953 | 2.096 |
+| 4 | 4 | 1.203 | 1.416 |
+| 8 | 4 | 1.250 | 1.702 |
+
+Each series covers six trials. The four-core graph batch achieved
+2.88× serial throughput, comparable to the preliminary 2.68×.
+The eight-core FFT alternative used 9.23 CPU seconds and allocated
+166 MB per trial. Prefer four independent graphs here. The first
+graph setup (5.49–5.68 s) includes compilation. The second, threaded
+setup (0.12 s) reuses compiled code and cannot establish lower cold
+planning cost. One-minute system load at launch ranged from 1.40
+to 2.39 for these processes.
+
+#### Chopped CAL2
+
+The [chopped run](../benchmarks/results/cpu/chopped4.csv) uses one
+private three-path owner, without downstream pixel nodes or standalone
+observers. The benchmark submits a single shared prefix and publishes
+only completed active suffixes after join. Original independent graphs
+supply the serial oracle. A branch consumes the same staged pupil until
+all workers return. Integration, discontinuities and phase metadata
+use AOS. Feedback and pair assembly remain outside this measurement.
+A sample straddling a boundary requires both SCC variants. A cancellation
+in a suffix must drain the graph and permit reset. Checks compare both
+starting phases, repeated and changed pupils, frame order, flux and a
+seeded synthetic readout. The optional spots use two windows on the
+same SCC frame. No additional propagation or detector is assumed.
+
+One timed sequence includes reset, four two-tick pupil samples, four
+LLOWFS frames and two SCC frames, with one phase per four ticks.
+Each trial has four prefixes. The current path executes twelve suffixes,
+versus eight active suffixes. At most two are independent per ordinary
+sample. The concurrent limit of three also admits both phases on a
+boundary. The clock ticks are model intervals. The timed callback uses
+integrated intensity and optional photometry, excluding the validation
+noise and image copies.
+
+| Path | Sequence without spots (s) | With spots (s) | Without spots per SCC interval including two LLOWFS frames (s) |
+|---|---:|---:|---:|
+| Current coordinated | 8.797 | 8.779 | 4.398 |
+| Required only | 6.031 | 6.176 | 3.016 |
+| Concurrent required | 4.329 | 4.329 | 2.164 |
+
+Each median covers three trials. The extra photometry is unresolved at
+this spread. Without spots, serial selection and concurrent selection
+took 6.03 and 6.12 CPU seconds. Task launch, joining and bookkeeping
+increased allocation from 278,144 to 355,968 bytes per sequence.
+The prepared owner retained about 414 MB. Use the opt-in benchmark
+only where skipped products are unobservable. Public graph products,
+arbitrary sampling callbacks, device capture and controller state
+are outside this experiment.
+
+#### Independent calibration and trajectory cases
+
+[Campaign replay](../benchmarks/cpu/campaign.jl) uses 16 signed 10 nm
+actuator probes on a 128² Gaussian mirror plus a repeat of the first
+case. Each case keeps both exposures of its frozen phase screen on
+one lane. The optical proxy is a unit-amplitude square entrance with
+a normalized Fourier intensity at 1.55 µm. Save its differential response.
+Independently replay eight ordered direct OPD measurements with
+one-pixel shifts of a seeded random screen, 0.1 nm RMS synthetic read
+noise and one-step command delay. This is a synthetic sequence for
+checking state isolation. It does not fit a physical controller to the
+focal intensities. Both mirror requests and realized commands are
+checked. Only the AOC weighted fit is shared across workers.
+
+A single writer renames complete serialized batches in input order.
+Use a fresh directory per campaign, or resume the same fixture with
+the same width. Batch IDs and job parameters must match. A failed
+second exposure leaves no incomplete record. Checks cover baseline
+restoration, rejection of aliased solve storage, changed inputs,
+duplicate seeds, reversed work assignment and a one-case tail.
+Every derivative, estimate, command and residual matches the serial
+case sequence exactly.
+
+| Cores | Campaign median ms | Cases/s | Max ms | Team MB |
+|---:|---:|---:|---:|---:|
+| 1 | 35.41 | 480 | 35.85 | 1.36 |
+| 2 | 21.85 | 778 | 22.44 | 2.45 |
+| 4 | 13.81 | 1231 | 75.87 | 4.63 |
+| 8 | 13.01 | 1307 | 74.61 | 8.98 |
+
+All five trials include new preparation, acquisition, solving, file
+writes and temporary directory removal. The separate first setup
+observation includes compilation and must not be added again. A lane
+retained 1,088,928 bytes and one warmed case allocated 4,876,488 bytes.
+Their sum bounds the lane's Julia data during one trial excluding shared
+factors, the writer, task overhead and library scratch. The runner checks
+a 256 MiB retained lane budget before building the remaining workers.
+Process peak RSS rose from 851 to 935 MB including serial validation.
+Four lanes give most of the observed throughput improvement. Eight
+improved the median slightly at higher CPU cost. The long four- and
+eight-lane trials preclude latency guarantees.
+
+#### Cross-checks on identical inputs
+
+The [observation checks](../benchmarks/cpu/observations.jl) add a
+sinusoidal OPD at 12 cycles across the pupil. Both ±12 λ/D windows
+lie outside a ±6 λ/D control crop and inside the full detector.
+Window flux exceeded the grating-off control by a factor above 7400
+in both phases. Centroids were within 0.037 λ/D of prediction. Across
+the interrupted eight-sample sequence the coordinated graph executed
+eight prefixes and 24 suffixes for ten publications. Required-only
+execution counted eight prefixes and 17 suffixes including one crossing.
+A generation change resets the graph sequence, so count each increment
+before comparing totals.
+
+At a fixed two-core budget, compare the same two frozen pupils and the
+same four private graph owners. Each case needs LLOWFS and fringed SCC.
+Over five trials, [independent cases](../benchmarks/results/cpu/observations2.csv)
+took 2.027 s per two cases versus 2.224 s distributing the projections
+within each case, with about 4.01 process CPU seconds either way.
+Prefer distributing cases when both are available. For a single evolving
+trajectory only independent optical work within each step is eligible.
