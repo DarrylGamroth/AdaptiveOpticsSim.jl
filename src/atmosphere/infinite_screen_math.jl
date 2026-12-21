@@ -37,9 +37,14 @@ struct InfiniteBoundaryOperator{T<:AbstractFloat,M<:AbstractMatrix{T},V<:Abstrac
     side::Symbol
 end
 
+struct CompactBoundaryOperator{T,M<:AbstractMatrix{T}}
+    predictor::M
+    residual_factor::M
+end
+
 struct InfiniteBoundaryModel{
     S<:InfiniteBoundaryStencil,
-    O<:InfiniteBoundaryOperator,
+    O<:Union{InfiniteBoundaryOperator,CompactBoundaryOperator},
 }
     stencil::S
     operator::O
@@ -193,14 +198,14 @@ function boundary_injection_model(screen_resolution::Int, pixel_scale::Real, r0:
     return InfiniteBoundaryModel(stencil, op)
 end
 
-function sample_boundary_line(op::InfiniteBoundaryOperator{T}, stencil_data::AbstractVector{T},
+function sample_boundary_line(op::Union{InfiniteBoundaryOperator{T},CompactBoundaryOperator{T}}, stencil_data::AbstractVector{T},
     rng::AbstractRNG=runtime_rng()) where {T<:AbstractFloat}
     length(stencil_data) == size(op.predictor, 2) ||
         throw(DimensionMismatchError("stencil_data length must match the predictor input dimension"))
     return op.predictor * stencil_data + op.residual_factor * randn(rng, T, size(op.residual_factor, 2))
 end
 
-function sample_boundary_line!(out::AbstractVector{T}, op::InfiniteBoundaryOperator{T},
+function sample_boundary_line!(out::AbstractVector{T}, op::Union{InfiniteBoundaryOperator{T},CompactBoundaryOperator{T}},
     stencil_data::AbstractVector{T}, noise::AbstractVector{T},
     rng::AbstractRNG=runtime_rng()) where {T<:AbstractFloat}
     length(stencil_data) == size(op.predictor, 2) ||

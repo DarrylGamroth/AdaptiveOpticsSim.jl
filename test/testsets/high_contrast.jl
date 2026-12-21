@@ -104,3 +104,6 @@ end
         Optics.OPDPerturbation)
     @test_throws InvalidConfiguration Optics.linearize(registration,dm)
 end
+
+include("../bounded_optics.jl")
+BoundedOpticsTests.exercise(Array, AdaptiveOpticsSim.Backends.CPUBackend())

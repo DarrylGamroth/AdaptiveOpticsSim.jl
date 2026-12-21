@@ -26,3 +26,6 @@ include("cuda/iterative_tomography.jl")
 
 include("matrix_free_lift.jl")
 MatrixFreeLiFTTests.exercise(CUDA.CuArray, AdaptiveOpticsSim.Backends.CUDABackend())
+
+include("bounded_optics.jl")
+BoundedOpticsTests.exercise(CUDA.CuArray, AdaptiveOpticsSim.Backends.CUDABackend())

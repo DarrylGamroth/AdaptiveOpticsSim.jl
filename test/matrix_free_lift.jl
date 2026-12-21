@@ -52,6 +52,23 @@ function exercise(storage, backend)
         step = WFS.prepare_lift_step(forward, x, modes, storage(sigma.^2);
             rtol, max_iterations=16, directional=true)
         fast = C.process(step, image)
+        nonlinear = WFS.prepare_directional_lift(forward, x, modes, storage(sigma.^2);
+            rtol, max_iterations=16, step_atol=T(1e-13), outer_iterations=8)
+        estimate = C.process(nonlinear, image)
+        @test Array(estimate.coefficients) ≈ delta atol=T(3e-13)
+        @test estimate.relative_normal_residual <= rtol
+        @test estimate.iterations >= 2
+        if storage === Array
+            dense = C.prepare(PR.LiFT(iterations=4, mode_indices=modes,
+                weighting=PR.LiFTVarianceMapWeighting(sigma.^2),
+                solve_mode=PR.LiFTSolveQR(), check_convergence=false,
+                model_scaling=PR.LiFTPhysicalRatePreservation()),
+                PR.LiFTSpecification(model, PR.LiFTPhotonRate()))
+            reference = C.process(dense, PR.LiFTInputs(image))
+            @test PR.lift_coefficients(reference) ≈ estimate.coefficients[modes] atol=T(3e-13)
+        end
+        @test C.process!(estimate, nonlinear, storage(base)) === estimate
+        @test iszero(norm(estimate.coefficients))
         @test Array(fast.commands) ≈ expected rtol=5rtol
         @test fast.relative_residual <= rtol
         frozen, prediction = WFS._freeze_derivative(forward, x, modes)

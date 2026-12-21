@@ -13,15 +13,19 @@ end
 
 function _freeze_derivative(forward, coefficients::AbstractVector{T}, modes) where {T}
     model = LiFTForwardModel(forward)
+    return _freeze_derivative(model, coefficients, modes, PhaseRetrieval.allocate_model_workspace(model))
+end
+
+function _freeze_derivative(model::LiFTForwardModel, coefficients::AbstractVector{T},
+        modes, w) where {T}
     p = model.plan
     p.mapping isa LiFTIdentityMapping && isnothing(p.object_kernel) ||
         throw(UnsupportedAlgorithm("directional propagation requires an unmapped point source"))
     modes isa Vector{Int} && !isempty(modes) && allunique(modes) &&
         all(i -> i in eachindex(coefficients), modes) || throw(InvalidConfiguration("invalid mode order"))
     typeof(coefficients) === typeof(similar(p.pupil_amplitude, 0)) &&
-        compute_device(coefficients) == forward.device && all(isfinite, coefficients) ||
+        compute_device(coefficients) == compute_device(p.pupil_amplitude) && all(isfinite, coefficients) ||
         throw(InvalidConfiguration("invalid operating point"))
-    w = PhaseRetrieval.allocate_model_workspace(model)
     rate = PhaseRetrieval.allocate_photon_rate(model)
     PhaseRetrieval.predict_photon_rate!(rate, model, w, coefficients)
     ws = w.forward
@@ -146,4 +150,41 @@ function prepare_field_control(forward::PreparedLiFTForward, coefficients, modes
         regularization, rtol, max_iterations)
     return AdaptiveOpticsCalibration.prepare(method,
         (() -> _fourier_map(f, Val(:field)), target, weights, command_weights))
+end
+
+"""
+    prepare_directional_lift(forward, initial, modes, variance; kwargs...)
+
+Prepare nonlinear physical-rate LiFT for an unmapped monochromatic point
+source. Supply fixed photon-rate variance and selected metre coefficients.
+Pass the stopping and damping keywords of AOC DirectionalLiFT. Each workspace
+owns a model workspace and reusable forward and inverse Fourier plans.
+"""
+function prepare_directional_lift(forward::PreparedLiFTForward, initial, modes,
+        variance; kwargs...)
+    model = LiFTForwardModel(forward)
+    p = model.plan
+    p.mapping isa LiFTIdentityMapping && isnothing(p.object_kernel) ||
+        throw(UnsupportedAlgorithm("directional propagation requires an unmapped point source"))
+    eltype(initial) === eltype(variance) === eltype(p.pupil_amplitude) &&
+        axes(variance) == PhaseRetrieval.observation_axes(model) &&
+        length(initial) == PhaseRetrieval.coefficient_count(model) &&
+        compute_device(initial) == compute_device(variance) == forward.device ||
+        throw(DimensionMismatchError("directional model storage"))
+    start, order = copy(initial), copy(modes)
+    function builder()
+        work = PhaseRetrieval.allocate_model_workspace(model)
+        f, _ = _freeze_derivative(model, start, order, work)
+        T = eltype(start)
+        function refresh!(rate, coefficients)
+            PhaseRetrieval.predict_photon_rate!(rate, model, work, coefficients)
+            pupil = _pupil_view(f, work.forward.propagation.pupil_field)
+            f.pupil .= pupil .* Complex{T}(0, T(2π) / p.wavelength_m)
+            copyto!(f.focal, work.forward.focal_buffer)
+            return rate
+        end
+        return _fourier_map(f, Val(:rate)), refresh!
+    end
+    return AdaptiveOpticsCalibration.prepare(PhaseRetrieval.DirectionalLiFT(; kwargs...),
+        (builder, start, order, variance))
 end

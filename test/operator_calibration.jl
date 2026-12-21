@@ -101,6 +101,11 @@ function exercise(device, selector)
         partial = S.Calibration.partial_kl_basis(dm, tel, atmosphere, block;
             n_modes=2, rtol=2f-4, max_iterations=10)
         approx = D * Array(partial.modal_to_command)
+        blocked = S.Calibration.partial_kl_basis(dm, tel, atmosphere, block;
+            n_modes=2, rtol=2f-4, max_iterations=10, block_size=2)
+        @test blocked.atmospheric_variances ≈ partial.atmospheric_variances rtol=2f-4
+        B = D * Array(blocked.modal_to_command)
+        @test B * B' ≈ approx * approx' rtol=2f-4
         @test approx[support, :] * approx[support, :]' ≈ modes * modes' rtol=2f-4
         @test Array(C.process(partial.synthesis, device(x[1:2]))) ≈ approx * x[1:2] rtol=1f-5
         @test partial.relative_residual <= 2f-4

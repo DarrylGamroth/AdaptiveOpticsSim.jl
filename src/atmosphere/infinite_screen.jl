@@ -504,12 +504,28 @@ end
 
 @inline _warmup_gpu_infinite_screen!(::ScalarCPUStyle, screen::InfinitePhaseScreen, rng::AbstractRNG) = screen
 
+function _place_boundary(ref, model, compact)
+    op = model.operator
+    place(a) = _copy_atmosphere_state(ref, a)
+    predictor, factor = place(op.predictor), place(op.residual_factor)
+    stored = if compact
+        CompactBoundaryOperator(predictor, factor)
+    else
+        InfiniteBoundaryOperator(predictor, factor, place(op.cov_zz), place(op.cov_xx),
+            place(op.cov_xz), place(op.cov_zx), place(op.residual_covariance),
+            place(op.singular_values), op.condition_ratio, op.orientation, op.side)
+    end
+    return InfiniteBoundaryModel(model.stencil, stored)
+end
+
+"""Build an infinite screen. With compact=true discard covariance diagnostics after setup."""
 function InfinitePhaseScreen(tel::Telescope;
     r0::Real,
     reference_wavelength_m::Real,
     L0::Real=25.0,
     screen_resolution::Int=default_infinite_screen_resolution(tel.params.resolution),
     stencil_size::Int=default_infinite_stencil_size(tel.params.resolution),
+    compact::Bool=false,
     T::Type{<:AbstractFloat}=Float64,
     backend::AbstractArrayBackend=backend(tel))
     selector = require_same_backend(tel, backend)
@@ -592,98 +608,10 @@ function InfinitePhaseScreen(tel::Telescope;
             row_positive.stencil.stencil_coords),
         _copy_atmosphere_state!(backend_array{Int}(undef, size(row_negative.stencil.stencil_coords)...),
             row_negative.stencil.stencil_coords),
-        InfiniteBoundaryModel(
-            InfiniteBoundaryStencil(
-                column_positive.stencil.stencil_coords,
-                column_positive.stencil.boundary_coords,
-                column_positive.stencil.stencil_positions,
-                column_positive.stencil.boundary_positions,
-                column_positive.stencil.orientation,
-                column_positive.stencil.side,
-            ),
-            InfiniteBoundaryOperator(
-                _copy_atmosphere_state(phase_rad, column_positive.operator.predictor),
-                _copy_atmosphere_state(phase_rad, column_positive.operator.residual_factor),
-                _copy_atmosphere_state(phase_rad, column_positive.operator.cov_zz),
-                _copy_atmosphere_state(phase_rad, column_positive.operator.cov_xx),
-                _copy_atmosphere_state(phase_rad, column_positive.operator.cov_xz),
-                _copy_atmosphere_state(phase_rad, column_positive.operator.cov_zx),
-                _copy_atmosphere_state(phase_rad, column_positive.operator.residual_covariance),
-                _copy_atmosphere_state(phase_rad, column_positive.operator.singular_values),
-                T(column_positive.operator.condition_ratio),
-                column_positive.operator.orientation,
-                column_positive.operator.side,
-            ),
-        ),
-        InfiniteBoundaryModel(
-            InfiniteBoundaryStencil(
-                column_negative.stencil.stencil_coords,
-                column_negative.stencil.boundary_coords,
-                column_negative.stencil.stencil_positions,
-                column_negative.stencil.boundary_positions,
-                column_negative.stencil.orientation,
-                column_negative.stencil.side,
-            ),
-            InfiniteBoundaryOperator(
-                _copy_atmosphere_state(phase_rad, column_negative.operator.predictor),
-                _copy_atmosphere_state(phase_rad, column_negative.operator.residual_factor),
-                _copy_atmosphere_state(phase_rad, column_negative.operator.cov_zz),
-                _copy_atmosphere_state(phase_rad, column_negative.operator.cov_xx),
-                _copy_atmosphere_state(phase_rad, column_negative.operator.cov_xz),
-                _copy_atmosphere_state(phase_rad, column_negative.operator.cov_zx),
-                _copy_atmosphere_state(phase_rad, column_negative.operator.residual_covariance),
-                _copy_atmosphere_state(phase_rad, column_negative.operator.singular_values),
-                T(column_negative.operator.condition_ratio),
-                column_negative.operator.orientation,
-                column_negative.operator.side,
-            ),
-        ),
-        InfiniteBoundaryModel(
-            InfiniteBoundaryStencil(
-                row_positive.stencil.stencil_coords,
-                row_positive.stencil.boundary_coords,
-                row_positive.stencil.stencil_positions,
-                row_positive.stencil.boundary_positions,
-                row_positive.stencil.orientation,
-                row_positive.stencil.side,
-            ),
-            InfiniteBoundaryOperator(
-                _copy_atmosphere_state(phase_rad, row_positive.operator.predictor),
-                _copy_atmosphere_state(phase_rad, row_positive.operator.residual_factor),
-                _copy_atmosphere_state(phase_rad, row_positive.operator.cov_zz),
-                _copy_atmosphere_state(phase_rad, row_positive.operator.cov_xx),
-                _copy_atmosphere_state(phase_rad, row_positive.operator.cov_xz),
-                _copy_atmosphere_state(phase_rad, row_positive.operator.cov_zx),
-                _copy_atmosphere_state(phase_rad, row_positive.operator.residual_covariance),
-                _copy_atmosphere_state(phase_rad, row_positive.operator.singular_values),
-                T(row_positive.operator.condition_ratio),
-                row_positive.operator.orientation,
-                row_positive.operator.side,
-            ),
-        ),
-        InfiniteBoundaryModel(
-            InfiniteBoundaryStencil(
-                row_negative.stencil.stencil_coords,
-                row_negative.stencil.boundary_coords,
-                row_negative.stencil.stencil_positions,
-                row_negative.stencil.boundary_positions,
-                row_negative.stencil.orientation,
-                row_negative.stencil.side,
-            ),
-            InfiniteBoundaryOperator(
-                _copy_atmosphere_state(phase_rad, row_negative.operator.predictor),
-                _copy_atmosphere_state(phase_rad, row_negative.operator.residual_factor),
-                _copy_atmosphere_state(phase_rad, row_negative.operator.cov_zz),
-                _copy_atmosphere_state(phase_rad, row_negative.operator.cov_xx),
-                _copy_atmosphere_state(phase_rad, row_negative.operator.cov_xz),
-                _copy_atmosphere_state(phase_rad, row_negative.operator.cov_zx),
-                _copy_atmosphere_state(phase_rad, row_negative.operator.residual_covariance),
-                _copy_atmosphere_state(phase_rad, row_negative.operator.singular_values),
-                T(row_negative.operator.condition_ratio),
-                row_negative.operator.orientation,
-                row_negative.operator.side,
-            ),
-        ),
+        _place_boundary(phase_rad, column_positive, compact),
+        _place_boundary(phase_rad, column_negative, compact),
+        _place_boundary(phase_rad, row_positive, compact),
+        _place_boundary(phase_rad, row_negative, compact),
         false,
     )
     screen_model = InfinitePhaseScreen(params, state, generator, screen_telescope)
@@ -703,6 +631,7 @@ function InfiniteMultiLayerAtmosphere(tel::Telescope;
     layer_ids=nothing,
     screen_resolution::Int=default_infinite_screen_resolution(tel.params.resolution),
     stencil_size::Int=default_infinite_stencil_size(tel.params.resolution),
+    compact::Bool=false,
     T::Type{<:AbstractFloat}=Float64,
     backend::AbstractArrayBackend=backend(tel))
     selector = require_same_backend(tel, backend)
@@ -751,6 +680,7 @@ function InfiniteMultiLayerAtmosphere(tel::Telescope;
                 L0=params.L0,
                 screen_resolution=screen_resolution,
                 stencil_size=stencil_size,
+                compact,
                 T=T,
                 backend=selector,
             ),

@@ -223,3 +223,16 @@
 #   Report dimensions, rank, residuals, transfers and memory limits.
 # - Run paired CPU and CUDA selectors with scalar indexing disabled on the
 #   CUDA host. Confirm device identity. Keep graph and dense defaults intact.
+
+# WP25–30 bounded optical calculations
+# - Freeze the LiFT operating point during each inner solve. Compare optical
+#   tangents and real adjoints against perturbations, including a field null.
+# - Stream physical pairs in exposure order and restore the baseline on
+#   failure. Compare with batch data using realized commands.
+# - Check measured influence registration, units, masks and transpose
+#   accumulation against sampled columns. Check blocked products and tails.
+# - Compare compact and diagnostic screen trajectories under identical
+#   random draws. Keep cold setup and retained memory claims separate.
+# - Run paired CPU and CUDA fixtures on rtc with scalar indexing disabled.
+#   Record accuracy, synchronized reuse, setup, storage and limitations.
+#   Preserve dense defaults and existing graph behavior.

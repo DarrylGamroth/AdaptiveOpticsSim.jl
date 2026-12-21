@@ -240,7 +240,7 @@ end
 
 """
     prepare_projected_reconstruction(response, variances, nuisance, trial;
-        valid, rtol, scale=nothing, folded=false, command_modes=nothing)
+        valid, rtol, scale=nothing, folded=false, command_modes=nothing, block_size=1)
 
 Use backend arrays and a real response operator in measurement-by-command
 order. Supply the unsuppressed whitened spectral scale for a restricted
@@ -248,8 +248,10 @@ trial. See AOC ProjectedTrial for rank and coupling diagnostics.
 """
 function prepare_projected_reconstruction(response::AbstractMatrix, variances::AbstractVector,
         nuisance::AbstractMatrix, trial::AbstractMatrix; valid, rtol, scale=nothing,
-        folded=false, command_modes=nothing)
+        folded=false, command_modes=nothing, block_size=1)
     R = _AOC_RECONSTRUCTORS
-    spec = R.ProjectedTrial(response, variances, nuisance, trial; valid, scale, command_modes)
+    options = block_size == 1 ? (;) : (; block_size)
+    spec = R.ProjectedTrial(response, variances, nuisance, trial;
+        valid, scale, command_modes, options...)
     return AdaptiveOpticsCalibration.prepare(R.ProjectedAction(; rtol, folded), spec)
 end

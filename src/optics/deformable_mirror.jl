@@ -956,7 +956,7 @@ function build_influence_functions!(::ScalarCPUStyle, dm::DeformableMirror, tel:
     Base.require_one_based_indexing(dm.state.modes)
     size(model.modes) == size(dm.state.modes) ||
         throw(DimensionMismatchError("MeasuredInfluenceFunctions size $(size(model.modes)) does not match DM state size $(size(dm.state.modes))"))
-    copyto!(dm.state.modes, model.modes)
+    dm.state.modes === model.modes || copyto!(dm.state.modes, model.modes)
     return dm
 end
 
@@ -964,7 +964,7 @@ function build_influence_functions!(::AcceleratorStyle, dm::DeformableMirror, te
     model::MeasuredInfluenceFunctions, topology::AbstractDMTopology)
     size(model.modes) == size(dm.state.modes) ||
         throw(DimensionMismatchError("MeasuredInfluenceFunctions size $(size(model.modes)) does not match DM state size $(size(dm.state.modes))"))
-    copyto!(dm.state.modes, model.modes)
+    dm.state.modes === model.modes || copyto!(dm.state.modes, model.modes)
     return dm
 end
 

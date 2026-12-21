@@ -72,7 +72,28 @@ command, with column-major pupil samples in each column. Nonfinite Float32
 results are rejected. This cold host operation performs no file decoding or
 artifact admission.
 """
-function resample_measured_influences(
+function resample_measured_influences(samples::AbstractArray{<:Union{Float32,Float64},3};
+        kwargs...)
+    coordinates, resolution, commands, scale = _influence_sampling(samples; kwargs...)
+    count = size(samples, 3)
+    column_samples, row_samples = coordinates
+    modes = Matrix{Float32}(undef, resolution * resolution, count)
+    for (plane, command) in pairs(commands)
+        for j in 1:resolution, i in 1:resolution
+            sample = _sample_influence(samples, column_samples[i], row_samples[j], plane)
+            value = Float32(sample * scale)
+            isfinite(value) || throw(InvalidConfiguration(
+                "resampled influence response must remain finite Float32"))
+            modes[i+(j-1)*resolution, command] = value
+        end
+    end
+    return modes
+end
+
+resample_measured_influences(samples; kwargs...) = throw(InvalidConfiguration(
+    "measured influence samples must be a Float32 or Float64 three-dimensional array"))
+
+function _influence_sampling(
     samples::AbstractArray{<:Union{Float32,Float64},3};
     grid_shape, sample_origin, sample_pitch, pupil_resolution,
     actuator_pitch_pupil_radius, command_indices, opd_scale_m, reference_command_m,
@@ -118,19 +139,118 @@ function resample_measured_influences(
             _influence_interval(position, size(samples, axis))
         end
     end
-    column_samples, row_samples = coordinates
-    modes = Matrix{Float32}(undef, resolution * resolution, count)
-    for (plane, command) in pairs(commands)
-        for j in 1:resolution, i in 1:resolution
-            sample = _sample_influence(samples, column_samples[i], row_samples[j], plane)
-            value = Float32(sample * scale)
-            isfinite(value) || throw(InvalidConfiguration(
-                "resampled influence response must remain finite Float32"))
-            modes[i+(j-1)*resolution, command] = value
-        end
-    end
-    return modes
+    return coordinates, resolution, commands, scale
 end
 
-resample_measured_influences(samples; kwargs...) = throw(InvalidConfiguration(
-    "measured influence samples must be a Float32 or Float64 three-dimensional array"))
+struct MeasuredMap{T,A<:AbstractMatrix{T}} <: AbstractMatrix{T}
+    samples::A
+    columns::A
+    rows::A
+    source::A
+    intermediate::A
+end
+
+Base.size(M::MeasuredMap) = (size(M.columns, 1)^2, size(M.samples, 2))
+Base.similar(M::MeasuredMap, ::Type{T}, dims::Dims) where {T} = similar(M.samples, T, dims)
+Base.dataids(M::MeasuredMap) = (Base.dataids(M.samples)..., Base.dataids(M.columns)...,
+    Base.dataids(M.rows)..., Base.dataids(M.source)..., Base.dataids(M.intermediate)...)
+execution_style(M::MeasuredMap) = execution_style(M.samples)
+compute_device(M::MeasuredMap) = compute_device(M.samples)
+backend(M::MeasuredMap) = backend(M.samples)
+
+function _measured_map(samples, columns, rows)
+    source = similar(samples, size(columns, 2), size(rows, 2))
+    intermediate = similar(samples, size(columns, 1), size(rows, 2))
+    return MeasuredMap(samples, columns, rows, source, intermediate)
+end
+
+"""
+    prepare_measured_influences(samples, prototype; kwargs...)
+
+Use the same host sampling geometry and signed conversion as
+resample_measured_influences. Store scaled source planes in physical command
+order and two one-dimensional interpolation matrices on the prototype device
+in its precision. Apply with mul! or the adjoint. This single-writer operator
+owns reusable scratch. Prepare one per concurrent user. A mirror snapshots
+the operator when supplied through MeasuredInfluenceFunctions.
+"""
+function prepare_measured_influences(samples::AbstractArray{<:Union{Float32,Float64},3},
+        prototype::AbstractArray{T}; kwargs...) where {T<:Union{Float32,Float64}}
+    coords, n, commands, scale = _influence_sampling(samples; kwargs...)
+    place(a) = copyto!(similar(prototype, T, size(a)), a)
+    planes = Matrix{T}(undef, size(samples, 1) * size(samples, 2), length(commands))
+    for (k, command) in pairs(commands)
+        view(planes, :, command) .= scale .* vec(view(samples, :, :, k))
+    end
+    all(isfinite, planes) || throw(InvalidConfiguration("nonfinite scaled influence"))
+    axes_maps = ntuple(2) do axis
+        R = zeros(T, n, size(samples, axis))
+        for (i, (j, u)) in pairs(coords[axis])
+            R[i, j], R[i, j+1] = T(1 - u), T(u)
+        end
+        place(R)
+    end
+    return _measured_map(place(planes), axes_maps...)
+end
+
+function _check_measured(y, M, x, dims)
+    Base.require_one_based_indexing(y, x)
+    dims == (length(y), length(x)) || throw(DimensionMismatchError("measured influence size"))
+    compute_device(y) == compute_device(x) == compute_device(M) ||
+        throw(InvalidConfiguration("measured influence device mismatch"))
+    (Base.mightalias(x, y) || Base.mightalias(M, y) || Base.mightalias(M, x)) &&
+        throw(InvalidConfiguration("measured influence overlap"))
+end
+
+function LinearAlgebra.mul!(y::AbstractVector{T}, M::MeasuredMap{T},
+        x::AbstractVector{T}) where {T}
+    _check_measured(y, M, x, size(M))
+    n = size(M.columns, 1)
+    mul!(vec(M.source), M.samples, x)
+    mul!(M.intermediate, M.columns, M.source)
+    mul!(reshape(y, n, n), M.intermediate, adjoint(M.rows))
+    return y
+end
+
+function LinearAlgebra.mul!(x::AbstractVector{T}, At::Adjoint{T,<:MeasuredMap{T}},
+        y::AbstractVector{T}) where {T}
+    M = parent(At)
+    _check_measured(x, M, y, size(At))
+    n = size(M.columns, 1)
+    mul!(M.intermediate, reshape(y, n, n), M.rows)
+    mul!(M.source, adjoint(M.columns), M.intermediate)
+    return mul!(x, adjoint(M.samples), vec(M.source))
+end
+
+MeasuredInfluenceFunctions(M::MeasuredMap; metadata=(;)) =
+    MeasuredInfluenceFunctions(M, metadata)
+
+function _snapshot_dm_influence_modes(M::MeasuredMap, ::Type{T}, backend,
+        dimensions::Tuple{Int,Int}) where {T<:AbstractFloat}
+    snapshot(a) = _snapshot_dm_influence_modes(a, T, backend, size(a))
+    return _measured_map(snapshot(M.samples), snapshot(M.columns), snapshot(M.rows))
+end
+
+_sampled_influence_matrix(::MeasuredMap, dm::DeformableMirror) = materialize_influence_matrix(dm)
+
+function _materialize_influence_matrix(M::MeasuredMap, prototype::AbstractMatrix)
+    result = similar(prototype, eltype(M), size(M))
+    for j in axes(result, 2)
+        _mode_column(view(result, :, j), M, j)
+    end
+    return result
+end
+
+_mul_dm_surface_async!(output, M::MeasuredMap, coefficients, multiplication) =
+    mul!(output, M, coefficients)
+
+Base.Array(M::MeasuredMap) = Array(_materialize_influence_matrix(M, M.samples))
+
+_column_workspace(style, M::MeasuredMap) = similar(M.samples, size(M, 1))
+
+function _mode_column(column::AbstractVector, M::MeasuredMap, j)
+    n = size(M.columns, 1)
+    mul!(M.intermediate, M.columns, reshape(view(M.samples, :, j), size(M.source)))
+    mul!(reshape(column, n, n), M.intermediate, adjoint(M.rows))
+    return column
+end

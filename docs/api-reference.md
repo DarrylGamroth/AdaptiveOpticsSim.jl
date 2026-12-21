@@ -840,3 +840,47 @@ Optional GPU packages extend `Backends` and covered scientific operations.
 Proper.jl is application-owned; see
 [`proper-integration-guide.md`](proper-integration-guide.md). Plotting belongs
 in the companion `AdaptiveOpticsSimPlots.jl` package.
+
+### Bounded optical workflows for WP25–30
+
+Use the paired development version of AdaptiveOpticsCalibration (AOC)
+for these examples. Existing dense entry points retain their defaults.
+
+* Use `WavefrontSensors.prepare_directional_lift(forward, initial, modes, variance;
+  rtol, max_iterations, step_atol, outer_iterations, damping)` and
+  `AOC.process(plan, photon_rate)`. The selected modes are one-based host
+  indices in increment order. The returned coefficients include unselected
+  initial values. Use an unmapped point source, fixed variance and physical
+  rates. Each workspace owns its FFT scratch.
+* Construct independent `Optics.prepare_field_response` owners in wavelength
+  order. `Optics.prepare_directional_response(owners, modes; intensity=false)`
+  accepts a tuple and a real mode matrix on the incident grid. Apply with
+  `mul!` or its adjoint. Stack complex targets in the same channel order for
+  AOC DirectionalEFC and build fresh owners for each solver workspace. Use
+  `intensity=true` for real intensity changes. This supports sampled masks,
+  perfect and Lyot coronagraphs and matrix Fourier propagation. The optional
+  `block_size` batches mode products and reuses optical scratch per direction.
+* Inside an AOC ProbeStream acquisition callback, call
+  `Calibration.stream_pairwise!(consume!, expose!, apply!, base, plus, minus;
+  samples)`. Convert each realized command minus its realized baseline to
+  a complex offset. Submit the two offsets and intensities as one-column
+  PairwiseProbeInputs before returning from the callback. The final baseline
+  request cannot rewind actuator or detector dynamics.
+* `Optics.prepare_measured_influences(cube, prototype; sampling...)` uses
+  the host geometry of `resample_measured_influences`. It keeps scaled
+  planes and interpolation weights in the prototype precision and device.
+  Use one operator per concurrent caller. Wrap it in MeasuredInfluenceFunctions
+  to snapshot it in a mirror. Fit residuals with
+  `Calibration.prepare_influence_correction` on signed probes. Evaluate
+  held-out OPD and storage before choosing the retained rank. A small
+  target grid may favor the existing dense representation.
+* Pass `block_size` to `Calibration.partial_kl_basis` for batched padded FFTs
+  or to `Calibration.prepare_projected_reconstruction` for matrix products.
+  Use width one for vector-only response maps. Projected fits still retain
+  the reduced trial products and KL still solves the reduced problem on CPU.
+* Set `compact=true` on InfinitePhaseScreen or InfiniteMultiLayerAtmosphere
+  to omit the four sets of covariance diagnostics after factorization.
+  Cold factorization still needs those arrays. No stochastic approximation
+  or change to random draws is involved.
+
+See `test/bounded_optics.jl` for executable CPU and CUDA examples.

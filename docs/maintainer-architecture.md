@@ -339,3 +339,26 @@ methods independent of simulation stepping, feedback and graph capture.
 Validate with CPU and CUDA on the same host. Compare setup time, repeated
 latency, array storage and numerical error before choosing a representation.
 The new alternatives do not change the default simulator or graph semantics.
+
+### WP25–30 bounded optical calculations
+
+* **WP25.** Refresh the point-source model and its analytic derivative at
+  each nonlinear LiFT iterate. Hold the operating point fixed through each
+  AOC least-squares solve. Preserve metre coefficients and rate units.
+* **WP26.** Compose coherent linear propagation with the pupil phase
+  tangent. Reverse optical stages with their true adjoints. Stack wavelength
+  samples in order for complex field control and differentiate intensity
+  at the frozen field, including the zero response at a perfect null.
+* **WP27.** Deliver positive and negative measurements and realized commands
+  in pairs. AOC owns the QR fit. Restore the baseline even on interruption.
+  Retain complete observations only when requested for separate analysis.
+* **WP28.** For measured planes S, command permutation P, interpolation R
+  and signed OPD scale α, apply α R S P and α Pᵀ Sᵀ Rᵀ. The transpose sums
+  all overlapping contributions. Keep the measured source grid resident.
+* **WP29.** Batch independent products within an explicit storage bound.
+  Keep scalar actions for operators without a block implementation. Choose
+  widths using measured cost and peak storage on the target backend.
+* **WP30.** Retain the stencil, predictor and innovation factor for compact
+  infinite screen execution. Full covariance diagnostics remain available
+  through ordinary preparation. Preserve draw order, coordinate conventions
+  and the seeded stochastic process.

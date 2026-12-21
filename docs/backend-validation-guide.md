@@ -1410,3 +1410,116 @@ operator results separate from captured graph timings. See the
 [qualification record](../ANALYSIS_PLAN.md) for the grids and versions
 tested. The [application examples](../examples/integrations/high_contrast/README.md)
 use registered AOC 0.18.1 or a later 0.18.x release.
+
+### WP25–30 bounded optical workflows
+
+The clean public development worktrees under `wp-calibration` started on
+`codex/wp19-24` at AOC `19b0687fe858df1e879237d08562c3d225a95d25` and
+AOS `4e5d0e94e53e1b3e5c9a21792ac1a5a8f1f07513`. Use paired sources for
+the new interfaces. The private checkout was excluded. AOC's
+`MIGRATION.md` gives the independent SPECULA inputs and numerical results.
+
+Validation on `rtc` used Julia 1.13.5, Ryzen 9 9950X3D, GeForce RTX 3080
+(10 GiB), driver 620.70.10, CUDA.jl 6.6.0, CUDA runtime 13.5.0 and
+KernelAbstractions 0.10.9. Use a disposable environment with both packages
+developed by path. Add Aqua, CUDA, DelimitedFiles, FixedSizeArrays,
+KernelAbstractions, SpecialFunctions and YAML. Set `env` and `aoc` to
+absolute paths and run from AOS. Run AOC's Pkg.test() and manual separately.
+
+```sh
+export JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+export POCL_CACHE_DIR="$env/pocl"
+julia --startup-file=no --project="$env" test/runtests.jl quality core-optics high-contrast atmosphere calibration-workflows wfs-lift ka-cpu
+for suite in operators lift; do
+    julia --startup-file=no --project="$env" "$aoc/test/cuda/runtests.jl" "$suite"
+done
+julia --startup-file=no --project="$env" -e '
+    import CUDA, AdaptiveOpticsSim as S, AdaptiveOpticsCalibration as C
+    CUDA.allowscalar(false)
+    include(joinpath(pkgdir(C), "test", "nonlinear_calibration.jl"))
+    include("test/bounded_optics.jl")
+    include("test/matrix_free_lift.jl")
+    include("test/operator_calibration.jl")
+    for (array, backend) in ((Array, S.Backends.CPUBackend()),
+                             (CUDA.CuArray, S.Backends.CUDABackend()))
+        NonlinearCalibrationTests.exercise(array)
+        BoundedOpticsTests.exercise(array, backend)
+        MatrixFreeLiFTTests.exercise(array, backend)
+        OperatorCalibrationTests.exercise(array, backend)
+    end'
+julia --startup-file=no --project="$env" "$aoc/benchmark/nonlinear_calibration.jl" cuda
+julia --startup-file=no --project="$env" benchmarks/bounded_optics.jl cuda
+```
+
+The seven CPU selectors passed 3,852 checks during development and the
+AOC CUDA selectors passed 693 and 105. The final paired run passed 437 CPU
+and 433 CUDA checks, with scalar indexing disabled on CUDA. The extra
+four CPU checks compare nonlinear coefficients to explicit dense QR.
+The final AOC CPU suite passed 6,054 checks and its manual built. These
+counts use the printed test summaries and overlap. The final source,
+test and benchmark copies were verified by SHA-256 against the worktrees.
+
+The paired checks cover both floating precisions for the nonlinear fit,
+coherent field and intensity products, asymmetric probes, measured mirror,
+and blocked products. They include a final partial block and a held-out
+command after rank-one correction. The compact screen check uses Float64,
+seed 301, 9 samples and an 11-sample stencil. It checks all four predictors,
+the innovation covariances and identical final phase and noise arrays
+after signed shifts on each backend. The CPU and GPU random streams are
+compared to their own full representations.
+
+Warmed Float64 medians on the shared host are in microseconds. Each row
+uses three preparations and seven applications with CUDA synchronization.
+Host bytes are Julia allocations per application. Costs include the
+specified transfers. These small problems do not establish crossover sizes.
+
+| Case | CPU setup | CPU apply | CUDA setup | CUDA apply | Host bytes CPU / CUDA |
+|---|---:|---:|---:|---:|---:|
+| WP25 nonlinear | 40.6 | 170 | 819 | 2,767 | 2,624 / 238,432 |
+| WP26 two channels | 18.8 | 3.16 | 331 | 251 | 8,064 / 17,920 |
+| WP27 streamed QR | 1.04 | 1,520 | 1.20 | 875 | 1,699,216 / 1,478,008 |
+| WP28 measured | 21.8 | 1.22 | 51.0 | 34.9 | 80 / 3,088 |
+| WP28 dense | 24,318 | 17.2 | 26,530 | 13.0 | 0 / 560 |
+| WP29 projected width 1 | 864 | 1.69 | 2,731 | 33.5 | 0 / 1,280 |
+| WP29 projected width 8 | 899 | 1.68 | 3,882 | 42.3 | 0 / 1,280 |
+| WP29 KL width 1 | 193 | 3.21 | 2,017 | 70.4 | 0 / 6,032 |
+| WP29 KL width 2 | 90.3 | 3.21 | 1,925 | 69.8 | 0 / 6,240 |
+| WP30 full | 2,777 | 0.36 | 3,830 | 64.6 | 0 / 1,680 |
+| WP30 compact | 2,706 | 0.39 | 3,561 | 64.6 | 0 / 1,680 |
+
+* **WP25.** The 16 × 16 rate fit with two selected modes took four outer
+  solves and eight total inner iterations. Coefficient error was below
+  3.81 × 10⁻¹⁷ m, final weighted residual below 2.51 × 10⁻¹⁰ and relative
+  normal residual below 1.35 × 10⁻¹⁵. Setup includes workspace allocation.
+  The two dense Jacobian buffers alone would occupy 8,192 bytes.
+* **WP26.** Two 4 × 4 incident grids, 3 × 5 focal crops and two modes
+  produced relative field error below 3.3 × 10⁻¹⁶. Setup builds both trains.
+  The explicit 30 × 2 complex response occupies 960 bytes. Directional
+  evaluation retains the optics and junction scratch.
+* **WP27.** Replay two distinct pairs eight times over 4,096 samples.
+  The maximum field error was below 5 × 10⁻¹⁶. Setup prepares the plan.
+  The fit includes the 229,376-byte QR summary transfer and final host
+  diagnostics on CUDA. Full intensity and field inputs would use 3 MiB.
+  Exposure simulation and command adoption are excluded.
+* **WP28.** For 64 planes of 9 × 9 samples on a 64 × 64 pupil the measured
+  map retains 50,688 bytes and uses 5,256 scratch bytes. The dense example
+  expands the original Float32 resampling to Float64 for application and
+  retains 2,097,152 bytes. Both start from host samples. Relative OPD
+  difference was below 1.76 × 10⁻⁸. Repeated CUDA products favored dense.
+* **WP29.** The 1,024 × 32 full trial fit retained all 32 directions,
+  with relative command error below 2.8 × 10⁻¹⁵. Setup includes decomposition.
+  The KL run used a 16 × 16 pupil, four commands, three seeds and two
+  retained modes. FFT storage was 16,384 or 32,768 bytes and the relative
+  Ritz residual was below 7 × 10⁻¹⁶. Setup includes the host spectrum and
+  reduced eigensolve. Apply measures the resulting synthesis or inverse.
+* **WP30.** At screen size 17 and stencil size 19, four boundary operators
+  retained 146,560 bytes with diagnostics and 34,048 bytes without them.
+  Application measures one positive x shift. Both builds form the same
+  host covariance matrices and factors.
+
+For the complete AOC and AOS benchmark processes respectively, sampled
+Linux VmHWM reached 2,069,712 and 2,827,236 KiB. Per-process device memory
+reported by nvidia-smi reached 272 and 266 MiB. These process measurements
+include compilation, CUDA context and allocator effects. Sampling about
+every 0.5 s can miss brief peaks. The array counts above describe only
+the named buffers. Recheck performance with deployment sizes and reuse.

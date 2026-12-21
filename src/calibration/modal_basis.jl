@@ -53,7 +53,7 @@ end
 
 _command_modes(M::AbstractMatrix, V::AbstractMatrix) = M * V
 
-function _command_modes(M::Optics.GaussianInfluenceOperator{T},
+function _command_modes(M::Union{Optics.GaussianInfluenceOperator{T},Optics.MeasuredMap{T}},
         V::AbstractMatrix{T}) where {T}
     Base.require_one_based_indexing(V)
     size(V, 1) == size(M, 2) ||
@@ -292,6 +292,7 @@ end
 # for a device mirror. Only selected modes and the command transform return
 # to the mirror backend.
 _host_influences(M::Optics.GaussianInfluenceOperator) = M
+_host_influences(M::Optics.MeasuredMap) = Array(M)
 _host_influences(M::AbstractMatrix) = prepare_build_matrix(CPUBuildBackend(), M)
 
 function modal_basis_components(
@@ -374,7 +375,7 @@ function _opd_spectrum(resolution, sampling_m::T, atm) where {T}
 end
 
 """
-    partial_kl_basis(dm, tel, atm, seed; n_modes, rtol, max_iterations)
+    partial_kl_basis(dm, tel, atm, seed; n_modes, rtol, max_iterations, block_size=1)
 
 Find leading piston-free finite-mirror modes with a caller-supplied block
 of starting command columns on the mirror device. Use independent starting
@@ -384,7 +385,7 @@ residual. The spectral density is prepared on CPU. FFTs and large actions
 use the mirror device, with reduced Ritz solves on CPU.
 """
 function partial_kl_basis(dm::DeformableMirror, tel::Telescope, atm::AbstractAtmosphere,
-        seed::AbstractMatrix{T}; n_modes, rtol, max_iterations) where {T<:AbstractFloat}
+        seed::AbstractMatrix{T}; n_modes, rtol, max_iterations, block_size::Int=1) where {T<:AbstractFloat}
     M = dm.state.modes
     n = tel.params.resolution
     sampling_x, sampling_y = tel.aperture.sampling_m
@@ -394,23 +395,28 @@ function partial_kl_basis(dm::DeformableMirror, tel::Telescope, atm::AbstractAtm
         throw(InvalidConfiguration("KL seed must match mirror precision and device"))
     mask = similar(seed, Bool, n*n)
     copyto!(mask, vec(Array(pupil_mask(tel))))
-    method = _AOC_MODAL_BASES.PartialKL(n_modes; rtol, max_iterations)
+    options = block_size == 1 ? (;) : (; block_size)
+    method = _AOC_MODAL_BASES.PartialKL(n_modes; rtol, max_iterations, options...)
     plan = AdaptiveOpticsCalibration.prepare(method, (M, mask))
     psd = _opd_spectrum(n, T(sampling_x), atm)
     spectral = similar(seed, T, size(psd))
     copyto!(spectral, psd)
-    buffer = similar(seed, Complex{T}, size(psd))
-    forward, backward = plan_fft_backend!(buffer), plan_ifft_backend!(buffer)
+    width = min(block_size, size(seed, 2))
+    width > 0 || throw(InvalidConfiguration("empty KL seed"))
+    buffer = similar(seed, Complex{T}, 2n, 2n, width)
+    forward = plan_fft_backend!(buffer, (1, 2))
+    backward = plan_ifft_backend!(buffer, (1, 2))
     region = (div(n, 2) + 1):(div(n, 2) + n)
-    interior = view(buffer, region, region)
-    scale = T(length(buffer)) * inv(T(2n) * T(sampling_x))^2
+    scale = T(4n^2) * inv(T(2n) * T(sampling_x))^2
     function covariance!(out, x)
         fill!(buffer, zero(Complex{T}))
-        interior .= reshape(x, n, n)
+        k = size(x, 2)
+        interior = view(buffer, region, region, 1:k)
+        interior .= reshape(x, n, n, k)
         execute_fft_plan!(buffer, forward)
         buffer .*= spectral
         execute_fft_plan!(buffer, backward)
-        reshape(out, n, n) .= scale .* real.(interior)
+        reshape(out, n, n, k) .= scale .* real.(interior)
         return out
     end
     return AdaptiveOpticsCalibration.process(plan, (covariance!, seed))

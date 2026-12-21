@@ -43,27 +43,9 @@ function pairwise_observations(expose!, apply!, baseline::Vector{T},
     result = PairwiseObservations(similar(baseline), similar(baseline),
         similar(positive), similar(negative),
         Matrix{T}(undef, samples, n), Matrix{T}(undef, samples, n))
-    # Applying a probe can change a caller-supplied live command buffer.
-    operating = copy(baseline)
-    request = similar(operating)
-    try
-        _apply_probe!(result.baseline, apply!, copyto!(request, operating))
-        for j in 1:n
-            for (increment, command, measurement) in (
-                    (positive, result.positive_command, result.positive_intensity),
-                    (negative, result.negative_command, result.negative_intensity))
-                @views request .= operating .+ increment[:, j]
-                _apply_probe!(view(command, :, j), apply!, request)
-                column = view(measurement, :, j)
-                fill!(column, T(NaN))
-                expose!(column)
-                all(isfinite, column) ||
-                    throw(InvalidConfiguration("incomplete or nonfinite probe exposure"))
-            end
-        end
-    finally
-        _apply_probe!(result.restored_command, apply!, copyto!(request, operating))
-    end
+    _acquire_pairs!(Returns(nothing), expose!, apply!, baseline, positive, negative,
+        result.baseline, result.restored_command, result.positive_command,
+        result.negative_command, result.positive_intensity, result.negative_intensity)
     return result
 end
 
@@ -75,4 +57,57 @@ function _apply_probe!(dest, apply!, request)
     copyto!(dest, actual)
     all(isfinite, dest) || throw(InvalidConfiguration("realized probe setting must be finite"))
     return dest
+end
+
+_probe_slot(a::AbstractVector, j) = a
+_probe_slot(a::AbstractMatrix, j) = view(a, :, j)
+
+"""
+    stream_pairwise!(consume!, expose!, apply!, baseline, positive, negative; samples)
+
+Acquire signed increments as in pairwise_observations. Call
+consume!(j, realized_base, plus_command, minus_command, plus_image, minus_image)
+once per pair with borrowed read-only vectors on the command device.
+Copy any values needed after return. Return the realized restored command.
+The baseline request is reapplied even if exposure or consumption fails.
+"""
+function stream_pairwise!(consume!, expose!, apply!, baseline::AbstractVector{T},
+        positive::AbstractMatrix{T}, negative::AbstractMatrix{T}; samples::Int) where {T<:AbstractFloat}
+    Base.require_one_based_indexing(baseline, positive, negative)
+    size(positive) == size(negative) && size(positive, 1) == length(baseline) ||
+        throw(DimensionMismatchError("signed probe dimensions"))
+    samples > 0 && !isempty(positive) && all(isfinite, baseline) &&
+        all(isfinite, positive) && all(isfinite, negative) ||
+        throw(InvalidConfiguration("invalid probe stream"))
+    return _acquire_pairs!(consume!, expose!, apply!, baseline, positive, negative,
+        similar(baseline), similar(baseline), similar(baseline), similar(baseline),
+        similar(baseline, samples), similar(baseline, samples))
+end
+
+function _acquire_pairs!(consume!, expose!, apply!, baseline, positive, negative,
+        base, restored, positive_command, negative_command, positive_intensity, negative_intensity)
+    # Applying a probe can change a caller-supplied live command buffer.
+    operating = copy(baseline)
+    request = similar(operating)
+    try
+        _apply_probe!(base, apply!, copyto!(request, operating))
+        for j in axes(positive, 2)
+            for (increment, command, measurement) in (
+                    (positive, positive_command, positive_intensity),
+                    (negative, negative_command, negative_intensity))
+                @views request .= operating .+ increment[:, j]
+                _apply_probe!(_probe_slot(command, j), apply!, request)
+                column = _probe_slot(measurement, j)
+                fill!(column, eltype(column)(NaN))
+                expose!(column)
+                all(isfinite, column) ||
+                    throw(InvalidConfiguration("incomplete or nonfinite probe exposure"))
+            end
+            consume!(j, base, _probe_slot(positive_command, j), _probe_slot(negative_command, j),
+                _probe_slot(positive_intensity, j), _probe_slot(negative_intensity, j))
+        end
+    finally
+        _apply_probe!(restored, apply!, copyto!(request, operating))
+    end
+    return restored
 end

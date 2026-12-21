@@ -3,7 +3,7 @@ export InteractionMatrix, interaction_matrix
 export PushPullObservations, push_pull_observations
 export ModalBasis, KarhunenLoeveBasis
 export modal_basis, basis_from_m2c
-public PairwiseObservations, pairwise_observations
+public PairwiseObservations, pairwise_observations, stream_pairwise!
 public prepare_projected_reconstruction
 
 public prepare_influence_correction

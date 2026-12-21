@@ -219,6 +219,7 @@ include("second_order_response.jl")
 include("deformable_mirror.jl")
 include("measured_influences.jl")
 include("field_response.jl")
+include("directional_response.jl")
 include("contrast.jl")
 
 include("spatial_filter.jl")

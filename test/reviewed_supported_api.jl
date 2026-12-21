@@ -131,7 +131,7 @@ const REVIEWED_SUPPORTED_API = (
             :shack_hartmann_camera_filter_graph, :with_filtergraphs_shack_hartmann_camera,
             :prepare_telescope, :propagation_input_metadata, :propagation_output_metadata,
             :propagation_plan, :spatial_filter_output, :spatial_filter_plan,
-            :resample_measured_influences, :validate_direct_imaging_batch,
+            :prepare_directional_response, :resample_measured_influences, :prepare_measured_influences, :validate_direct_imaging_batch,
             :with_propagation_checkpoint,
         ),
         public_extension =
@@ -261,7 +261,7 @@ const REVIEWED_SUPPORTED_API = (
         (),
         public_advanced =
         (
-            :prepare_lift_step, :prepare_field_control, :AbstractPyramidModulationPropagationStrategy, :BiOEdgeOpticsBundlePlan,
+            :prepare_lift_step, :prepare_field_control, :prepare_directional_lift, :AbstractPyramidModulationPropagationStrategy, :BiOEdgeOpticsBundlePlan,
             :BiOEdgeOpticsPlan, :CurvatureOpticsPlan, :LiFTForwardPlan, :LiFTForwardWorkspace,
             :PreparedBiOEdgeOptics, :PreparedBiOEdgeOpticsBundle, :PreparedCurvatureOptics,
             :PreparedPyramidOptics, :PreparedPyramidOpticsBundle,
@@ -296,7 +296,7 @@ const REVIEWED_SUPPORTED_API = (
         (
             :ModalOPDExpansionPlan, :combine_basis!, :compute_meta_sensitivity_matrix, :interaction_matrix!,
             :prepare_spectral_gains, :estimate_registration, :prepare_weighted_fit, :prepare_mirror_representation,
-            :PairwiseObservations, :pairwise_observations, :partial_kl_basis, :prepare_influence_correction, :prepare_projected_reconstruction,
+            :PairwiseObservations, :pairwise_observations, :stream_pairwise!, :partial_kl_basis, :prepare_influence_correction, :prepare_projected_reconstruction,
         ),
         public_extension =
         (),

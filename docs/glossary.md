@@ -497,3 +497,10 @@ A **common guide lattice** has the same two sample increments for all
 guides in each layer, allowing separate translations. **Streaming QR**
 retains an upper triangular factor across successive sensitivity blocks
 within a single estimate.
+
+### Directional optical response and compact screens
+
+A **field tangent** is the complex field change per real command direction
+at a fixed operating point. Its **real adjoint** uses the real part of the
+complex inner product. A **compact screen** retains the conditional predictor
+and innovation factor needed to extend a phase screen after preparation.
