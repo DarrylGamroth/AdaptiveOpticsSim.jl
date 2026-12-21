@@ -1,5 +1,3 @@
-const TEST_SKIES = (93, 94, 95, 96)
-
 function test_tracks!(reg, root, target, execution, scratch, folder)
     ctrl = controller(root)
     for seed in TEST_SKIES

@@ -98,12 +98,17 @@ function verify_native(folder, scratch)
 end
 
 function verify_projections(folder, scratch)
+    rows = map(BRANCHES) do b
+        fit = deserialize(joinpath(scratch, "fit-$b.bin"))
+        2 * length(fit.groups)
+    end
+    counts = NamedTuple{BRANCHES}(rows)
     open(joinpath(folder, "parity.csv"), "w") do io
         println(io, "seed,rotation,branch,max_abs_nm,max_variance_relative,relative_norm,variance_relative_norm,peak_electrons")
         for seed in TEST_SKIES, r in 1:ROTATIONS, b in BRANCHES
             result(label) = wait_for(joinpath(scratch, "result-$label-$b-$seed-$r.bin"))
             ref, test = result("cpu"), result("amd")
-            @assert size(ref.x) == size(test.x) == (28, length(CASES), STRATA)
+            @assert size(ref.x) == size(test.x) == (counts[b], length(CASES), STRATA)
             @assert ref.charge == test.charge
             gap = maximum(abs, ref.x - test.x)
             ratio = maximum(abs, test.variance ./ ref.variance .- 1)
