@@ -12,7 +12,7 @@ against the declared CPU result.
 ## Paired calibration validation
 
 The root, CPU, CUDA and AMDGPU test environments and the corresponding
-benchmarks resolve AOC 0.18.6 or later in the 0.18 series from the
+benchmarks resolve AOC 0.18.7 or later in the 0.18 series from the
 project registry. Update the registry before resolving these environments.
 
 To test local edits to AOC, resolve both worktrees together in a separate
@@ -1415,8 +1415,8 @@ use registered AOC 0.18.1 or a later 0.18.x release.
 
 The clean public development worktrees under `wp-calibration` started on
 `codex/wp19-24` at AOC `19b0687fe858df1e879237d08562c3d225a95d25` and
-AOS `4e5d0e94e53e1b3e5c9a21792ac1a5a8f1f07513`. Use paired sources for
-the new interfaces. The private checkout was excluded. AOC's
+AOS `4e5d0e94e53e1b3e5c9a21792ac1a5a8f1f07513`. AOS 0.4.12 requires
+AOC 0.18.7 or a later 0.18.x release. The private checkout was excluded. AOC's
 `MIGRATION.md` gives the independent SPECULA inputs and numerical results.
 
 Validation on `rtc` used Julia 1.13.5, Ryzen 9 9950X3D, GeForce RTX 3080

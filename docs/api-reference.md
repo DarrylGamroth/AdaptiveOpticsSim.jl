@@ -843,8 +843,8 @@ in the companion `AdaptiveOpticsSimPlots.jl` package.
 
 ### Bounded optical workflows for WP25–30
 
-Use the paired development version of AdaptiveOpticsCalibration (AOC)
-for these examples. Existing dense entry points retain their defaults.
+AOS 0.4.12 adds these methods with AdaptiveOpticsCalibration (AOC) 0.18.7.
+Existing dense entry points retain their defaults.
 
 * Use `WavefrontSensors.prepare_directional_lift(forward, initial, modes, variance;
   rtol, max_iterations, step_atol, outer_iterations, damping)` and
