@@ -581,23 +581,70 @@ end
 const _measure_ffts = ScopedValue(false)
 
 """
-    Backends.with_measured_ffts(f)
+    Backends.with_measured_ffts(f; wisdom_path=nothing)
 
 Run `f()` with measured planning for newly prepared AOS dense complex CPU
 FFTs on non-Apple FFTW hosts. Wrap preparation of a reusable model or graph.
 Plans remain usable outside the scope. Tasks created inside inherit the
 setting. Existing plans, other providers and FFTW thread counts are unchanged.
 
+Supply a trusted local file path to import FFTW.jl wisdom before preparation
+and save both precisions after success. A missing file starts a new cache.
+The parent directory must exist. Import and write errors propagate. Use one
+writer per file and serialize preparation. Imported wisdom affects the whole
+process even if preparation fails. Omit the path to avoid file access.
+
 Search uses temporary storage and can be expensive. FFTW retains its usual
 process-wide wisdom, so later estimates may reuse measured decompositions.
 Neither bitwise reproducibility nor faster execution is guaranteed.
 """
-with_measured_ffts(f) = with(f, _measure_ffts => true)
+function with_measured_ffts(f; wisdom_path::Union{Nothing,AbstractString}=nothing)
+    isnothing(wisdom_path) && return with(f, _measure_ffts => true)
+    _native_fftw() || throw(ArgumentError("wisdom requires non-Apple CPU FFTW"))
+    path = abspath(wisdom_path)
+    if islink(path) || (ispath(path) && !isfile(path))
+        throw(ArgumentError("expected a regular wisdom file at $path"))
+    end
+    isfile(path) && _import_fft_wisdom(path)
+    result = with(f, _measure_ffts => true)
+    mktemp(dirname(path)) do temp, io
+        close(io)
+        FFTW.export_wisdom(temp)
+        # FFTW.jl's exporter does not report short writes. Check both
+        # precisions before replacing the last usable snapshot.
+        _import_fft_wisdom(temp)
+        Base.rename(temp, path)
+    end
+    return result
+end
+
+_native_fftw() = !Sys.isapple() && FFTW.fftw_provider == "fftw"
+
+# FFTW.jl 1.10.0 skips fclose on a failed import. Read its two-precision
+# format under the same planner lock, with explicit stream ownership.
+function _import_fft_wisdom(path)
+    open(path, "r") do io
+        file = Base.Libc.FILE(io)
+        try
+            FFTW.@exclusive begin
+                double = ccall((:fftw_import_wisdom_from_file, FFTW.libfftw3),
+                    Cint, (Ptr{Base.Libc.FILE},), file)
+                single = ccall((:fftwf_import_wisdom_from_file, FFTW.libfftw3f),
+                    Cint, (Ptr{Base.Libc.FILE},), file)
+                double == single == 1 ||
+                    throw(ArgumentError("cannot import FFTW wisdom from $path"))
+            end
+        finally
+            close(file)
+        end
+    end
+    return nothing
+end
 
 # MEASURE can destroy its input. Plan on disposable storage only when the
 # execution array has the same alignment class (including wrapped arrays).
 function _plan_cpu_fft!(estimate, measure, buffer, dims)
-    if !Sys.isapple() && FFTW.fftw_provider == "fftw" && _measure_ffts[]
+    if _native_fftw() && _measure_ffts[]
         scratch = similar(buffer)
         if FFTW.alignment_of(scratch) == FFTW.alignment_of(buffer)
             return measure(scratch, dims)

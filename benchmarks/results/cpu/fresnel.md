@@ -84,3 +84,61 @@ done
 Set JULIA_PROJECT to the prepared environment. Each CSV row contains
 method, side length, sample index and milliseconds. Logs give setup
 milliseconds and allocated bytes, warmed bytes and relative field errors.
+
+## Persisting FFTW wisdom
+
+For #396 we repeated the same geometry using the sum of two periodic
+Fourier modes. Each mode has a known phase shift, so the numerical check
+is independent of FFTW. The input changed from the earlier Python
+comparison. Use the within-series differences to assess persistence.
+
+Each trial used a new directory and separate Julia processes. The
+`measure` process used measured planning without a file. The `save`
+process measured and wrote a new file per size. The `reuse` process
+imported that file, prepared a drift, verified and replaced the file.
+Setup includes these operations, excluding Julia startup, compilation
+warmed on 17², output construction and input generation. Each snapshot
+can contain choices for earlier sizes in the same process. Files were
+on tmpfs, so slow or remote storage may increase the cost. A separate
+reader cleared its in-memory wisdom between sizes and required
+`FFTW.WISDOM_ONLY` to reconstruct both directions.
+
+Use the Julia environment and CPU settings above. From the AOS root run
+
+```bash
+work=$(mktemp -d)
+for i in 1 2 3; do
+    mkdir "$work/trial$i"
+    case "$i" in
+        1) modes="measure save reuse" ;;
+        2) modes="save reuse measure" ;;
+        3) modes="save measure reuse" ;;
+    esac
+    for mode in $modes verify; do
+        taskset -c 8 julia --startup-file=no --project="$JULIA_PROJECT" -t1,0 --gcthreads=1 \
+            benchmarks/cpu/wisdom.jl "$mode" "$work/trial$i" >> "$work/trial$i.csv"
+    done
+done
+```
+
+On 2026-12-21, rtc CPU 8 with SMT enabled and the powersave governor
+used the same Julia, CPU and FFTW versions as above. An unrelated job
+was active on a different physical core during part of the series.
+Values are medians in milliseconds across three processes per mode.
+Parentheses give the range of reuse setup times. Warm timings are
+medians of 21 calls after three warmups in each process.
+
+| Grid | Measure | First save | Reuse | Warm drift after save / reuse |
+| --- | ---: | ---: | ---: | ---: |
+| 128² | 151.08 | 152.17 | 1.25 (1.25–1.29) | 0.058 / 0.057 |
+| 480² | 655.01 | 656.92 | 2.00 (2.00–2.02) | 1.365 / 1.349 |
+| 512² | 350.98 | 352.14 | 1.61 (1.59–1.69) | 1.474 / 1.468 |
+| 1024² | 713.94 | 719.03 | 2.69 (2.66–2.71) | 6.634 / 6.688 |
+
+At 1024² reuse saved about 711 ms compared with measuring again.
+The first save still paid for search. The median snapshot was 13,048
+bytes. Setup still allocated about 64 MiB in Julia including planning
+scratch. Warm calls allocated zero Julia bytes and maximum relative
+field error was 7.52 × 10⁻¹⁶. The small warm timing differences do not
+establish an execution speedup from persistence. See the
+[per-process results](wisdom.csv) for all measurements.

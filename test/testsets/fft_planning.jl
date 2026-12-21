@@ -42,3 +42,39 @@
         @test flags() == provider.ESTIMATE
     end
 end
+
+if !Sys.isapple() && Backends.FFTW.fftw_provider == "fftw"
+    @testset "Persistent measured FFT planning" begin
+        mktempdir() do dir
+            path = joinpath(dir, "optics.wisdom")
+            @test_throws ErrorException Backends.with_measured_ffts(; wisdom_path=path) do
+                error("interrupted first preparation")
+            end
+            @test isempty(readdir(dir))
+            inputs = (ones(ComplexF32, 13, 11), ones(ComplexF64, 13, 11))
+            plans = Backends.with_measured_ffts(; wisdom_path=path) do
+                map(Backends.plan_fft_backend!, inputs)
+            end
+            saved = read(path)
+            @test !isempty(saved)
+            for (plan, input) in zip(plans, inputs)
+                @test all(isone, input)
+                expected = zeros(eltype(input), size(input))
+                expected[1] = length(input)
+                @test plan * input ≈ expected
+            end
+            @test_throws ErrorException Backends.with_measured_ffts(; wisdom_path=path) do
+                error("interrupted update")
+            end
+            @test read(path) == saved
+            @test Backends.with_measured_ffts(() -> :ready; wisdom_path=path) === :ready
+            @test readdir(dir) == [basename(path)]
+            @test_throws ArgumentError Backends.with_measured_ffts(identity; wisdom_path=dir)
+            write(path, "invalid")
+            @test_throws ArgumentError Backends.with_measured_ffts(; wisdom_path=path) do
+                error("must reject invalid wisdom before running")
+            end
+            @test read(path, String) == "invalid"
+        end
+    end
+end
