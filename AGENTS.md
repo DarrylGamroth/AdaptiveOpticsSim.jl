@@ -236,3 +236,13 @@
 # - Run paired CPU and CUDA fixtures on rtc with scalar indexing disabled.
 #   Record accuracy, synchronized reuse, setup, storage and limitations.
 #   Preserve dense defaults and existing graph behavior.
+
+# WP31 representation assessment
+# - Benchmark on rtc with a single active workload, fixed inputs and one
+#   Julia and BLAS thread. Check the device and disable scalar CUDA indexing.
+#   Record hardware, versions, contention, scope, setup, storage, allocations
+#   and synchronized timing spread. Check numerical parity before timing.
+# - Pair isolated mirror measurements with command-to-detector comparisons.
+#   Preserve pupil support, command mapping, detector units and sampling.
+#   Distinguish simulated frames from transport and hardware measurements.
+#   Keep selection explicit and record limits before proposing further work.

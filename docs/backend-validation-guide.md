@@ -1523,3 +1523,100 @@ reported by nvidia-smi reached 272 and 266 MiB. These process measurements
 include compilation, CUDA context and allocator effects. Sampling about
 every 0.5 s can miss brief peaks. The array counts above describe only
 the named buffers. Recheck performance with deployment sizes and reuse.
+
+### WP31 representation assessment
+
+The 2026-12-21 UTC run on rtc used public AOC 6bdb5cc and AOS 64c4a515
+(both clean on codex/wp19-24 before WP31), with the benchmark changes
+in this tree. Julia 1.13.5, OpenBLAS ILP64, KernelAbstractions 0.10.9,
+CUDA.jl 6.6.0, runtime 13.5, driver 620.70.10, Linux 6.12.122+deb13-amd64,
+Ryzen 9 9950X3D, CPU 14, powersave governor and RTX 3080 10 GiB.
+One Julia and BLAS thread, one operation outstanding, scalar CUDA indexing
+disabled. The host was shared. We excluded a run with a second GPU job.
+One-second process samples can miss short overlaps and memory peaks.
+
+Use sibling public checkouts AOC and AOS, and a temporary Julia environment.
+
+```sh
+export JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+julia --startup-file=no --project=env -e '
+    using Pkg
+    Pkg.develop([PackageSpec(path="AOC"), PackageSpec(path="AOS")])
+    Pkg.add(["CUDA", "DelimitedFiles", "KernelAbstractions"])'
+for backend in cpu cuda
+do
+    taskset -c 14 julia --startup-file=no --project=env AOS/benchmarks/representation_costs.jl "$backend"
+done
+WP31_BLOCKING=1 taskset -c 14 julia --startup-file=no --project=env AOS/benchmarks/representation_costs.jl cuda
+```
+
+Times in µs include the final stream wait. The CUDA column below uses
+a blocking final wait. The TSV also includes the default cooperative wait.
+After compilation and warmup we reversed order in round two of three.
+Setup has one timed call per round. Application has seven. We report pooled
+medians, with raw samples in execution order for dispersion and maxima.
+Host bytes measure a separate warmed call excluding the final wait.
+Setup rows use zero placeholders for error and array sizes. Payloads
+exclude shared inputs, products, library pools and allocator overhead.
+These closed-loop timings cannot establish fixed-rate deadlines.
+
+The [samples](../benchmarks/results/wp31.tsv) use the REVOLT-like
+benchmark assets. The 277 active metre commands are extrapolated and
+scattered into a 19 × 19 grid on an 8 m aperture, with Float32 Gaussian
+width 0.3 and fixed support. The frame includes pupil reset, command map,
+actuator preparation, OPD replacement, I-band diffraction through 16 × 16
+Shack–Hartmann lenslets with padding two and acquisition of one noiseless
+electron-count mosaic. The two cases use 8 or 22 pixels per lenslet.
+Inputs are resident. There is no atmosphere, feedback, transport, pacing
+or hardware acquisition here. These two samplings of the fixture do not
+qualify another instrument or a deployed RTC.
+
+We checked the original and reversed command vectors against dense CPU
+frames, with independent saved outputs and poisoned destinations. Relative
+errors were below 3 × 10⁻⁷ for OPD and 1.24 × 10⁻⁶ for the frame.
+The Float32 guards of 2 × 10⁻⁵ and 2 × 10⁻⁴ allow for reordered sums
+and optical propagation. A command change must affect the frame by
+more than 10⁻³ relative. The isolated surface starts after scattering.
+
+| Pupil | Backend | Operation | Dense | Direct analytic | Factored |
+|---|---|---|---:|---:|---:|
+| 128 | CPU | surface | 222.31 | 30658.11 | 3.35 |
+| 128 | CPU | frame | 440.03 | 17922.10 | 178.44 |
+| 128 | CUDA | surface | 45.78 | 30.75 | 22.13 |
+| 128 | CUDA | frame | 88.57 | 76.32 | 67.89 |
+| 352 | CPU | surface | 3612.01 | 234454.15 | 34.99 |
+| 352 | CPU | frame | 5731.99 | 137194.01 | 1915.79 |
+| 352 | CUDA | surface | 269.09 | 91.89 | 23.37 |
+| 352 | CUDA | frame | 342.86 | 164.32 | 99.92 |
+
+At 352 the factored frame round medians range from 1909 to 1918 µs on
+CPU and 99.74 to 100.58 µs on CUDA. The default CUDA wait measured
+7998.62 µs for the isolated dense surface and 343.51 µs for its frame.
+Changing only the final wait brought the surface down to 269.09 µs.
+The CPU analytic surface also took longer in isolation than within the
+full frame. The cause remains unresolved. Never subtract these separate
+measurements to infer the cost of a stage.
+
+At 352 the sampled matrix requires 178,917,376 bytes. Direct evaluation
+reads 126,792 bytes of geometry. Factors and mask need 177,408 bytes,
+plus 26,752 scratch. The fixture retains all alternatives for parity.
+A regular mirror keeps the analytic geometry as well as the factors,
+sharing the mask. CUDA keeps an additional host geometry copy of
+126,792 bytes. The CPU aliases that geometry. Sampled host VmHWM reached
+1,442,628 KiB CPU and 2,171,704 KiB CUDA across both wait policies.
+Sampled GPU memory reached 428 MiB. These include runtime and setup.
+Warmed CPU frames allocated zero bytes. Host allocations for CUDA frames
+are in the TSV and exclude the final stream wait.
+
+The default plant already includes the factors. At 352 its median build
+cost was 1628 µs CPU and 973 µs CUDA. Rebuilding just the factors took
+47 and 57 µs. Materializing the dense alternative added 113865 and 401 µs.
+Keep the regular-grid factored path for both tested sizes at any positive
+reuse. For an irregular mirror where it is inapplicable, benchmark direct
+evaluation before materializing on CUDA. The CPU direct cost warrants
+checking a sampled matrix if storage permits. Measure the actual irregular
+geometry before extrapolating. No change to production defaults follows.
+
+For the next investigation, profile the remaining factored frame as a
+whole. On CUDA first distinguish scheduling and stream waits from optical
+work. The paired AOC design records modal and empirical crossovers.

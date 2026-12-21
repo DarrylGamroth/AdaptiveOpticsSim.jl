@@ -362,3 +362,23 @@ The new alternatives do not change the default simulator or graph semantics.
   infinite screen execution. Full covariance diagnostics remain available
   through ordinary preparation. Preserve draw order, coordinate conventions
   and the seeded stochastic process.
+
+### WP31 representation assessment
+
+On a regular Gaussian mirror, compare sampled influences, direct analytic
+evaluation and the two one-dimensional factors on identical metre commands.
+Include pupil masking and verify OPD before comparing detector frames.
+The existing REVOLT-like fixture supplies the active-command permutation,
+extrapolation and Shack–Hartmann observation. Repeat from the same command
+through exposure completion with no detector noise. Verify a changed command
+as well. Hold detector units, optical sampling and command sign constant.
+
+Measure synchronized service time with one outstanding operation. Separate
+common plant preparation from representation setup, count borrowed arrays
+and scratch separately, and include preparation when comparing finite reuse.
+A kernel advantage may disappear in the complete frame. Use the measured
+range only for the tested configuration. Keep graph execution and selection
+defaults unchanged. AOC owns numerical calibration and residual fitting.
+
+See [WP31 measurements and scope](backend-validation-guide.md#wp31-representation-assessment)
+for the two tested sampling configurations and the observed wait sensitivity.

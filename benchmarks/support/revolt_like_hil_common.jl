@@ -133,7 +133,7 @@ end
 function build_revolt_like_hil_context(; backend_name::AbstractString="cpu", config_dir::AbstractString,
     sensor=CMOSSensor(), response_model=nothing,
     thermal_model=nothing, T::Type{<:AbstractFloat}=Float32,
-    rng=runtime_rng())
+    rng=runtime_rng(), roi::Int=22)
     backend_cfg = revolt_profile_backend(backend_name)
     dark_current = isnothing(thermal_model) ? zero(T) : T(0.02)
     actuator_map_path = joinpath(config_dir, "revolt_like_dmActuatorMap_277.csv")
@@ -141,8 +141,7 @@ function build_revolt_like_hil_context(; backend_name::AbstractString="cpu", con
     actuator_map, active_indices_host = revolt_load_dm277_actuator_map(actuator_map_path)
     extrapolation_host = Matrix(revolt_load_dm_extrapolation(extrapolation_path, T))
     n_lenslets = 16
-    roi = 22
-    resolution = 352
+    resolution = n_lenslets * roi
     n_act = size(actuator_map, 1)
     n_active = length(active_indices_host)
 
