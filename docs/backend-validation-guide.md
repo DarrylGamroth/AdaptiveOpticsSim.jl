@@ -2121,3 +2121,81 @@ versus 224 µs partitioned. At 22 pixels the corresponding medians
 were 1.839 and 1.825 ms. Partitioning cost 9888 allocated bytes per
 frame and nearly doubled CPU time at the larger size. Keep the existing
 production path and use the benchmark only for these independent trials.
+
+### WP41 CPU FFT plans and optical trains
+
+[Run the instrument and transform driver](../benchmarks/cpu/fft.jl)
+in the WP38 environment with each core count in a separate process.
+First collect the one-worker references in an empty directory. Repeat
+in fresh processes without the preceding isolated layout trials to
+detect sensitivity to planning history. Use `--compiled-modules=existing`
+and `--pkgimages=existing` after instantiating the environment.
+
+```sh
+for n in 1 2 4 8; do
+    cpu_replay "$n" fft "$work/ins"
+done
+for n in 1 2 4 8; do
+    taskset -c 8-$((7+n)) julia --startup-file=no -t"$n",0 --gcthreads=1 \
+        --compiled-modules=existing --pkgimages=existing --project="$work/env" \
+        benchmarks/cpu/fft.jl "$work/fft-cold$n.csv" "$work/ins" cold
+done
+```
+
+The checked-in files are `fftN.csv` and `fft-coldN.csv` in [the CPU tables](../benchmarks/results/cpu/).
+Cold here means a process without the preliminary layout sweep. It
+still runs SPIDERS before GPI2. AOS at 75b96bc8 and Proper 0.4.7
+(tree 01b912a8) use the WP38 planning helper. Verify FFTW returns to
+one worker after each preparation. Every train gets a fresh workspace.
+
+The historical fitted SPIDERS bindings were absent from the simulations
+checkout. Use its nominal `spiders/simulation/definition-proper.yaml`
+LLOWFS camera with a 102² entrance and 1024² propagation. GPI2 uses
+`optical-reference` with the 480² science relay. Save the atmospheric
+screens and serial complex fields and products for steps one and nine,
+then check step one again after reset. The field and intensity relative
+norm limits are 5e-4 and the flux limit is 5e-5. The seven measured steps
+exclude setup, validation and the first two steps. See the frozen CAL2
+comparison above for opposite input signs and concurrent execution.
+
+For each precision and size the isolated forward transforms compare
+dense storage and an extra 24 rows per column with ESTIMATE and MEASURE.
+All include staging. Padding pays two additional copies. The Float64
+padded case is experimental. Compare with a serial ComplexF64 FFT
+within 100 machine epsilons of the working precision. Record separate
+plan construction and 17 warmed executions. Reported storage includes
+input, output and any padded backing array. Planner scratch and internal
+FFTW storage are outside this count.
+
+At one worker, 1024² Float32 estimated dense took 34.99 ms, estimated
+padded 3.61 ms and measured dense 1.87 ms. The latter cost 312 ms to
+prepare and would amortize over estimated dense in about ten transforms
+at these medians. At 480² estimated dense already beat estimated padded
+(0.91 vs 1.09 ms). Measured dense took 0.425 ms with 272 ms setup.
+At four workers measured dense took 0.576 and 0.128 ms at 1024² and
+480² respectively. These single observations of setup include possible
+compilation and wisdom reuse. Do not project an isolated forward saving
+onto a sequence of optical operations.
+
+The selected SPIDERS plan was padded only in the one-worker process
+without the preliminary layout sweep. GPI2 always used dense storage.
+The padding guard in Proper compares both printed plan signatures.
+Planning history changed the observed selection. This experiment
+does not isolate padding from decomposition, wisdom or alignment.
+[Proper issue 4](https://github.com/DarrylGamroth/Proper.jl/issues/4)
+tracks diagnostics and a regression for that distinction. No change
+to upstream interfaces was required to run the comparisons.
+
+| FFT workers | SPIDERS fresh ms | SPIDERS after sweep ms | GPI2 fresh ms | GPI2 after sweep ms |
+|---:|---:|---:|---:|---:|
+| 1 | 88.04 | 237.63 | 125.41 | 113.57 |
+| 2 | 348.32 | 139.28 | 76.35 | 71.61 |
+| 4 | 184.47 | 81.14 | 53.23 | 48.87 |
+| 8 | 198.44 | 56.17 | 39.94 | 38.83 |
+
+Keep the one-worker default for fresh SPIDERS and evaluate threaded
+FFTs for GPI2 when latency matters. The eight-worker fresh GPI2
+frame used 186 ms of CPU time and allocated 568,320 bytes versus
+125 ms and zero bytes serially. For four independent CAL2 graphs the
+four-way outer team still beat four FFT workers at equal core count.
+These fixture-specific results do not justify a global policy.
