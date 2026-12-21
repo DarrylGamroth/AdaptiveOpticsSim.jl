@@ -359,12 +359,14 @@ function _prepare_reconstructor()
     # One explicit command coordinate reconstructs the mean X I4Q component.
     matrix = Float32[0.25, 0.25, 0.25, 0.25, 0, 0, 0, 0]
     return prepare_algorithm(
-        PyramidReconstructorF32,
-        PyramidReconstructorF32Configuration(
-            reconstructed_count=1,
-            selected_coordinate_count=4,
+        DenseVectorReconstructorF32,
+        DenseVectorReconstructorF32Configuration(
+            output_count=1,
+            input_count=8,
             initial_reconstructor=matrix,
-            reconstructed_schema=CONTROLLER_RESIDUAL_ERROR_V1,
+            input_schema=PYRAMID_I4Q_SIGNAL_V1,
+            reconstructor_schema=PYRAMID_I4Q_RECONSTRUCTOR_V1,
+            output_schema=CONTROLLER_RESIDUAL_ERROR_V1,
         ),
     )
 end
