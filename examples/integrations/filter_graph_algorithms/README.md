@@ -39,7 +39,7 @@ S4 is a separate complete-frame Pyramid fixture. AOS forms a diffractive
 four-pupil photon-rate frame and performs one explicit noiseless detector
 acquisition. The composing layer transposes the acquired `(x, y)` detector
 storage into a preallocated `(row=y, column=x)` FGA image, then uses FGA's
-`PyramidImageF32`, `PyramidReconstructorF32`, and leaky integrator to produce
+`PyramidImageF32`, `DenseVectorReconstructorF32`, and leaky integrator to produce
 one adopted command. Its flat acquired frame defines the explicit reference
 I4Q signal; the support, unity optical gain, pupil order `q1, q2, q3, q4`,
 component order `(X, Y)`, units, type, model timestamps, and loaded FGA
@@ -99,17 +99,16 @@ AOS core.
 
 ## Running the fixture
 
-This optional project uses the local AOS checkout, AOC 0.18.1 or later in
-0.18.x and FilterGraphs 0.11.7 or later in 0.11.x. The registered FGA 0.13.12
-project limits AOC to 0.17.x. Until a compatible release is registered,
-set `FGA_PATH` to a local checkout of `julia/FilterGraphAlgorithms` with AOC
-0.18 compatibility. The integration checks used FGA 0.13.12 with just that
-compatibility change.
+This optional project uses the local AOS checkout with registered
+AdaptiveOpticsCalibration 0.18.1 or later in 0.18.x, FilterGraphAlgorithms
+0.14.x and FilterGraphs 0.12.x. Add DarrylGamrothRegistry before resolving
+the project. The S1 graph uses interleaved Shack–Hartmann slopes. The S4
+pyramid calibration has four X columns followed by four Y columns.
 
 ```sh
 JULIA_NUM_THREADS=1 julia --startup-file=no \
   --project=examples/integrations/filter_graph_algorithms \
-  -e 'using Pkg; Pkg.develop(path=ENV["FGA_PATH"]); Pkg.instantiate()'
+  -e 'using Pkg; Pkg.instantiate()'
 
 JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
   julia --startup-file=no \
