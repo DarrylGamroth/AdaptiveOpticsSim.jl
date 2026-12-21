@@ -12,7 +12,71 @@ const PB = C.ProbeBases
 const MB = C.ModalBases
 const IM = C.InteractionMatrices
 
+function weighted_grid(device, selector)
+    @testset "Masked Gaussian fit $T" for T in (Float32, Float64)
+        tel = Telescope(resolution=16, diameter=8, central_obstruction=0.2, T=T,
+            backend=selector)
+        mirror(mis) = DeformableMirror(tel; n_act=3, influence_width=0.4, T=T,
+            misregistration=mis)
+        dm = mirror(Misregistration(shift_x=0.07, T=T))
+        state = dm.state
+        backend = S.Backends.compute_device(state.coefs)
+        cost(t) = (; setup=0, apply=t, bytes=1, error=0, backend)
+        costs = (; native=cost(2), factored=cost(1))
+        choice = C.Reconstructors.RepresentationChoice(uses=1, max_bytes=1, max_error=0)
+        choose(m) = S.Calibration.prepare_mirror_representation(m, choice, costs)
+        @test choose(mirror(Misregistration(rotation_deg=4, T=T))).name == :native
+        selected = choose(dm)
+        @test selected.name == :factored
+        A = selected.product
+        m, n = size(A)
+        # Independently sample every actuator, including all four corners.
+        mask = vec(Array(S.Optics.pupil_mask(tel)))
+        coords = state.modes.coordinates_host
+        axis = ((1:16) .- 8.5) ./ 8
+        D = [mask[i] * exp(-((axis[mod1(i, 16)] - coords[1, k])^2 +
+            (axis[cld(i, 16)] - coords[2, k])^2) / (2 * 0.4^2)) for i in 1:m, k in 1:n]
+        v = T.(cos.(1:m))
+        b = device(v)
+        tol = T === Float32 ? 2e-5 : 1e-11
+        for k in 1:n
+            x = device(T.((1:n) .== k))
+            @test Array(mul!(similar(b), A, x)) ≈ D[:, k] rtol=tol
+        end
+        z = Array(mul!(similar(b, n), A', b))
+        @test z ≈ D' * v rtol=tol
+        x = T.(sin.(1:n))
+        @test dot(Array(mul!(similar(b), A, device(x))), v) ≈ dot(x, z) atol=tol
+        W = T.(range(0.5, 1; length=m))
+        B = Matrix{T}(I, n, n)
+        B[1, end] = T(-0.5)
+        B[:, 3] .= 0
+        fit(limit) = S.Calibration.prepare_weighted_fit(dm, device(W), device(B);
+            representation=(choice, costs), rtol=tol, max_iterations=limit)
+        p = fit(50)
+        work = C.allocate_workspace(p)
+        out = C.allocate_result(p)
+        fill!(out.commands, T(9))
+        fill!(state.separable_tmp, T(NaN))
+        invalid = merge(work, (; forward=(vec(state.separable_x),)))
+        saved = copy(state.separable_x)
+        @test_throws ArgumentError C.process!(out, invalid, p, b)
+        @test state.separable_x == saved
+        @test_throws ArgumentError C.process!(out, fit(1), b)
+        @test Array(out.commands) == fill(T(9), n)
+        G = W .* (D * B)
+        ref = B * ((G' * G + I) \ (G' * (W .* v)))
+        for sign in (1, -1)
+            fill!(out.commands, T(NaN))
+            C.process!(out, work, p, device(sign * v))
+            @test Array(out.commands) ≈ sign * ref rtol=20tol
+        end
+        @test all(isnan, Array(state.separable_tmp))
+    end
+end
+
 function exercise(device, selector)
+    weighted_grid(device, selector)
     @testset "Analytic Zernike $T" for T in (Float32, Float64)
         tel = Telescope(resolution=16, diameter=8, central_obstruction=0.2, T=T, backend=selector)
         # SPECULA radial (4,2), without angular or RMS normalization.
