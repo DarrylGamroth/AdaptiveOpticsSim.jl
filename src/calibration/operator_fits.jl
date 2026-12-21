@@ -21,6 +21,13 @@ function prepare_influence_correction(measure!, dm::DeformableMirror, commands::
     end
     method = R.StreamedCorrection(; rtol, max_rank)
     plan = AdaptiveOpticsCalibration.prepare(method, (state.modes, local_correction, commands))
+    return _acquire_influence_correction!(measure!, dm, plan)
+end
+
+# The paired CPU replay also supplies a plan prepared from actuator panels.
+# Keep one owner of physical staging, realization checks and restoration.
+function _acquire_influence_correction!(measure!, dm, plan)
+    state = dm.state
     saved = map(copy, (state.coefs, state.actuator_coefs, state.opd))
     function read_pair!(out, j, sign)
         if plan.commands isa AbstractMatrix
@@ -36,7 +43,7 @@ function prepare_influence_correction(measure!, dm::DeformableMirror, commands::
     end
     try
         fit = AdaptiveOpticsCalibration.process(plan, read_pair!)
-        return AdaptiveOpticsCalibration.prepare(R.ResidualAction(), fit)
+        return AdaptiveOpticsCalibration.prepare(_AOC_RECONSTRUCTORS.ResidualAction(), fit)
     finally
         copyto!(state.coefs, saved[1])
         copyto!(state.actuator_coefs, saved[2])
