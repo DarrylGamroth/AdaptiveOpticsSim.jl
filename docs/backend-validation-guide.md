@@ -1699,3 +1699,82 @@ adjoint model products. Partial KL could also avoid materializing
 columns when both actions are needed. Their rank, batching, storage and
 reuse patterns differ from this solve. Defer extending those AOS paths
 until separate parity and complete-workload comparisons are available.
+
+### WP34 Shack–Hartmann occupancy
+
+A compact batch can omit invalid lenslets only while its prepared layout
+is current. Restore the full detector mosaic, including zero optical samples
+at invalid lenslets, before applying detector background and noise. Evaluate
+the complete command-to-detector path at both WP31 samplings. Time setup
+and FFTs separately and retain the full-grid implementation unless a
+repeatable complete-frame advantage justifies changing it.
+
+Use the WP32 host and software environment with AOS 5f26a388,
+registered AOC 0.18.9 (3a48b621), FFTW.jl 1.10.0 and housekeeping
+CPUs 12 and 14 for the series. Work began in a clean checkout at 06fdbaaf on
+`codex/sh-occupancy` in `rtc-main/aos-sh`. Run sequentially with
+cooperative CUDA synchronization for the trial and final wait.
+
+```sh
+for b in cpu cuda; do
+    AOS_BLOCKING_WAIT=0 OPENBLAS_NUM_THREADS=1 taskset -c 14 julia --startup-file=no -t1 --project=env benchmarks/lenslet_batches.jl "$b" "benchmarks/results/wp34-$b.csv"
+done
+```
+
+The fixture uses the WP31 16×16 lenslet plant, both pupil samplings,
+the same extrapolation and command scatter, a factored physical mirror,
+one natural guide star and unbinned detector acquisition. Reprepare after
+each mask change. The tests reject the old layout, poison the destinations,
+change commands, compare every pixel with the production frame and check
+the full mosaic again with dark current and seeded read noise. Invalid
+optical pixels stay zero and the detector still samples them.
+
+Both trial paths use the same packing and cell-overlap sampler. The full
+batch packs zeros for invalid lenslets. The compact batch uses a list of
+valid column-major indices and a reverse lookup during mosaic assembly.
+The original production algorithm is timed alongside each trial. Compare
+against that reference before drawing conclusions about deployment.
+Each row reports 101 complete frames and medians for six stages within
+31 separate instrumented frames. CPU stamps are host times. CUDA stamps
+are same-stream event intervals, including submission gaps. The final host
+wait is separate. All durations in these tables are in microseconds.
+
+Plant setup is a second construction. Batch setup covers preparation of
+the extra arrays, lookup and FFT plan on an existing layout. Peak storage
+here counts live microlens workspace arrays and the extra batch arrays
+coexisting in a replay. Laser and grouped-source counts are subsets of
+the original workspace. The scope excludes shared plant and detector
+arrays, validation copies, FFT library scratch and allocator reserves.
+
+The [CPU sweep](../benchmarks/results/wp34-cpu.csv) matched the
+production frame exactly in all 24 cases with zero warmed frame
+allocations. Both precisions and samplings put the observed change
+in preference between 31 and 216 active lenslets. With 22 pixels per
+lenslet in Float32, compact versus production medians were 504 versus
+1413 µs at 31, 2207 versus 1926 µs at 216 and 2544 versus 1992 µs at
+256. At 31 the experimental full FFT took 934 µs and the compact FFT
+111 µs. Mosaic assembly still took 213 µs in the compact case.
+
+The [CUDA sweep](../benchmarks/results/wp34-cuda.csv) also reproduced
+all 24 frames exactly. At 22 pixels in Float32 the sparse compact
+median was 73.8 µs against 92.2 µs in production. The stream interval
+was 70.7 µs and the final host wait 6.6 µs. They overlap. At 216 valid
+lenslets compact took 98.8 µs against 96.1 µs. For Float64 at high
+occupancy the trial's cooperative wait inside assembly stretched that
+event interval to about 7.6 ms before detector submission. Production
+uses a blocking wait there. Do not use this difference to estimate
+kernel speed or a crossover. The harness supports
+`AOS_BLOCKING_WAIT=1` for a future matched comparison. CUDA data
+precede the setup warmup adjustment and include 4192–4832 host bytes
+and 24–48 device bytes per trial frame. Allocation-free CUDA execution
+remains unproven.
+
+Keep the current full-grid implementation. Sparse layouts merit a
+separate matched comparison before selecting a threshold. Only one
+sparse pattern was tested. At 22 pixels in Float32 the original
+12,951,860 bytes include 6,443,024 for grouped sources and four for
+laser arrays. The compact replay at 31 adds 482,424 bytes while the
+full batch adds 3,969,024. No laser savings of consequence are available
+here. A single-source fixture cannot establish that the shared workspace
+can omit grouped storage for all future preparations. Keep those
+allocations at setup and leave graph ownership unchanged.
