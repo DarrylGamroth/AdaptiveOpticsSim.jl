@@ -578,6 +578,34 @@ function allocate_device_array(
     end
 end
 
+const _measure_ffts = ScopedValue(false)
+
+"""
+    Backends.with_measured_ffts(f)
+
+Run `f()` with measured planning for newly prepared AOS dense complex CPU
+FFTs on non-Apple FFTW hosts. Wrap preparation of a reusable model or graph.
+Plans remain usable outside the scope. Tasks created inside inherit the
+setting. Existing plans, other providers and FFTW thread counts are unchanged.
+
+Search uses temporary storage and can be expensive. FFTW retains its usual
+process-wide wisdom, so later estimates may reuse measured decompositions.
+Neither bitwise reproducibility nor faster execution is guaranteed.
+"""
+with_measured_ffts(f) = with(f, _measure_ffts => true)
+
+# MEASURE can destroy its input. Plan on disposable storage only when the
+# execution array has the same alignment class (including wrapped arrays).
+function _plan_cpu_fft!(estimate, measure, buffer, dims)
+    if !Sys.isapple() && FFTW.fftw_provider == "fftw" && _measure_ffts[]
+        scratch = similar(buffer)
+        if FFTW.alignment_of(scratch) == FFTW.alignment_of(buffer)
+            return measure(scratch, dims)
+        end
+    end
+    return estimate(buffer, dims)
+end
+
 # Keep the default CPU FFT provider explicit. Optional provider extensions may
 # add more-specific methods for ordinary Arrays; accelerator arrays continue to
 # use their backend's AbstractFFTs dispatch.
@@ -601,7 +629,7 @@ end
 
 function plan_fft_backend!(buffer::Array{T,N}, dims) where {
     T<:Union{ComplexF32,ComplexF64},N}
-    return _plan_fftw_fft!(buffer, dims)
+    return _plan_cpu_fft!(_plan_fftw_fft!, plan_repeated_fft_backend!, buffer, dims)
 end
 
 function plan_ifft_backend!(buffer::Array{T,N}) where {
@@ -612,7 +640,7 @@ end
 function plan_ifft_backend!(buffer::Array{T,N}, dims) where {
     T<:Union{ComplexF32,ComplexF64},N}
     scale = one(real(T)) / _fft_region_length(buffer, dims)
-    return scale * _plan_fftw_bfft!(buffer, dims)
+    return scale * _plan_cpu_fft!(_plan_fftw_bfft!, plan_repeated_bfft_backend!, buffer, dims)
 end
 
 function plan_bfft_backend!(buffer::Array{T,N}) where {
@@ -622,7 +650,7 @@ end
 
 function plan_bfft_backend!(buffer::Array{T,N}, dims) where {
     T<:Union{ComplexF32,ComplexF64},N}
-    return _plan_fftw_bfft!(buffer, dims)
+    return _plan_cpu_fft!(_plan_fftw_bfft!, plan_repeated_bfft_backend!, buffer, dims)
 end
 
 plan_fft_backend!(buffer) = plan_fft!(buffer)

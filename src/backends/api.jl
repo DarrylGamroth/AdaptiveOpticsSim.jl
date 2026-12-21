@@ -1,6 +1,7 @@
 export CPUBackend, CUDABackend, AMDGPUBackend, MetalBackend
 export AbstractArrayBackend, backend, compute_device
 
+public with_measured_ffts
 public AbstractComputeDevice, HostComputeDevice, AcceleratorComputeDevice
 public compute_device_backend, compute_device_identifier
 public AbstractComputeDeviceAvailability, ComputeDeviceAvailable

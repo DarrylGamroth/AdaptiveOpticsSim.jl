@@ -8,6 +8,7 @@ domains that define their physical meaning.
 module Backends
 
 using AbstractFFTs
+using Base.ScopedValues: ScopedValue, with
 import FFTW
 using FixedSizeArrays: FixedSizeArray, FixedSizeArrayDefault, FixedSizeVector
 using KernelAbstractions

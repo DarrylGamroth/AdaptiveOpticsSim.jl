@@ -72,7 +72,7 @@ const TEST_SUITE_SPECS = (
         fixtures=("spectral_synthesis_range.jl",)),
     TestSuiteSpec("output-snapshot", "testsets/output_snapshot.jl"),
     TestSuiteSpec("prepared-optics-ownership",
-        "testsets/prepared_optics_ownership.jl"),
+        "testsets/prepared_optics_ownership.jl", "testsets/fft_planning.jl"),
     TestSuiteSpec("core-optics", "testsets/core_optics.jl", "test_measured_influences.jl";
         fixtures=("reviewed_supported_api.jl",)),
     TestSuiteSpec("coronagraphy", "testsets/coronagraphy.jl";
