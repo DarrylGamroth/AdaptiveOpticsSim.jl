@@ -77,9 +77,6 @@ function prepare_rtc_projection_fixture()
             command_limits=(Float32[-1, -2, -3, 0, -4], Float32[1, 2, 2, 1, 2]),
             slew_limit=nothing,
             initial_current=zeros(Float32, 5),
-            quantization_origin=nothing,
-            quantization_step=nothing,
-            dither_seed=nothing,
         ),
     )
     pdm_to_vdm_prepared = prepare_algorithm(
