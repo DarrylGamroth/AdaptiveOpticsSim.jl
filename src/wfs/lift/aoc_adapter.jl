@@ -15,10 +15,11 @@ end
 struct LiFTForwardModelWorkspace{
     T<:AbstractFloat,
     W<:LiFTForwardWorkspace,
-    O<:AbstractMatrix{T},
+    O<:AbstractMatrix{T}, B,
 }
     forward::W
     opd::O
+    modal::B
 end
 
 @inline _require_lift_calibration_backend(::CPUBackend) = nothing
@@ -92,7 +93,7 @@ function PhaseRetrieval.LiFTSpecification(forward::PreparedLiFTForward,
 end
 
 @inline PhaseRetrieval.coefficient_count(model::LiFTForwardModel) =
-    size(model.plan.basis, 3)
+    _lift_modes(model.plan.basis)
 
 @inline PhaseRetrieval.observation_axes(model::LiFTForwardModel) =
     map(Base.OneTo, model.plan.observation_contract.rate_metadata.dimensions)
@@ -103,7 +104,10 @@ function PhaseRetrieval.allocate_model_workspace(model::LiFTForwardModel)
         size(plan.pupil_amplitude, 1), plan.focal_resolution,
         plan.zero_padding, plan.object_kernel, plan.mapping)
     opd = similar(plan.pupil_amplitude)
-    return LiFTForwardModelWorkspace(forward, opd)
+    b = plan.basis
+    modal = b isa AbstractArray{<:Any,3} ? nothing :
+        (unit=similar(opd, _lift_modes(b)), work=_modal_work(b))
+    return LiFTForwardModelWorkspace(forward, opd, modal)
 end
 
 function PhaseRetrieval.allocate_photon_rate(model::LiFTForwardModel{T}) where {T}
@@ -112,10 +116,18 @@ function PhaseRetrieval.allocate_photon_rate(model::LiFTForwardModel{T}) where {
     return similar(plan.pupil_amplitude, T, dimensions...)
 end
 
+_lift_modal_arrays(::Nothing) = ()
+_lift_modal_arrays(b) = isnothing(b.work) ? (b.unit,) : (b.unit, values(b.work)...)
+
 @inline function _aos_lift_model_workspace!(model::LiFTForwardModel,
     workspace::LiFTForwardModelWorkspace)
     _require_lift_forward_workspace(model.plan, workspace.forward)
     _require_lift_forward_input(model.plan, workspace.opd)
+    arrays = _lift_modal_arrays(workspace.modal)
+    (_wfs_any_alias(arrays) || _wfs_any_cross_alias(arrays,
+        (workspace.opd, _lift_forward_plan_arrays(model.plan)...)) ||
+        any(v -> _lift_mightalias_forward_workspace(v, workspace.forward), arrays)) &&
+        throw(InvalidConfiguration("LiFT modal scratch overlaps physical storage"))
     (_wfs_mightalias_any(workspace.opd,
         _lift_forward_plan_arrays(model.plan)) ||
         _lift_mightalias_forward_workspace(workspace.opd,
@@ -132,13 +144,14 @@ end
     plan_arrays = _lift_forward_plan_arrays(model.plan)
     _wfs_mightalias_any(coefficients, plan_arrays) && throw(
         InvalidConfiguration("AdaptiveOpticsCalibration LiFT coefficients must not alias physical-plan storage"))
-    (Base.mightalias(coefficients, workspace.opd) ||
+    (_wfs_mightalias_any(coefficients, _lift_modal_arrays(workspace.modal)) ||
+        Base.mightalias(coefficients, workspace.opd) ||
         _lift_mightalias_forward_workspace(coefficients,
             workspace.forward)) && throw(
         InvalidConfiguration("AdaptiveOpticsCalibration LiFT coefficients must not alias physical-model scratch"))
     plan = model.plan
     lift_basis_expansion!(workspace.opd, plan.basis, coefficients,
-        plan.pupil_mask)
+        plan.pupil_mask, workspace.modal)
     @. workspace.opd += plan.diversity_opd
     return workspace.opd
 end
@@ -154,7 +167,8 @@ end
         InvalidConfiguration("AdaptiveOpticsCalibration LiFT photon-rate output must use the AOS forward backend"))
     compute_device(out) == compute_device(model.plan.pupil_amplitude) || throw(
         InvalidConfiguration("AdaptiveOpticsCalibration LiFT photon-rate output must occupy the AOS forward compute device"))
-    (Base.mightalias(out, workspace.opd) ||
+    (_wfs_mightalias_any(out, _lift_modal_arrays(workspace.modal)) ||
+        Base.mightalias(out, workspace.opd) ||
         _lift_mightalias_forward_workspace(out, workspace.forward)) && throw(
         InvalidConfiguration("AdaptiveOpticsCalibration LiFT photon-rate output must not alias model scratch"))
     _wfs_mightalias_any(out, _lift_forward_plan_arrays(model.plan)) && throw(
@@ -195,7 +209,8 @@ function PhaseRetrieval.analytic_photon_rate_jacobian!(jacobian::AbstractMatrix{
     plan_arrays = _lift_forward_plan_arrays(model.plan)
     _wfs_mightalias_any(jacobian, plan_arrays) && throw(InvalidConfiguration(
         "AdaptiveOpticsCalibration LiFT Jacobian must not alias physical-plan storage"))
-    (Base.mightalias(jacobian, workspace.opd) ||
+    (_wfs_mightalias_any(jacobian, _lift_modal_arrays(workspace.modal)) ||
+        Base.mightalias(jacobian, workspace.opd) ||
         _lift_mightalias_forward_workspace(jacobian,
             workspace.forward)) && throw(
         InvalidConfiguration("AdaptiveOpticsCalibration LiFT Jacobian must not alias physical-model scratch"))
@@ -217,7 +232,7 @@ function PhaseRetrieval.analytic_photon_rate_jacobian!(jacobian::AbstractMatrix{
     wavenumber = T(2 * pi) / plan.wavelength_m
     @inbounds for (column, mode_index) in enumerate(mode_indices)
         lift_scaled_basis_mode!(forward.amplitude_buffer, plan.pupil_amplitude,
-            plan.basis, mode_index, amplitude_scale)
+            plan.basis, mode_index, amplitude_scale, workspace.modal)
         focal_field_from_opd!(forward.mode_buffer, plan, forward,
             forward.amplitude_buffer, workspace.opd)
         field_derivative!(forward.optical_rate_buffer, forward.mode_buffer,
@@ -254,4 +269,28 @@ function prepare_lift_step(forward::PreparedLiFTForward, coefficients, modes, va
     method = PhaseRetrieval.LiFTStep(; rtol, max_iterations, damping)
     return AdaptiveOpticsCalibration.prepare(method,
         (LiFTForwardModel(forward), coefficients, modes, variance))
+end
+
+_modal_work(b) = nothing
+_modal_work(b::_LiftComposition) = AdaptiveOpticsCalibration.allocate_workspace(b)
+_modal_apply!(y, b, x, ::Nothing) = mul!(y, b, x)
+_modal_apply!(y, b::_LiftComposition, x, w::NamedTuple) =
+    AdaptiveOpticsCalibration.process!(y, w, b, x)
+
+lift_basis_expansion!(out, b, x, pupil, ::Nothing) = lift_basis_expansion!(out, b, x, pupil)
+lift_scaled_basis_mode!(out, amp, b, j, scale, ::Nothing) =
+    lift_scaled_basis_mode!(out, amp, b, j, scale)
+
+function lift_basis_expansion!(out, b, x, pupil, w::NamedTuple)
+    _modal_apply!(vec(out), b, x, w.work)
+    out .*= pupil
+    return out
+end
+
+function lift_scaled_basis_mode!(out, amp, b, j, scale, w::NamedTuple)
+    fill!(w.unit, zero(eltype(out)))
+    view(w.unit, j:j) .= one(eltype(out))
+    _modal_apply!(vec(out), b, w.unit, w.work)
+    @. out *= amp * scale
+    return out
 end

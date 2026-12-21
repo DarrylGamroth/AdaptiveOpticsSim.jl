@@ -134,3 +134,5 @@ export GaussianFiberMode, StepIndexFiber, SampledFiberModes, FiberArray, Photoni
 export FiberAmplitudes, prepare_fiber_coupling, fiber_output, couple!, modal_amplitudes, modal_power!
 export prepare_vortex_fiber_nulling
 public LPMode, lp_modes
+
+public prepare_zernike_map

@@ -313,6 +313,21 @@ end
             :lift_column_convolution_kernel!)
         @test ka_separable_convolution == scalar_separable_convolution
 
+        ztel = Telescope(; resolution=8, diameter=8.0)
+        zbasis = ZernikeOpticBasis([2, 4, 7])
+        zmap = AdaptiveOpticsSim.Optics.prepare_zernike_map(ztel, zbasis; cached=[2])
+        zdense = ModalControllableOptic(ztel, zbasis).state.modes
+        for transposed in (false, true)
+            source = transposed ? ones(64) : [0.5, -0.2, 0.7]
+            reference = (transposed ? zdense' : zdense) * source
+            observed = similar(reference)
+            AdaptiveOpticsSim.Backends.launch_kernel!(KA_CPU_STYLE,
+                AdaptiveOpticsSim.Optics._zernike_kernel!, observed, source, zmap.polar,
+                zmap.orders, zmap.normalization, zmap.cache, transposed; ndrange=length(observed))
+            @test ka_cpu_close(observed, reference)
+        end
+        mark_ka_cpu_kernel!(:_zernike_kernel!)
+
         modal_modes = reshape(collect(1.0:8.0), 4, 2)
         modal_coefs = [0.25, -0.5]
         modal_one = zeros(4)

@@ -3,6 +3,7 @@ module OperatorCalibrationTests
 using Test, LinearAlgebra
 import AdaptiveOpticsCalibration as C
 import AdaptiveOpticsSim as S
+import KernelAbstractions as KA
 using AdaptiveOpticsSim.Optics
 using AdaptiveOpticsSim.Calibration
 using AdaptiveOpticsSim.WavefrontSensors: WFSMeasurement, measurement_storage
@@ -12,6 +13,49 @@ const MB = C.ModalBases
 const IM = C.InteractionMatrices
 
 function exercise(device, selector)
+    @testset "Analytic Zernike $T" for T in (Float32, Float64)
+        tel = Telescope(resolution=16, diameter=8, central_obstruction=0.2, T=T, backend=selector)
+        # SPECULA radial (4,2), without angular or RMS normalization.
+        @test [S.Optics._radial_jacobi(r, 4, 2) for r in T[0,0.25,0.5,0.75,1]] ≈
+            T[0,-0.171875,-0.5,-0.421875,1]
+        for normalize_modes in (false, true)
+            basis = ZernikeOpticBasis([1, 3, 5, 6, 9, 12]; scale=-1.5, normalize_modes)
+            sampled = ModalControllableOptic(tel, basis; T=T, backend=selector)
+            Z = Array(sampled.state.modes)
+            x = T[1,-1,2,0.5,0.1,-2]
+            y = T[cos(i/7) for i in 1:256]
+            for cached in (Int[], [3, 2], collect(1:6))
+                z = S.Optics.prepare_zernike_map(tel, basis; cached)
+                optic = ModalControllableOptic(tel, z)
+                copyto!(optic.state.coefs, x)
+                update_surface!(optic)
+                @test vec(Array(optic.state.opd)) ≈ Z*x rtol=100eps(T)
+                v = device(similar(x))
+                @test Array(mul!(v, z', device(y))) ≈ Z'*y rtol=250eps(T)
+                @test size(z.cache, 2) == length(cached)
+                @test_throws S.InvalidConfiguration mul!(view(z.polar, :, 1), z, v)
+            end
+            @test_throws S.InvalidConfiguration S.Optics.prepare_zernike_map(tel, basis; cached=[1,1])
+            analytic = S.Optics.prepare_zernike_map(tel, basis)
+            other = Telescope(resolution=16, diameter=8, central_obstruction=0.5, T=T, backend=selector)
+            @test_throws S.InvalidConfiguration ModalControllableOptic(other, analytic)
+            src = Source(; band=:I, magnitude=0, T)
+            W = S.WavefrontSensors
+            coeffs = device(T(1e-8).*x)
+            function derivative(b)
+                forward = W.prepare_lift_forward_model(tel, src, b, device(zeros(T,16,16));
+                    diversity_opd=device(zeros(T,16,16)))
+                return W._freeze_derivative(forward, coeffs, [4,2])
+            end
+            lazy, rate = derivative(analytic)
+            dense, expected = derivative(device(reshape(Z, 16, 16, 6)))
+            @test Array(rate) ≈ Array(expected) rtol=250eps(T)
+            q = device(T[0.4,-0.2])
+            field(b) = W._fourier_map(b, Val(:field))
+            product(b) = Array(mul!(similar(q, size(field(b), 1)), field(b), q))
+            @test product(lazy) ≈ product(dense) rtol=250eps(T)
+        end
+    end
     @testset "Analytic influence and streamed acquisition ($selector)" begin
         T = Float32
         tel = Telescope(resolution=16, diameter=8, central_obstruction=0.0,
@@ -60,6 +104,23 @@ function exercise(device, selector)
         @test approx[support, :] * approx[support, :]' ≈ modes * modes' rtol=2f-4
         @test Array(C.process(partial.synthesis, device(x[1:2]))) ≈ approx * x[1:2] rtol=1f-5
         @test partial.relative_residual <= 2f-4
+        O = C.OpticalGains
+        mask = Complex{T}[cis(i*j/7) for i in 1:16, j in 1:16]
+        frame = T[1+mod(i+j*j,7) for i in 1:16, j in 1:16]
+        sensing = O.GainSensing(1f-9)
+        gains = S.Calibration.prepare_spectral_gains(device(mask), partial.synthesis, device(frame);
+            block_size=1, cached=[2], method=sensing)
+        dense_gains = C.prepare(sensing, O.GainSensingSpecification(mask, reshape(approx,16,16,2), frame))
+        @test Array(C.process(gains, O.GainSensingInputs(device(reverse(frame)))).optical_gains) ≈
+            C.process(dense_gains, O.GainSensingInputs(reverse(frame))).optical_gains rtol=5f-5
+        @test Array(C.process(partial.synthesis', samples)) ≈ approx' * v rtol=5f-5
+        src = Source(; band=:I, magnitude=0, T)
+        forward(b) = S.WavefrontSensors.prepare_lift_forward_model(tel, src, b,
+            device(zeros(T,16,16)); diversity_opd=device(zeros(T,16,16)))
+        freeze(b) = S.WavefrontSensors._freeze_derivative(forward(b), device(T[1f-8,-2f-8]), [2,1])
+        _, rate = freeze(partial.synthesis)
+        _, sampled = freeze(device(reshape(approx, 16, 16, 2)))
+        @test Array(rate) ≈ Array(sampled) rtol=1f-5
         synthesis = C.prepare(MB.ModalSynthesis(), (M, basis.M2C))
         @test Array(C.process(synthesis, device(x[1:2]))) ≈ D * V * x[1:2] rtol=1f-5
 
@@ -75,6 +136,12 @@ function exercise(device, selector)
         end
         action = C13.prepare_influence_correction(opd!, dm, X; rtol=1f-5, max_rank=2)
         @test count_pairs[] == 8
+        target_device = device === Array ? nothing : C.KernelExecution(nothing, KA.get_backend(cmd))
+        probes = C.prepare(PB.ProbeBlocks(PB.HadamardPushPull(T[4,3,2,1])), target_device)
+        generated = C13.prepare_influence_correction(opd!, dm, probes; rtol=1f-5, max_rank=2)
+        @test Array(C.process(generated, cmd)) ≈ D * x rtol=1f-5
+        @test_throws ErrorException C13.prepare_influence_correction(
+            (dest, mirror) -> error("interrupted"), dm, probes; rtol=1f-5, max_rank=2)
         @test Array(C.process(action, cmd)) ≈ D * x rtol=1f-5
         @test_throws ErrorException C13.prepare_influence_correction(
             (dest, mirror) -> error("interrupted"), dm, X; rtol=1f-5, max_rank=2)
@@ -169,6 +236,11 @@ function exercise(device, selector)
                     calibration_slopes=D * B)
                 scratch = C.allocate_workspace(plan)
                 inverse = folded ? reference.folded : reference.matrix
+                trial = S.Calibration.prepare_projected_reconstruction(M, device(diag(covariance)),
+                    device(nuisance), device(Matrix{T}(I, n, n)); valid=device(Vector(support)),
+                    folded, rtol, command_modes=device(B))
+                @test trial.diagnostics.rank == n
+                @test Array(C.process(trial, signal)) ≈ inverse * disturbed rtol=5f-5
                 estimate = C.allocate_result(plan)
                 @test estimate isa typeof(cmd)
                 fill!(estimate, T(NaN))

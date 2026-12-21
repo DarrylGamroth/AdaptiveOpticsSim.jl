@@ -132,13 +132,71 @@ function prepare_tomographic_commands(prepared, dm::TomographyDMParams{T}, wfs,
     return TomographicCommandAction(plan, fitting, permutation, T(scaling_factor))
 end
 
-function (action::TomographicCommandAction)(slopes::AbstractVector)
-    length(slopes) == length(action.permutation) || throw(DimensionMismatchError("slope count"))
-    compute_device(slopes) == compute_device(action.permutation) ||
-        throw(InvalidConfiguration("slope device mismatch"))
-    phase = AdaptiveOpticsCalibration.process(action.tomography, slopes[action.permutation])
-    fit = AdaptiveOpticsCalibration.process(action.fitting, phase.estimate)
-    commands = -action.scale .* fit.commands
-    all(isfinite, commands) || throw(InvalidConfiguration("nonfinite command"))
-    return (; commands, phase, fit)
+struct CommandWorkspace{A,V,P,F,W,S}
+    owner::A
+    ordered::V
+    phase::P
+    fit::F
+    tomography::W
+    fitting::S
+    commands::V
+end
+
+"""Allocate independent ordered slopes, solver products and scratch for one command action."""
+function allocate_command_workspace(a::TomographicCommandAction)
+    C = AdaptiveOpticsCalibration
+    phase = C.allocate_result(a.tomography)
+    fit = C.allocate_result(a.fitting)
+    return CommandWorkspace(a, similar(a.tomography.variance), phase, fit,
+        C.allocate_workspace(a.tomography), C.allocate_workspace(a.fitting), similar(fit.commands))
+end
+
+"""
+    tomographic_commands!(work, action, slopes)
+
+Overwrite and return the workspace command vector. The workspace owns both
+solver estimates and diagnostics. Supply disjoint slopes on the action device.
+"""
+function tomographic_commands!(w::CommandWorkspace, a::TomographicCommandAction, slopes::AbstractVector)
+    w.owner === a || throw(InvalidConfiguration("wrong command workspace"))
+    length(slopes) == length(a.permutation) || throw(DimensionMismatchError("slope count"))
+    Base.require_one_based_indexing(slopes)
+    compute_device(slopes) == compute_device(a.permutation) && eltype(slopes) === typeof(a.scale) ||
+        throw(InvalidConfiguration("slope representation mismatch"))
+    fourier = hasproperty(w.tomography, :fft) ?
+        (w.tomography.fft.input, w.tomography.fft.output) : ()
+    any(v -> v isa AbstractArray && Base.mightalias(slopes, v),
+        (w.ordered, w.phase.estimate, w.fit.commands, w.commands, values(w.fitting)...,
+            values(w.tomography)..., fourier...)) &&
+        throw(InvalidConfiguration("slopes overlap command scratch"))
+    w.ordered .= view(slopes, a.permutation)
+    AdaptiveOpticsCalibration.process!(w.phase, w.tomography, a.tomography, w.ordered)
+    AdaptiveOpticsCalibration.process!(w.fit, w.fitting, a.fitting, w.phase.estimate)
+    w.commands .= (-a.scale) .* w.fit.commands
+    all(isfinite, w.commands) || throw(InvalidConfiguration("nonfinite command"))
+    return w.commands
+end
+
+function (a::TomographicCommandAction)(slopes::AbstractVector)
+    w = allocate_command_workspace(a)
+    tomographic_commands!(w, a, slopes)
+    return (; w.commands, w.phase, w.fit)
+end
+
+"""
+    materialize_command_matrix(action)
+
+Fit a dense command matrix one ordered slope impulse at a time. Iterative
+stopping makes this an approximation. Check held-out slopes before reuse.
+"""
+function materialize_command_matrix(a::TomographicCommandAction)
+    w = allocate_command_workspace(a)
+    slopes = similar(w.ordered)
+    matrix = similar(slopes, length(w.commands), length(slopes))
+    for i in eachindex(slopes)
+        fill!(slopes, zero(eltype(slopes)))
+        view(slopes, i:i) .= one(eltype(slopes))
+        copyto!(view(matrix, :, i), tomographic_commands!(w, a, slopes))
+    end
+    return matrix
 end

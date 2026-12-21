@@ -6,10 +6,11 @@ writes the full mirror OPD in metres in column-major order. The applied
 actuator values must equal the prescribed signed perturbations. Mirror
 buffers are restored on all exits. The returned plan borrows its geometry.
 """
-function prepare_influence_correction(measure!, dm::DeformableMirror, commands::AbstractMatrix;
+function prepare_influence_correction(measure!, dm::DeformableMirror, commands::Union{AbstractMatrix,AdaptiveOpticsCalibration.ProbeBases.ProbeBlockPlan};
         rtol, max_rank, local_correction=nothing)
     state = dm.state
-    compute_device(commands) == compute_device(state.coefs) ||
+    prototype = commands isa AbstractMatrix ? commands : first(commands.data)
+    compute_device(prototype) == compute_device(state.coefs) ||
         throw(InvalidConfiguration("probe device mismatch"))
     R = _AOC_RECONSTRUCTORS
     if !isnothing(local_correction)
@@ -22,7 +23,11 @@ function prepare_influence_correction(measure!, dm::DeformableMirror, commands::
     plan = AdaptiveOpticsCalibration.prepare(method, (state.modes, local_correction, commands))
     saved = map(copy, (state.coefs, state.actuator_coefs, state.opd))
     function read_pair!(out, j, sign)
-        state.coefs .= sign .* view(plan.commands, :, j)
+        if plan.commands isa AbstractMatrix
+            state.coefs .= sign .* view(plan.commands, :, j)
+        else
+            AdaptiveOpticsCalibration.process!(state.coefs, plan.commands, sign == 1 ? 2j-1 : 2j)
+        end
         update_surface!(dm)
         state.actuator_coefs == state.coefs ||
             throw(InvalidConfiguration("probe changed by actuator model"))
@@ -137,4 +142,18 @@ function estimate_registration(measure!, observed!, tel::Telescope, dm::Deformab
     end
     estimate = AdaptiveOpticsCalibration.process(plan, read_block!)
     return (; estimate, field_order=fields, field_units=units)
+end
+
+"""
+    prepare_spectral_gains(mask, modes, reference; block_size, cached=Int[], method)
+
+Pass an aligned, dimensionless physical mode map or partial KL synthesis
+and a complete reference frame to AOC. Mask, modes and frames share the
+same even square sampling and device. Keep the borrowed modes fixed.
+"""
+function prepare_spectral_gains(mask, modes, reference; block_size, cached=Int[],
+        method=AdaptiveOpticsCalibration.OpticalGains.GainSensing())
+    C = AdaptiveOpticsCalibration
+    sensing = C.OpticalGains.SpectralGainSensing(; block_size, cached, method)
+    return C.prepare(sensing, (mask, modes, reference))
 end

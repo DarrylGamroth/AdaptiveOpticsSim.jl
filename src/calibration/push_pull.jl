@@ -237,3 +237,19 @@ function prepare_influence_correction(dm::DeformableMirror, commands::AbstractMa
     fitted = AdaptiveOpticsCalibration.process(plan, (commands, wavefronts))
     return AdaptiveOpticsCalibration.prepare(R.ResidualAction(), fitted)
 end
+
+"""
+    prepare_projected_reconstruction(response, variances, nuisance, trial;
+        valid, rtol, scale=nothing, folded=false, command_modes=nothing)
+
+Use backend arrays and a real response operator in measurement-by-command
+order. Supply the unsuppressed whitened spectral scale for a restricted
+trial. See AOC ProjectedTrial for rank and coupling diagnostics.
+"""
+function prepare_projected_reconstruction(response::AbstractMatrix, variances::AbstractVector,
+        nuisance::AbstractMatrix, trial::AbstractMatrix; valid, rtol, scale=nothing,
+        folded=false, command_modes=nothing)
+    R = _AOC_RECONSTRUCTORS
+    spec = R.ProjectedTrial(response, variances, nuisance, trial; valid, scale, command_modes)
+    return AdaptiveOpticsCalibration.prepare(R.ProjectedAction(; rtol, folded), spec)
+end

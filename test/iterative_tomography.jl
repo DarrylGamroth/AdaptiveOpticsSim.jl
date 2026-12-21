@@ -54,6 +54,7 @@ function exercise(device, build_backend)
         dense = build_reconstructor(method, physical..., dm)
         opts = (; build_backend, rtol=1e-9, max_iterations=80)
         prepared = TM.prepare_tomographic_reconstruction(method, physical...; opts...)
+        fused = TM.prepare_tomographic_reconstruction(method, physical...; opts..., fit_action=:fused)
         plan = prepared.plan
         @test prepared.grid_mask == dense.grid_mask
         @test issparse(plan.projection)
@@ -72,6 +73,16 @@ function exercise(device, build_backend)
         inputs = (method, atmosphere, asterism, aligned.wfs, tomography)
         regular = TM.prepare_tomographic_reconstruction(inputs...; opts..., fft_covariance=true, preconditioner_block=4)
         direct = TM.prepare_tomographic_reconstruction(inputs...; opts...)
+        @test_throws ArgumentError TM.prepare_tomographic_reconstruction(inputs...; opts...,
+            fft_covariance=true, fit_action=:fft)
+        matched = TomographyParams(n_fit_src=2, fov_optimization_arcsec=2.0,
+            fit_src_height_m=TM.lgs_height_m(asterism, atmosphere))
+        args = (method, atmosphere, asterism, aligned.wfs, matched)
+        fft_fit = TM.prepare_tomographic_reconstruction(args...; opts...,
+            fft_covariance=true, fit_action=:fft)
+        plain = TM.prepare_tomographic_reconstruction(args...; opts...)
+        @test Array(C.process(fft_fit.plan, device(signal)).estimate) ≈
+            Array(C.process(plain.plan, device(signal)).estimate) rtol=2e-6
         grid_result = C.process(regular.plan, device(signal))
         @test grid_result.relative_residual <= opts.rtol
         @test Array(grid_result.estimate) ≈ Array(C.process(direct.plan, device(signal)).estimate) rtol=2e-6
@@ -97,9 +108,19 @@ function exercise(device, build_backend)
         for order in (SimulationSlopes(), InterleavedSlopes(), InvertedSlopes())
             reference = assemble_reconstructor_and_fitting(dense, dm; slope_order=order)
             fit = C.Reconstructors.IterativeFit(rtol=1e-9, max_iterations=40)
-            action = TM.prepare_tomographic_commands(prepared, dm, wfs, fit;
+            action = TM.prepare_tomographic_commands(fused, dm, wfs, fit;
                 slope_order=order, build_backend)
             output = action(device(signal))
+            work = TM.allocate_command_workspace(action)
+            @test_throws S.InvalidConfiguration TM.tomographic_commands!(work, action, work.ordered)
+            @test TM.tomographic_commands!(work, action, device(-signal)) === work.commands
+            @test Array(work.commands) ≈ -Array(output.commands) rtol=2e-6
+            @test Array(TM.tomographic_commands!(work, action, device(signal))) ≈
+                reference.matrix * signal rtol=2e-6
+            if order isa SimulationSlopes
+                matrix = TM.materialize_command_matrix(action)
+                @test Array(matrix) * signal ≈ Array(output.commands) rtol=2e-6
+            end
             @test output.fit.relative_residual <= 1e-9
             @test Array(output.commands) ≈ reference.matrix * signal rtol=2e-6
         end

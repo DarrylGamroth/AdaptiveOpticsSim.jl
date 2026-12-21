@@ -211,3 +211,15 @@
 #   before execution. Keep dense defaults and graph execution unchanged.
 # - Record paired revisions, environment, rank, residuals, memory and
 #   synchronized CPU/CUDA timings. Separate scientific from runtime claims.
+
+# WP19–24 calibration integration
+# - Accept lazy mode maps for physical LiFT and EFC. Compare both products
+#   and analytic Zernikes with sampled optics and check mode conventions.
+# - Validate signed acquisition against the applied commands and restore
+#   mirror buffers on failure. Keep calibration ownership in AOC.
+# - Test complete tomography from ordered slopes through the scaled command
+#   with reused scratch. Check direct, fused and compatible FFT results.
+# - Exercise spectral gains and projected fits on independent physical inputs.
+#   Report dimensions, rank, residuals, transfers and memory limits.
+# - Run paired CPU and CUDA selectors with scalar indexing disabled on the
+#   CUDA host. Confirm device identity. Keep graph and dense defaults intact.

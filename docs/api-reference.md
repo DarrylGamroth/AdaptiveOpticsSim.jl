@@ -459,6 +459,45 @@ from the dense singular-value cutoff.
   The optional local map supplies known defects. Apply the returned plan
   or its adjoint with AOC. Use independent probes and noise to choose rank.
 
+### Physical operator inputs for WP19–24
+
+Use the paired development checkouts of AOS and AOC for these additions.
+Keep each borrowed mode map fixed for the lifetime of its prepared users.
+
+* Pass `partial_kl_basis(...).synthesis` or a real sample-by-mode matrix
+  to `WavefrontSensors.prepare_lift_forward_model`. The same map supplies
+  full OPD, selected Jacobian columns, directional steps and electric
+  field control. Use dimensionless modes and coefficients in metres.
+* Pass an AOC `ProbeBlocks` plan to the callback form of
+  `Calibration.prepare_influence_correction`. Supply the probe on the
+  mirror device. Signed rows 2j−1 and 2j form one pair.
+* `Optics.prepare_zernike_map(tel, ZernikeOpticBasis(ids); cached=[2,1])`
+  caches column positions 2 and 1. Leave the cache empty to evaluate all
+  modes from polar coordinates. Use `ModalControllableOptic(tel, map)`
+  or apply the map and adjoint with `mul!`. Use the original pupil.
+  The sampled convention orders azimuthal indices from −n to n by twos
+  within each radial order. Normalization centers the masked column using
+  the mean over the pupil and divides by its population standard deviation.
+* Choose `fit_action=:fused` for direct weighted prediction, or
+  `fit_action=:fft` with `fft_covariance=true` when the guide and fit
+  layer scales and orientations agree. After preparing a command action,
+  allocate `work = Tomography.allocate_command_workspace(action)`.
+  `Tomography.tomographic_commands!(work, action, slopes)` returns
+  `work.commands`, overwritten on reuse. Check `work.phase` and `work.fit`
+  for solver diagnostics. `Tomography.materialize_command_matrix(action)`
+  solves once per slope. Validate the resulting approximation on fresh
+  slopes before using dense products.
+* `Calibration.prepare_spectral_gains(mask, modes, reference; block_size,
+  cached=Int[])` accepts a flattened mode matrix or partial KL synthesis.
+  Use an even square grid aligned with the focal mask. Pass an AOC
+  `OpticalGains.GainSensingInputs` with each complete current frame.
+* `Calibration.prepare_projected_reconstruction(response, variances,
+  nuisance, trial; valid, rtol, scale, folded=false, command_modes=nothing)`
+  uses forward and adjoint response products. Supply device arrays in sensor
+  order and a command trial basis in actuator order. For a restricted trial,
+  `scale` is the largest valid whitened singular value before nuisance
+  rejection. Check `plan.diagnostics` and test on independent slopes.
+
 ### Streaming and directional calibration
 
 AOS 0.4.9 adds these opt-in methods with AOC 0.18.5.

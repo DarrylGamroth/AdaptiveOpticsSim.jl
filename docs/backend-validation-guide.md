@@ -355,6 +355,135 @@ illustrate trade-offs for these workloads only.
   representative held-out probes and include peak storage when choosing
   a representation for another workload.
 
+### WP19–24 modal, gain and tomography operators
+
+The clean public worktrees under `wp-calibration` started at AOC
+`f33a6d8bf487a82a80ad821cd1e25b9fe668be4d` and AOS
+`7df3563a558b86adfdd5f28f446f4623b8a726fe` on `codex/wp19-24`. The
+private checkout was excluded. Use a paired Julia environment with both
+development paths. The registered AOC 0.18.5 predates these additions.
+
+Validation ran on `rtc` with Linux x86-64, Ryzen 9 9950X3D, GeForce
+RTX 3080 (10 GiB), Julia 1.13.5, CUDA.jl 6.6.0, CUDA runtime 13.5.0,
+driver 620.70.10 and KernelAbstractions 0.10.9. The environment included
+the test dependencies in both projects. Set `JULIA_NUM_THREADS`,
+`OPENBLAS_NUM_THREADS`, `OMP_NUM_THREADS` and `MKL_NUM_THREADS` to one.
+Use a disposable PoCL cache. Run these from AOS with `env` and `aoc`
+set to absolute paths.
+
+```sh
+julia --startup-file=no --project="$env" test/runtests.jl quality tomography calibration-workflows wfs-lift core-optics ka-cpu
+julia --startup-file=no --project="$env" -e '
+    import CUDA, AdaptiveOpticsSim as S
+    CUDA.allowscalar(false)
+    include("test/iterative_tomography.jl")
+    include("test/operator_calibration.jl")
+    include("test/matrix_free_lift.jl")
+    gpu = S.Calibration.GPUArrayBuildBackend(S.Backends.CUDABackendTag)
+    for (array, backend, build) in ((Array, S.Backends.CPUBackend(), S.Calibration.NativeBuildBackend()),
+                                    (CUDA.CuArray, S.Backends.CUDABackend(), gpu))
+        OperatorCalibrationTests.exercise(array, backend)
+        MatrixFreeLiFTTests.exercise(array, backend)
+        IterativeTomographyTests.exercise(array, build)
+    end'
+for suite in operators tomography gain; do
+    julia --startup-file=no --project="$env" "$aoc/test/cuda/runtests.jl" "$suite"
+done
+julia --startup-file=no --project="$env" "$aoc/benchmark/operator_storage.jl" cuda
+julia --startup-file=no --project="$env" benchmarks/physical_operators.jl cuda
+```
+
+The six AOS CPU selectors passed 3,453 checks, including Aqua and both
+Zernike kernel directions on KA CPU. After adding the pupil mismatch guard
+and direct sampled comparisons, the three focused files passed 312 checks
+on each device. These counts overlap. AOC passed 5,973 CPU checks in
+`Pkg.test()`, the Documenter build and 1,353 CUDA checks with scalar
+indexing disabled. See AOC `MIGRATION.md` for SPECULA input mappings,
+direct equations and comparison limits. No graph capture, AMDGPU or
+hard real-time qualification was performed.
+
+The measurements use warmed medians in µs over three setups and seven synchronized
+applications per variant. The CPU run used logical CPU 10. Each benchmark
+checks numerical agreement outside the timed loop. CPU host allocation
+counters ranged from 0 to 16,560 bytes per call. The following byte counts
+describe explicit array payloads. They exclude the Julia runtime, FFT plans,
+vendor-library work areas, memory pools and benchmark inputs. They give
+scoped storage estimates. Total process or GPU peaks were not measured.
+
+* **WP19.** The existing 256×16 influence response is borrowed. A 16×8
+  Float64 command transform occupies 1,024 bytes. Its action uses 2,176
+  bytes of scratch and avoids a 16,384-byte sampled basis. The sampled
+  product was faster on CPU. Tests propagate partial KL modes and compare
+  both real adjoints and complex fields on sampled and factored optics.
+* **WP20.** For sixteen actuators and rank four, array storage for commands
+  and factors fell from 5,632 to 192 bytes. The streamed fit used 6,304
+  bytes of vector scratch with generated commands and 6,144 with explicit
+  commands. Both read the same response replay. The 16 amplitudes transfer
+  to the host for sorting at setup. Four indices and four inverse energies
+  return to the device. The shared response fixture and final correction
+  factors are excluded.
+* **WP21.** A 32×32 pupil with 16 modes requires 131,072 sampled bytes.
+  The analytic map retained 17,152 bytes, rising to 49,920 with four cached
+  columns or 148,224 with all columns. Setup reads the pupil on the host
+  and uploads coordinates, normalization, orders and selected samples.
+  A fully cached analytic map duplicates metadata. Prefer a sampled
+  matrix when every column will be stored and applied repeatedly.
+* **WP22.** Two aligned guides and two fit directions at the same slant
+  height use 16 slopes and four actuator outputs. All variants include
+  the FFT guide solve, direct PCG acceptance and mirror fit. The fused
+  action eliminates 800 bytes of cross scratch. The FFT fit uses 22,032
+  additional bytes for the weighted spectrum and indices while reusing
+  the solve buffers. The 512-byte dense command map takes 16 impulse
+  solves to construct. Its setup time is incremental to the fused plan.
+  Check held-out slopes because stopping depends on the input. PCG
+  and iterative fitting use host scalar reductions.
+* **WP23.** A two-column real block takes 4,096 bytes on the 16×16 grid.
+  The eight real spectra require 16,384 bytes when fully cached, half the
+  complex reference. The two-column cache consumes 4,096 bytes. Each call normalizes the current frame and computes complex
+  sensitivity ratios. Only scalar reductions require host results.
+* **WP24.** Eight of sixteen orthogonal command directions are retained
+  for 256 measurements. The 17,664-byte factors and validity mask need
+  2,112 bytes of apply scratch. The benchmark supplies the known scale
+  √128 and tests an independent in-span vector plus a constant nuisance.
+  The response is applied column by column on its device. Thin SVDs,
+  whitening and nuisance removal use backend arrays. Rank, scale and
+  adjoint coupling are scalar diagnostics. This trial does not establish
+  accuracy for commands outside the span.
+
+The CUDA columns give the range of two warmed medians with normal CPU
+affinity, after one complete run of both benchmark functions in the same
+Julia process. GPU process samples immediately before and after each run
+showed only that Julia process. An earlier run pinned to one logical CPU
+had roughly 8 ms delays even for a tiny dense product. The modal timing
+remained variable on the shared host. These are workload examples.
+The cause of the delays was not isolated.
+
+| Float64 case | CPU setup | CPU apply | CUDA setup | CUDA apply |
+| --- | ---: | ---: | ---: | ---: |
+| Modal synthesis | 0.02 | 0.28 | 0.21–101 | 58–1,769 |
+| Sampled modal | 0.97 | 0.11 | 13–14 | 10.2 |
+| Explicit probes | 27.7 | 20.5 | 731–743 | 524–531 |
+| Generated probes | 0.35 | 22.0 | 33.2–33.4 | 1,311–1,623 |
+| Sampled Zernike | 375 | 0.76 | 399–764 | 9.77–12.0 |
+| Analytic Zernike | 123 | 88.7 | 136–234 | 70.6–73.0 |
+| Four cached modes | 123 | 72.5 | 142–248 | 61.5–63.5 |
+| Sixteen cached modes | 130 | 18.3 | 152–300 | 9.74–11.3 |
+| Direct fit prediction | 1,576 | 3,443 | 1,690–1,692 | 3,667–3,673 |
+| Fused fit prediction | 1,581 | 3,411 | 1,700–2,403 | 4,309–4,391 |
+| FFT fit prediction | 3,874 | 1,270 | 3,954–4,017 | 3,422–3,462 |
+| Materialized commands | 54,799 | 0.05 | 71,225–71,265 | 16.3–19.0 |
+| No cached gain spectra | 13.8 | 6.76 | 765–773 | 752–753 |
+| Two cached spectra | 14.4 | 5.52 | 759–767 | 599–606 |
+| Eight cached spectra | 14.7 | 1.87 | 772–789 | 183–188 |
+| Trial inverse | 33.0 | 0.24 | 1,256–1,278 | 24.9 |
+
+The held-out command map differed from direct prediction by 1.82 × 10⁻⁹
+on CPU and 1.22 × 10⁻⁹ on CUDA in relative 2-norm. The maximum accepted
+PCG residual was below 10⁻⁹. Other measured product differences were below
+6 × 10⁻¹⁴. The projected trial retained rank eight with relative adjoint
+coupling below 5 × 10⁻¹⁷. Repeat on the intended grid and hardware before
+choosing a cache size or paying for materialization.
+
 ## Test Selection
 
 Tests are registered in `test/test_selection.jl`.

@@ -106,7 +106,7 @@ const REVIEWED_SUPPORTED_API = (
         (),
         public_advanced =
         (
-            :DirectImagingPlan, :FraunhoferPropagationPlan, :FresnelPropagationPlan, :OpticalTrainPlan,
+            :prepare_zernike_map, :DirectImagingPlan, :FraunhoferPropagationPlan, :FresnelPropagationPlan, :OpticalTrainPlan,
             :SampledTransmissionPlan, :PerfectCoronagraphPlan, :LyotCoronagraphPlan,
             :MatrixFourierPlan, :MatrixFourierPropagation,
             :FieldPerturbation, :OPDPerturbation, :SurfaceDisplacement, :PhasePerturbation,
@@ -295,7 +295,7 @@ const REVIEWED_SUPPORTED_API = (
         public_advanced =
         (
             :ModalOPDExpansionPlan, :combine_basis!, :compute_meta_sensitivity_matrix, :interaction_matrix!,
-            :estimate_registration, :prepare_weighted_fit, :prepare_mirror_representation,
+            :prepare_spectral_gains, :estimate_registration, :prepare_weighted_fit, :prepare_mirror_representation,
             :PairwiseObservations, :pairwise_observations, :partial_kl_basis, :prepare_influence_correction, :prepare_projected_reconstruction,
         ),
         public_extension =
@@ -313,7 +313,8 @@ const REVIEWED_SUPPORTED_API = (
         exported_integration =
         (),
         public_advanced =
-        (:masked_influence, :prepare_tomographic_commands, :prepare_tomographic_reconstruction),
+        (:allocate_command_workspace, :tomographic_commands!, :materialize_command_matrix,
+            :masked_influence, :prepare_tomographic_commands, :prepare_tomographic_reconstruction),
         public_extension =
         (),
     ),

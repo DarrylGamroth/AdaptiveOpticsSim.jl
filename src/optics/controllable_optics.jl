@@ -345,6 +345,10 @@ end
 end
 
 @inline function _apply_modal_opd!(style::AcceleratorStyle, optic::ModalControllableOptic)
+    if optic.state.modes isa AnalyticZernike
+        mul!(optic.state.opd_vec, optic.state.modes, optic.state.coefs)
+        return optic.state.opd
+    end
     n_modes = size(optic.state.modes, 2)
     n = length(optic.state.opd_vec)
     if n_modes == 1

@@ -314,3 +314,28 @@ methods independent of simulation stepping, feedback and graph capture.
   Prepare only the chosen optical representation. Timing must include
   synchronization and separate setup from repeated application. No online
   switching or universal crossover threshold is implied.
+
+### WP19–24 physical operator integration
+
+* **WP19.** Carry modal synthesis from partial KL to pupil OPD and the
+  directional LiFT and field adjoints. Keep the operating point and selected
+  order fixed. Sampled cubes remain supported.
+* **WP20.** Generate signed commands from the AOC probe description and
+  check actual actuator coordinates. Restore the original mirror on exit.
+* **WP21.** Evaluate Zernike modes from Noll indices on the masked pupil
+  with the sampled coordinate, scaling and normalization conventions.
+  Support analytic evaluation, a selected cache and the sampled reference.
+* **WP22.** Supply physical guide and fit geometry for the selected covariance
+  action. Reuse permutation, phase and fitting storage across calls. Apply
+  the negative command scale once after the fit. Allow a prepared dense
+  command map for workloads that justify its setup cost.
+* **WP23.** Supply mode blocks and reference frames to AOC optical gain
+  sensing. Keep Fourier conventions, sensitivity thresholds and numerical
+  policy in calibration.
+* **WP24.** Supply the response operator and backend vectors to the AOC
+  projected solve. Preserve measurement masks, nuisance units and actuator
+  order. Compare against dense references and held-out probes.
+
+Validate with CPU and CUDA on the same host. Compare setup time, repeated
+latency, array storage and numerical error before choosing a representation.
+The new alternatives do not change the default simulator or graph semantics.

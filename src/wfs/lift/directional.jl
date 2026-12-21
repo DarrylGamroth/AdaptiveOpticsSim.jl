@@ -35,7 +35,7 @@ function _freeze_derivative(forward, coefficients::AbstractVector{T}, modes) whe
     crop = _lift_focal_region(N, size(focal, 1))
     indices = similar(coefficients, Int, length(modes))
     copyto!(indices, modes)
-    basis = reshape(p.basis, n*n, :)
+    basis = p.basis isa AbstractArray{T,3} ? reshape(p.basis, n*n, :) : p.basis
     frozen = FourierDerivative{T,typeof(pupil),typeof(focal),typeof(basis),typeof(indices),
         typeof(crop)}(pupil, focal, basis, indices, crop, lift_oversampling(p.zero_padding), N)
     return frozen, rate
@@ -52,7 +52,8 @@ function _fourier_map(f::FourierDerivative{T}, kind) where {T}
     buffer = similar(f.pupil, f.padding, f.padding)
     work = (; buffer, fft=plan_fft_backend!(buffer), inverse=plan_ifft_backend!(buffer),
         modes=similar(f.pupil, T, size(f.basis, 2)), opd=similar(f.pupil, T),
-        pixels=similar(f.focal, T))
+        pixels=similar(f.focal, T), synthesis=_modal_work(f.basis),
+        analysis=_modal_work(adjoint(f.basis)))
     return FourierMap{T,typeof(f),typeof(kind),typeof(work)}(f, kind, work)
 end
 
@@ -99,7 +100,7 @@ function LinearAlgebra.mul!(y::AbstractVector{T}, A::FourierMap{T}, x::AbstractV
     size(A) == (length(y), length(x)) || throw(DimensionMismatchError("direction size"))
     fill!(w.modes, zero(T))
     view(w.modes, f.indices) .= x
-    mul!(vec(w.opd), f.basis, w.modes)
+    _modal_apply!(vec(w.opd), f.basis, w.modes, w.synthesis)
     fill!(w.buffer, zero(Complex{T}))
     _pupil_view(f, w.buffer) .= f.pupil .* w.opd
     execute_fft_plan!(w.buffer, w.fft)
@@ -119,7 +120,7 @@ function LinearAlgebra.mul!(x::AbstractVector{T}, At::Adjoint{T,<:FourierMap{T}}
     execute_fft_plan!(w.buffer, w.inverse)
     pupil = _pupil_view(f, w.buffer)
     @. w.opd = T(f.padding) * real(conj(f.pupil) * pupil)
-    mul!(w.modes, adjoint(f.basis), vec(w.opd))
+    _modal_apply!(w.modes, adjoint(f.basis), vec(w.opd), w.analysis)
     x .= view(w.modes, f.indices)
     return x
 end

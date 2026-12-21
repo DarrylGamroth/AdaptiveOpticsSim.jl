@@ -14,7 +14,7 @@ end
 
 function _prepare_covariance_action(P, mask, atmosphere::TomographyAtmosphereParams{T},
         asterism::LGSAsterismParams{T}, wfs::LGSWFSParams{T}, tomography::TomographyParams{T},
-        noise_model, scale, rtol, max_iterations, build_backend, radial_samples, fft_covariance, preconditioner_block) where {T}
+        noise_model, scale, rtol, max_iterations, build_backend, radial_samples, fft_covariance, preconditioner_block, fit_action) where {T}
     _require_aoc_von_karman_precision(T)
     size(mask, 1) == size(mask, 2) || throw(DimensionMismatchError("grid mask must be square"))
     positions = findall(vec(mask))
@@ -28,8 +28,8 @@ function _prepare_covariance_action(P, mask, atmosphere::TomographyAtmospherePar
     variances(signal) = diag(tomography_noise_covariance(NativeBuildBackend(), noise_model, signal))
     spec = domain.VonKarmanTomographySpecification(geometry, P, variances;
         fit_weights=_equal_fit_source_weights(tomography), output_scale=scale)
-    method = if fft_covariance || preconditioner_block != 1
-        domain.VonKarmanTomography(; rtol, max_iterations, radial_samples, preconditioner_block,
+    method = if fft_covariance || preconditioner_block != 1 || fit_action !== :direct
+        domain.VonKarmanTomography(; rtol, max_iterations, radial_samples, preconditioner_block, fit_action,
             grid_mask=fft_covariance ? mask : nothing)
     elseif radial_samples === 0
         domain.VonKarmanTomography(; rtol, max_iterations)
@@ -68,11 +68,11 @@ function prepare_tomographic_reconstruction(::ModelBasedTomography,
         wfs::LGSWFSParams{T}, tomography::TomographyParams{T};
         rtol, max_iterations, noise_model::AbstractTomographyNoiseModel=RelativeSignalNoise(0.1),
         build_backend::AbstractBuildBackend=NativeBuildBackend(), radial_samples=0,
-        fft_covariance::Bool=false, preconditioner_block::Integer=1) where {T}
+        fft_covariance::Bool=false, preconditioner_block::Integer=1, fit_action::Symbol=:direct) where {T}
     asterism.n_lgs > 0 || throw(InvalidConfiguration("at least one guide source required"))
     P, mask = _model_projection(wfs, asterism)
     return _prepare_covariance_action(P, mask, atmosphere, asterism, wfs, tomography,
-        noise_model, asterism.wavelength_m / T(2), rtol, max_iterations, build_backend, radial_samples, fft_covariance, preconditioner_block)
+        noise_model, asterism.wavelength_m / T(2), rtol, max_iterations, build_backend, radial_samples, fft_covariance, preconditioner_block, fit_action)
 end
 
 function prepare_tomographic_reconstruction(::InteractionMatrixTomography,
@@ -82,7 +82,7 @@ function prepare_tomographic_reconstruction(::InteractionMatrixTomography,
         rtol, max_iterations, α::Real=10,
         noise_model::AbstractTomographyNoiseModel=RelativeSignalNoise(1e-3 * α),
         build_backend::AbstractBuildBackend=NativeBuildBackend(), radial_samples=0,
-        fft_covariance::Bool=false, preconditioner_block::Integer=1) where {T}
+        fft_covariance::Bool=false, preconditioner_block::Integer=1, fit_action::Symbol=:direct) where {T}
     return _prepare_covariance_action(P, grid_mask, atmosphere, asterism, wfs, tomography,
-        noise_model, one(T), rtol, max_iterations, build_backend, radial_samples, fft_covariance, preconditioner_block)
+        noise_model, one(T), rtol, max_iterations, build_backend, radial_samples, fft_covariance, preconditioner_block, fit_action)
 end

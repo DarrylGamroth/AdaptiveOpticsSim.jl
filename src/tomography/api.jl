@@ -7,3 +7,5 @@ export zenith_angle_deg, wind_direction_deg
 public prepare_tomographic_reconstruction
 
 public prepare_tomographic_commands, masked_influence
+
+public allocate_command_workspace, tomographic_commands!, materialize_command_matrix

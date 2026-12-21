@@ -36,6 +36,19 @@ function exercise(storage, backend)
         plan = S.WavefrontSensors.prepare_lift_step(forward, x, modes, storage(sigma.^2);
             rtol, max_iterations=12)
         WFS = S.WavefrontSensors
+        sampled, _ = WFS._freeze_derivative(forward, x, modes)
+        V = T[0 1 0; 0 0 1; 1 0 0]
+        lazy = C.prepare(C.ModalBases.ModalSynthesis(), (storage(reshape(basis, 64, 3)*V'), storage(V)))
+        forward = prepare_lift_forward_model(tel, src, lazy, storage(zeros(T, 8, 8));
+            diversity_opd=storage(diversity), focal_resolution=8, zero_padding)
+        lazy_model = LiFTForwardModel(forward)
+        lazy_J = similar(J)
+        lazy_work = PR.allocate_model_workspace(lazy_model)
+        @test_throws S.InvalidConfiguration PR.predict_photon_rate!(image, lazy_model,
+            lazy_work, lazy_work.modal.unit)
+        PR.analytic_photon_rate_jacobian!(lazy_J, lazy_model,
+            lazy_work, x, modes)
+        @test Array(lazy_J) ≈ Array(J) rtol=rtol
         step = WFS.prepare_lift_step(forward, x, modes, storage(sigma.^2);
             rtol, max_iterations=16, directional=true)
         fast = C.process(step, image)
@@ -49,6 +62,9 @@ function exercise(storage, backend)
             v = T.(sin.(1:size(op, 1)))
             fwd = Array(mul!(storage(similar(v)), op, storage(q)))
             reverse = Array(mul!(storage(similar(q)), op', storage(v)))
+            sampled_op = WFS._fourier_map(sampled, kind)
+            @test fwd ≈ Array(mul!(storage(similar(v)), sampled_op, storage(q))) rtol=5rtol
+            @test reverse ≈ Array(mul!(storage(similar(q)), sampled_op', storage(v))) rtol=5rtol
             @test abs(dot(fwd, v) - dot(q, reverse)) <= 10rtol * norm(fwd) * norm(v)
             if kind == Val(:rate)
                 @test fwd ≈ Array(J) * q rtol=5rtol

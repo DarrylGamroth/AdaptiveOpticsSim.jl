@@ -130,8 +130,17 @@ struct LiFTSeparableObjectKernel{T<:AbstractFloat,V<:AbstractVector{T}}
     col::V
 end
 
+const _LiftComposition = AdaptiveOpticsCalibration.ModalBases.CompositionPlan
+_lift_modes(b) = size(b, 2)
+_lift_modes(b::AbstractArray{T,3}) where {T} = size(b, 3)
+_lift_layout(b, n) = size(b, 1) == n*n && size(b, 2) > 0
+_lift_layout(b::AbstractArray{T,3}, n) where {T} = size(b)[1:2] == (n, n)
+_lift_refs(b) = (b,)
+_lift_refs(b::_LiftComposition) = isnothing(b.support) ? (b.outer, b.inner) :
+    (b.outer, b.inner, b.support)
+
 struct LiFTForwardPlan{T<:AbstractFloat,
-    PM<:AbstractMatrix{Bool},PA<:AbstractMatrix{T},B<:AbstractArray{T,3},
+    PM<:AbstractMatrix{Bool},PA<:AbstractMatrix{T},B,
     D<:AbstractMatrix{T},K,M<:AbstractLiFTObservationMapping,
     C<:LiFTObservationContract}
     pupil_mask::PM
@@ -612,7 +621,8 @@ end
     prepare_lift_forward_model(telescope, source, basis, opd; diversity_opd, ...)
 
 Prepare the monochromatic LiFT focal-plane forward model independently of any
-detector acquisition. `basis[:, :, k]` is a dimensionless modal OPD shape;
+detector acquisition. A flattened sample-by-mode matrix or AOC modal
+synthesis plan is borrowed read-only. A sampled cube is copied. `basis[:, :, k]` is a dimensionless modal OPD shape;
 LiFT coefficients and `diversity_opd` are in metres, so their assembled sum is
 an OPD map in metres. The telescope aperture and diversity are frozen into
 backend-resident arrays; no mutable telescope or source object is retained.
@@ -621,7 +631,7 @@ with at least one positive weight. Preparation normalizes the kernel to unit
 sum. Convolution reflects samples about each edge pixel.
 """
 function prepare_lift_forward_model(tel::Telescope,
-    src::Union{Source,LGSSource}, basis::AbstractArray{T,3},
+    src::Union{Source,LGSSource}, basis::Union{AbstractArray{T,3},AbstractMatrix{T},_LiftComposition{T}},
     input::AbstractMatrix;
     diversity_opd::AbstractMatrix,
     focal_resolution::Int=0, zero_padding::Int=1, object_kernel=nothing,
@@ -637,7 +647,7 @@ function prepare_lift_forward_model(tel::Telescope,
     focal_resolution * lift_oversampling(zero_padding) <=
         lift_pad_size(resolution, zero_padding) || throw(DimensionMismatchError(
             "LiFT focal resolution exceeds the prepared padded focal field"))
-    size(basis, 1) == resolution && size(basis, 2) == resolution || throw(
+    _lift_layout(basis, resolution) || throw(
         DimensionMismatchError(
             "LiFT basis pupil dimensions must match telescope resolution"))
     size(diversity_opd) == (resolution, resolution) || throw(
@@ -646,10 +656,10 @@ function prepare_lift_forward_model(tel::Telescope,
     prototype = pupil_reflectivity(tel)
     eltype(prototype) === T || throw(InvalidConfiguration(
         "LiFT telescope and basis must use the same numeric type"))
-    typeof(backend(basis)) === typeof(backend(tel)) || throw(
+    all(a -> typeof(backend(similar(a, eltype(a), (0,)))) === typeof(backend(tel)), _lift_refs(basis)) || throw(
         InvalidConfiguration(
             "LiFT telescope and basis must use the same array backend"))
-    compute_device(basis) == compute_device(prototype) || throw(
+    all(a -> compute_device(similar(a, eltype(a), (0,))) == compute_device(prototype), _lift_refs(basis)) || throw(
         InvalidConfiguration(
             "LiFT telescope and basis must occupy the same compute device"))
     typeof(backend(diversity_opd)) === typeof(backend(tel)) || throw(
@@ -675,7 +685,7 @@ function prepare_lift_forward_model(tel::Telescope,
     reflectivity = pupil_reflectivity(tel)
     amplitude = similar(prototype, T, resolution, resolution)
     @. amplitude = sqrt(reflectivity)
-    owned_basis = copy(basis)
+    owned_basis = basis isa AbstractArray{T,3} ? copy(basis) : basis
     diversity = _copy_lift_array(prototype, diversity_opd, T)
     kernel = _prepare_lift_object_kernel(object_kernel, prototype, T)
     output_dimensions = _lift_output_dimensions(focal_resolution,
@@ -766,7 +776,7 @@ LiFTObservation(forward::PreparedLiFTForward,
     _lift_response_plan_arrays(mapping.response)
 
 @inline function _lift_forward_plan_arrays(plan::LiFTForwardPlan)
-    return (plan.pupil_mask, plan.pupil_amplitude, plan.basis,
+    return (plan.pupil_mask, plan.pupil_amplitude, _lift_refs(plan.basis)...,
         plan.diversity_opd, _lift_object_plan_arrays(plan.object_kernel)...,
         _lift_mapping_plan_arrays(plan.mapping)...)
 end
