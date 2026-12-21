@@ -346,6 +346,35 @@ scope exits, and different algorithms can change roundoff. For short runs
 the extra planning time may exceed the savings. See the
 [matched propagation benchmark](../benchmarks/results/cpu/fresnel.md).
 
+#### Reusing measured choices across runs
+
+Choose a dedicated local file in a writable directory. Set the FFTW worker
+count before preparation and reuse the same settings in later processes.
+
+```julia
+path = joinpath(cache_dir, "rtc-fftw-1thread.wisdom")
+drift = Backends.with_measured_ffts(; wisdom_path=path) do
+    FresnelPropagation(field; distance_m=45.0)
+end
+```
+
+The first successful call saves FFTW's process-wide choices for both
+precisions. Later calls import them, build fresh plans for the current
+buffers and measure any missing transforms. FFTW matches features such as
+size, strides, direction, precision, alignment and thread count. No optical
+data or executable plans are stored. Allow for normal workspace allocation
+and scratch even on a hit.
+
+Use a trusted path with one writer. The directory must exist. AOS checks
+the new file before renaming it over the previous snapshot. A failed
+callback leaves the file alone. A write failure is reported after the
+callback has run. File errors and incompatible data raise exceptions.
+Regenerate in a fresh process with a new path when the CPU, FFTW build or
+thread configuration changes. Errors do not roll back process-wide wisdom.
+Serialize imports and avoid overlapping or nesting persistent scopes.
+For a read-only deployment, load a previously generated file once with
+`FFTW.import_wisdom(path)` and use the path-free scope for preparation.
+
 ### Using profiles to choose defaults
 
 Start with an end-to-end baseline and a specific hypothesis. Separate
