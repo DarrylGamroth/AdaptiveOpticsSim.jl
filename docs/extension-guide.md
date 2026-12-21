@@ -317,6 +317,35 @@ consumer can authorize discarding phase. A branch that needs a complex
 field retains the ordinary inverse. This decision belongs to the operator
 even when two different graphs exercise it.
 
+### Preparing repeated CPU FFTs
+
+For a long run, let FFTW time candidate algorithms during preparation.
+For example, given an incident electric field, prepare a reusable drift
+and execute it outside the scope.
+
+```julia
+using AdaptiveOpticsSim, AdaptiveOpticsSim.Optics
+
+drift = Backends.with_measured_ffts() do
+    FresnelPropagation(field; distance_m=45.0)
+end
+out = ElectricField(field, drift)
+Optics.propagate!(out, field, drift)
+```
+
+Wrap graph preparation in the same way. Tasks created inside inherit the
+choice. Existing plans keep their algorithms. This applies to the general
+AOS in-place FFT helpers for dense CPU arrays of `ComplexF32` or `ComplexF64`
+on non-Apple hosts using FFTW. The planner can overwrite its inputs, so
+each search uses a temporary array. If its alignment differs from the
+destination, preparation falls back to estimation. Sensor operations that
+already request measurement retain their own policy.
+
+Use fresh processes to compare choices. FFTW may reuse wisdom after the
+scope exits, and different algorithms can change roundoff. For short runs
+the extra planning time may exceed the savings. See the
+[matched propagation benchmark](../benchmarks/results/cpu/fresnel.md).
+
 ### Using profiles to choose defaults
 
 Start with an end-to-end baseline and a specific hypothesis. Separate

@@ -274,8 +274,8 @@ function _enqueue_fresnel!(values, transfer, fft::_TransposedFFT)
     return values
 end
 
-# A graph owns a fixed, packed destination for each drift. Plan on that
-# exact buffer so FFT alignment and the addresses recorded at capture agree.
+# A graph owns a fixed, packed destination for each drift. Match its
+# destination alignment. Device capture also requires the exact address.
 struct _BoundFresnel{P<:FresnelPropagationPlan,D<:AbstractMatrix,F} <: AbstractPropagationModel
     plan::P
     destination::D
