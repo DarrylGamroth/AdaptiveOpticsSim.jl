@@ -2073,3 +2073,51 @@ took 2.027 s per two cases versus 2.224 s distributing the projections
 within each case, with about 4.01 process CPU seconds either way.
 Prefer distributing cases when both are available. For a single evolving
 trajectory only independent optical work within each step is eligible.
+
+### WP42 sensor and atmosphere replay
+
+Use `cpu_replay 4 sensors` in the WP38 environment. This [CPU experiment](../benchmarks/cpu/sensors.jl)
+uses Float32 on four physical cores. Compare [seven warmed trials](../benchmarks/results/cpu/sensors4.csv)
+for one 64² pupil with one screen, one star and three modulation points,
+then 128² with five screens, three stars and seven points. Each star
+reads the same synthetic seeded screens with its own shift. Advect
+them at indexed offsets with periodic bilinear interpolation and sum
+in layer order. Each source owns its pupil, focal field, plans and
+image. Source irradiances are proportional to 1, 2 and 3. Reduce in
+that order before one indexed synthetic readout. Check exact OPD, image
+and detector values for ticks 1, 2 and 1 after an injected task failure.
+This tests replay of a prescribed sky. It does not parallelize time
+steps, update atmospheric RNG state or change delayed graph links.
+
+The group renderer in `src/wfs/grouped.jl` can reuse a single 2D staging
+buffer. Even distinct stack slices can share renderer scratch. Neither
+is safe to schedule directly. The experiment gives each active source
+an independent owner. The modulation comparison instead reuses one
+private Pyramid workspace per lane and stores each point separately
+for an ordered sum. This repeats phase preparation. The larger fixture
+retains 26.92 MB including all alternatives. The small one retains
+3.60 MB. The upper bounds are four simultaneous layer writes per
+source, three source workspaces, four point workspaces and seven point
+outputs. Use only one distribution strategy per frame.
+
+| 128² method | Median ms | Process CPU ms | Frames/s | Allocated bytes |
+|---|---:|---:|---:|---:|
+| Serial | 5.292 | 5.292 | 189 | 448 |
+| Layers | 4.972 | 6.838 | 201 | 12256 |
+| Sources | 1.849 | 5.562 | 541 | 2080 |
+| Modulation | 2.996 | 7.984 | 334 | 8224 |
+
+One star spent 0.303 ms on the sky and 1.374 ms rendering. Prioritize
+independent sources for this workload. The small serial frame took
+0.171 ms versus 0.158 ms with partitioned modulation. The small
+difference and additional storage do not support changing defaults.
+
+At both WP34 samplings compare production Shack–Hartmann acquisition,
+one full trial batch and four disjoint 64-lenslet batches including
+both copies. Keep optical zeros and full detector order for inactive
+lenslets. Verify opposite OPD signs, flux and every pixel within 5e-5
+relative norm. With eight pixels the production median was 147 µs
+versus 224 µs partitioned. At 22 pixels the corresponding medians
+were 1.839 and 1.825 ms. Partitioning cost 9888 allocated bytes per
+frame and nearly doubled CPU time at the larger size. Keep the existing
+production path and use the benchmark only for these independent trials.
