@@ -284,3 +284,12 @@
 #   reductions. Join failed siblings before resetting or reusing storage.
 #   Check against saved serial products before reporting unpaced latency.
 # - Inspect generated SIMD for concrete calls and retain portable fallbacks.
+
+## CPU calibration qualification (WP35, WP36 and WP44)
+
+- Check signed physical exposures against realized commands and restore the
+  mirror after rejection and interruption. Include a nonzero starting state.
+- Separate calibration, model selection and final commands. Fix prediction
+  and noise budgets first. Compare with the nominal and dense operators.
+- Qualify a compressed inverse on paired disturbances and noise. Include
+  clipping and spatial contrast. Retain the dense inverse as fallback.

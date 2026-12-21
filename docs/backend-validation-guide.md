@@ -2265,3 +2265,122 @@ script and arguments. Julia reported haswell and both precisions passed
 on 13². Random123 warned that its optional accelerated generators were
 unavailable. This replay uses Xoshiro. No emulator timing or physical
 non-AVX-512 performance claim follows.
+
+### CPU qualification of calibration representations
+
+These opt-in simulations use metres of optical path difference (OPD) and
+direct, noisy OPD observations. They test representation choices before
+feedback or instrument integration. They do not establish physical mirror
+accuracy. Use one Julia thread, one BLAS worker and one FFT worker.
+
+For WP36 select the smallest retained correction whose validation OPD
+error is at most 3%, command error at most 8% and inverse noise gain at
+most 1.25 times the nominal gain. Freeze that choice before evaluating
+fresh combinations, changed registration and opposite signs. Report a
+failure if even the fully calibrated dense candidate misses a bound.
+For WP44 require relative command and pupil OPD errors below 5%, relative
+noise gain within 10% of dense, protected and flat leakage below 1e-5,
+and a storage saving. Reject a candidate if residual RMS increases by over
+5% or either annular halo mean increases by over 10% on either trajectory.
+These illustrative limits are fixed for the simulation, with no automatic
+change to instrument policy.
+
+Use paired checkouts of this repository and AdaptiveOpticsCalibration
+(AOC). The registered 0.18.9 predates separable inverse fitting. From
+the AOS root with AOC in a sibling directory, run each script separately.
+
+```sh
+work=$(mktemp -d)
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_KA_CPU_THREADS=1
+export CUDA_VISIBLE_DEVICES=-1 HIP_VISIBLE_DEVICES=-1
+taskset -c 8 julia --startup-file=no --project="$work" -e '
+    using Pkg
+    Pkg.add("FFTW")
+    Pkg.develop([PackageSpec(path=pwd()), PackageSpec(path="../AdaptiveOpticsCalibration")])'
+for script in corrections inverse; do
+    taskset -c 8 julia --startup-file=no -t1,0 --gcthreads=1 --project="$work" \
+        --compiled-modules=existing --pkgimages=existing \
+        "benchmarks/cpu/$script.jl" "$work/$script.csv"
+done
+```
+
+The [correction](../benchmarks/results/cpu/corrections.csv) and
+[inverse](../benchmarks/results/cpu/inverse.csv) tables use Julia 1.13.5
+on rtc (Ryzen 9 9950X3D), CPU 8, AOS base 43a3b464 and AOC bd110a4. Each profile times 31 warmed serial vector applications
+with private scratch. Setup is a separate single sample after warmup.
+Storage includes borrowed factors. Dense sizes count coefficient payload.
+Reported bytes exclude calibration inputs and cold fitting intermediates.
+There are no device transfers. Clocks vary, so use the timing ranges when
+estimating the benefit of reuse. No CUDA or physical data are included.
+
+#### WP36 empirical correction
+
+[The fixture](../benchmarks/cpu/corrections.jl) samples Gaussian influence
+columns at 16² pupil points. At severity s, vary actuator gains by 0.08s
+RMS, set two gains to 1−s and 1−0.7s, attenuate the boundary by 0.12s,
+increase width by 0.12s relative, shift x by 0.03s and mix neighbours
+along each actuator row with coefficient 0.04s. Start from 16 orthogonal
+50 nm calibration vectors. The full excitation rank stays fixed. Fit
+residual ranks 0, 1, 4, 8 and 16 with AOC, with and without a sparse
+correction on each actuator's 12 largest nominal samples. The rank is the
+number of input directions supplied after residual SVD. Also test a
+complete dense identification. There is no noise in calibration.
+
+Use 24 independent 30 nm RMS command combinations for selection, then 24
+new combinations for evaluation. Apply three independent 0.2 nm RMS read
+noise draws to the same final commands and repeat with 0.08 extra x shift.
+The drift cases share inputs and noise. OPD and recovered command errors
+are relative Frobenius norms. Bias is mean signed OPD prediction error in
+metres. Gain compares pseudoinverse response norms on the same noise.
+The final noisy error includes the plant response. The inverse uses a
+relative cutoff of 1e-4. Validation and setup repeat in the CSV for each
+final condition. They are single observations per candidate and fixture.
+
+Both seeds (36, 136) and precisions select the nominal map at zero
+severity. At 0.25 the smallest passing model adds eight directions,
+with final OPD error 1.63–1.94% and command error 5.20–5.88%. At 0.6
+Float32 favours dense storage and Float64 favours the sparse plus rank-eight
+fit. Sparse indices cost the same bytes at both precisions. At 1 no
+candidate qualifies. Extra registration drift alone takes the selected
+models above 20% OPD error. Two seeds do not establish a population bound.
+
+Folding materializes the fitted action on identity columns. For Float32 at
+0.25, the 10,512-byte rank-eight action took 0.24 µs versus 0.07 µs
+for its 16,384-byte folded equivalent. Recovering the 8.2–8.6 µs folding
+cost takes about 49–51 uses at these medians, excluding the common fit.
+Keep representation choice explicit when setup, memory and reuse disagree.
+
+#### WP44 calibrated inverse
+
+[The replay](../benchmarks/cpu/inverse.jl) registers four interleaved
+subgrids on a 24² pupil, with 88 sites in each channel and 32 active
+outputs on a 6² mirror. Remove the measurement mean and invert at relative
+cutoff 1e-4. Protect two actuator coordinate moments and the constant flat.
+The dense row uses zero counts. Sweep per-channel rank 1 or 3, zero or
+eight sparse entries per output, and 0, 4 or 16 extra modes. Run bare
+and weighted fits. The latter use the Gram matrix of the centred pupil
+influence divided by sample count and the channel noise scales. Check the
+factored application against its column expansion. Compare 32 independent
+disturbances and 32 noise columns per seed against the calibrated inverse.
+Report flat and projected differences normalized by both operand norms.
+
+Each paired trajectory has 48 steps with an AR(1) disturbance (0.92 memory,
+18 nm innovations), independent read noise (0.5, 1, 1.5 and 2 nm RMS by channel), a one-step update with gain 0.4 and
+symmetric stroke limits of 300 nm (seed 711) or 35 nm (712). These are
+synthetic stress tests. Report clipped actuator updates, pooled residual
+pupil RMS in metres and mean PSF intensity at radii [2,4) and [4,8) in
+FFT pixels at 1.55 µm, normalized by the unaberrated peak. The halo
+includes diffraction. Use matching precision and seed for comparisons.
+
+**Retain dense on this fixture.** The smallest observed command and OPD
+errors across compressed cases were 20.2% and 10.8%. The best observed Float32 OPD error fell from 16.5%
+bare to 10.8% weighted at counts (1, 8, 16). All preserved the
+flat and moments within 1.5e-8. Zero allocations in warmed application
+and some smaller coefficient sets cannot compensate for the prediction
+error. Dense Float32 took 0.27 µs versus 0.79–2.07 µs factored.
+The [external four-channel study](https://github.com/DarrylGamroth/AdaptiveOpticsCalibration/blob/063f026/docs/SEPARABLE.md#four-channel-validation)
+used a different 1,412 × 11,104 inverse and 28 protected moments. Its
+SPECULA check compared the same expanded coefficients on one input.
+The reported 17.61–22.20% matrix approximation errors are a separate
+comparison to dense. This simulation tests neither the original instrument
+nor its on-sky stability.
