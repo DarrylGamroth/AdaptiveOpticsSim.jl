@@ -1,0 +1,21 @@
+include("setup.jl")
+include("camera.jl")
+include("sweep.jl")
+include("record.jl")
+include("null.jl")
+
+function run_sweep(root, caldir, folder)
+    mkpath(folder)
+    reg = upstream(root)
+    fields = directions(reg, caldir, probe_ids)
+    skies = pupils(root, reg, folder)
+    cams = cameras_for_sweep(root, reg)
+    flat = Float64.(reg.s.flat)
+    phot = photometry(cams, flat)
+    ref = sense(cams, flat)
+    fit = calibrate(cams, flat, fields)
+    record(folder, cams, phot, fit, ref, fields, flat, skies)
+    null_control(folder, cams, phot, fit, ref, fields, flat, skies, reg.support)
+end
+
+run_sweep(ARGS...)
