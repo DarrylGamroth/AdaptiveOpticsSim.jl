@@ -262,3 +262,10 @@
 # - Compare dense, analytic and factored solves against independently sampled
 #   columns, including edge actuators, adjoints, failed fits and alias rejection.
 #   Measure full weighted solves on CPU and CUDA before changing any default.
+
+# WP34 Shack–Hartmann occupancy
+# - Compare full and compact FFT batches in the same command-to-detector
+#   workload. Rebuild indices for changed layouts. Check inactive samples,
+#   flux, pixel ordering, background and seeded noise before timing.
+# - Count optional laser and asterism storage separately. Keep event timing
+#   distinct from synchronized host latency and record occupancy.
