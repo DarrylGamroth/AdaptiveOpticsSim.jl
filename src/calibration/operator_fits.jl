@@ -45,23 +45,28 @@ function prepare_influence_correction(measure!, dm::DeformableMirror, commands::
 end
 
 """
-    prepare_weighted_fit(dm, whitening, transform; rtol, max_iterations, damping=1)
+    prepare_weighted_fit(dm, whitening, transform; rtol, max_iterations, damping=1,
+                         representation=nothing)
 
 Prepare an AOC weighted least-squares fit on the physical mirror influence
 operator. Inputs are full pupil samples in metres. Provide whitening and
 command factors on the mirror device. Use the returned commands with the
-controller's chosen sign.
+controller's chosen sign. By default use the native response. Pass
+`representation=(choice, measurements)` to select a physical response
+with `prepare_mirror_representation`. The solver owns its scratch.
 """
 function prepare_weighted_fit(dm::DeformableMirror, whitening, transform;
-        rtol, max_iterations, damping=1)
+        rtol, max_iterations, damping=1, representation=nothing)
     prototype = dm.state.coefs
     for factor in (whitening, transform)
         compute_device(factor) == compute_device(prototype) ||
             throw(InvalidConfiguration("weight device mismatch"))
     end
     method = _AOC_RECONSTRUCTORS.WeightedFit(; rtol, max_iterations, damping)
+    response = isnothing(representation) ? dm.state.modes :
+        prepare_mirror_representation(dm, representation...).product
     return AdaptiveOpticsCalibration.prepare(method,
-        (dm.state.modes, whitening, transform, prototype))
+        (response, whitening, transform, prototype))
 end
 
 """
@@ -69,8 +74,11 @@ end
 
 Choose an influence representation using AOC RepresentationChoice and
 measured costs keyed by compute_device(dm.state.coefs). The native map
-is borrowed and the dense map is sampled on request. Named zero-argument
-alternative builders can provide validated hybrid or factored maps.
+is borrowed and the dense map is sampled on request. A :factored measurement
+enables prepared Gaussian bases for separable grids. Unsupported grids
+exclude this candidate from automatic selection. Explicit requests for an
+unavailable representation fail. Custom builders take precedence for their
+own names except :native and :dense.
 All candidates must implement the same actuator-to-OPD response.
 """
 function prepare_mirror_representation(dm::DeformableMirror, choice, measurements;
@@ -78,6 +86,14 @@ function prepare_mirror_representation(dm::DeformableMirror, choice, measurement
     isempty(intersect(keys(alternatives), (:native, :dense))) ||
         throw(InvalidConfiguration("reserved mirror representation"))
     device = compute_device(dm.state.coefs)
+    state = dm.state
+    if haskey(measurements, :factored) && !haskey(alternatives, :factored)
+        if isnothing(state.separable_x) || isnothing(state.separable_y_t)
+            measurements = Base.structdiff(measurements, (; factored=nothing))
+        else
+            alternatives = (; alternatives..., factored=() -> _factored_response(state))
+        end
+    end
     plan = AdaptiveOpticsCalibration.prepare(choice, (measurements, device))
     builders = (; native=() -> dm.state.modes,
         dense=() -> Optics.materialize_influence_matrix(dm), alternatives...)
@@ -87,6 +103,12 @@ function prepare_mirror_representation(dm::DeformableMirror, choice, measurement
         compute_device(similar(A, eltype(A), 0)) == device ||
         throw(InvalidConfiguration("incompatible mirror representation"))
     return selected
+end
+
+function _factored_response(state)
+    weights = eltype(state.coefs).(vec(Optics._separable_surface_support(state.modes)))
+    return _AOC_RECONSTRUCTORS.SeparableMap(state.separable_x, state.separable_y_t';
+        weights)
 end
 
 """

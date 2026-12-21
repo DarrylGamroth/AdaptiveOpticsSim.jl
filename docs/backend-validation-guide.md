@@ -1620,3 +1620,82 @@ geometry before extrapolating. No change to production defaults follows.
 For the next investigation, profile the remaining factored frame as a
 whole. On CUDA first distinguish scheduling and stream waits from optical
 work. The paired AOC design records modal and empirical crossovers.
+
+### WP32 weighted mirror fits
+
+Use measured costs for the selected device and complete weighted solve.
+A separable Gaussian grid maps physical commands C to P ⊙ (X C Yᵀ) in
+metres. Its adjoint maps samples Z to Xᵀ (P ⊙ Z) Y. The command transform
+and its transpose belong to the weighted solver. Clipping remains outside
+this linear operation. Reprepare after changing geometry. Borrow only the
+read-only bases and use separate solve workspaces. The native influence
+operator remains the default and covers nonseparable registrations.
+
+The paired checkout started at AOS 06fdbaaf on codex/weighted-mirror
+(clean worktree `rtc-main/aos-weighted`) with AOC 0.18.9 at fd6be9f.
+Use Julia 1.13.5 with AOS, AOC, DelimitedFiles, KernelAbstractions, FFTW
+and CUDA in the environment. The paired replays
+use one Julia, BLAS and FFTW thread on rtc's Ryzen 9 9950X3D housekeeping
+CPU 14. The GPU was an RTX 3080 with CUDA.jl 6.6.0 and runtime 13.5.
+Each CUDA driver disables scalar indexing. Run one workload at a time.
+
+```sh
+for b in cuda cpu; do
+    OPENBLAS_NUM_THREADS=1 taskset -c 14 julia --startup-file=no -t1 --project=env benchmarks/weighted_mirror.jl "$b" "benchmarks/results/wp32-$b.csv"
+done
+```
+
+The [CPU](../benchmarks/results/wp32-cpu.csv) and
+[CUDA](../benchmarks/results/wp32-cuda.csv) fixtures use a 4×4 command
+grid, Gaussian width 0.3 in pupil-radius units and central obstruction 0.2.
+They test WP31 pupil samplings, with fewer commands than the WP31 plant.
+The known signal has a 10 nm command scale and a deterministic 1 nm
+sample perturbation. Whitening ramps from 0.5/N to 1/N where N is the
+pupil side. This keeps the objective comparable across samplings. Use
+unit damping and identity command transform. The regression separately
+checks a coupled transform with a disabled command coordinate.
+
+Force each candidate through RepresentationChoice. Compare against a
+Float64 CPU solve using independently sampled columns. Recompute both the
+weighted residual norm in metres and the relative normal residual. Check
+fresh and reused output, reversed data and failure without committing
+commands. Stop at relative normal tolerances 10⁻⁴ and 10⁻⁹ respectively
+for Float32 and Float64. Setup includes response selection, construction,
+result and scratch allocation for an existing mirror. Response bytes count
+backend coefficients including borrowed arrays, separately from solve
+scratch. Exclude common weights, plant, results and library caches.
+
+For each case take 201 warmed synchronized samples. The p99 is descriptive
+with two samples above it. Host allocation counts use Julia's @allocated
+and device requests use CUDA.@allocated. Stream events include gaps between
+kernel submissions, including solver reductions. The final host wait covers
+the closing event and synchronization only. Do not add these overlapping
+intervals or infer a real-time bound from a shared housekeeping CPU.
+
+The AOC tag v0.18.9 at 3a48b62 and the registered package have the
+same tree as fd6be9f. The CPU and CUDA masked fits were checked again
+after registry resolution. The AOS baseline advanced from 06fdbaaf to
+9942e712 with CAL2 benchmark data only.
+
+| Precision | Pupil | CPU analytic / dense / factored (µs) | CUDA analytic / dense / factored (µs) |
+|---|---:|---:|---:|
+| Float32 | 128² | 7,128 / 113 / 51 | 7,729 / 300 / 376 |
+| Float32 | 352² | 53,293 / 852 / 478 | 56,657 / 396 / 422 |
+| Float64 | 128² | 10,107 / 355 / 125 | 51,346 / 489 / 1,135 |
+| Float64 | 352² | 75,581 / 2,369 / 1,329 | 390,814 / 828 / 56,015 |
+
+Median complete solve times favor factors on CPU and dense storage on
+CUDA for this small command grid. The large 352² Float64 CUDA cost also
+appears in the stream span (56.01 ms). The final host wait accounts for
+only 5 µs. We have not isolated the cost within the solve. No default
+changes follow from this fixture. The largest relative command errors
+were 2.60 × 10⁻⁵ and 3.15 × 10⁻¹⁰ respectively. Convergence took three
+and five iterations. Factored CPU calls allocated 1,296 and 1,872 host
+bytes, independent of pupil size. At 352² Float32, factors and solver
+scratch together used 2,990,856 bytes versus 9,912,576 bytes for dense.
+
+Batch and streamed residual corrections reuse the same forward and
+adjoint model products. Partial KL could also avoid materializing
+columns when both actions are needed. Their rank, batching, storage and
+reuse patterns differ from this solve. Defer extending those AOS paths
+until separate parity and complete-workload comparisons are available.

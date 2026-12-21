@@ -255,3 +255,10 @@
 # - Validate Gaussian parameters at mirror precision. Check temporal
 #   global-reset charge by row band and distinguish whole, incremental
 #   and event-driven acquisition. Exercise integer rails on CPU and CUDA.
+
+# WP32 weighted mirror fits
+# - Keep the physical command grid in column-major order. Apply pupil support
+#   in both directions. Keep clipping and live mirror scratch out of the fit.
+# - Compare dense, analytic and factored solves against independently sampled
+#   columns, including edge actuators, adjoints, failed fits and alias rejection.
+#   Measure full weighted solves on CPU and CUDA before changing any default.
