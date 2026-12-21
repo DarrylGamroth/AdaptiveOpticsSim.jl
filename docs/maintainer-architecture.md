@@ -416,3 +416,22 @@ Whole frames and stacks hit the upper ADC rail at full well before
 integer publication. Return the exact integer endpoint for an out-of-range
 rounded code. Floating frames retain their own precision, so some codes can
 remain indistinguishable. Enqueued capture retains its precision checks.
+
+### CPU replay budget
+
+Compare a serial trajectory with independent projections and independent
+cases at the same physical core limit. Partition only independent writes.
+A static lane owns scratch through completion, even when a Julia task
+migrates. Join all lanes before publication, reset or reuse. The caller
+selects a positive limit within its inherited affinity, Julia pool and
+memory budget. Keep FFTW, BLAS and kernel workers at one when the outer
+team runs. For threaded transforms prepare fresh plans in isolation and
+restore the caller's settings before replay.
+
+In chopped operation propagate a common prefix once only for equal
+inputs. The requested phase can change inside a pupil sample. Integrate
+in time order and take any spot windows from a covering detector image
+after readout. Keep calibration pairs and every feedback trajectory on
+one lane. Commit only complete cases in input order. Measure layer,
+source, sensor and SIMD alternatives against the corresponding serial
+operation before proposing any production change.

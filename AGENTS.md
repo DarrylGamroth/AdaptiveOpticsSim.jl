@@ -275,3 +275,12 @@
 #   fields, boundary samples and invalidation against full propagation.
 # - Include packing, layout changes, planning, memory and the detector in
 #   paired CPU and CUDA results. Preserve later full-field transforms.
+
+# WP38–43 CPU experiments
+# - Benchmark only within inherited affinity. Bound the outer team by
+#   distinct physical cores, available Julia threads and private workspace.
+#   Keep inner kernels serial or give the budget to FFTs alone.
+# - Preserve exposure order, immutable pupil lifetime and deterministic
+#   reductions. Join failed siblings before resetting or reusing storage.
+#   Check against saved serial products before reporting unpaced latency.
+# - Inspect generated SIMD for concrete calls and retain portable fallbacks.
