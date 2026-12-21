@@ -1778,3 +1778,109 @@ full batch adds 3,969,024. No laser savings of consequence are available
 here. A single-source fixture cannot establish that the shared workspace
 can omit grouped storage for all future preparations. Keep those
 allocations at setup and leave graph ownership unchanged.
+
+### WP37 first-drift support
+
+A compact entrance array defines exact zeros outside its rectangle by
+construction. Only that first transform may omit those columns. Full-grid
+inputs, changed dimensions and later drifts require full propagation.
+Use paired complex fields, phase, flux and detector output as correctness
+checks before comparing whole-camera latency.
+
+Use the WP32 host and software environment with AOS 5f26a388,
+registered AOC 0.18.9 (3a48b621), FFTW.jl 1.10.0 and housekeeping
+CPU 12 for CPU trials and 14 for CUDA. The clean starting checkout was `rtc-main/aos-fresnel`
+at 06fdbaaf on `codex/entrance-support`.
+
+```sh
+for b in cpu cuda; do
+    core=12
+    if [ "$b" = cuda ]; then core=14; fi
+    AOS_BLOCKING_WAIT=0 OPENBLAS_NUM_THREADS=1 taskset -c "$core" julia --startup-file=no -t1 --project=env benchmarks/entrance_camera.jl "$b" "benchmarks/results/wp37-$b.csv"
+done
+```
+
+This sampled near-field camera uses a 12 mm entrance width at 1.55 µm,
+a 40 mm first drift, an ideal 300 mm lens, a second full 300 mm drift
+and a noise-free, unit-efficiency, one-second detector. It is a numerical
+replay of a compact pupil relay. No broadband or hardware accuracy is
+inferred. The rectangular entrance has p−2 rows and p columns. The two
+tilts have asymmetric amplitude and nonzero opposite corners. A full
+replacement with light in column one must follow the full path.
+
+Compare native dense and separable-axis transfers, a full transposed pair,
+and FFTW measured plans on CPU with two compact variants. Strided expands
+the strip before transforming dimension two. Pruned expands while
+transposing. Both restore the complete field before the lens. Only the
+bound packed array can use a compact path. Input support is never inferred
+from a threshold. The phase diagnostic reports maximum wrapped differences
+where reference amplitude exceeds 1% of its peak. The complex field and
+detector errors are relative norms over the entire grid. Flux compares
+the detector sum with the incident squared norm.
+
+Each row reports common camera preparation and incremental first-drift
+setup in ms. The FFT pair includes packing and layout changes. Drift adds
+the transfer multiplication. Frame timing includes the downstream optics
+and acquisition. Report medians in µs and synchronized frame spread.
+Live peak bytes count simultaneously required arrays for one replay,
+including detector buffers and both transfer representations. Exclude
+validation copies, vendor FFT work areas and allocator reserves. Extra
+bytes cover the layout-dependent strip and spectrum. FFTW wisdom may be
+reused within a run. Setup is a single observation per case.
+
+The CPU sweep pairs FFTW estimate and measured planning for the full
+dense, full transposed, strided and pruned transforms. The separable
+transfer uses native plans. Every CPU variant uses the same measured
+full plan for the downstream drift. CUDA uses cuFFT with scalar indexing
+disabled. Each timing series has 31 samples except the 3072² CPU cases
+with nine. Treat their p99 as a description of this sample only.
+The two unknown-support checks replace the packed input with a full
+array or the propagation buffer itself, each illuminated at (1, 1).
+
+For incremental setup cost Δt and positive frame saving Δf in the
+same units, the first frame count covering setup is ceil(max(0, Δt)/Δf).
+Common setup cancels within each pair. A slower frame has no sustained
+payback. Shared planning wisdom and trial order limit these estimates.
+
+The [CPU sweep](../benchmarks/results/wp37-cpu.csv) favored the measured
+strided strip over the fastest full path (measured dense) at all six
+points. Entries are median full → compact frame times in ms followed
+by estimated setup payback in frames.
+
+| Grid | Float32 | Float64 |
+|---|---:|---:|
+| 512² | 1.932 → 1.815 (5) | 2.973 → 2.756 (5) |
+| 1024² | 8.132 → 7.721 (4) | 16.693 → 11.987 (11) |
+| 3072² | 129.867 → 122.112 (18) | 220.357 → 203.559 (2) |
+
+The 1024² Float64 full frame had a 27.6 ms p99. Its median advantage
+for pruning exceeds the isolated drift saving, so avoid attributing the
+entire gap to FFT work. At 3072² Float32 the FFT pair alone fell from
+58.18 to 50.09 ms. The strip added 5,898,240 bytes to the 604,485,892
+byte replay. Camera setup took 3.94 s before the additional 135 ms
+strided setup. Across CPU cases the largest field, phase, flux and
+detector discrepancies were 3.09e-7, 6.91e-6 rad, 4.61e-7 and 2.32e-7
+for Float32 and below 1.5e-14 each for Float64.
+
+The [CUDA sweep](../benchmarks/results/wp37-cuda.csv) covered 30
+cases including the separate full-array replacement. The additional
+in-place replacement check was verified on CPU only. Float32 errors
+were below 4.55e-7 for field, 9.68e-6 rad for phase, 1.21e-6 for flux
+and 1.67e-7 for detector intensity. Float64 errors were below 2.66e-14.
+
+At 512² Float32, full axes beat strided at 88.5 versus 92.4 µs.
+At 3072² Float32, native and pruned frames both took about 8 ms with
+cooperative waits. Their respective stream medians were 4.42 and
+4.08 ms. The final wait overlaps device execution. At 3072² Float64
+the fastest full median (axes) was 28.00 ms against 24.01 ms pruned,
+with 24.36 and 20.95 ms stream intervals. The 0.026 ms extra setup
+would be covered in one frame at those medians, at a cost of
+162,791,424 additional bytes. Near ties at multiples of 4 ms do
+not resolve payback. No blocking-wait repeat is included.
+
+Keep these strategies in the benchmark. The CPU gain depends on
+measured planning and guaranteed entrance support in this fixture.
+The CUDA ranking varies with grid and precision and the cooperative
+wait obscures small differences. Require a repeat in the target camera
+with its actual support contract and synchronization before adoption.
+No later drift can reuse this entrance guarantee.

@@ -269,3 +269,9 @@
 #   flux, pixel ordering, background and seeded noise before timing.
 # - Count optional laser and asterism storage separately. Keep event timing
 #   distinct from synchronized host latency and record occupancy.
+
+# WP37 compact entrance support
+# - Require exact geometric support on the first drift only. Test asymmetric
+#   fields, boundary samples and invalidation against full propagation.
+# - Include packing, layout changes, planning, memory and the detector in
+#   paired CPU and CUDA results. Preserve later full-field transforms.
