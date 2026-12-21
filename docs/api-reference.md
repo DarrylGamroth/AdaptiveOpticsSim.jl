@@ -841,6 +841,17 @@ Proper.jl is application-owned; see
 [`proper-integration-guide.md`](proper-integration-guide.md). Plotting belongs
 in the companion `AdaptiveOpticsSimPlots.jl` package.
 
+### Zernike indexing in AOS 0.4.13
+
+Use `Optics.ZernikeOpticBasis(ids; indexing=:noll)` to import Noll indices.
+For example, Noll 4 denotes defocus. Existing coefficient sets retain
+the default sequential convention, where defocus is 5. The conversion
+preserves column order and leaves normalization unchanged.
+
+AOS 0.4.13 requires AdaptiveOpticsCalibration 0.18.8 or later in the
+0.18 series. See the [WP31 measurements](backend-validation-guide.md#wp31-representation-assessment)
+and [review fixes](../REVIEW.md#follow-up-to-27e9b1f1).
+
 ### Bounded optical workflows for WP25–30
 
 AOS 0.4.12 adds these methods with AdaptiveOpticsCalibration (AOC) 0.18.7.

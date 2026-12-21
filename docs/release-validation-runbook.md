@@ -22,7 +22,7 @@ change.
 
 Use Julia 1.13 or newer. Bootstrap General and the project registry before
 resolving any candidate environment. The project registry supplies
-AdaptiveOpticsCalibration. AOS 0.4.12 requires AOC 0.18.7 or a later 0.18.x release.
+AdaptiveOpticsCalibration. AOS 0.4.13 requires AOC 0.18.8 or a later 0.18.x release.
 
 ~~~bash
 julia --startup-file=no -e 'using Pkg; Pkg.Registry.add("General"); Pkg.Registry.add(Pkg.RegistrySpec(url="https://github.com/DarrylGamroth/PackageRegistry.git"))'

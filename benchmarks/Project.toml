@@ -9,7 +9,7 @@ KernelAbstractions = "63c18a36-062a-441e-b654-da1e3ab1ce7c"
 AdaptiveOpticsSim = {path = ".."}
 
 [compat]
-AdaptiveOpticsCalibration = "0.18.7"
+AdaptiveOpticsCalibration = "0.18.8"
 AdaptiveOpticsSim = "0.4"
 BenchmarkTools = "1"
 HdrHistogram = "0.4"
