@@ -101,6 +101,14 @@ end
 MatrixModalBasis(matrix::AbstractMatrix; normalize_modes::Bool=false) =
     MatrixModalBasis{typeof(matrix)}(matrix, normalize_modes)
 
+"""
+    ZernikeOpticBasis(mode_ids; indexing=:sequential, scale=1.0, normalize_modes=true)
+
+Use one-based IDs in increasing radial order. The default scans m from −n to n
+by twos. Pass `indexing=:noll` to import Noll IDs in the supplied column order.
+Stored IDs and labels use the sequential convention. Index conversion changes
+neither the coefficient order nor the normalization policy.
+"""
 struct ZernikeOpticBasis{I,S<:Real} <: AbstractModalOpticBasis
     mode_ids::I
     scale::S
@@ -108,9 +116,14 @@ struct ZernikeOpticBasis{I,S<:Real} <: AbstractModalOpticBasis
 end
 
 function ZernikeOpticBasis(mode_ids::AbstractVector{<:Integer};
-    scale::Real=1.0, normalize_modes::Bool=true)
+    scale::Real=1.0, normalize_modes::Bool=true, indexing::Symbol=:sequential)
     isempty(mode_ids) && throw(InvalidConfiguration("mode_ids must contain at least one mode"))
-    return ZernikeOpticBasis{typeof(mode_ids),typeof(scale)}(mode_ids, scale, normalize_modes)
+    all(j -> 1 <= j <= typemax(Int), mode_ids) ||
+        throw(InvalidConfiguration("invalid Zernike index"))
+    indexing in (:sequential, :noll) ||
+        throw(InvalidConfiguration("indexing must be :sequential or :noll"))
+    ids = indexing === :noll ? map(_sequential_from_noll, mode_ids) : mode_ids
+    return ZernikeOpticBasis{typeof(ids),typeof(scale)}(ids, scale, normalize_modes)
 end
 
 struct CartesianTiltBasis{S<:Real} <: AbstractModalOpticBasis
@@ -192,8 +205,9 @@ function _modal_basis_matrix(tel::Telescope, basis::ZernikeOpticBasis, ::Type{T}
     cy = (n + 1) / 2
     scale = n / 2
     host_modes = Matrix{T}(undef, n * n, length(basis.mode_ids))
-    @inbounds for (k, j) in pairs(basis.mode_ids)
-        n_mode, m_mode = noll_to_nm(j)
+    isfinite(T(basis.scale)) || throw(InvalidConfiguration("nonfinite modal scale"))
+    @inbounds for (k, j) in enumerate(basis.mode_ids)
+        n_mode, m_mode = _sequential_zernike_nm(j)
         for col in 1:n, row in 1:n
             idx = (col - 1) * n + row
             if pupil[row, col]

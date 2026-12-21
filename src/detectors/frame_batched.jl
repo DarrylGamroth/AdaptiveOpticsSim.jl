@@ -420,15 +420,7 @@ end
 _batched_sensor_readout_noise!(::AbstractFrameSensor, det::Detector,
     cube::AbstractArray, scratch::AbstractArray, rng::AbstractRNG) = cube
 
-function _batched_quantization!(det::Detector, cube::AbstractArray)
-    bits = det.params.bits
-    bits === nothing && return cube
-    levels = exp2(eltype(cube)(bits))
-    full_well = something(det.params.full_well)
-    cube .*= (levels - one(levels)) / full_well
-    clamp_array!(cube, zero(eltype(cube)), levels - one(levels))
-    return cube
-end
+_batched_quantization!(det::Detector, cube::AbstractArray) = apply_quantization!(det, cube)
 
 capture_stack_poisson_noise!(det::Detector, cube::AbstractArray, rng::AbstractRNG) = cube
 

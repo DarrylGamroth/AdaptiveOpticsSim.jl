@@ -842,11 +842,19 @@ end
     end
 end
 
+# A floating upper rail can round to 2^bits. Return the integer endpoint
+# directly before any narrowing conversion.
+@inline function _rounded_integer(value, lower::T, upper::T) where {T<:Integer}
+    rounded = round(value)
+    rounded >= upper && return upper
+    rounded <= lower && return lower
+    return T(rounded)
+end
+
 @kernel function integer_output_kernel!(output, input, lower, upper, n::Int, m::Int)
     i, j = @index(Global, NTuple)
     if i <= n && j <= m
-        value = round(@inbounds input[i, j])
-        @inbounds output[i, j] = clamp(value, lower, upper)
+        @inbounds output[i, j] = _rounded_integer(input[i, j], lower, upper)
     end
 end
 
@@ -875,7 +883,7 @@ function _write_integer_output!(::ScalarCPUStyle, output::AbstractMatrix,
     output_type = eltype(output)
     lower = typemin(output_type)
     upper = typemax(output_type)
-    @. output = output_type(clamp(round(input), lower, upper))
+    @. output = _rounded_integer(input, lower, upper)
     return output
 end
 

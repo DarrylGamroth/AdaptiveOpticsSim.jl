@@ -50,6 +50,7 @@ import ..Backends:
     _throw_compute_device_error,
     _with_compute_device,
     _with_prepared_device_execution_context,
+    _rounded_integer,
     _write_integer_output!,
     allocate_array,
     allocate_device_array,

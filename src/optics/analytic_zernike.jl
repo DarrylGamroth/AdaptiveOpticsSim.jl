@@ -77,7 +77,7 @@ function prepare_zernike_map(tel::Telescope, basis::ZernikeOpticBasis; cached=In
     cache = zeros(T, n*n, length(cached))
     column = zeros(T, n*n)
     for (j, id) in enumerate(basis.mode_ids)
-        orders[j, 1], orders[j, 2] = noll_to_nm(Int(id))
+        orders[j, 1], orders[j, 2] = _sequential_zernike_nm(id)
         normdata[j, 1] = basis.scale
         normdata[j, 3] = one(T)
         slot = findfirst(==(j), cached)

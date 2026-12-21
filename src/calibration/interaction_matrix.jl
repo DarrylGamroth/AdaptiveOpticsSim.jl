@@ -101,6 +101,12 @@ stage_calibration_command!(coefs, plan::AbstractCalibrationCommandPlan, k, ampli
 _output_alias(::Nothing, other) = false
 _output_alias(out, other) = Base.mightalias(out, other)
 
+_actuator_alias(storage, model::Optics.AbstractDMActuatorModel) = false
+_actuator_alias(storage, model::Optics.ActuatorHealthMap) =
+    _output_alias(storage, model.gains)
+_actuator_alias(storage, model::Optics.CompositeDMActuatorModel) =
+    any(stage -> _actuator_alias(storage, stage), model.stages)
+
 function validate_interaction_matrix_output(out::Union{Nothing,AbstractMatrix},
     dm::DeformableMirror, measurement::WFSMeasurement,
     pupil::PupilFunction, plan::AbstractCalibrationCommandPlan)
@@ -125,11 +131,18 @@ function validate_interaction_matrix_output(out::Union{Nothing,AbstractMatrix},
          Base.mightalias(values, commands)) && throw(InvalidConfiguration(
             "interaction-matrix output or WFS measurement must not alias calibration commands"))
     end
-    for storage in (dm.state.coefs, dm.state.actuator_coefs,
-                    dm.state.opd, pupil.opd)
-        (_output_alias(out, storage) ||
-         Base.mightalias(values, storage)) && throw(InvalidConfiguration(
-            "interaction-matrix output or WFS measurement must not alias DM or pupil storage"))
+    state = dm.state
+    for buffer in (out, values, commands)
+        isnothing(buffer) && continue
+        _actuator_alias(buffer, dm.params.actuator_model) && throw(InvalidConfiguration(
+            "calibration storage must not overlap actuator gains"))
+        for storage in (state.coefs, state.actuator_coefs, state.opd, state.opd_vec,
+                state.modes, state.separable_x, state.separable_y_t, state.separable_tmp,
+                pupil.opd, pupil.amplitude, pupil.support)
+            isnothing(storage) && continue
+            Base.mightalias(buffer, storage) && throw(InvalidConfiguration(
+                "calibration storage must not overlap mirror or pupil storage"))
+        end
     end
     return out
 end

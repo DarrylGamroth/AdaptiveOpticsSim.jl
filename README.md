@@ -246,8 +246,10 @@ adu = observation_storage(observation)
 ```
 
 In this example, `adu` is a `UInt16` detector image with 12-bit quantized
-values. Use `output_type=nothing` when you want the floating-point internal
-readout instead of a typed digital export.
+values. Use `output_type=Float32` or `Float64` for floating-point readout.
+The default `nothing` selects unsigned integers for 8, 16, 32 and 64 bits.
+Integer readout saturates at the destination limits. Frame precision still
+determines which intermediate ADC codes are distinguishable.
 
 For stored references and regression fixtures, prefer
 `deterministic_reference_rng(seed)` to preserve the historical

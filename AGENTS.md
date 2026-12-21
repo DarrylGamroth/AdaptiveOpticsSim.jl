@@ -246,3 +246,12 @@
 #   Preserve pupil support, command mapping, detector units and sampling.
 #   Distinguish simulated frames from transport and hardware measurements.
 #   Keep selection explicit and record limits before proposing further work.
+
+# Review regression checks
+# - Keep existing sequential Zernike IDs stable. Test explicit Noll input
+#   with independent pupil polynomials and check high-order radial values.
+# - Reject acquisition aliases before the first perturbation. Include
+#   reshaped mirror storage, factors, measurement views and output.
+# - Validate Gaussian parameters at mirror precision. Check temporal
+#   global-reset charge by row band and distinguish whole, incremental
+#   and event-driven acquisition. Exercise integer rails on CPU and CUDA.

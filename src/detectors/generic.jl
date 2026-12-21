@@ -19,7 +19,7 @@ detector_ramp_acquisition(det::Detector) =
 
 @inline detector_output_value(::Nothing, value) = value
 @inline detector_output_value(::Type{T}, value) where {T<:Integer} =
-    T(clamp(round(value), typemin(T), typemax(T)))
+    _rounded_integer(value, typemin(T), typemax(T))
 @inline detector_output_value(::Type{T}, value) where {T} = T(value)
 
 detector_reference_frame(::AbstractFrameReadoutProducts) = nothing

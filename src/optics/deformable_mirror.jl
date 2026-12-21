@@ -408,6 +408,8 @@ end
 @inline influence_width(model::GaussianInfluenceWidth, ::AbstractDMTopology) = model.width
 @inline influence_width(model::GaussianInfluenceWidth, ::Integer) = model.width
 @inline function influence_width(model::GaussianMechanicalCoupling, topology::ActuatorGridTopology)
+    zero(model.coupling) < model.coupling < one(model.coupling) ||
+        throw(InvalidConfiguration("mechanical_coupling must lie in (0, 1)"))
     pitch = typeof(model.coupling)(dm_normalized_pitch(topology))
     return pitch / sqrt(-typeof(model.coupling)(2) * log(model.coupling))
 end
@@ -609,7 +611,10 @@ function _gaussian_influence_operator(tel::Telescope,
         misregistration, T)
     pupil_backend = _operator_backend_copy(selector, pupil_host)
     coordinates_backend = _operator_backend_copy(selector, coordinates_host)
-    sigma2 = T(influence_width(model, topology))^2
+    width = T(influence_width(model, topology))
+    sigma2 = width^2
+    width > zero(T) && isfinite(T(2) * sigma2) && isfinite(inv(T(2) * sigma2)) ||
+        throw(InvalidConfiguration("Gaussian width must be positive with representable variance and inverse"))
     return GaussianInfluenceOperator{
         T,
         typeof(pupil_host),

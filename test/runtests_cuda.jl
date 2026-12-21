@@ -29,3 +29,7 @@ MatrixFreeLiFTTests.exercise(CUDA.CuArray, AdaptiveOpticsSim.Backends.CUDABacken
 
 include("bounded_optics.jl")
 BoundedOpticsTests.exercise(CUDA.CuArray, AdaptiveOpticsSim.Backends.CUDABackend())
+
+include("review_regressions.jl")
+SimulatorReviewTests.exercise(CUDA.CuArray, CUDABackend())
+SimulatorReviewTests.temporal_capture(CUDA.CuArray, CUDABackend())

@@ -9,35 +9,36 @@ function ZernikeBasis(tel::Telescope, n_modes::Int; T::Type{<:AbstractFloat}=Flo
     return ZernikeBasis{T, typeof(modes)}(n_modes, modes)
 end
 
-function noll_to_nm(j::Int)
-    if j < 1
-        throw(InvalidConfiguration("Noll index must be >= 1"))
-    end
-    count = 0
-    n = 0
-    while true
-        for m in -n:2:n
-            count += 1
-            if count == j
-                return n, m
-            end
-        end
-        n += 1
-    end
+# The native one-based order scans signed azimuthal orders from -n to n.
+function _zernike_row_position(j::Integer)
+    1 <= j <= typemax(Int) || throw(InvalidConfiguration("invalid Zernike index"))
+    offset = widen(Int(j)) - 1
+    n = (isqrt(8offset + 1) - 1) ÷ 2
+    return Int(n), Int(offset - n * (n + 1) ÷ 2)
+end
+
+function _sequential_zernike_nm(j::Integer)
+    n, k = _zernike_row_position(j)
+    return n, 2k - n
+end
+
+function noll_to_nm(j::Integer)
+    n, k = _zernike_row_position(j)
+    m = isodd(n) ? 2div(k, 2) + 1 : 2div(k + 1, 2)
+    return n, iseven(j) ? m : -m
+end
+
+function _sequential_from_noll(j::Integer)
+    n, m = noll_to_nm(j)
+    index = widen(n) * (n + 1) ÷ 2 + (n + m) ÷ 2 + 1
+    index <= typemax(Int) || throw(InvalidConfiguration("Zernike index too large"))
+    return Int(index)
 end
 
 function zernike_radial(n::Int, m::Int, r::Real)
     m = abs(m)
-    if isodd(n - m)
-        return zero(r)
-    end
-    radial = zero(r)
-    for k in 0:((n - m) ÷ 2)
-        num = (-1)^k * factorial(n - k)
-        den = factorial(k) * factorial((n + m) ÷ 2 - k) * factorial((n - m) ÷ 2 - k)
-        radial += (num / den) * r^(n - 2k)
-    end
-    return radial
+    (m > n || isodd(n - m)) && return zero(r)
+    return _radial_jacobi(float(r), n, m)
 end
 
 function compute_zernike!(zb::ZernikeBasis, tel::Telescope)
@@ -48,7 +49,7 @@ function compute_zernike!(zb::ZernikeBasis, tel::Telescope)
     scale = n / 2
 
     for j in 1:zb.n_modes
-        n_mode, m_mode = noll_to_nm(j)
+        n_mode, m_mode = _sequential_zernike_nm(j)
         @inbounds for i in 1:n, k in 1:n
             if pupil_mask(tel)[i, k]
                 x = (i - cx) / scale

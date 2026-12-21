@@ -7,7 +7,7 @@ function ensure_latent_buffer!(det::Detector)
 end
 
 apply_signal_defects!(::NullDetectorDefectModel, det::Detector, exposure_duration::Real) = det.products.frame
-apply_dark_defects!(::NullDetectorDefectModel, det::Detector, exposure_duration::Real) = det.products.frame
+apply_dark_defects!(::NullDetectorDefectModel, det::Detector, exposure_duration) = det.products.frame
 
 function apply_signal_defects!(model::PixelResponseNonuniformity, det::Detector, exposure_duration::Real)
     _require_detector_defect_shape(model, size(det.products.frame))
@@ -15,10 +15,10 @@ function apply_signal_defects!(model::PixelResponseNonuniformity, det::Detector,
     return det.products.frame
 end
 
-apply_dark_defects!(::PixelResponseNonuniformity, det::Detector, exposure_duration::Real) = det.products.frame
+apply_dark_defects!(::PixelResponseNonuniformity, det::Detector, exposure_duration) = det.products.frame
 apply_signal_defects!(::DarkSignalNonuniformity, det::Detector, exposure_duration::Real) = det.products.frame
 
-function apply_dark_defects!(model::DarkSignalNonuniformity, det::Detector, exposure_duration::Real)
+function apply_dark_defects!(model::DarkSignalNonuniformity, det::Detector, exposure_duration)
     _require_detector_defect_shape(model, size(det.products.frame))
     det.products.frame .+= model.dark_map .* exposure_duration
     return det.products.frame
@@ -32,14 +32,14 @@ function apply_signal_defects!(model::BadPixelMask, det::Detector, exposure_dura
     return det.products.frame
 end
 
-apply_dark_defects!(::BadPixelMask, det::Detector, exposure_duration::Real) = det.products.frame
+apply_dark_defects!(::BadPixelMask, det::Detector, exposure_duration) = det.products.frame
 
 function apply_signal_defects!(model::CompositeDetectorDefectModel, det::Detector, exposure_duration::Real)
     foreach(stage -> apply_signal_defects!(stage, det, exposure_duration), model.stages)
     return det.products.frame
 end
 
-function apply_dark_defects!(model::CompositeDetectorDefectModel, det::Detector, exposure_duration::Real)
+function apply_dark_defects!(model::CompositeDetectorDefectModel, det::Detector, exposure_duration)
     foreach(stage -> apply_dark_defects!(stage, det, exposure_duration), model.stages)
     return det.products.frame
 end
@@ -217,12 +217,14 @@ end
 apply_sensor_readout_noise!(::AbstractFrameSensor, det::Detector,
     rng::AbstractRNG) = det.products.frame
 
-function apply_quantization!(det::Detector)
-    frame = det.products.frame
+function apply_quantization!(det::Detector, frame=det.products.frame)
     bits = det.params.bits
     isnothing(bits) && return frame
     upper = exp2(eltype(frame)(bits)) - one(eltype(frame))
-    frame .*= upper / something(det.params.full_well)
+    full_well = something(det.params.full_well)
+    # Multiplication by the rounded conversion gain can miss the top code.
+    gain = upper / full_well
+    frame .= ifelse.(frame .>= full_well, upper, frame .* gain)
     return clamp_array!(frame, zero(eltype(frame)), upper)
 end
 
@@ -538,8 +540,53 @@ function capture_temporal_signal!(det::Detector, source::AbstractTemporalFrameSo
     apply_signal_defects!(det.params.defect_model, det, exposure_duration)
     apply_sensor_persistence!(det.params.sensor, det, exposure_duration)
     photon_noise_enabled(det) && poisson_noise_frame!(det, rng, det.products.frame)
-    apply_background_flux!(det.background_flux, det, rng, exposure_duration)
     return det.products.frame
+end
+
+_finalize_temporal!(det, rng, duration, ::GlobalShutter) =
+    finalize_capture!(det, rng, duration)
+
+function _finalize_temporal!(det, rng, duration, ::RollingShutter{T,RollingExposure}) where {T}
+    apply_background_flux!(det.background_flux, det, rng, duration)
+    return finalize_capture!(det, rng, duration)
+end
+
+_add_band_charge!(det, rng, ::NoBackground, durations) = nothing
+_add_band_charge!(det, rng, background::ScalarBackground, durations) =
+    _add_band_charge!(det, rng, background.level, durations)
+
+function _add_band_charge!(det, rng, background::BackgroundFrame, durations)
+    _require_background_flux_shape(background, size(durations))
+    return _add_band_charge!(det, rng, background.map, durations)
+end
+
+function _add_band_charge!(det, rng, rate::Union{Real,AbstractMatrix}, durations)
+    rate isa Real && rate <= zero(rate) && return nothing
+    buffer = det.workspace.noise_buffer
+    buffer .= rate .* durations
+    poisson_noise_frame!(det, rng, buffer)
+    det.products.frame .+= buffer
+    return nothing
+end
+
+function _finalize_temporal!(det, rng, duration,
+    timing::RollingShutter{T,GlobalResetExposure}) where {T}
+    # CMOS alone supports rolling timing. The integrated signal has already
+    # been copied out, so reuse its buffer for per-pixel exposure seconds.
+    durations = det.state.accum_buffer
+    rows = timing.row_group_size
+    for lo in 1:rows:size(durations, 1)
+        hi = min(lo + rows - 1, size(durations, 1))
+        dt = rolling_exposure_duration(timing.exposure_mode, div(lo - 1, rows),
+            timing.line_duration, duration, eltype(durations))
+        fill!(view(durations, lo:hi, :), dt)
+    end
+    _add_band_charge!(det, rng, det.background_flux, durations)
+    _add_band_charge!(det, rng, effective_dark_current(det), durations)
+    apply_dark_defects!(det.params.defect_model, det, durations)
+    apply_sensor_statistics!(det.params.sensor, det, rng, duration)
+    finalize_charge_transport!(det, rng)
+    return finalize_electronics!(det, rng, duration)
 end
 
 function _write_output!(::DetectorDirectStrategy, det::Detector, output::AbstractMatrix,
@@ -653,7 +700,7 @@ function capture!(det::Detector, source::AbstractTemporalFrameSource, rng::Abstr
         zero(eltype(det.products.frame)), exposure_duration)
     capture_temporal_signal!(det, source, first_frame, rng, exposure_duration,
         det.params.timing_model)
-    finalize_capture!(det, rng, exposure_duration)
+    _finalize_temporal!(det, rng, exposure_duration, det.params.timing_model)
     advance_thermal!(det, exposure_duration)
     return completed_whole_capture_output!(det)
 end
@@ -687,8 +734,7 @@ function capture_incremental!(det::Detector, photon_arrival_rate::AbstractMatrix
     isfinite(dt) && dt > zero(T) || throw(InvalidConfiguration(
         "integration_duration must be finite and > 0"))
     remaining = det.params.exposure_duration - det.state.integrated_time
-    tolerance = T(8) * eps(det.params.exposure_duration) *
-        max(one(T), abs(det.params.exposure_duration))
+    tolerance = T(8) * eps(det.params.exposure_duration)
     dt <= remaining + tolerance || throw(InvalidConfiguration(
         "integration_duration exceeds the remaining detector exposure " *
         "duration"))

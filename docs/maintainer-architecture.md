@@ -322,7 +322,7 @@ methods independent of simulation stepping, feedback and graph capture.
   order fixed. Sampled cubes remain supported.
 * **WP20.** Generate signed commands from the AOC probe description and
   check actual actuator coordinates. Restore the original mirror on exit.
-* **WP21.** Evaluate Zernike modes from Noll indices on the masked pupil
+* **WP21.** Evaluate Zernike modes in the selected order on the masked pupil
   with the sampled coordinate, scaling and normalization conventions.
   Support analytic evaluation, a selected cache and the sampled reference.
 * **WP22.** Supply physical guide and fit geometry for the selected covariance
@@ -382,3 +382,37 @@ defaults unchanged. AOC owns numerical calibration and residual fitting.
 
 See [WP31 measurements and scope](backend-validation-guide.md#wp31-representation-assessment)
 for the two tested sampling configurations and the observed wait sensitivity.
+
+### Scientific contracts after the WP31 review
+
+`ZernikeOpticBasis(ids)` preserves one-based sequential IDs. Degrees n
+increase from zero and m runs from −n to n by twos. Negative m denotes
+sine. Nonnegative m denotes cosine. `ZernikeOpticBasis(ids; indexing=:noll)`
+converts Noll IDs to sequential IDs at construction and retains the supplied
+column order. For example, Noll 1 through 6 correspond to sequential
+(1, 3, 2, 5, 4, 6). Use the default for existing AOS coefficient products.
+Do not relabel saved columns based on their position. This conversion
+only changes indexing. The existing scale and population normalization
+still apply. Sampled and analytic evaluation share a Jacobi recurrence.
+
+A Gaussian mirror requires positive finite width with representable
+2σ² and reciprocal, or a coupling strictly between zero and one in
+mirror precision. Validate these before building its sampled or factored
+response. Interaction-matrix acquisition checks commands, destination
+and measurement against the mirror arrays, actuator gains and pupil
+storage before the first perturbation. Restoring OPD after a cycle
+cannot repair a column computed using overwritten inputs.
+
+For a temporal CMOS source with global reset, group g starting at zero
+integrates for t + gΔt seconds. Use the same duration for illumination,
+background flux, dark current and dark nonuniformity. Reuse the accumulation
+buffer after copying the signal. Retain the order of whole-frame Poisson
+calls. Changed means can alter the draws in a seeded sequence. Ordinary
+rolling exposures retain equal durations. Incremental completion allows
+eight floating-point spacings at the configured exposure. Event-driven
+acquisition retains its own timing contract.
+
+Whole frames and stacks hit the upper ADC rail at full well before
+integer publication. Return the exact integer endpoint for an out-of-range
+rounded code. Floating frames retain their own precision, so some codes can
+remain indistinguishable. Enqueued capture retains its precision checks.

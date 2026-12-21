@@ -5,8 +5,9 @@ Reviewed 2026-12-21 UTC on AdaptiveOpticsSim.jl v0.4.12,
 The wp-calibration/AdaptiveOpticsSim.jl checkout on codex/wp19-24
 was clean before WP31. The benchmark and documentation changes are
 separate from the released algorithms. The earlier optics review follows
-this section. All findings below are open and reproduced on CPU unless
-otherwise indicated.
+this section. These findings describe the original CPU reproductions
+unless otherwise indicated. See the [follow-up](#follow-up-to-27e9b1f1)
+for their disposition.
 
 ## High priority
 
@@ -176,10 +177,54 @@ and executable counterexamples, not a line-by-line proof.
   AMDGPU, external instrument, transport, hardware or new CI qualification
   is claimed. The project excludes Julia versions before 1.13.
 
-Resolve the scientific and storage findings before another optimization
-series. Retain the working regular-grid factored mirror path. Profile
+The original recommendation prioritized scientific and storage fixes. Retain the working regular-grid factored mirror path. Profile
 the complete frame with the intended device wait policy before considering
 a production scheduling change.
+
+## Follow-up to 27e9b1f1
+
+The public checkout on codex/wp19-24 was clean after committing WP31.
+The implementation and regressions below are separate from those results.
+
+| Finding | Disposition | Regression |
+|---|---|---|
+| AOS-31-01 | Preserve sequential IDs and accept explicit Noll order | Six masked polynomials, canonical IDs, cached and sampled modes |
+| AOS-31-02 | Reject overlap before acquisition | Commands in OPD or factors, output or measurement in modes, disjoint reuse |
+| AOS-31-03 | Apply the actual group duration to generated charge | Global reset and rolling controls, scalar and mapped background, dark current and defects |
+| AOS-31-04 | Apply the floating-point spacing once | Reject a one-second overrun after 3595 s, finish with the remaining 5 s |
+| AOS-31-05 | Saturate before integer conversion and preserve the full-well endpoint | Float and integer destinations, adjacent representable values, frames and batches |
+| AOS-31-06 | Check coupling and variance after conversion | Supplied models, scalar keywords and Float32 endpoints |
+| AOS-31-07 | Use checked indices and Jacobi evaluation | Int32 inputs, sequential ID 232 and degree 21 radial values |
+
+The [focused CPU tests](test/review_regressions.jl) exposed 36 failures
+and two errors before remediation, including use of the new indexing
+keyword. Four additional failures with full wells of 41 and 49 electrons
+showed that the rounded conversion gain could also miss the top code.
+All 109 focused checks passed on Julia 1.13.5 after both corrections.
+The first aggregate run had loaded the earlier quantizer and reproduced
+the rail failures in single and batched frames. A fresh paired environment
+using both updated public packages passed `Pkg.test("AdaptiveOpticsSim")`,
+including the 109 checks, 15 OOPAO and 11 SPECULA reference tests and
+48 tutorial checks. The local suite skipped its optional AMDGPU and CUDA
+smoke tests because those packages were absent from the CPU environment.
+
+The CPU comparison used SPECULA
+`d36e8d20eb541b5d32341baba696fb295116b399`, `specula.init(-1, 0)`
+and NumPy 2.4.4 Float64. Map `ZernikeGenerator.degree` to (n, |m|)
+for IDs 1–10, applying the sine or cosine convention separately.
+At radii (0, ¼, ½, ¾, 1), `_rnm_jacobi(21, 1, ...)` gave
+(0, −0.344951039, −0.252099991, −0.197393930, 1). The test retains
+full precision. The |m| = 21 polynomial also agrees with r²¹.
+Storage and detector boundary tests use direct invariants.
+
+The paired review run on rtc used Julia 1.13.5, CUDA.jl 6.6.0,
+KernelAbstractions 0.10.9 and the RTX 3080 with scalar indexing disabled.
+The 85 simulator checks in `SimulatorReviewTests.exercise` and
+`SimulatorReviewTests.temporal_capture` passed alongside 42 calibration
+checks. This covers the sampled and analytic maps, acquisition overlap,
+single and batched ADC limits, temporal CMOS charge and incremental
+capture. Mirror parameter admission was exercised on CPU. No full AOS
+accelerator suite, AMDGPU or CI run was performed.
 
 # AOS 0.3.20 accumulated optics review
 

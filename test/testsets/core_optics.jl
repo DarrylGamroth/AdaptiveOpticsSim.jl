@@ -1394,9 +1394,10 @@ end
     compute_zernike!(zb, tel)
     @test size(zb.modes) == (32, 32, 5)
     @test noll_to_nm(1) == (0, 0)
-    @test noll_to_nm(2) == (1, -1)
-    @test noll_to_nm(3) == (1, 1)
-    @test noll_to_nm(4) == (2, -2)
+    @test noll_to_nm(2) == (1, 1)
+    @test noll_to_nm(3) == (1, -1)
+    @test noll_to_nm(4) == (2, 0)
+    @test Optics._sequential_zernike_nm(4) == (2, -2)
 end
 
 @testset "Deformable-mirror surface formation" begin
@@ -1553,3 +1554,8 @@ end
     @test_throws DimensionMismatchError B._check_prepared_copy_shape(
         zeros(2, 3), zeros(3, 2), "test")
 end
+
+include("../review_regressions.jl")
+SimulatorReviewTests.exercise(Array, CPUBackend())
+SimulatorReviewTests.temporal_capture(Array, CPUBackend())
+SimulatorReviewTests.mirror_admission()
