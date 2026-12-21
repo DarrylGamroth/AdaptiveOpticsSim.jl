@@ -2384,3 +2384,31 @@ SPECULA check compared the same expanded coefficients on one input.
 The reported 17.61–22.20% matrix approximation errors are a separate
 comparison to dense. This simulation tests neither the original instrument
 nor its on-sky stability.
+
+#### WP35 signed spatial acquisition
+
+Use the same paired environment for the spatial probe replay. Prepare AOC
+panels separately and route them through the same signed acquisition and
+restoration code as the complete command matrix. Require equality of
+prescribed and realized commands at every exposure. Use independently
+sampled influence columns and a batch SVD for held-out comparison.
+
+From AOS 92c0df81 plus this replay with AOC 7d05fe3, run the following
+in the paired environment described above. The panel keyword belongs to
+AOC. AOS keeps its ordinary public acquisition call unchanged.
+
+```sh
+taskset -c 8 julia --startup-file=no -t1,0 --gcthreads=1 --project="$work" \
+    --compiled-modules=existing --pkgimages=existing benchmarks/cpu/spatial.jl
+```
+
+On rtc with Julia 1.13.5, CPU Float32 and Float64, an 8 × 8 mirror on a
+24² pupil received eight 20 nm sine/cosine probes, each with both signs.
+A repeated frequency left rank six. The measurement multiplies each sample
+by a known gain. Both one-row and 13-row panels recovered the held-out
+response for either sign to relative error below 1.7e-7 and 3.5e-16 in
+the respective precisions. All 472 checks passed, including interruption
+on exposure four and rejection of a 2 nm stroke limit before measurement.
+Each exit restored the original 1 nm commands, realized values and OPD.
+See [AOC storage and timings](https://github.com/DarrylGamroth/AdaptiveOpticsCalibration/blob/7d05fe3/DESIGN.md#wp35-spatial-command-storage)
+for larger synthetic campaigns. These results cover simulated CPU acquisition.
