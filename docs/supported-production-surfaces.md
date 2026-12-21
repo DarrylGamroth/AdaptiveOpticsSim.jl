@@ -80,7 +80,7 @@ physical instruments or acquisition rates.
 
 The CPU qualification environment (`test/cpu`) and CPU benchmark environment
 (`benchmarks`) accept KernelAbstractions 0.10.x starting at 0.10.1 and AOC
-0.18.x starting at 0.18.5.
+0.18.x starting at 0.18.6.
 KA CPU kernels and algorithm graphs are checked on Julia 1.13. This version
 selection also applies to ordinary CPU execution without changing its dispatch
 to KA kernels. KA CPU is a test fallback for exercising kernel implementations
@@ -111,7 +111,7 @@ benchmark environments use the same range, KernelAbstractions 0.10.x
 starting at 0.10.1 and the CPU project's AOC range.
 The CUDA test and benchmark projects admit CUDA 6.x starting at 6.6,
 KernelAbstractions 0.10.x starting at 0.10.3, and AdaptiveOpticsCalibration
-(AOC) 0.18.x starting at 0.18.5. Keep each resolved manifest with its
+(AOC) 0.18.x starting at 0.18.6. Keep each resolved manifest with its
 validation or benchmark results. Rerun correctness and allocation checks
 when qualifying a new resolution.
 
