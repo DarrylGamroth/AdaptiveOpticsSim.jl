@@ -74,7 +74,7 @@ end
 
 _pyramid_fft_pupil(::AcceleratorStyle, scratch, active, incident) = incident
 
-function _pyramid_input!(ws, incident, active, centered, cleared)
+function _pyramid_forward!(ws, incident, active, centered, cleared=false)
     points = _pyramid_point_storage(ws)
     style = execution_style(points.focal_field)
     if points.focal_field === points.pupil_field
@@ -88,12 +88,6 @@ function _pyramid_input!(ws, incident, active, centered, cleared)
         pupil = _pyramid_fft_pupil(style, points.pupil_field, active, incident)
         _prepare_focal_fft_input!(points.focal_field, pupil, active, ws.phasor, centered)
     end
-    return points.focal_field
-end
-
-function _pyramid_forward!(ws, incident, active, centered, cleared=false)
-    points = _pyramid_point_storage(ws)
-    _pyramid_input!(ws, incident, active, centered, cleared)
     columns = points.column_fft
     if !isnothing(columns) && columns.active == active
         execute_fft_plan!(view(points.focal_field, :, active), columns.first_axis)
@@ -122,6 +116,19 @@ function _accumulate_pyramid_inverse!(out::Matrix{T}, field::Matrix{Complex{T}},
         out[i] += abs2(value)
     end
     return out
+end
+
+# Only the active columns reach the first FFT. Overwrite the pupil and
+# clear its two row margins, even on the first tilt after a failed exposure.
+function _pyramid_active_input!(field, incident, phasor, active)
+    columns = view(field, :, active)
+    fill!(view(columns, 1:(first(active) - 1), :), zero(eltype(field)))
+    fill!(view(columns, (last(active) + 1):size(field, 1), :), zero(eltype(field)))
+    pupil = view(field, active, active)
+    pupil .= incident
+    center = view(Optics._CenteringPhasor(phasor), active, active)
+    @. pupil *= center
+    return columns
 end
 
 # Gather 32 x frequencies at a time, with y contiguous for FFTW. Keep
@@ -154,8 +161,27 @@ function _pyramid_masked_axis!(dest, src, mask, columns)
     return dest
 end
 
+# The final x transform has exactly the same shape and strides as the
+# inverse y transform. Normalize and detect each block while it is hot.
+function _pyramid_detect_tiles!(out, field, tiles, reuse)
+    (; backward, scale) = tiles
+    n = size(field, 1)
+    width = _PYRAMID_TILE_WIDTH
+    for first_column in 1:width:n
+        block = view(field, :, first_column:(first_column + width - 1))
+        execute_fft_plan!(block, backward)
+        offset = (first_column - 1) * n
+        @inbounds @simd for i in eachindex(block)
+            value = scale * block[i]
+            reuse || (block[i] = value)
+            out[offset + i] += abs2(value)
+        end
+    end
+    return out
+end
+
 # For each weighted pupil Eₖ, propagate through the focal mask M.
-# I = Σₖ |ifft(M .* fft(Eₖ))|². Centering is handled in _pyramid_forward!
+# I = Σₖ |ifft(M .* fft(Eₖ))|². Centering uses a pupil phasor
 # or with an explicit shift of the spectrum. Only intensities add here.
 function _pyramid_points!(incident::F, out, front_end, resolution, modulation) where {F}
     ws = pyramid_propagation_workspace(front_end)
@@ -163,21 +189,22 @@ function _pyramid_points!(incident::F, out, front_end, resolution, modulation) w
     centered = front_end.phase_mask.psf_centering
     active = div(size(points.focal_field, 1) - resolution, 2) .+ (1:resolution)
     fill!(out, zero(eltype(out)))
-    # Only the centered rate workspace aliases the two planes. Its inverse
-    # is dead after detection. Clear it there for the next tilt, but always
-    # initialize the first tilt independently of prior calls and failures.
     reuse = points.pupil_field === points.focal_field
     columns = points.column_fft
     if !isnothing(columns) && !isnothing(columns.tiles) && columns.active == active &&
-            iszero(size(points.focal_field, 1) % _PYRAMID_TILE_WIDTH)
+            iszero(size(points.focal_field, 1) % _PYRAMID_TILE_WIDTH) &&
+            axes(out) == axes(points.pupil_field)
+        field = points.focal_field
         for point in 1:modulation_point_count(modulation)
-            field = _pyramid_input!(ws, incident(point), active, centered, reuse && point > 1)
-            execute_fft_plan!(view(field, :, active), columns.first_axis)
+            input = _pyramid_active_input!(field, incident(point), ws.phasor, active)
+            execute_fft_plan!(input, columns.first_axis)
             _pyramid_masked_axis!(points.pupil_field, field, parent(ws.pyramid_mask), columns)
-            _accumulate_pyramid_inverse!(out, points.pupil_field, columns.tiles.finish, reuse)
+            _pyramid_detect_tiles!(out, points.pupil_field, columns.tiles, reuse)
         end
         return out
     end
+    # A full second-axis FFT reads every column, including padding.
+    # Clear the shared plane after each inverse and before the first tilt.
     for point in 1:modulation_point_count(modulation)
         spectrum = _pyramid_forward!(ws, incident(point), active, centered, reuse && point > 1)
         if centered
