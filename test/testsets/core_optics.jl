@@ -1400,6 +1400,45 @@ end
     @test Optics._sequential_zernike_nm(4) == (2, -2)
 end
 
+@testset "Separable mirror retains all sampled influence tails" begin
+    for T in (Float32, Float64)
+        # Non-square product with a partial final block, empty columns,
+        # reversed support and a small isolated tail outside the central band.
+        rng = MersenneTwister(18)
+        tmp = randn(rng, T, 13, 96)
+        basis = zeros(T, 96, 199)
+        for j in 17:199
+            basis[96 - div(j, 3), j] = T(0.75)
+        end
+        basis[1, end] = eps(T)
+        basis[96, 19] = T(-0.5)
+        @test Optics._basis_rows(basis, 193:199) == 1:32
+        @test Optics._basis_rows(basis, 17:32) == 86:96
+        expected = tmp * basis
+        out = fill(T(NaN), size(expected))
+        @test Optics._separable_right!(out, tmp, basis) === out
+        @test out == expected
+        tmp[3, end] = T(Inf)
+        @test isequal(Optics._separable_right!(out, tmp, basis), tmp * basis)
+
+        # Include command clipping, the masked pupil and both matrix products.
+        tel = Telescope(; resolution=223, diameter=8, central_obstruction=0.2, T)
+        dm = DeformableMirror(tel; n_act=96, mechanical_coupling=0.15,
+            actuator_model=ClippedActuators(T(-0.5), T(0.5)), T)
+        command = randn(rng, T, 96^2)
+        set_command!(dm, command)
+        grid = reshape(clamp.(command, T(-0.5), T(0.5)), 96, 96)
+        full = (dm.state.separable_x * grid) * dm.state.separable_y_t
+        full .*= pupil_mask(tel)
+        fill!(surface_opd(dm), T(NaN))
+        update_surface!(dm)
+        @test surface_opd(dm) ≈ full rtol=32eps(T)
+        if !coverage_instrumented()
+            @test dm_surface_allocations(dm) == 0
+        end
+    end
+end
+
 @testset "Deformable-mirror surface formation" begin
     tel = Telescope(
         resolution=32,
