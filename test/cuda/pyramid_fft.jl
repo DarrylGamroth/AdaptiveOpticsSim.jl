@@ -72,7 +72,7 @@ end
             @test_throws ArgumentError Provider._read_layout(full, "packed")
             @test_throws ArgumentError Provider._read_layout(Provider._fft_key(stack), "packed")
             choices = Provider._read_choices(path)
-            choices.axes[key] = Provider.PackedForwardPyramidFFT()
+            choices.axes[key] = Provider.PackedColumns
             Provider._save_choices(path, choices)
             packed = Backends.with_fft_tuning(backend; cache_path=path) do
                 pair = W._prepare_pyramid_modulation_fft(Provider.TunedPyramidFFT(),
@@ -86,7 +86,7 @@ end
             # Force the graph winner so the hit test is independent of timing.
             graph_key = "packed-$T"
             prefix = "graph-v1|" * bytes2hex(codeunits(graph_key)) * "|"
-            choices.axes[prefix * key] = Provider.PackedForwardPyramidFFT()
+            choices.axes[prefix * key] = Provider.PackedColumns
             Provider._save_choices(path, choices)
             saved = read(path)
             unexpected(_) = error("cache hit replayed a trial")
@@ -178,7 +178,7 @@ end
     @test !Provider._can_fuse_pyramid(similar(stack, ComplexF64))
     @test !Provider._can_fuse_pyramid(similar(stack, 256, 256, count))
     @test !Provider._can_fuse_pyramid(similar(stack, 514, 514, count))
-    policy = Provider.PackedForwardPyramidFFT(true)
+    policy = Provider.FusedMask
     @test_throws ArgumentError Provider._read_layout("pyramid-padded-v2-128-2", "fused")
     if Provider._can_fuse_pyramid(stack)
         key = Provider._pyramid_key(stack, count, width)
@@ -188,8 +188,14 @@ end
             push!(visited, proposal[key])
             return (; layouts=proposal)
         end
-        @test visited == [true, Provider.PackedForwardPyramidFFT(), policy]
-        @test winner[key] === policy
+        @test visited == [true, instances(Provider.PackedForwardPyramidFFT)...]
+        @test winner[key] === Provider.FusedMaskEndpoints
+        for layout in instances(Provider.PackedForwardPyramidFFT)
+            name = Provider._layout_name(layout)
+            @test Provider._read_layout(key, name) === layout
+            @test Provider._read_layout("graph-test|model|" * key, name) === layout
+        end
+        @test_throws ArgumentError Provider._read_layout("pyramid-store-v3-128-2", "fused-load")
         field = similar(stack, n, n)
         batch = W._pyramid_batch_workspace(field, (; count, fft=policy),
             CUDA.zeros(ComplexF32, width, width), CUDA.ones(Float32, count))
@@ -244,12 +250,12 @@ end
 
 @testset "CUDA Pyramid endpoint callbacks preserve the active tilt" begin
     W = WavefrontSensors
-    n, width, count = 960, 240, 24
+    n, width, count = 512, 127, 3
     probe = CUDA.zeros(ComplexF32, n, n, 1)
-    if Provider._can_fuse_pyramid(probe) && Provider._sm86_5mib(Provider._device_facts(probe))
+    if Provider._can_fuse_pyramid(probe)
         rng = Xoshiro(434)
         stack = similar(probe, n, n, count)
-        forward, backward, ws = Provider._packed_forward_plans(stack, width, true)
+        forward, backward, ws = Provider._packed_forward_plans(stack, width, Provider.FusedMaskEndpoints)
         @test !isnothing(ws.load) && !isnothing(ws.intensity)
         # Only the last point in a second batch contributes. An incorrect
         # pointer, stride or point origin changes the expected spot pattern.

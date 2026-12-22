@@ -12,8 +12,7 @@ end
 
 function _pyramid_key(stack, points, width)
     if width < size(stack, 2) && _can_fuse_pyramid(stack)
-        profile = _prefer_pyramid_intensity(stack, width) ? "endpoints-" : ""
-        return _fft_key(stack, "pyramid-store-v3-$profile$width-$points")
+        return _fft_key(stack, "pyramid-store-v4-$width-$points")
     end
     kind = width < size(stack, 2) ? "padded" : "full"
     return _fft_key(stack, "pyramid-$kind-v2-$width-$points")
@@ -24,7 +23,7 @@ function _pyramid_pair(stack, width, axes::Bool)
         WavefrontSensors._prepare_pyramid_native_fft(stack)
 end
 _pyramid_pair(stack, width, policy::PackedForwardPyramidFFT) =
-    _packed_forward_plans(stack, width, policy.fuse_mask)
+    _packed_forward_plans(stack, width, policy)
 
 # Packing changes both the input extent and the reduction orientation.
 # Time the complete batch with the same kernels used in propagation.
@@ -69,8 +68,7 @@ function _tune_pyramid(stack, width)
     choice = false
     layouts = _FFTLayout[true]
     if width < n
-        push!(layouts, PackedForwardPyramidFFT())
-        _can_fuse_pyramid(stack) && push!(layouts, PackedForwardPyramidFFT(true))
+        append!(layouts, _packed_layouts(_pyramid_key(stack, count, width)))
     end
     for layout in layouts
         pair = _pyramid_pair(stack, width, layout)
@@ -114,25 +112,31 @@ end
 
 function WavefrontSensors._prepare_pyramid_modulation_fft(policy::PackedForwardPyramidFFT,
         stack, points, width)
-    return _packed_forward_plans(stack, width, policy.fuse_mask)
+    return _packed_forward_plans(stack, width, policy)
 end
 
-function _packed_forward_plans(stack, width, fuse=false)
+function _packed_forward_plans(stack, width, policy=PackedColumns)
     n, pad, count = size(stack)
     0 < width <= pad || throw(DimensionMismatch("invalid Pyramid pupil width"))
     columns = similar(stack, n, width, count)
     forward = Backends.plan_repeated_fft_backend!(columns, (1,))
     second = Backends.plan_repeated_fft_backend!(stack, (1,))
     backward = Backends.plan_repeated_bfft_backend!(stack, (1, 2))
-    store = fuse ? _pyramid_mask_store(stack) : nothing
-    intensity = isnothing(store) ? nothing : _pyramid_intensity_store(stack, width)
-    load = isnothing(store) ? nothing : _pyramid_load(stack, width)
+    store = policy == PackedColumns ? nothing : _pyramid_mask_store(stack)
+    intensity = !isnothing(store) && policy in (FusedMaskIntensity, FusedMaskEndpoints) ?
+        _pyramid_intensity_store(stack) : nothing
+    load = !isnothing(store) && policy in (FusedMaskLoad, FusedMaskEndpoints) ?
+        _pyramid_load(stack, width) : nothing
     return forward, backward,
         PackedForwardWorkspace(columns, second, div(pad - width, 2), store, intensity, load)
 end
 
-WavefrontSensors._resize_pyramid_modulation_fft(ws::PackedForwardWorkspace, stack) =
-    _packed_forward_plans(stack, size(ws.columns, 2), !isnothing(ws.store))
+function WavefrontSensors._resize_pyramid_modulation_fft(ws::PackedForwardWorkspace, stack)
+    # Resizing preserves the packed family. Endpoint choices belong to
+    # the measured shape and are selected again on fresh preparation.
+    policy = isnothing(ws.store) ? PackedColumns : FusedMask
+    return _packed_forward_plans(stack, size(ws.columns, 2), policy)
+end
 WavefrontSensors._pyramid_fft_input(ws::PackedForwardWorkspace, stack) = ws.columns
 WavefrontSensors._pyramid_mask_layout(ws::PackedForwardWorkspace, storage) =
     transpose(isnothing(ws.store) ? storage : ws.store.data)
