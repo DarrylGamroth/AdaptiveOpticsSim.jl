@@ -43,21 +43,24 @@ function Optics._optical_train_cache(
 end
 
 struct TransposedPyramidFFT end
+struct PackedForwardPyramidFFT end
 
 function WavefrontSensors._pyramid_batch_policy(
         style::Backends.AcceleratorStyle{CUDA.CUDABackend},
         field::AbstractMatrix{ComplexF32}, points, resolution)
     n, m = size(field)
     n == m || return WavefrontSensors._default_pyramid_policy(style)
-    return _pyramid_preference(style, _device_facts(field), n, points)
+    return _pyramid_preference(style, _device_facts(field), n, points, resolution)
 end
 
 # Measurements cover these exact pairs. Interpolating to side 560 regressed.
 # All smaller caps below admit a divisor of at least two for the given points.
-function _pyramid_preference(style, facts, side, points)
+function _pyramid_preference(style, facts, side, points, width=side)
     default = WavefrontSensors._default_pyramid_policy(style)
     _sm86_5mib(facts) || return default
-    if (side, points) in ((2880, 192), (3072, 256))
+    if (side, width, points) == (960, 240, 24)
+        return (; default..., fft=PackedForwardPyramidFFT(), reason=:packed_forward)
+    elseif (side, points) in ((2880, 192), (3072, 256))
         fft = side == 2880 ? TransposedPyramidFFT() : style
         return (; limit=16, budget=1536 * 1024^2, fft, reason=:fine_grid)
     elseif (side, points) in ((256, 32), (272, 24), (272, 30), (272, 32))

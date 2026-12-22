@@ -57,4 +57,60 @@ CUDA.allowscalar(false)
     end
 end
 
+@testset "Packed forward transform restores physical axes at detection" begin
+    W = WavefrontSensors
+    style = Backends.execution_style(CUDA.zeros(ComplexF32, 1, 1))
+    facts = (; capability=v"8.6", l2_bytes=5 * 1024^2)
+    select(device, n, width, points) =
+        Provider._pyramid_preference(style, device, n, points, width).fft
+    policy = select(facts, 960, 240, 24)
+    @test policy isa Provider.PackedForwardPyramidFFT
+    @test select(facts, 960, 239, 24) === style
+    @test select(facts, 960, 240, 23) === style
+    @test select(facts, 961, 240, 24) === style
+    @test select(merge(facts, (; capability=v"8.9")), 960, 240, 24) === style
+    @test select(merge(facts, (; l2_bytes=4 * 1024^2)), 960, 240, 24) === style
+    @test Backends.with_fft_tuning(Backends.CUDABackend()) do
+        field = CUDA.zeros(ComplexF32, 32, 32)
+        W._pyramid_fft_layout(policy, field, 3, 3 * sizeof(field)) isa Provider.TunedPyramidFFT
+    end
+
+    rng = Xoshiro(427)
+    for (n, width) in ((32, 8), (35, 12))
+        count = 3
+        field = CUDA.zeros(ComplexF32, n, n)
+        batch = W._pyramid_batch_workspace(field, (; count, fft=policy),
+            CUDA.zeros(ComplexF32, width, width), CUDA.ones(Float32, count))
+        ws = batch.fft_workspace
+        @test W._pyramid_batch_storage(batch).spectrum_bytes == n * width * count * 8
+        @test last(W._pyramid_modulation_batch_workspace_binding(batch)) === ws
+        resized = W._resize_pyramid_modulation_batch(batch, CUDA.zeros(ComplexF32, n+2, n+2))
+        @test typeof(resized) === typeof(batch)
+        @test size(resized.fft_workspace.columns) == (n+2, width, count)
+        @test resized.fft_workspace.columns !== ws.columns
+
+        # An asymmetric complex mask detects a swapped or conjugated focal axis.
+        input = zeros(ComplexF32, n, n, count)
+        active = div(n - width, 2) .+ (1:width)
+        input[active, active, :] .= randn(rng, ComplexF32, width, width, count)
+        mask = randn(rng, ComplexF32, n, n)
+        pupil = FFTW.ifft(FFTW.fft(input, (1, 2)) .* mask, (1, 2))
+        expected = dropdims(sum(abs2, pupil; dims=3); dims=3)
+        weights = W._pyramid_mask_storage(ws, field)
+        W._copy_pyramid_mask!(weights, mask)
+        copyto!(W._pyramid_fft_input(ws, batch.field_stack), input[:, active, :])
+        fill!(batch.field_stack, ComplexF32(NaN))
+        planes = W._pyramid_intensity_input!(ws, batch, weights, style,
+            Backends.launch_kernel_async!, Backends.enqueue_fft_plan!)
+        out = CUDA.fill(NaN32, n, n)
+        destination = W._pyramid_intensity_destination(ws, out)
+        for first_point in (1, 4)
+            Backends.launch_kernel_async!(style, W.pyramid_modulation_batch_intensity_kernel!,
+                destination, planes, inv(Float32(n*n)), first_point; ndrange=size(out))
+            @test Array(out) ≈ (first_point == 1 ? expected : 2 * expected) rtol=3e-5
+        end
+        @test Array(parent(weights)) == permutedims(mask)
+    end
+end
+
 end

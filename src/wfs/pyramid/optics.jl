@@ -169,6 +169,9 @@ _pyramid_fft_input(workspace::PyramidTransposeFFTWorkspace, stack) = workspace.f
     return batch.field_stack
 end
 
+# The final reduction can restore the physical axes after a transposed inverse.
+_pyramid_intensity_destination(workspace, out) = out
+
 # Both optical inputs use the same modulation weights, FFT, focal mask,
 # backward FFT and intensity integration. Only the incident field differs.
 function _pyramid_modulation_batches!(out, front_end, input, resolution,
@@ -177,6 +180,7 @@ function _pyramid_modulation_batches!(out, front_end, input, resolution,
     batch = propagation.modulation_batch
     stack = batch.field_stack
     forward_input = _pyramid_fft_input(batch.fft_workspace, stack)
+    destination = _pyramid_intensity_destination(batch.fft_workspace, out)
     offset = div(size(stack, 1) - resolution, 2)
     phases = Optics._modulation_phase_storage(front_end.modulation)
     style = execution_style(out)
@@ -188,7 +192,7 @@ function _pyramid_modulation_batches!(out, front_end, input, resolution,
             first_point; ndrange=size(forward_input))
         planes = _pyramid_intensity_input!(batch.fft_workspace, batch,
             propagation.pyramid_mask, style, launch, execute_fft!)
-        launch(style, pyramid_modulation_batch_intensity_kernel!, out, planes,
+        launch(style, pyramid_modulation_batch_intensity_kernel!, destination, planes,
             scale, first_point; ndrange=size(out))
     end
     return out
