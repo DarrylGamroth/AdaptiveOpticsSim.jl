@@ -423,6 +423,11 @@ pointers or graph bindings cross processes. Without a path each call
 measures both layouts. The [driver's compilation cache](backend-validation-guide.md#cuda-fft-compilation-cache)
 remains independent.
 
+Persistence saves preparation time. Replay uses the captured layout without
+consulting the file. Tuning can speed up each step if it selects a faster
+layout than the default. Reading that same choice from disk gives the same
+execution path as a fresh search. See the [setup and replay measurements](backend-validation-guide.md#sharing-the-cuda-transfer-multiplication-across-fft-layouts).
+
 The key records a versioned Fresnel pair, GPU UUID and capability, driver
 API and driver release when NVML is available, runtime, cuFFT, CUDA.jl,
 AOS and Julia versions, math mode, precision, dimensions, strides and

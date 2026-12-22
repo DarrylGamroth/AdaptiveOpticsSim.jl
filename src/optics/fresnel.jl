@@ -47,10 +47,15 @@ struct FresnelPropagation{
     end
 end
 
-@kernel function complex_hadamard_kernel!(out, weights, n::Int)
+# Backends may unwrap a transposed matrix and pass its orientation at
+# launch. Otherwise retain the original indexing and specialize it away.
+_hadamard_layout(weights) = (weights, nothing)
+
+@kernel function complex_hadamard_kernel!(out, weights, n::Int, transposed)
     i, j = @index(Global, NTuple)
     if i <= n && j <= n
-        @inbounds out[i, j] *= weights[i, j]
+        x, y = ifelse(transposed === true, (j, i), (i, j))
+        @inbounds out[i, j] *= weights[x, y]
     end
 end
 
@@ -248,7 +253,9 @@ function _complex_hadamard_async!(::ScalarCPUStyle, out::AbstractMatrix{Complex{
 end
 
 function _complex_hadamard_async!(style::AcceleratorStyle, out::AbstractMatrix{Complex{T}}, weights::AbstractMatrix{Complex{T}}) where {T<:AbstractFloat}
-    launch_kernel_async!(style, complex_hadamard_kernel!, out, weights, size(out, 1); ndrange=size(out))
+    matrix, transposed = _hadamard_layout(weights)
+    launch_kernel_async!(style, complex_hadamard_kernel!, out, matrix, size(out, 1),
+        transposed; ndrange=size(out))
     return out
 end
 

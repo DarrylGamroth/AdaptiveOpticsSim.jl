@@ -5,7 +5,7 @@ const _fft_header = "AOS CUDA FFT strategies 1"
 function _fft_key(values)
     device = CUDA.device(values)
     driver = CUDA.has_nvml() ? CUDA.NVML.driver_version() : :unknown
-    return join(("fresnel-pair-v1", CUDA.uuid(device), CUDA.capability(device),
+    return join(("fresnel-pair-v2", CUDA.uuid(device), CUDA.capability(device),
         driver, CUDA.driver_version(), CUDA.runtime_version(), CUDA.cuFFT.version(),
         pkgversion(CUDA), pkgversion(AdaptiveOpticsSim), VERSION, CUDA.math_mode(),
         eltype(values), size(values), strides(values), UInt(pointer(values)) % 256), '|')
@@ -138,6 +138,11 @@ function Optics._prepare_fresnel_fft(values::CuMatrix{T,CUDA.DeviceMemory}) wher
     return _select_fresnel(values, _tune_ffts[])
 end
 
+# Both cuFFT layouts launch the same kernel specialization. Preserve the
+# non-conjugating transpose even when the transfer is asymmetric.
+Optics._hadamard_layout(weights::CuMatrix) = (weights, false)
+Optics._hadamard_layout(weights::Transpose{<:Complex,<:CuMatrix}) = (parent(weights), true)
+
 # A hit compiles only the chosen layout. Cover both first-use orders on
 # the host without creating a context, a plan or device storage.
 if Base.generating_output()
@@ -154,6 +159,7 @@ if Base.generating_output()
         else
             precompile(AbstractFFTs.plan_bfft!, (A, Dims{2}))
             precompile(Optics._native_fresnel_fft, (A,))
+            precompile(Optics._prepare_fresnel_fft, (A,))
             Optics._NativeFresnelFFT{F,IFFT}
         end
         precompile(AbstractFFTs.ScaledPlan, (inverse, real(T)))
