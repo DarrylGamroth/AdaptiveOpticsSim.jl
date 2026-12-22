@@ -405,6 +405,38 @@ Graph replay uses the selected workspace without repeating the search.
 Compare the [captured graph benchmark](../benchmarks/cuda/fft_tuning.jl)
 on the deployment device before opting in.
 
+#### Reusing CUDA choices across runs
+
+Pass a dedicated local file to save the selected layout for each workload.
+
+```julia
+drift = Backends.with_fft_tuning(Backends.CUDABackend();
+        cache_path=joinpath(cache_dir, "fresnel.tsv")) do
+    FresnelPropagation(field; distance_m=45.0)
+end
+```
+
+Use a trusted regular file in an existing directory with one writer. Join
+child tasks before leaving the scope. Matching entries skip timing and
+rebuild only the selected plans and private work areas. No optical arrays,
+pointers or graph bindings cross processes. Without a path each call
+measures both layouts. The [driver's compilation cache](backend-validation-guide.md#cuda-fft-compilation-cache)
+remains independent.
+
+The key records a versioned Fresnel pair, GPU UUID and capability, driver
+API and driver release when NVML is available, runtime, cuFFT, CUDA.jl,
+AOS and Julia versions, math mode, precision, dimensions, strides and
+alignment class. Each entry represents one dense plane. A different key
+triggers measurement. Old entries remain in the file. Use a fresh path
+when changing driver builds without NVML or when changing the execution
+environment in ways the key cannot detect. Bump the operator revision
+when changing the candidates or the selection method.
+
+A successful scope replaces a changed file by renaming a sibling temporary
+file. A failed callback does not publish its choices. Invalid headers,
+duplicate keys and unknown layouts raise errors. Avoid overlapping writer
+scopes. Independent writers may lose each other's additions.
+
 ### Using profiles to choose defaults
 
 Start with an end-to-end baseline and a specific hypothesis. Separate

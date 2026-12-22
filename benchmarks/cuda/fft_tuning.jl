@@ -60,8 +60,21 @@ function compare(T, n)
     plan = FresnelPropagation(cpu; distance_m=45)
     out = ElectricField(cpu, plan)
     Optics.propagate!(out, cpu, plan)
-    trial(f -> f(), field, out.values, "default")
-    trial(f -> Backends.with_fft_tuning(f, Backends.CUDABackend()), field, out.values, "tune")
+    if isempty(ARGS)
+        trial(f -> f(), field, out.values, "default")
+        trial(f -> Backends.with_fft_tuning(f, Backends.CUDABackend()), field, out.values, "tune")
+    else
+        label, path = ARGS
+        function cached(f)
+            return Backends.with_fft_tuning(Backends.CUDABackend(); cache_path=path) do
+                graph = f()
+                ext = Base.get_extension(AdaptiveOpticsSim, :AdaptiveOpticsSimCUDAExt)
+                @test ext._tune_ffts[].changed[] == (label == "save")
+                return graph
+            end
+        end
+        trial(cached, field, out.values, label)
+    end
     @test Array(field.values) == input
 end
 

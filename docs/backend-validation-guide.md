@@ -2502,3 +2502,46 @@ Maximum relative field error was 4.31 × 10⁻⁷ or less. Every warmed
 graph step checked for zero host and device allocations. The search
 cost and temporary storage are incurred during preparation even when
 native wins. Keep the default for short runs or limited memory.
+
+### Persistent CUDA layout choices
+
+Follow the preceding replay's environment and use a new local directory.
+Each pair starts two fresh Julia processes. The first measures and
+publishes a choice for each shape. The second checks the file and builds
+new graphs. The benchmark checks that every first visit adds a choice,
+every repeated visit skips search, and the result still agrees with CPU
+propagation after reset. Compare the layout column across runs.
+
+```bash
+work=$(mktemp -d)
+for i in 1 2 3; do
+    for mode in save hit; do
+        taskset -c 8-15 julia --startup-file=no --project="$JULIA_PROJECT" \
+            benchmarks/cuda/fft_tuning.jl "$mode" "$work/choices$i" > "$work/$mode$i.csv"
+    done
+    diff <(cut -d, -f2-4 "$work/save$i.csv") <(cut -d, -f2-4 "$work/hit$i.csv")
+done
+```
+
+[Measurements](../benchmarks/results/cuda-fft-reuse.csv) include file
+access, compilation in the timed region, graph preparation and capture.
+Each cache held ten entries. All 30 fresh-reader cases reproduced the
+saved layout, with zero Julia and CUDA allocations per warmed graph
+step. Measurements were on tmpfs under varying background CPU load.
+
+| Setup of captured graph | First save ms | Hit ms |
+| --- | ---: | ---: |
+| 1024² ComplexF32 | 7.09 (6.97–7.58) | 2.73 (2.30–5.69) |
+| 1024² ComplexF64 | 31.87 (28.79–41.97) | 4.79 (3.26–8.33) |
+| 480² ComplexF64 | 171 (90–179) | 1,091 (979–1,123) |
+
+Each entry gives the median and range over three fresh processes. The
+last row is a regression at the first ComplexF64 native layout after
+an axis layout. This experiment does not isolate the cause. The first
+64² setup in each precision took seconds in both modes. Across all ten
+graphs the sum of setup times ranged from 19.9 to 29.6 s on save and
+18.2 to 26.2 s on hit. These figures include Julia specialization and
+capture. Avoid extrapolating any single row to application startup.
+The concrete benefit is skipping repeated candidate evaluation and
+avoiding the unused candidate's workspace. This preserves the selected
+execution strategy. It does not guarantee faster graph steps.
