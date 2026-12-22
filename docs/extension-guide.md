@@ -450,15 +450,23 @@ executes one transform at a time. If the callback needs more scratch
 than the ordinary plan provides, it falls back to separate execution.
 The transposed mask stays bound for the
 lifetime of the workspace. Ineligible plans and changes of mask storage
-use the separate multiplication kernel. The only untuned request for
-fusion is the qualified 960², 240² pupil, 24-point packed policy.
-This default applies on the measured SM 8.6 device profile with 5 MiB L2.
+use the separate multiplication kernel. The measured SM 8.6 device profile
+with 5 MiB L2 requests fusion by default for a 960² grid, 240² pupil
+and 24 modulation points.
+
+The same profile also selects four points per batch for an eligible
+2048² grid, 512² pupil and 24 points in ComplexF32 and default math mode.
+With a supported MathDx provider the masked axis uses one transform per
+block. Otherwise it requests fused cuFFT endpoints. Explicit tuning keeps
+the original eight-point search and its cache keys. The four-point
+default changes the grouping of intensity sums, so allow for Float32
+rounding. See the [paired measurements](../benchmarks/results/platform/2026-12-22-pyramid-2048/README.md).
 
 Loading `MathDx` 0.1.2 alongside CUDA adds cuFFTDx candidates to both
 tuning scopes on those same eligible grids. The remaining length limit
 is 4096 and the tile must fit the default shared memory per block.
 Install MathDx from DarrylGamrothRegistry. Projects using 0.1.1 retain
-cuFFT-only tuning. Untuned preparation stays unchanged.
+cuFFT-only tuning.
 
 Each block gathers one row from the packed first-axis transforms and
 inserts zeros for the omitted columns. It runs the forward FFT, focal
@@ -468,7 +476,9 @@ four when they fit.
 The outer cuFFT transforms can use the pupil load and intensity store.
 One tiled transpose restores the physical axes before detection. The
 packed input aliases the stack, so the additional complex storage is one
-full stack. A resize uses separate axis transforms until fresh preparation.
+full stack. After the return transpose, the cuFFT intensity callback
+reuses the first half of that consumed complex spectrum. A resize uses
+separate axis transforms until fresh preparation.
 
 On SM 8.6 with MathDx 0.1.2 and libMathDx 0.5.0, the tuner checks the
 forward block descriptor before compiling non-power-of-two sides above

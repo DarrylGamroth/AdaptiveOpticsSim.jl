@@ -115,6 +115,31 @@ end
     @test all(key -> winner[key] isa Provider.PackedForwardPyramidFFT, padded)
 end
 
+@testset "Padded 2048 rate policy and explicit tuning" begin
+    W = WavefrontSensors
+    field = CUDA.zeros(ComplexF32, 2048, 2048)
+    style = Backends.execution_style(field)
+    choice(width, points) = W._pyramid_batch_selection(style, field, points, width)
+    expected = Provider._sm86_5mib(Provider._device_facts(field)) &&
+        Provider._can_fuse_pyramid(field) && CUDA.math_mode() == CUDA.DEFAULT_MATH
+    selected = choice(512, 24)
+    if expected
+        @test selected.count == 4
+        @test selected.fft in (Provider.FusedMaskEndpoints, Provider.DxSingle)
+        isnothing(Provider._mathdx()) && @test selected.fft == Provider.FusedMaskEndpoints
+    else
+        @test selected.count == 8
+        @test selected.fft === style
+    end
+    @test choice(511, 24).fft === style
+    @test choice(512, 25).fft === style
+    tuned = Backends.with_fft_tuning(Backends.CUDABackend()) do
+        choice(512, 24)
+    end
+    @test tuned.count == 8
+    @test tuned.fft isa Provider.TunedPyramidFFT
+end
+
 @testset "Packed forward transform restores physical axes at detection" begin
     W = WavefrontSensors
     style = Backends.execution_style(CUDA.zeros(ComplexF32, 1, 1))

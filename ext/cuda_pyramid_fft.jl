@@ -256,6 +256,9 @@ struct DxAxis{K,A,F,B}
     transform::Union{K,Tuple{F,B}}
 end
 
+WavefrontSensors._prepare_pyramid_modulation_fft(policy::DxPyramidFFT, stack, points, width) =
+    _pyramid_pair(stack, width, policy)
+
 function _pyramid_pair(stack, width, policy::DxPyramidFFT)
     group = policy == DxSingle ? 1 : 4
     axis = _optional_mathdx(provider -> provider.prepare_axis(stack, group))
@@ -276,7 +279,7 @@ function _dx_plans(stack, width, ::Type{K}, axis) where {K}
         intensity = load = nothing
     else
         transform = axis
-        intensity = _pyramid_intensity_store(stack, backward; single_axis=true)
+        intensity = _pyramid_intensity_store(stack, backward; consumed_spectrum=spectrum)
         load = _pyramid_load(stack, width, forward)
     end
     second = DxAxis{K,typeof(spectrum),typeof(forward),typeof(backward)}(spectrum, transform)
@@ -296,8 +299,8 @@ function WavefrontSensors._pyramid_fft_storage(ws::DxWorkspace)
     plans = axis.transform isa Tuple ? axis.transform : ()
     return (; layout=isempty(plans) ? :cufftdx : :transposed,
         spectrum_bytes=sizeof(axis.spectrum), packed_bytes=sizeof(ws.columns),
-        intensity_bytes=0, callback_bytes=(isnothing(ws.load) ? 0 : sizeof(ws.load.data)) +
-            (isnothing(ws.intensity) ? 0 : sizeof(ws.intensity.data)),
+        intensity_bytes=isnothing(ws.intensity) ? 0 : sizeof(ws.intensity.data),
+        callback_bytes=isnothing(ws.load) ? 0 : sizeof(ws.load.data),
         callbacks=isnothing(ws.intensity) ? (isnothing(ws.load) ? :none : :load) :
             (isnothing(ws.load) ? :intensity : :load_intensity), plans)
 end
