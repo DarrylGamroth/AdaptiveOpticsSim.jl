@@ -511,3 +511,21 @@ check_sodium_layer_profile_wfs(CPUBackend(), Float64)
         @test sum(Float64, result) ≈ sum(abs2, expected) rtol=tol
     end
 end
+
+@testset "Pyramid inverse preserves phase and accumulates intensity" begin
+    for T in (Float32, Float64), n in (17, 48)
+        field = zeros(Complex{T}, n, n)
+        plan = Backends.plan_repeated_ifft_backend!(field)
+        out = fill(T(0.25), n, n)
+        expected = Float64.(out)
+        for seed in (25, 26)
+            randn!(Xoshiro(seed), field)
+            inverse = Backends.ifft(ComplexF64.(field))
+            expected .+= abs2.(inverse)
+            WavefrontSensors._accumulate_pyramid_inverse!(out, field, plan)
+            tol = T === Float32 ? 3e-6 : 2e-12
+            @test field ≈ inverse rtol=tol
+            @test out ≈ expected rtol=tol
+        end
+    end
+end

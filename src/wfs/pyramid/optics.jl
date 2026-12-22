@@ -89,6 +89,25 @@ function _pyramid_forward!(ws, incident, active, centered)
     return points.focal_field
 end
 
+function _accumulate_pyramid_inverse!(out, field, plan)
+    execute_fft_plan!(field, plan)
+    @. out += abs2(field)
+    return out
+end
+
+# A scaled CPU inverse normally traverses the field again before detection.
+# Preserve the normalized complex scratch and round before taking the intensity.
+function _accumulate_pyramid_inverse!(out::Matrix{T}, field::Matrix{Complex{T}},
+        plan::AbstractFFTs.ScaledPlan{Complex{T},P,T}) where {T,P}
+    execute_fft_plan!(field, plan.p)
+    @inbounds @simd for i in eachindex(out, field)
+        value = plan.scale * field[i]
+        field[i] = value
+        out[i] += abs2(value)
+    end
+    return out
+end
+
 # For each weighted pupil Eₖ, propagate through the focal mask M.
 # I = Σₖ |ifft(M .* fft(Eₖ))|². Centering is handled in _pyramid_forward!
 # or with an explicit shift of the spectrum. Only intensities add here.
@@ -106,8 +125,7 @@ function _pyramid_points!(incident::F, out, front_end, resolution, modulation) w
             fftshift2d!(points.pupil_field, spectrum)
             @. points.pupil_field *= ws.pyramid_mask
         end
-        execute_fft_plan!(points.pupil_field, points.ifft_plan)
-        @. out += abs2(points.pupil_field)
+        _accumulate_pyramid_inverse!(out, points.pupil_field, points.ifft_plan)
     end
     return out
 end

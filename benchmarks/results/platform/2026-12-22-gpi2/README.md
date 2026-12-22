@@ -1,0 +1,138 @@
+# GPI2 complete optical frames
+
+[AOS #422](https://github.com/DarrylGamroth/AdaptiveOpticsSim.jl/issues/422)
+and [Proper #6](https://github.com/DarrylGamroth/Proper.jl/issues/6) use
+the generated GPI2 plant at adaptive-optics-simulations b8e8440.
+The four graphs use a 240² pupil, a 960² Pyramid grid, 24 modulation
+points and a 242 × 240 UInt16 camera with two zero rows. Where enabled,
+the relay uses 480² propagation. Each cycle waits for the image and
+stages changing woofer, tweeter and tip-tilt commands. The atmosphere,
+optics, detector and camera transfer run in the same simulation. There
+is no live transport, controller, pacing or physical instrument.
+
+## Reproduction
+
+On rtc (Ryzen 9 9950X3D, RTX 3080, driver 620.70.10) use Julia 1.13.5,
+one Julia and BLAS worker, CUDA.jl 6.6.0, KernelAbstractions 0.10.9,
+PipeWireAORTC 0.10.0, AdaptiveOpticsSimPipeWireHIL 0.6.2 and YAML.
+Develop AOS 4e7696ea, Proper 69a3c15 and AOC 8ab9395 in a temporary
+project. Keep a copy of [replay.jl](replay.jl) across revisions.
+Use a private directory for the local Julia serialization files.
+After recording, repeat with the revised sources and the same inputs.
+
+```bash
+export OPENBLAS_NUM_THREADS=1 JULIA_NUM_THREADS=1 JULIA_KA_CPU_THREADS=1
+work=$(mktemp -d)
+for backend in cpu cuda; do
+    taskset -c 8-15 julia --startup-file=no --project="$baseline" \
+        replay.jl "$backend" "$simulations" "$work" record
+    taskset -c 8-15 julia --startup-file=no --project="$candidate" \
+        replay.jl "$backend" "$simulations" "$work" compare
+done
+```
+
+Check reset and compare the seventh camera, photon rate and available
+relay product against the same backend. Run three warmed rounds of 12
+CPU stream or 80 captured CUDA frames. Use the median of round medians.
+Setup, compilation, allocation probes and node diagnostics are outside
+frame timing. The host is shared. Exclude a heavily contended CPU rerun
+and treat small differences across processes as inconclusive.
+
+## Baseline
+
+| Graph | CPU frame ms | CPU Pyramid ms | CPU relay ms | CUDA frame ms | CUDA Pyramid ms | CUDA relay ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| production | 84.01 | 82.83 | — | 3.338 | 3.256 | — |
+| optical-reference | 123.36 | 83.57 | 37.99 | 3.831 | 3.355 | 0.563 |
+| dm-plane-reference | 127.07 | 83.55 | 42.45 | 4.005 | 3.270 | 0.658 |
+| pwfs-dm-planes | 112.40 | 83.72 | 27.00 | 3.812 | 3.352 | 0.523 |
+
+CPU node timings use ten ordered passes. CUDA timings use events around
+30 replays of separate node captures on the prepared stream. Those
+launches add overhead and the medians need not sum to frame time.
+In 12 additional optical-reference frames sampled with Julia Profile,
+353 of 471 relay stack samples included FFT execution and 107 included
+circular aperture application. The CPU uses the ordinary optical train,
+so changing the prepared propagation kernel tiles did not address this
+cost. Proper 1eadb21 reuses symmetric subpixel coverage on CPU.
+
+## CUDA experiments
+
+With [the batch override](../../../modulation_batch_override.jl) installed
+before preparation, replay production for each divisor. The previously
+selected batch of 24 was fastest. No modulation samples were dropped.
+
+| Batch | 1 | 2 | 3 | 4 | 6 | 8 | 12 | 24 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Frame ms | 4.299 | 4.122 | 3.852 | 3.741 | 3.598 | 3.505 | 3.434 | 3.353 |
+
+Packing 240 active columns into the existing transposed FFT path took
+3.497 ms versus 3.352 ms native in an ABBA replay. Relative photon-rate
+error was 6.2 × 10⁻⁸. Changing the modulation fill, mask and integration
+workgroups to 32 × 8, 64 × 4, 128 × 2, 32 × 4 or 64 × 2 gave
+3.379–3.407 ms versus 3.386 ms on a shared host. Keep the current CUDA
+batch, launch settings and native layout. No CUDA speedup is established.
+
+## When the relay matters
+
+The shared GPI2 configuration selects optical-reference. Its science
+diagnostic and the separate-DM science diagnostic leave the sensor on
+the composed-OPD branch. At the seventh frame of the baseline runs,
+both produced exactly the production camera pixels on each backend.
+Photon rates were identical on CUDA and differed by at most 5.74 × 10⁻⁸
+in relative norm on CPU. This is one matched observation. Use production
+when only the analytic sensor and noisy camera are needed. The
+pwfs-dm-planes graph propagates a complex field to the Pyramid, changes
+the measured image and needs its own reference and interaction calibration.
+
+## CPU inverse accumulation
+
+AOS applies the existing scaled inverse FFT to each modulation point.
+For dense CPU matrices with a matching real scale, the revised loop
+stores the normalized complex field and adds its intensity in the same
+pass. Retaining the field lets a caller inspect the same pupil values.
+The scale still applies before squaring. Other plans use their original
+inverse operation. On a 960² Float32 array, three alternating trials of
+30 pairs gave median inverse-and-accumulate times of 1.95–1.98 ms
+before and 1.91–1.93 ms after. The isolated fields and accumulated
+intensities agreed exactly.
+
+[Individual frame trials](frames.csv) list the range and median in
+milliseconds. Revised CUDA frames took 3.357, 3.848, 4.004 and 3.819 ms
+in baseline table order. The recorded camera and optical products at
+frame seven agreed exactly with the prior CUDA run in every graph.
+Warmed CUDA probes recorded zero host and device allocation bytes.
+
+## Paired CPU attribution
+
+To control for plan choice, the [paired trials](paired.csv) used one
+prepared graph per model. Local benchmark overrides selected the old
+scalar ellipse loop from Proper 69a3c15 or the reflected version, and
+the generic normalized inverse or fused CPU accumulation. Rotate the
+three variants through all six orders. After each reset run three frames
+then time four more. Check the seventh camera, photon rate and available
+relay product for exact equality across variants. Time the relay and
+Pyramid separately for three calls each. All comparisons passed.
+
+| Frame median (ms) | Original | Reflected masks | Both changes |
+| --- | ---: | ---: | ---: |
+| production | 79.86 | 79.83 | 79.38 |
+| optical-reference | 119.47 | 113.86 | 114.06 |
+| dm-plane-reference | 107.86 | 102.41 | 102.11 |
+| pwfs-dm-planes | 97.44 | 93.86 | 93.57 |
+
+The production graph has no relay and serves as the control. The
+reflection change saved about 5.5 ms in each science relay and 3.5 ms
+in the sensing relay. The inverse fusion saved 0.25–0.88 ms in median
+Pyramid node time versus the original. The whole-frame effect of fusion
+was small and varied in sign. The optical-reference graph ran first.
+An additional measured-planning experiment after that graph populated
+FFTW wisdom for 480² transforms. The last two relay graphs could reuse
+it in every variant. Compare columns within a row. Use fresh processes
+for absolute timing and planning comparisons.
+
+In the separate revised CPU replay, the frame medians were 80.17, 113.92,
+118.35 and 103.74 ms in baseline table order. Host allocation probes were
+zero. All seventh-frame camera pixels and relay products matched. The
+largest relative photon-rate difference was 5.74 × 10⁻⁸. The paired
+trials above isolate the changes from cross-process FFTW variability.
