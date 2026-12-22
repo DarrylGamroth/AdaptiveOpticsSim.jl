@@ -42,7 +42,61 @@ const Provider = Base.get_extension(AdaptiveOpticsSim, :AdaptiveOpticsSimCUDAExt
         @test_throws ErrorException Backends.with_fft_tuning(Backends.CUDABackend()) do
             error("interrupted preparation")
         end
-        @test !Provider._tune_ffts[]
+        @test isnothing(Provider._tune_ffts[])
+    end
+end
+
+@testset "Persisted CUDA FFT choices" begin
+    mktempdir() do dir
+        path = joinpath(dir, "fft.tsv")
+        backend = Backends.CUDABackend()
+        prepare(a) = Optics._prepare_fresnel_fft(a)
+        cached(f) = Backends.with_fft_tuning(f, backend; cache_path=path)
+        a = CUDA.ones(ComplexF32, 64, 64)
+        @test_throws ErrorException cached() do
+            prepare(a)
+            error("interrupted first save")
+        end
+        @test isempty(readdir(dir))
+        first_plan = cached(() -> prepare(a))
+        original = read(path, String)
+        @test length(readlines(path)) == 2
+        @test occursin(Provider._fft_key(a), original)
+        @test Provider._fft_key(a) != Provider._fft_key(CUDA.ones(ComplexF64, 64, 64))
+        b = CUDA.ones(ComplexF32, 65, 65)
+        @test_throws ErrorException cached() do
+            prepare(b)
+            error("interrupted update")
+        end
+        @test read(path, String) == original
+        # Force each recorded decision, including the slower candidate.
+        for axes in (true, false)
+            choices = Provider._read_choices(path)
+            choices.axes[Provider._fft_key(a)] = axes
+            Provider._save_choices(path, choices)
+            result = cached() do
+                fft = prepare(a)
+                @test !Provider._tune_ffts[].changed[]
+                return fft
+            end
+            @test Provider._uses_axes(result) == axes
+            @test result !== first_plan
+            @test all(isone, Array(a))
+        end
+        cached(() -> prepare(b))
+        @test length(readlines(path)) == 3
+        stale = replace(read(path, String), "fresnel-pair-v1" => "old-revision")
+        write(path, stale)
+        cached(() -> prepare(a))
+        @test length(readlines(path)) == 4
+        @test readdir(dir) == [basename(path)]
+        for invalid in ("unrelated", Provider._fft_header * "\nkey\tbogus\n",
+                Provider._fft_header * "\nkey\tnative\nkey\taxes\n")
+            write(path, invalid)
+            @test_throws ArgumentError cached(() -> error("must reject invalid file"))
+            @test read(path, String) == invalid
+        end
+        @test_throws ArgumentError Backends.with_fft_tuning(identity, backend; cache_path=dir)
     end
 end
 

@@ -1,9 +1,84 @@
-# A task-scoped preparation policy. The graph captures only the chosen
-# concrete plan and work areas. No timing or policy lookups occur in replay.
-const _tune_ffts = Backends.ScopedValue(false)
+# Keys describe the operator and execution environment. Never serialize a
+# cuFFT handle, pointer, graph binding or optical array.
+const _fft_header = "AOS CUDA FFT strategies 1"
 
-Backends.with_fft_tuning(f, ::Backends.CUDABackend) =
-    Backends.with(f, _tune_ffts => true)
+function _fft_key(values)
+    device = CUDA.device(values)
+    driver = CUDA.has_nvml() ? CUDA.NVML.driver_version() : :unknown
+    return join(("fresnel-pair-v1", CUDA.uuid(device), CUDA.capability(device),
+        driver, CUDA.driver_version(), CUDA.runtime_version(), CUDA.cuFFT.version(),
+        pkgversion(CUDA), pkgversion(AdaptiveOpticsSim), VERSION, CUDA.math_mode(),
+        eltype(values), size(values), strides(values), UInt(pointer(values)) % 256), '|')
+end
+
+struct _FFTChoices
+    lock::ReentrantLock
+    axes::Dict{String,Bool}
+    changed::Base.RefValue{Bool}
+end
+
+function _read_choices(path)
+    choices = _FFTChoices(ReentrantLock(), Dict{String,Bool}(), Ref(false))
+    if islink(path) || (ispath(path) && !isfile(path))
+        throw(ArgumentError("expected a regular CUDA strategy file at $path"))
+    end
+    isfile(path) || return choices
+    open(path) do io
+        readline(io) == _fft_header || throw(ArgumentError("invalid CUDA strategy header"))
+        for line in eachline(io)
+            fields = split(line, '\t')
+            length(fields) == 2 && !isempty(fields[1]) && fields[2] in ("axes", "native") &&
+                !haskey(choices.axes, fields[1]) ||
+                throw(ArgumentError("invalid or duplicate CUDA strategy"))
+            choices.axes[fields[1]] = fields[2] == "axes"
+        end
+    end
+    return choices
+end
+
+function _save_choices(path, choices)
+    mktemp(dirname(path)) do temp, io
+        println(io, _fft_header)
+        for key in sort!(collect(keys(choices.axes)))
+            println(io, key, '\t', choices.axes[key] ? "axes" : "native")
+        end
+        close(io)
+        Base.rename(temp, path)
+    end
+end
+
+const _tune_ffts = Backends.ScopedValue{Union{Nothing,Bool,_FFTChoices}}(nothing)
+
+function Backends.with_fft_tuning(f, ::Backends.CUDABackend;
+        cache_path::Union{Nothing,AbstractString}=nothing)
+    isnothing(cache_path) && return Backends.with(f, _tune_ffts => true)
+    path = abspath(cache_path)
+    choices = _read_choices(path)
+    result = Backends.with(f, _tune_ffts => choices)
+    @lock choices.lock begin
+        choices.changed[] && _save_choices(path, choices)
+    end
+    return result
+end
+
+_select_fresnel(values, ::Nothing) = Optics._native_fresnel_fft(values)
+_select_fresnel(values, ::Bool) = _tune_fresnel(values)
+
+function _select_fresnel(values, choices::_FFTChoices)
+    key = _fft_key(values)
+    @lock choices.lock begin
+        if haskey(choices.axes, key)
+            return choices.axes[key] ? _axis_fresnel_fft(values) : Optics._native_fresnel_fft(values)
+        end
+        plan = _tune_fresnel(values)
+        choices.axes[key] = _uses_axes(plan)
+        choices.changed[] = true
+        return plan
+    end
+end
+
+_uses_axes(::Backends._TransposedFFT) = true
+_uses_axes(::Optics._NativeFresnelFFT) = false
 
 function _axis_fresnel_fft(values)
     return Backends._prepare_inplace_fft(
@@ -60,6 +135,5 @@ end
 
 function Optics._prepare_fresnel_fft(values::CuMatrix{T,CUDA.DeviceMemory}) where
         {T<:Union{ComplexF32,ComplexF64}}
-    _tune_ffts[] || return Optics._native_fresnel_fft(values)
-    return _tune_fresnel(values)
+    return _select_fresnel(values, _tune_ffts[])
 end
