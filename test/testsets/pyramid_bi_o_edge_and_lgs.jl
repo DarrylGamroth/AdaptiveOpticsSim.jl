@@ -521,9 +521,22 @@ check_sodium_layer_profile_wfs(CPUBackend(), Float64)
         # A rate-only front end overwrites the spectrum in place. Poison
         # both the reused plane and the output before each new exposure.
         if n == 512 && T === Float32
+            # Each tilt must start with fresh row margins even though the
+            # previous unscaled inverse still occupies the shared plane.
+            path = ((1.25, -0.75, 2), (-0.5, 1.5, 1), (0.0, 0.0, 0))
+            reference = zeros(Float64, n, n)
+            for (x, y, weight) in path
+                tilted = copy(padded)
+                for (j, col) in enumerate(active), (i, row) in enumerate(active)
+                    phase = (x * (2j - width - 1) + y * (2i - width - 1)) / width
+                    tilted[row, col] *= cispi(phase)
+                end
+                plane = Backends.ifft(Backends.fft(tilted) .* ws.pyramid_mask)
+                reference .+= (weight / 3) .* abs2.(plane)
+            end
             front = W._prepare_pyramid(PyramidOpticalFrontEnd, tel, nothing, nothing;
                 pupil_samples=width, diffraction_padding=padding, modulation=0,
-                phase_mask_rotation_rad=0.23, T)
+                user_modulation_path=path, phase_mask_rotation_rad=0.23, T)
             rate = pyramid_propagation_workspace(front)
             @test rate.points.focal_field === rate.points.pupil_field
             for factor in (1, 2)
@@ -532,7 +545,8 @@ check_sodium_layer_profile_wfs(CPUBackend(), Float64)
                 field.values .*= factor
                 measured = W._pyramid_native_rate!(front, field,
                     Backends.launch_kernel!, Backends.execute_fft_plan!)
-                @test measured ≈ factor^2 .* abs2.(expected) rtol=tol
+                @test measured ≈ factor^2 .* reference rtol=tol
+                @test sum(Float64, measured) ≈ sum(abs2, padded) * factor^2 rtol=tol
             end
         end
     end

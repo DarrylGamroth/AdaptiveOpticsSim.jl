@@ -148,8 +148,7 @@ function _pyramid_axis_tiles(field, ::Transpose)
     forward = plan_repeated_fft_backend!(tile, (1,))
     backward = plan_repeated_bfft_backend!(tile, (1,))
     scale = pyramid_bfft_amplitude_scale(real(eltype(field)), size(field, 1))
-    finish = scale * plan_repeated_bfft_backend!(field, (1,))
-    return (; tile, forward, backward, finish)
+    return (; tile, forward, backward, scale)
 end
 
 # Store the sampled transmission once in the order consumed by the tile.
