@@ -106,4 +106,5 @@ public wfs_optical_products
 public wfs_acquisition_plan
 public validate_wfs_target
 
+public prepare_grid_response, pyramid_response_factors
 public prepare_lift_step, prepare_field_control, prepare_directional_lift
