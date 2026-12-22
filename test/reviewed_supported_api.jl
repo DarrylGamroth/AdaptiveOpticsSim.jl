@@ -261,6 +261,7 @@ const REVIEWED_SUPPORTED_API = (
         (),
         public_advanced =
         (
+            :prepare_grid_response, :pyramid_response_factors,
             :prepare_lift_step, :prepare_field_control, :prepare_directional_lift, :AbstractPyramidModulationPropagationStrategy, :BiOEdgeOpticsBundlePlan,
             :BiOEdgeOpticsPlan, :CurvatureOpticsPlan, :LiFTForwardPlan, :LiFTForwardWorkspace,
             :PreparedBiOEdgeOptics, :PreparedBiOEdgeOpticsBundle, :PreparedCurvatureOptics,

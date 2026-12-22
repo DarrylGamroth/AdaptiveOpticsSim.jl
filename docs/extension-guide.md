@@ -760,6 +760,52 @@ it is not an AOS algorithm-graph node. An external RTC connects through
 `PreparedGraphHILBoundary`. Downstream applications own either composition and
 its system-level timing and acceptance evidence.
 
+### Matrix-free reconstruction in an optical study
+
+For an offline simulation with a rectangular actuator grid, specify the
+ordered linear indices of controlled sites. Supply the registered forward
+response as pairs of three-dimensional factor arrays, one pair per sensor
+channel. The factor planes act on the left and right of the full command
+grid. This can represent distinct horizontal and vertical sensitivities
+without an interaction matrix. A mask or inverse noise standard deviation
+can vary at every sample. Apply that weight once to the measurement too.
+
+```julia
+import AdaptiveOpticsCalibration as C
+import AdaptiveOpticsSim.WavefrontSensors as W
+
+response = W.prepare_grid_response(channels, sites, weights)
+method = C.Reconstructors.IterativeFit(; rtol, damping, max_iterations)
+fit = C.prepare(method, (response, weights))
+result = C.allocate_result(fit)
+work = C.allocate_workspace(fit)
+b = similar(weights, length(weights))
+measured = reshape(b, size(weights))
+
+# Per observation, with matching sample order, units, precision and device
+measured .= weights .* (observation .- reference)
+C.process!(result, work, fit, b)
+```
+
+Use a positive damping value in measurement units per command unit when
+poorly observed directions would otherwise amplify noise. Record the
+iteration count and verified relative normal residual. Use commands only
+after successful return. Give each concurrent solve its own response and
+workspace. A simulation must specify its command sign, limits, gain and
+measurement age separately.
+
+For an aligned Pyramid, `W.pyramid_response_factors` derives the two
+channels from the prepared optical mask, modulation, sampling, wavelength
+and flux. Pass the two influence axes, two reference amplitude vectors and
+the pair of detector window ranges. Each signed difference subtracts the
+later range from the earlier range, summing over both ranges on the other
+axis. Pass the returned `channels` into `prepare_grid_response`. Rebuild after optical
+or registration changes. A finite rank approximates the derivative on
+the supplied reference. The reported discarded fraction excludes aperture
+mismatch, site selection, detector noise, weighting and nonlinear response.
+Compare independent optical probes and delayed closed-loop trajectories
+before relying on a given model.
+
 ## Proper.jl
 
 Proper.jl is optional. An application may prepare a prescription and call it
