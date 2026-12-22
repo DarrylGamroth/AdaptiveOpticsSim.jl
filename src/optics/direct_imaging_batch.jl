@@ -526,7 +526,7 @@ function _prepare_direct_imaging_batch(
     shift_axis2 = similar(output_stack, Int, count)
     copyto!(shift_axis1, shift_axis1_host)
     copyto!(shift_axis2, shift_axis2_host)
-    fft_plan = plan_fft_backend!(field_stack, (1, 2))
+    fft_plan = _plan_workspace_fft!(plan_fft_backend!, field_stack, (1, 2))
     workspace = DirectImagingBatchWorkspace(
         field_stack,
         output_stack,

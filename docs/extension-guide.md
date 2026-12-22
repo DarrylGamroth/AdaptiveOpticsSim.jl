@@ -375,9 +375,11 @@ Serialize imports and avoid overlapping or nesting persistent scopes.
 For a read-only deployment, load a previously generated file once with
 `FFTW.import_wisdom(path)` and use the path-free scope for preparation.
 
-### Tuning a CUDA Fresnel FFT pair
+### Tuning CUDA FFT layouts
 
 With CUDA loaded, wrap model or graph preparation in the tuning scope.
+This is a preparation policy for AOS workspaces. It does not change raw
+AbstractFFTs calls or plans created by another package.
 
 ```julia
 using AdaptiveOpticsSim, AdaptiveOpticsSim.Optics, CUDA
@@ -394,7 +396,24 @@ transfer and restores the original orientation. Both apply the inverse
 normalization once. This decision also applies to layered Fresnel waves
 and graph destinations prepared in the scope.
 
-During preparation, AOS checks the two outputs on an asymmetric synthetic
+For standalone transforms the same scope compares the native plan
+with two contiguous axis transforms and **two** tiled transposes to
+restore output order. Each stack plane is independent. The cache
+separates forward, normalized inverse, unnormalized backward and
+Fresnel pair choices. Shape includes batch size. A standalone inverse
+divides by the plane area once, regardless of batch size.
+
+Eligible fixed workspaces include Fraunhofer propagation, direct imaging,
+spatial filters, pixel MTF, turbulence spectra, spatial AO filtering,
+partial KL, LiFT, curvature, Zernike and AOS-owned compiled path FFTs.
+They require dense complex CUDA device matrices or stacks transformed
+on axes (1, 2). Arbitrary views, single-axis transforms and transforms
+owned by Proper keep their existing planning. The chosen plan may retain
+a cuFFT work area and one transposed stack. Use a separate workspace
+for each concurrent writer and budget device memory before opting in.
+See the [plane benchmark](backend-validation-guide.md#standalone-cuda-plane-transforms).
+
+For a Fresnel pair, AOS checks the two outputs on an asymmetric synthetic
 field and phase transfer using private buffers. It then measures the
 forward transform, transfer multiplication and inverse together on the
 current stream. Seven CUDA event samples per candidate alternate order.
@@ -428,7 +447,7 @@ consulting the file. Tuning can speed up each step if it selects a faster
 layout than the default. Reading that same choice from disk gives the same
 execution path as a fresh search. See the [setup and replay measurements](backend-validation-guide.md#sharing-the-cuda-transfer-multiplication-across-fft-layouts).
 
-The key records a versioned Fresnel pair, GPU UUID and capability, driver
+The key records a versioned operator, GPU UUID and capability, driver
 API and driver release when NVML is available, runtime, cuFFT, CUDA.jl,
 AOS and Julia versions, math mode, precision, dimensions, strides and
 alignment class. Each entry represents one dense plane. A different key

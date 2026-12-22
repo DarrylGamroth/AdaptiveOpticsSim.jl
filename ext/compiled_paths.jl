@@ -212,7 +212,8 @@ function _compiled_paths_prepare_image_resample(plan, closed, only, coefficients
         push!(outputs, closed[slot], only[slot])
     end
     return PathResampleBatch(Val(N), field, temporary, kernel,
-        Backends.plan_fft_backend!(field, (1, 2)), _compiled_paths_seal(outputs), coefficients)
+        Backends._plan_workspace_fft!(Backends.plan_fft_backend!, field, (1, 2)),
+        _compiled_paths_seal(outputs), coefficients)
 end
 
 # Preparation checks crop bounds. The wrapped coordinates stay in 1:n.
@@ -343,8 +344,9 @@ function _compiled_paths_branch_batch(field, pairs, resampling=nothing)
     planes = similar(field, n, n, 2)
     fill!(planes, zero(eltype(planes)))
     return PathBranchBatch(planes, (view(planes, :, :, 1), view(planes, :, :, 2)),
-        Backends.plan_fft_backend!(planes, (1, 2)),
-        Backends.plan_bfft_backend!(planes, (1, 2)), pairs, resampling)
+        Backends._plan_workspace_fft!(Backends.plan_fft_backend!, planes, (1, 2)),
+        Backends._plan_workspace_fft!(Backends.plan_bfft_backend!, planes, (1, 2)),
+        pairs, resampling)
 end
 
 function _compiled_paths_prepare_branch_resampling(plan, field::A, pairs, image_resample) where {A}

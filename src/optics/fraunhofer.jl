@@ -170,7 +170,8 @@ function FraunhoferPropagationWorkspace(
         prototype, plan.input_metadata, "Fraunhofer workspace prototype")
     workspace = _with_compute_device(plan.input_metadata.device) do
         scratch = similar(prototype)
-        FraunhoferPropagationWorkspace(scratch, _prepare_inplace_fft(plan_fft_backend!(scratch)))
+        fft = _plan_workspace_fft!(plan_fft_backend!, scratch)
+        FraunhoferPropagationWorkspace(scratch, _prepare_inplace_fft(fft))
     end
     return _require_propagation_plan_workspace(plan, workspace)
 end

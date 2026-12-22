@@ -404,8 +404,8 @@ function partial_kl_basis(dm::DeformableMirror, tel::Telescope, atm::AbstractAtm
     width = min(block_size, size(seed, 2))
     width > 0 || throw(InvalidConfiguration("empty KL seed"))
     buffer = similar(seed, Complex{T}, 2n, 2n, width)
-    forward = plan_fft_backend!(buffer, (1, 2))
-    backward = plan_ifft_backend!(buffer, (1, 2))
+    forward = _plan_workspace_fft!(plan_fft_backend!, buffer, (1, 2))
+    backward = _plan_workspace_fft!(plan_ifft_backend!, buffer, (1, 2))
     region = (div(n, 2) + 1):(div(n, 2) + n)
     scale = T(4n^2) * inv(T(2n) * T(sampling_x))^2
     function covariance!(out, x)

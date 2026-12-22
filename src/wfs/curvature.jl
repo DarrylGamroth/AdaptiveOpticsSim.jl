@@ -286,7 +286,7 @@ function CurvatureWFS(tel::Telescope; pupil_samples::Int, defocus_rms_nm::Real=5
     fill!(frame_plus, zero(T))
     fill!(frame_minus, zero(T))
     fill!(camera_frame, zero(T))
-    fft_stack_plan = plan_fft_backend!(field_stack, (1, 2))
+    fft_stack_plan = _plan_workspace_fft!(plan_fft_backend!, field_stack, (1, 2))
     propagation_workspace = CurvaturePropagationWorkspace{
         T,
         typeof(phasor),

@@ -187,8 +187,8 @@ function _compiled_paths_fft_workspace(target, ::Type{T}, n) where {T}
     field = _compiled_paths_array(target, Complex{T}, n, n)
     scratch = similar(field)
     fill!(scratch, zero(Complex{T}))
-    forward = Backends.plan_fft_backend!(field)
-    inverse = Backends.plan_ifft_backend!(field)
+    forward = Backends._plan_workspace_fft!(Backends.plan_fft_backend!, field)
+    inverse = Backends._plan_workspace_fft!(Backends.plan_ifft_backend!, field)
     return PathFFTWorkspace(field, scratch, forward, inverse)
 end
 
@@ -204,8 +204,8 @@ function _compiled_paths_filter_batch(target, ::Type{T}, n, transfers) where {T}
     end
     copyto!(transfer, host)
     return PathFilterBatch(field, transfer,
-        Backends.plan_fft_backend!(field, (1, 2)),
-        Backends.plan_ifft_backend!(field, (1, 2)))
+        Backends._plan_workspace_fft!(Backends.plan_fft_backend!, field, (1, 2)),
+        Backends._plan_workspace_fft!(Backends.plan_ifft_backend!, field, (1, 2)))
 end
 
 function _compiled_paths_identity_filter(plan)

@@ -6,9 +6,10 @@ public with_measured_ffts, with_fft_tuning
 """
     Backends.with_fft_tuning(f, CUDABackend(); cache_path=nothing)
 
-Run `f()` with CUDA Fresnel FFT tuning during preparation. Compare native
-and transposed transforms on private storage, then keep the faster strategy
-for each dense device matrix. Existing plans and other backends are unchanged.
+Run `f()` with CUDA FFT tuning during preparation. Compare native and
+transposed transforms on private storage for Fresnel pairs and eligible
+single-writer planes and plane stacks. Existing plans and other backends
+are unchanged.
 Tasks created in the scope inherit the option. Prepare before graph capture.
 Tuning temporarily requires both candidate workspaces and trial arrays.
 

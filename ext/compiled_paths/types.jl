@@ -207,7 +207,7 @@ struct PathBranchBatch{A,V,F,B,P,R}
     resampling::R
 end
 
-struct CompiledPathsWorkspace{A,W,C,O,F,V,N,M,L,B,P,E,K,R,Q,H}
+struct CompiledPathsWorkspace{A,W,C,O,F,I,D,V,N,M,L,B,P,E,K,R,Q,H}
     field::A
     prefix::A
     shared_prefixes::V
@@ -216,8 +216,8 @@ struct CompiledPathsWorkspace{A,W,C,O,F,V,N,M,L,B,P,E,K,R,Q,H}
     operations::O
     entrance_maps::H
     physical_fft::F
-    image_fft::F
-    phantom_fft::F
+    image_fft::I
+    phantom_fft::D
     crop::A
     resample_temporary::A
     closed_envelopes::V

@@ -143,8 +143,8 @@ end
 function SpatialFilterWorkspace(spatial_filter::SpatialFilter)
     fft_buffer = similar(spatial_filter.mask_shifted)
     filtered_field = similar(spatial_filter.mask_shifted)
-    fft_plan = plan_fft_backend!(fft_buffer)
-    ifft_plan = plan_ifft_backend!(filtered_field)
+    fft_plan = _plan_workspace_fft!(plan_fft_backend!, fft_buffer)
+    ifft_plan = _plan_workspace_fft!(plan_ifft_backend!, filtered_field)
     return SpatialFilterWorkspace(fft_buffer, filtered_field, fft_plan,
         ifft_plan)
 end

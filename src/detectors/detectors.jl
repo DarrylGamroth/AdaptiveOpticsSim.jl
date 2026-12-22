@@ -77,6 +77,7 @@ import ..Backends:
     launch_kernel_async!,
     masked_sum2d,
     packed_valid_pair_mean,
+    _plan_workspace_fft!,
     plan_fft_backend!,
     plan_ifft_backend!,
     poisson_noise!,
