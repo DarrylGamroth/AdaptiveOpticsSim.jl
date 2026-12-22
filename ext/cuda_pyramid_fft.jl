@@ -10,9 +10,28 @@ function WavefrontSensors._pyramid_fft_layout(
     return isnothing(_tune_ffts[]) ? policy : TunedPyramidFFT()
 end
 
+_mathdx() = Base.get_extension(AdaptiveOpticsSim, :AdaptiveOpticsSimMathDxExt)
+
+# An installed package need not have a usable library or support this
+# particular block. Only preparation can decline a candidate. Execution
+# and numerical validation errors must propagate.
+function _optional_mathdx(f)
+    provider = _mathdx()
+    isnothing(provider) && return nothing
+    try
+        return f(provider)
+    catch err
+        err isa Union{ErrorException,DimensionMismatch} || rethrow()
+        @warn "Skipping unavailable cuFFTDx configuration" exception=err maxlog=1
+        return nothing
+    end
+end
+
 function _pyramid_key(stack, points, width)
     if width < size(stack, 2) && _can_fuse_pyramid(stack)
-        return _fft_key(stack, "pyramid-store-v4-$width-$points")
+        id = _optional_mathdx(provider -> provider.cache_id(stack))
+        prefix = isnothing(id) ? "" : "$id-"
+        return _fft_key(stack, "pyramid-store-v4-$prefix$width-$points")
     end
     kind = width < size(stack, 2) ? "padded" : "full"
     return _fft_key(stack, "pyramid-$kind-v2-$width-$points")
@@ -159,6 +178,10 @@ function WavefrontSensors._require_exact_pyramid_modulation_fft_target(
         ws::PackedForwardWorkspace, target)
     WavefrontSensors._require_exact_wfs_storage_target(ws.columns, target,
         :wfs_optics, "Pyramid packed forward columns")
+    if ws.second_axis isa DxAxis
+        WavefrontSensors._require_exact_wfs_storage_target(ws.second_axis.spectrum, target,
+            :wfs_optics, "Pyramid cuFFTDx spectrum")
+    end
     if !isnothing(ws.intensity)
         WavefrontSensors._require_exact_wfs_storage_target(ws.intensity.data, target,
             :wfs_optics, "Pyramid cuFFT intensity planes")
@@ -192,6 +215,11 @@ end
         launch(style, WavefrontSensors.pyramid_modulation_batch_mask_kernel!,
             stack, transpose(mask), size(mask, 1), batch.batch_size; ndrange=size(mask))
     end
+    return _packed_inverse!(ws, batch, execute_fft!)
+end
+
+@inline function _packed_inverse!(ws, batch, execute_fft!::F) where {F}
+    stack = batch.field_stack
     inverse = ws.intensity
     if !isnothing(inverse)
         _enqueue_pyramid_callback!(stack, inverse, CUDA.cuFFT.CUFFT_INVERSE)
@@ -219,4 +247,73 @@ end
         _enqueue_pyramid_callback!(ws.columns, load, CUDA.cuFFT.CUFFT_FORWARD)
     end
     return _packed_after_forward!(ws, batch, mask, style, launch, execute_fft!)
+end
+
+# A compiled block encodes its length. On resize keep the workspace type
+# and replace that block by a pair of ordinary one-dimensional plans.
+struct DxAxis{K,A,F,B}
+    spectrum::A
+    transform::Union{K,Tuple{F,B}}
+end
+
+function _pyramid_pair(stack, width, policy::DxPyramidFFT)
+    group = policy == DxSingle ? 1 : 4
+    axis = _optional_mathdx(provider -> provider.prepare_axis(stack, group))
+    isnothing(axis) && return _packed_forward_plans(stack, width, FusedMaskEndpoints)
+    return _dx_plans(stack, width, typeof(axis), axis)
+end
+
+function _dx_plans(stack, width, ::Type{K}, axis) where {K}
+    n, _, count = size(stack)
+    # The packed columns are dead before the return transpose writes stack.
+    columns = reshape(view(stack, 1:(n * width * count)), n, width, count)
+    spectrum = similar(stack)
+    forward = _pyramid_plan(Backends.plan_repeated_fft_backend!(columns, (1,)))
+    backward = _pyramid_plan(Backends.plan_repeated_bfft_backend!(stack, (1,)))
+    if isnothing(axis)
+        transform = (_pyramid_plan(Backends.plan_repeated_fft_backend!(spectrum, (1,))),
+            _pyramid_plan(Backends.plan_repeated_bfft_backend!(spectrum, (1,))))
+        intensity = load = nothing
+    else
+        transform = axis
+        intensity = _pyramid_intensity_store(stack, backward; single_axis=true)
+        load = _pyramid_load(stack, width, forward)
+    end
+    second = DxAxis{K,typeof(spectrum),typeof(forward),typeof(backward)}(spectrum, transform)
+    return forward, backward, PackedForwardWorkspace(columns, second, div(n - width, 2),
+        nothing, intensity, load)
+end
+
+const DxWorkspace{T,M,K} = PackedForwardWorkspace{T,M,<:DxAxis{K}}
+function WavefrontSensors._resize_pyramid_modulation_fft(ws::DxWorkspace{T,M,K},
+        stack) where {T,M,K}
+    return _dx_plans(stack, size(ws.columns, 2), K, nothing)
+end
+WavefrontSensors._pyramid_intensity_destination(::DxWorkspace, out) = out
+
+function WavefrontSensors._pyramid_fft_storage(ws::DxWorkspace)
+    axis = ws.second_axis
+    plans = axis.transform isa Tuple ? axis.transform : ()
+    return (; layout=isempty(plans) ? :cufftdx : :transposed,
+        spectrum_bytes=sizeof(axis.spectrum), packed_bytes=sizeof(ws.columns),
+        intensity_bytes=0, callback_bytes=(isnothing(ws.load) ? 0 : sizeof(ws.load.data)) +
+            (isnothing(ws.intensity) ? 0 : sizeof(ws.intensity.data)),
+        callbacks=isnothing(ws.intensity) ? (isnothing(ws.load) ? :none : :load) :
+            (isnothing(ws.load) ? :intensity : :load_intensity), plans)
+end
+
+@inline function _packed_after_forward!(ws::DxWorkspace, batch, mask, style,
+        launch::L, execute_fft!::F) where {L,F}
+    (; spectrum, transform) = ws.second_axis
+    if transform isa Tuple
+        Backends._transpose_fft_planes!(style, spectrum, ws.columns, launch, ws.padding)
+        execute_fft!(spectrum, first(transform))
+        launch(style, WavefrontSensors.pyramid_modulation_batch_mask_kernel!,
+            spectrum, transpose(mask), size(mask, 1), batch.batch_size; ndrange=size(mask))
+        execute_fft!(spectrum, last(transform))
+    else
+        transform(spectrum, transpose(mask), ws.columns, ws.padding)
+    end
+    Backends._transpose_fft_planes!(style, batch.field_stack, spectrum, launch)
+    return _packed_inverse!(ws, batch, execute_fft!)
 end

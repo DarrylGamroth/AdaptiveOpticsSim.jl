@@ -454,6 +454,27 @@ use the separate multiplication kernel. The only untuned request for
 fusion is the qualified 960², 240² pupil, 24-point packed policy.
 This default applies on the measured SM 8.6 device profile with 5 MiB L2.
 
+Loading `MathDx` 0.1.2 alongside CUDA adds cuFFTDx candidates to both
+tuning scopes on those same eligible grids. The remaining length limit
+is 4096 and the tile must fit the default shared memory per block.
+Use `Pkg.develop(path="../MathDx.jl")` for an adjacent checkout until
+that version is registered. Projects using 0.1.1 retain cuFFT-only tuning.
+Untuned preparation stays unchanged.
+
+Each block gathers one row from the packed first-axis transforms and
+inserts zeros for the omitted columns. It runs the forward FFT, focal
+mask multiplication and unnormalized inverse in shared memory. The
+tuner also tries four rows per block on sides up to 512 divisible by
+four when they fit.
+The outer cuFFT transforms can use the pupil load and intensity store.
+One tiled transpose restores the physical axes before detection. The
+packed input aliases the stack, so the additional complex storage is one
+full stack. A resize uses separate axis transforms until fresh preparation.
+The cache distinguishes candidate sets and versions of MathDx, libMathDx
+and the compiler. A cache hit still prepares the selected kernel locally.
+When block planning is unavailable the candidate uses the cuFFT endpoint
+path. Execution errors and numerical disagreements fail the trial.
+
 For any eligible padded grid, tuning compares the mask alone, mask
 with pupil load, mask with intensity store, and all three callbacks.
 The load evaluates the weighted pupil, separable tilt and centering phase as
@@ -572,7 +593,8 @@ exhaustive coverage ranks candidates using noisy measurements. Budget
 for simultaneous graph owners and transposed scratch.
 
 After the binary search each distinct padded Pyramid key gets a packed
-trial, followed by the four callback combinations when eligible.
+trial, followed by the four callback combinations and optional cuFFTDx
+trials when eligible.
 Each substitution uses the current best graph.
 A win carries forward to the next trial. This greedy pass can miss
 improvements that require packing several keys together. The existing

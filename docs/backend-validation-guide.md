@@ -2848,8 +2848,8 @@ in Float32 left one zero and an error of 6.41 × 10⁻⁵. Both exceed
 the 3 × 10⁻⁵ reference tolerance used here. This one-input calculation
 excludes scaling cost and leaves arithmetic precision unchanged.
 
-[Optional cuFFTDx experiment](../benchmarks/cuda/pyramid_mathdx.jl)
-uses MathDx.jl 0.1.1 from DarrylGamrothRegistry in a separate Julia
+The first [cuFFTDx experiment](../benchmarks/cuda/pyramid_mathdx.jl)
+used MathDx.jl 0.1.1 from DarrylGamrothRegistry in a separate Julia
 project with AbstractFFTs, CUDACore 6.6.0 and cuFFT.jl 6.6.0. Each block
 runs contiguous forward transforms, multiplies by the asymmetric mask
 and runs the matching unnormalized inverse in shared memory. A seeded
@@ -2865,12 +2865,25 @@ outputs agreed exactly on these inputs.
 | 1024 | 24 | 1 | 2120.17 | 954.92 |
 | 2048 | 2 | 1 | 718.71 | 360.72 |
 
-This isolates one axis. The existing AOS path already fuses the mask
-and can use a native 2D inverse. A full comparison must include the
-other inverse axis, transpose, modulation and detection. The
-[MathDx.jl descriptor](https://github.com/DarrylGamroth/MathDx.jl/blob/v0.1.1/src/descriptors.jl#L57-L66)
-accepts ComplexF32 powers of two from 2 through 4096, excluding 960 and
-1152. Retain the original optical sampling when comparing strategies.
+The original MathDx.jl 0.1.1 descriptor excluded non-power-of-two
+lengths and double precision. With MathDx.jl 0.1.2 the same script
+also checks 960 and 1152 in both precisions without resampling.
+For the complete operator and graph comparison, use a project with
+AOS, CUDA, FFTW and MathDx 0.1.2 and run
+
+```sh
+julia --project test/cuda/pyramid_mathdx.jl
+julia --project benchmarks/cuda/pyramid_fft.jl --mathdx
+```
+
+The optional test forces cache hits and changes the mask between
+replays. The benchmark includes pupil modulation, axis reordering,
+detection and the final reduction. It counts kernel nodes inside the
+captured graph, including child graphs. Each replay uses one host
+submission regardless of the number of kernel nodes. Compare against
+cuFFT with both endpoint callbacks as well as native cuFFT. Graph
+search time follows operator tuning and excludes the first compilation
+of the block kernels.
 
 For #439 the Float32 cases in `benchmarks/cuda/pyramid_fft.jl`
 used instrument-independent synthetic pupils on CPUs 8–15 and an
