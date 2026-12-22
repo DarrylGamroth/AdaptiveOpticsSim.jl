@@ -1,4 +1,4 @@
-include("qualification.jl")
+isdefined(@__MODULE__, :mirror) || include("qualification.jl")
 
 function application(p)
     (; grid, vertical, horizontal, left, right, indices, weights) = p
@@ -129,9 +129,11 @@ function sweep(io, T)
     end
 end
 
-open(ARGS[1], "w") do io
-    println(io, "type,method,rank,sparse,extra,seed,bytes,scratch,fit_s,alloc,min_us,median_us,max_us,matrix,command,opd,noise,flat,protected,clips,rms_m,inner,outer")
-    for T in (Float32, Float64)
-        sweep(io, T)
+if abspath(PROGRAM_FILE) == @__FILE__
+    open(ARGS[1], "w") do io
+        println(io, "type,method,rank,sparse,extra,seed,bytes,scratch,fit_s,alloc,min_us,median_us,max_us,matrix,command,opd,noise,flat,protected,clips,rms_m,inner,outer")
+        for T in (Float32, Float64)
+            sweep(io, T)
+        end
     end
 end

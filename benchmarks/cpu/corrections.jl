@@ -1,4 +1,4 @@
-include("qualification.jl")
+isdefined(@__MODULE__, :mirror) || include("qualification.jl")
 
 # Perturb the physical columns, then mix nearest neighbours along actuator rows.
 function plant(T, seed, level; drift=0)
@@ -59,10 +59,10 @@ function candidates(T, A, X, Y)
             setup += dense_setup + residual_setup
         end
         run! = (y,x) -> C.process!(y, w, action, x)
-        (; name=locality ? "local" : "global", r, run!, setup,
+        (; name=locality ? "local" : "global", r, run!, setup, model,
             bytes=Base.summarysize(action), scratch=Base.summarysize(w))
     end
-    dense = (; name="dense", r=0, run! = (y,x) -> mul!(y, measured, x),
+    dense = (; name="dense", r=0, model=measured, run! = (y,x) -> mul!(y, measured, x),
         setup=dense_setup, bytes=sizeof(measured), scratch=0)
     return (vec(maps)..., dense)
 end
@@ -129,12 +129,14 @@ function experiment(io, T, seed, level)
     end
 end
 
-open(ARGS[1], "w") do io
-    println(io, "type,seed,level,kind,rank,bytes,scratch,setup_s,alloc,min_us,median_us,max_us,fold_s,fold_us,val_opd,val_command,val_bias,val_gain,val_noisy,eligible,selected,drift,repeat,opd,command,bias,gain,noisy")
-    for T in (Float32, Float64)
-        experiment(devnull, T, 0, 0.5)
-        for seed in (36, 136), level in (0, 0.25, 0.6, 1)
-            experiment(io, T, seed, level)
+if abspath(PROGRAM_FILE) == @__FILE__
+    open(ARGS[1], "w") do io
+        println(io, "type,seed,level,kind,rank,bytes,scratch,setup_s,alloc,min_us,median_us,max_us,fold_s,fold_us,val_opd,val_command,val_bias,val_gain,val_noisy,eligible,selected,drift,repeat,opd,command,bias,gain,noisy")
+        for T in (Float32, Float64)
+            experiment(devnull, T, 0, 0.5)
+            for seed in (36, 136), level in (0, 0.25, 0.6, 1)
+                experiment(io, T, seed, level)
+            end
         end
     end
 end
