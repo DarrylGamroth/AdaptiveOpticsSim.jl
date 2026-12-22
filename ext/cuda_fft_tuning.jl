@@ -47,7 +47,13 @@ function _save_choices(path, choices)
     end
 end
 
-const _tune_ffts = Backends.ScopedValue{Union{Nothing,Bool,_FFTChoices}}(nothing)
+struct _GraphLayouts
+    lock::ReentrantLock
+    requested::Dict{String,Bool}
+    observed::Dict{String,Bool}
+end
+
+const _tune_ffts = Backends.ScopedValue{Union{Nothing,Bool,_FFTChoices,_GraphLayouts}}(nothing)
 
 function Backends.with_fft_tuning(f, ::Backends.CUDABackend;
         cache_path::Union{Nothing,AbstractString}=nothing)
@@ -76,7 +82,7 @@ function _cached_layout(build, measure, choices, key)
     end
 end
 
-function _select_fresnel(values, choices::_FFTChoices)
+function _select_fresnel(values, choices::Union{_FFTChoices,_GraphLayouts})
     build(axes) = axes ? _axis_fresnel_fft(values) : Optics._native_fresnel_fft(values)
     function measure()
         plan = _tune_fresnel(values)
@@ -104,8 +110,8 @@ end
 
 # Alternate candidate order and use the median to limit sensitivity to
 # an isolated stall. Preserve native execution on ties.
-function _choose_fft!(run!, native, transposed)
-    a, b = zeros(7), zeros(7)
+function _choose_fft!(run!, native, transposed, samples=7)
+    a, b = zeros(samples), zeros(samples)
     for i in eachindex(a)
         if isodd(i)
             a[i] = run!(native)
@@ -115,7 +121,8 @@ function _choose_fft!(run!, native, transposed)
             a[i] = run!(native)
         end
     end
-    return sort!(b)[4] < sort!(a)[4]
+    middle = div(samples, 2) + 1
+    return sort!(b)[middle] < sort!(a)[middle]
 end
 
 function _tune_fresnel(values)

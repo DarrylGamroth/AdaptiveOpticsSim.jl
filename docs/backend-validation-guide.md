@@ -2789,6 +2789,33 @@ All Float32 cases chose native. Every replay configuration passed CPU
 parity and warmed host and device allocation checks. These timings apply
 to this sensor and exclude preparation and resizing.
 
+#### Whole-graph CUDA FFT tuning
+
+Run `taskset -c 8-15 julia --startup-file=no --project="$JULIA_PROJECT" benchmarks/cuda/graph_fft.jl`
+in the CUDA environment with FFTW. The [12 measurements](../benchmarks/results/cuda-graph-fft.csv)
+used Julia 1.13.5, CUDA.jl 6.6.0, cuFFT 12.5 and an RTX 3080.
+Each row compares forced prepared native, per-operator tuning, graph
+search and a separate cache-hit build. A and N indicate transposed axes
+and native. Bi-O-edge lists forward then inverse. Pyramid reports the
+active modulation pair. Each median uses 33 further synchronized replays
+in rotating order after search, with zero warmed host and device replay
+allocations. Stack graphs include input restoration. FFTW or CPU photon
+rates provided the reference.
+
+For 16 planes of 64² ComplexF64, per-operator timing selected native
+(32.33 µs). Graph timing selected transposed (30.38 µs, 6.0% faster),
+confirmed by a fresh cached build (30.45 µs). The transposed stack adds
+1 MiB of spectrum storage. Each AOS capture also reserves 4 MiB of
+cuBLAS scratch on this GPU. Other cases agreed on active layouts,
+including every Float32 case. Small timing differences for identical
+layouts illustrate replay variability.
+
+Setup columns are single warm-process wall times including graph
+construction and file I/O. Search took 1.89–33.69 ms including validation
+and the final build. Cache hits took 0.19–0.68 ms. Neither figure
+includes cold driver or compiler initialization. Recheck on the deployment
+workload before choosing [whole-graph tuning](extension-guide.md#choosing-layouts-by-complete-cuda-graph-replay).
+
 ### CUDA follow-up to WP32–44
 
 The rtc validation on 2026-12-21 used the environment in

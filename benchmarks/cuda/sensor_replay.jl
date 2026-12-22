@@ -14,7 +14,7 @@ function replay!(captured, context)
     return nothing
 end
 
-function capture_rate(sensor, source, pupil, expected, frontend)
+function prepare_rate_graph(sensor, source, pupil, frontend)
     front = frontend(sensor, source)
     rate = photon_rate_map(front, pupil)
     prepared = prepare_wfs_optics(front, pupil, rate)
@@ -27,14 +27,20 @@ function capture_rate(sensor, source, pupil, expected, frontend)
             WavefrontSensors.enqueue_wfs_optical_products!(rate, pupil, prepared)
         end
     end
-    GC.@preserve prepared sensor begin
+    return (; prepared, sensor, captured, context, values=rate.values)
+end
+
+function capture_rate(sensor, source, pupil, expected, frontend)
+    owner = prepare_rate_graph(sensor, source, pupil, frontend)
+    (; captured, context) = owner
+    GC.@preserve owner begin
         replay!(captured, context)
-        actual = Array(rate.values)
+        actual = Array(owner.values)
         err = norm(actual - expected) / norm(expected)
         @test err < (eltype(actual) === Float32 ? 3e-5 : 2e-12)
         @test @allocated(replay!(captured, context)) == 0
         @test CUDA.@allocated(replay!(captured, context)) == 0
-        return (; prepared, sensor, captured, context, err)
+        return (; owner..., err)
     end
 end
 
