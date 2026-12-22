@@ -2763,6 +2763,41 @@ apply to this RTX 3080 and include no full sensor or instrument model.
 #### CUDA Pyramid modulation
 
 Run `julia --project=<CUDA environment> benchmarks/cuda/pyramid_fft.jl`.
+The [fused mask measurements](../benchmarks/results/cuda-pyramid-fusion.csv)
+compare 33 synchronized captured photon-rate replays per layout, rotating
+order on an RTX 3080 with driver 620.70.10, CUDA.jl 6.6.0, cuFFT 12.5,
+CUDA 13.5 and Julia 1.13.5. One Julia and BLAS thread ran on CPUs 8–15.
+Other jobs shared the host. Times exclude camera acquisition, controller
+and transport. NaN marks an ineligible fusion trial.
+
+| Float32 side | Points per batch | Packed (µs) | Fused packed (µs) | Graph winner |
+| --- | ---: | ---: | ---: | --- |
+| 512 | 2 | 358.83 | 322.16 | fused |
+| 768 | 16 | 1315.39 | 1204.90 | fused |
+| 960 | 24 | 3009.85 | 2719.19 | fused |
+
+The standalone 512² tuner chose native, which took 339.58 µs in the
+sensor graph. Complete replay selected fusion at all three eligible
+sizes. At 960² a graph search took 1486 ms and a cache hit took 122 ms.
+A hit still builds the private callback plan. All ten cases agreed with
+CPU photon rates within relative error 4 × 10⁻⁷ for Float32 and 5 × 10⁻¹⁶
+for Float64. In a separate fresh-process 960² probe, the first measured fused replay
+after reading the result allocated 192 host bytes. Both layouts then
+recorded zero bytes across 50 host and 50 device allocation checks each.
+CUPTI showed ten separate mask launches averaging 547 µs in ten packed
+replays and none in ten fused replays. Fusion won all five subsequent
+rounds of 33 paired replays, with median round times of 2.977 ms packed
+and 2.695 ms fused.
+
+The [cuFFT store callback](https://docs.nvidia.com/cuda/cufft/index.html#cufft-callback-routines)
+multiplies each output of the second forward axis by the transposed
+complex mask. The inverse remains separate. Skipping a complex read and
+write per sample removes 2 × 960² × 24 × 8 bytes (337.5 MiB) of logical
+stack traffic. This excludes mask reads and does not measure physical
+DRAM traffic. A 256² synthetic batch took 52.22 µs fused versus 51.20 µs
+packed across 101 alternating CUDA event trials. Smaller sides remain
+outside the fusion search.
+
 The [three-layout results](../benchmarks/results/cuda-pyramid-packed.csv)
 cover ten captured photon-rate cases on the RTX 3080, Julia 1.13.5,
 CUDA.jl 6.6.0, cuFFT 12.5, driver 620.70.10, one Julia and BLAS thread

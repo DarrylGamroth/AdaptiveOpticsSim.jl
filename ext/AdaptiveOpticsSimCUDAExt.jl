@@ -43,7 +43,10 @@ function Optics._optical_train_cache(
 end
 
 struct TransposedPyramidFFT end
-struct PackedForwardPyramidFFT end
+struct PackedForwardPyramidFFT
+    fuse_mask::Bool
+end
+PackedForwardPyramidFFT() = PackedForwardPyramidFFT(false)
 
 function WavefrontSensors._pyramid_batch_policy(
         style::Backends.AcceleratorStyle{CUDA.CUDABackend},
@@ -59,7 +62,7 @@ function _pyramid_preference(style, facts, side, points, width=side)
     default = WavefrontSensors._default_pyramid_policy(style)
     _sm86_5mib(facts) || return default
     if (side, width, points) == (960, 240, 24)
-        return (; default..., fft=PackedForwardPyramidFFT(), reason=:packed_forward)
+        return (; default..., fft=PackedForwardPyramidFFT(true), reason=:packed_forward)
     elseif (side, points) in ((2880, 192), (3072, 256))
         fft = side == 2880 ? TransposedPyramidFFT() : style
         return (; limit=16, budget=1536 * 1024^2, fft, reason=:fine_grid)
@@ -756,6 +759,7 @@ end
 include("cuda_fft_tuning.jl")
 include("cuda_graph_fft.jl")
 include("cuda_plane_fft.jl")
+include("cuda_pyramid_store.jl")
 include("cuda_pyramid_fft.jl")
 include("cuda_conditional_graph.jl")
 

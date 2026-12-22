@@ -12,17 +12,19 @@ function _fft_key(values, operator="fresnel-pair-v2")
 end
 
 # The binary FFT families retain their existing file entries. Only padded
-# Pyramid modulation supports the third layout, including in graph keys.
+# Pyramid modulation supports packed layouts, including in graph keys.
 const _FFTLayout = Union{Bool,PackedForwardPyramidFFT}
 const _LayoutMap = Dict{String,_FFTLayout}
-_supports_packing(key) = startswith(key, "pyramid-padded-v2-")
+_supports_mask_store(key) = startswith(key, "pyramid-store-v3-")
+_supports_packing(key) = _supports_mask_store(key) || startswith(key, "pyramid-padded-v2-")
 _layout_name(axes::Bool) = axes ? "axes" : "native"
-_layout_name(::PackedForwardPyramidFFT) = "packed"
+_layout_name(p::PackedForwardPyramidFFT) = p.fuse_mask ? "fused" : "packed"
 
 function _read_layout(key, value)
     value == "axes" && return true
     value == "native" && return false
     operator = startswith(key, "graph-") ? last(split(key, '|'; limit=3)) : key
+    value == "fused" && _supports_mask_store(operator) && return PackedForwardPyramidFFT(true)
     value == "packed" && _supports_packing(operator) && return PackedForwardPyramidFFT()
     throw(ArgumentError("invalid CUDA strategy"))
 end

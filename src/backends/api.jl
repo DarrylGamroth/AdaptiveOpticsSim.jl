@@ -11,6 +11,7 @@ transposed transforms on private storage for Pyramid modulation pairs,
 Fresnel pairs and eligible single-writer planes and plane stacks.
 Padded Pyramid batches also compare a packed forward transform that skips
 zero columns and restores physical axes during intensity accumulation.
+Eligible CUDA systems can fuse the focal mask into the forward FFT store.
 Include sensor resizing and cloning in the scope to tune replacement
 plans. Existing plans and other backends are unchanged.
 Tasks created in the scope inherit the option. Prepare before graph capture.
@@ -45,7 +46,8 @@ With a trusted single-writer `cache_path`, supply a stable, nonempty
 when these change. Matching hits skip trials and validation. Use a separate
 key for each workload. For K distinct FFT keys, compare up to
 K + 2 + `extra_trials` native/axis layouts, then one packed substitution
-per padded Pyramid key. Set `extra_trials=10` to cover all binary combinations through
+per padded Pyramid key and a second trial when a fused mask store is
+available. Set `extra_trials=10` to cover all binary combinations through
 four keys. Larger spaces use paired changes after the single-key sweep
 unless exhaustive search fits the budget. The default of zero preserves the original
 search and cache namespace. Budget for concurrent trial graphs and scratch.

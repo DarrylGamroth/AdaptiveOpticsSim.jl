@@ -443,9 +443,9 @@ function _prepare_pyramid(product, tel::Telescope, source, previous;
         _build_pyramid_mask!(execution_style(mask), mask, plan, resolution)
     else
         phasor = geometry.phasor
-        # Changing the batch may change the FFT orientation. A layout
-        # change needs private storage even for identical physical faces.
-        if typeof(mask) !== typeof(geometry.pyramid_mask)
+        # A new plan may require its own bound mask even when the
+        # logical orientation and physical faces are unchanged.
+        if mask !== geometry.pyramid_mask
             mask = _pyramid_mask_storage(batch, storage)
             _build_pyramid_mask!(execution_style(mask), mask, plan, resolution)
         end
@@ -547,7 +547,7 @@ function ensure_pyramid_buffers!(wfs::PyramidWFS, pad::Int, pupil::PupilFunction
         propagation.focal_field = similar(propagation.focal_field, pad, pad)
         propagation.pupil_field = similar(propagation.pupil_field, pad, pad)
         propagation.pyramid_mask = _pyramid_mask_storage(
-            propagation.modulation_batch, propagation.field)
+            batch, propagation.field)
         propagation.phasor = Optics._fraunhofer_centering_phases(propagation.field, pad)
         propagation.intensity = similar(propagation.intensity, pad, pad)
         propagation.temp = similar(propagation.temp, pad, pad)
