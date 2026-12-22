@@ -2795,8 +2795,82 @@ complex mask. The mask-only case uses a separate inverse. Skipping a complex rea
 write per sample removes 2 × 960² × 24 × 8 bytes (337.5 MiB) of logical
 stack traffic. This excludes mask reads and does not measure physical
 DRAM traffic. A 256² synthetic batch took 52.22 µs fused versus 51.20 µs
-packed across 101 alternating CUDA event trials. Smaller sides remain
-outside the fusion search.
+packed across 101 alternating CUDA event trials. This earlier measurement motivated the original
+size cutoff. The tuner now compares those cases on the target device.
+
+For #441, use `taskset -c 8-15 julia --startup-file=no` with the
+benchmark project and one Julia, BLAS and FFT worker on the RTX 3080.
+The test environment used Julia 1.13.5, CUDA.jl 6.6.0, CUDA 13.5 and
+driver 620.70.10. The fused path preserves the precision of the input.
+A 1152² ComplexF64 inverse with two planes requested 40.5 MiB of
+work area. Its callback shared that storage with the fallback. The
+same ComplexF32 transform needed no work area.
+
+[Endpoint trials](../benchmarks/cuda/pyramid_endpoints.jl) capture
+the mask with and without load and intensity callbacks. They cover
+both field representations, changing weights and poisoned outputs.
+At 1152² with four amplitude/phase pupils, going from mask only to
+both endpoints changed Float32 from 687 to 601 µs and Float64 from
+3949 to 3936 µs. At 960² with four Float64 pupils it went from
+3226 to 3244 µs. Endpoint fusion does not always win.
+
+[Complete photon-rate graphs](../benchmarks/results/cuda-pyramid-precision.csv)
+from `benchmarks/cuda/pyramid_fft.jl` rotate prepared variants for
+33 synchronized rounds. The packed column omits callbacks. The graph
+column uses a persisted replay winner. Reported time is the median in
+µs, excluding the rest of the instrument. The 16 cases cover sides
+64–2048. Maximum relative errors against CPU were below 4 × 10⁻⁷
+for Float32 and 9 × 10⁻¹⁶ for Float64. Replay after warmup had zero
+measured host and device allocations.
+
+| Side | Type | Tilts | Native | Packed | Graph | Selected callbacks |
+| ---: | --- | ---: | ---: | ---: | ---: | --- |
+| 256 | Float32 | 8 | 56.96 | 57.66 | 57.31 | None (native) |
+| 256 | Float64 | 8 | 430.21 | 373.70 | 348.46 | All |
+| 960 | Float64 | 4 | 4374.16 | 3380.86 | 3252.30 | Load and mask |
+| 1152 | Float32 | 4 | 897.30 | 790.91 | 633.70 | All |
+| 1152 | Float64 | 4 | 5040.58 | 4237.15 | 3997.52 | All |
+| 2048 | Float32 | 2 | 1427.31 | 1277.52 | 1009.89 | All |
+| 2048 | Float64 | 2 | 7807.74 | 6542.79 | 6163.31 | Load and mask |
+
+Across these 16 cases, graph search took 0.96–6.87 seconds including
+compilation effects. Cache hits took 21–489 ms including preparation.
+Close choices can change between runs. At 1152² Float64 a separate
+search selected load and mask alone. Untuned defaults are unchanged.
+
+For a storage-only check, take the 960² × 24 normalized real planes
+from the Float32 sensor replay above. On the host, compare summation
+over the tilt axis with Float32 summation after rounding each plane
+to Float16. Of 22,118,400 nonzero samples, 3,908,925 rounded to zero.
+Relative intensity error was 1.08 × 10⁻⁴. Multiplying by
+`32768f0 / maximum(planes)` before rounding and undoing that scale
+in Float32 left one zero and an error of 6.41 × 10⁻⁵. Both exceed
+the 3 × 10⁻⁵ reference tolerance used here. This one-input calculation
+excludes scaling cost and leaves arithmetic precision unchanged.
+
+[Optional cuFFTDx experiment](../benchmarks/cuda/pyramid_mathdx.jl)
+uses MathDx.jl 0.1.1 from DarrylGamrothRegistry in a separate Julia
+project with AbstractFFTs, CUDACore 6.6.0 and cuFFT.jl 6.6.0. Each block
+runs contiguous forward transforms, multiplies by the asymmetric mask
+and runs the matching unnormalized inverse in shared memory. A seeded
+cuFFT pair with separate broadcast multiplication provides the reference.
+Poison the output before comparison, then alternate 101 synchronized
+captured replays per variant after warmup. The reference and fused
+outputs agreed exactly on these inputs.
+
+| Axis length | Planes | FFTs per block | Separate cuFFT (µs) | MathDx (µs) |
+| ---: | ---: | ---: | ---: | ---: |
+| 256 | 8 | 1 | 34.93 | 39.98 |
+| 256 | 8 | 4 | 35.04 | 29.06 |
+| 1024 | 24 | 1 | 2120.17 | 954.92 |
+| 2048 | 2 | 1 | 718.71 | 360.72 |
+
+This isolates one axis. The existing AOS path already fuses the mask
+and can use a native 2D inverse. A full comparison must include the
+other inverse axis, transpose, modulation and detection. The
+[MathDx.jl descriptor](https://github.com/DarrylGamroth/MathDx.jl/blob/v0.1.1/src/descriptors.jl#L57-L66)
+accepts ComplexF32 powers of two from 2 through 4096, excluding 960 and
+1152. Retain the original optical sampling when comparing strategies.
 
 For #439 the Float32 cases in `benchmarks/cuda/pyramid_fft.jl`
 used instrument-independent synthetic pupils on CPUs 8–15 and an

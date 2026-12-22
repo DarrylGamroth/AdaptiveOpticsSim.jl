@@ -38,8 +38,12 @@ function capture_rate(sensor, source, pupil, expected, frontend)
         actual = Array(owner.values)
         err = norm(actual - expected) / norm(expected)
         @test err < (eltype(actual) === Float32 ? 3e-5 : 2e-12)
-        @test @allocated(replay!(captured, context)) == 0
-        @test CUDA.@allocated(replay!(captured, context)) == 0
+        # Warm again after host readback before checking steady-state replay.
+        replay!(captured, context)
+        for _ in 1:3
+            @test @allocated(replay!(captured, context)) == 0
+            @test CUDA.@allocated(replay!(captured, context)) == 0
+        end
         return (; owner..., err)
     end
 end

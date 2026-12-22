@@ -94,12 +94,12 @@ end
 # Only the first transform has zero columns. Restore them while transposing,
 # then keep (y,x) through the native 2-D inverse. The intensity reduction
 # writes (x,y) once instead of transposing every complex modulation plane.
-struct PackedForwardWorkspace{A,P}
-    columns::A
+struct PackedForwardWorkspace{T,M,P}
+    columns::CuArray{Complex{T},3,M}
     second_axis::P
     padding::Int
-    store::Union{Nothing,PyramidCallback{CuMatrix{ComplexF32,CUDA.DeviceMemory}}}
-    intensity::Union{Nothing,PyramidCallback{CuArray{Float32,3,CUDA.DeviceMemory}}}
+    store::Union{Nothing,PyramidCallback{CuMatrix{Complex{T},CUDA.DeviceMemory}}}
+    intensity::Union{Nothing,PyramidCallback{CuArray{T,3,CUDA.DeviceMemory}}}
     load::Union{Nothing,PyramidCallback{CuVector{UInt64,CUDA.DeviceMemory}}}
 end
 
@@ -115,18 +115,22 @@ function WavefrontSensors._prepare_pyramid_modulation_fft(policy::PackedForwardP
     return _packed_forward_plans(stack, width, policy)
 end
 
+_pyramid_plan(plan) = _sensor_plan(Backends._prepare_inplace_fft(plan))
+WavefrontSensors._pyramid_fft_work_bytes(plan::PreparedInplaceCuFFT) =
+    isnothing(plan.workarea) ? 0 : sizeof(plan.workarea)
+
 function _packed_forward_plans(stack, width, policy=PackedColumns)
     n, pad, count = size(stack)
     0 < width <= pad || throw(DimensionMismatch("invalid Pyramid pupil width"))
     columns = similar(stack, n, width, count)
-    forward = Backends.plan_repeated_fft_backend!(columns, (1,))
-    second = Backends.plan_repeated_fft_backend!(stack, (1,))
-    backward = Backends.plan_repeated_bfft_backend!(stack, (1, 2))
-    store = policy == PackedColumns ? nothing : _pyramid_mask_store(stack)
+    forward = _pyramid_plan(Backends.plan_repeated_fft_backend!(columns, (1,)))
+    second = _pyramid_plan(Backends.plan_repeated_fft_backend!(stack, (1,)))
+    backward = _pyramid_plan(Backends.plan_repeated_bfft_backend!(stack, (1, 2)))
+    store = policy == PackedColumns ? nothing : _pyramid_mask_store(stack, second)
     intensity = !isnothing(store) && policy in (FusedMaskIntensity, FusedMaskEndpoints) ?
-        _pyramid_intensity_store(stack) : nothing
+        _pyramid_intensity_store(stack, backward) : nothing
     load = !isnothing(store) && policy in (FusedMaskLoad, FusedMaskEndpoints) ?
-        _pyramid_load(stack, width) : nothing
+        _pyramid_load(stack, width, forward) : nothing
     return forward, backward,
         PackedForwardWorkspace(columns, second, div(pad - width, 2), store, intensity, load)
 end
@@ -200,9 +204,10 @@ end
 @inline function WavefrontSensors._pyramid_modulated_planes!(ws::PackedForwardWorkspace,
         batch, args, mask, style, launch::L, execute_fft!::F) where {L,F}
     load = ws.load
-    input = _pyramid_load_input(args.input)
+    T = eltype(ws.columns)
+    input = _pyramid_load_input(args.input, real(T))
     if isnothing(load) || isnothing(input) ||
-            !(args.phases isa Tuple{CuMatrix{ComplexF32},CuMatrix{ComplexF32}})
+            !(args.phases isa Tuple{CuMatrix{T},CuMatrix{T}})
         return WavefrontSensors._pyramid_separate_modulation!(ws, batch, args, mask,
             style, launch, execute_fft!)
     end
