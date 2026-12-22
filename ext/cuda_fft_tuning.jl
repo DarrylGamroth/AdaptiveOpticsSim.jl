@@ -138,17 +138,52 @@ function Optics._prepare_fresnel_fft(values::CuMatrix{T,CUDA.DeviceMemory}) wher
     return _select_fresnel(values, _tune_ffts[])
 end
 
-# An axis-only cache hit skips the native trial. Compile the host path for
-# dense 2-D transforms without creating a context, a plan or device storage.
+# A hit compiles only the chosen layout. Cover both first-use orders on
+# the host without creating a context, a plan or device storage.
 if Base.generating_output()
-    for T in (ComplexF32, ComplexF64)
+    for T in (ComplexF32, ComplexF64), rank in (1, 2)
         A = CuMatrix{T,CUDA.DeviceMemory}
-        forward = CUDA.cuFFT.CuFFTPlan{T,T,CUDA.cuFFT.CUFFT_FORWARD,true,2,2}
-        inverse = CUDA.cuFFT.CuFFTPlan{T,T,CUDA.cuFFT.CUFFT_INVERSE,true,2,2}
-        fft = Optics._NativeFresnelFFT{PreparedInplaceCuFFT{forward,Nothing,Nothing},
-            PreparedInplaceCuFFT{inverse,Nothing,real(T)}}
-        precompile(AbstractFFTs.plan_bfft!, (A, NTuple{2,Int}))
-        precompile(Optics._native_fresnel_fft, (A,))
+        forward = CUDA.cuFFT.CuFFTPlan{T,T,CUDA.cuFFT.CUFFT_FORWARD,true,2,rank}
+        inverse = CUDA.cuFFT.CuFFTPlan{T,T,CUDA.cuFFT.CUFFT_INVERSE,true,2,rank}
+        F = PreparedInplaceCuFFT{forward,Nothing,Nothing}
+        B = PreparedInplaceCuFFT{inverse,Nothing,Nothing}
+        IFFT = PreparedInplaceCuFFT{inverse,Nothing,real(T)}
+        fft = if rank == 1
+            precompile(_axis_fresnel_fft, (A,))
+            Backends._TransposedFFT{A,Tuple{F,F},Tuple{B,IFFT}}
+        else
+            precompile(AbstractFFTs.plan_bfft!, (A, Dims{2}))
+            precompile(Optics._native_fresnel_fft, (A,))
+            Optics._NativeFresnelFFT{F,IFFT}
+        end
+        precompile(AbstractFFTs.ScaledPlan, (inverse, real(T)))
+        precompile(Backends._prepare_inplace_fft,
+            (AbstractFFTs.ScaledPlan{T,inverse,real(T)},))
         precompile(Optics._enqueue_fresnel!, (A, A, fft))
+
+        # CUDA.jl can drain retired resources when acquiring a new plan.
+        # Compile these callbacks without executing them. The optional
+        # hints depend on CUDA.jl's internal resource types.
+        if isdefined(CUDA.CUDACore, :release_now) && isdefined(CUDA.CUDACore, :ReleaseAction)
+            for plan in (forward, inverse)
+                precompile(CUDA.unsafe_free!, (plan,))
+                action = CUDA.CUDACore.ReleaseAction{typeof(CUDA.unsafe_free!),plan}
+                precompile(CUDA.CUDACore.release_now, (action,))
+            end
+        end
+    end
+    if isdefined(CUDA.CUDACore, :release_now)
+        for resource in (CUDA.CuGraph, CUDA.CuGraphExec)
+            precompile(CUDA.CUDACore.release_now, (resource,))
+        end
+    end
+    if isdefined(CUDA.CUDACore, :return_handle!) && isdefined(CUDA.cuFFT, :idle_handles)
+        for rank in (1, 2)
+            key = Tuple{CUDA.CuContext,DataType,DataType,Dims{2},Dims{rank}}
+            precompile(hash, (key, UInt))
+            precompile(isequal, (key, key))
+            precompile(CUDA.CUDACore.return_handle!,
+                (typeof(CUDA.cuFFT.idle_handles), key, CUDA.cuFFT.cufftHandle))
+        end
     end
 end

@@ -36,8 +36,14 @@ function measure_replay(graph)
     return host, device, times
 end
 
-function trial(prepare, field, reference, label)
+function trial(prepare, field, reference, label, previous=nothing)
     CUDA.synchronize()
+    if !isnothing(previous)
+        # Drop the last reference only after staging the next input. Collect
+        # outside the timer, leaving CUDA.jl to drain its queue normally.
+        ARGS[3] == "release" && (previous[] = nothing)
+        GC.gc(true)
+    end
     setup = @timed begin
         graph = prepare(() -> graph_case(field))
         CUDA.synchronize()
@@ -45,7 +51,7 @@ function trial(prepare, field, reference, label)
     end
     if length(ARGS) == 3
         println(stderr, "side=", size(reference, 1), " setup_ms=", 1000setup.time,
-            " compile_ms=", 1000setup.compile_time)
+            " compile_ms=", 1000setup.compile_time, " gc_ms=", 1000setup.gctime)
     end
     node = AlgorithmGraphs.prepared_graph_node(graph, Val(:drift))
     fft = only(node.model.stages).workspace
@@ -63,16 +69,17 @@ function trial(prepare, field, reference, label)
     host, device, times = measure_replay(graph)
     println(join((label, eltype(reference), size(reference, 1), layout, 1000setup.time,
         setup.bytes, fft_bytes(fft), host, device, minimum(times), median(times), maximum(times), err), ','))
+    return graph
 end
 
-function compare(T, n)
+function compare(T, n, previous=nothing)
     input = randn(Xoshiro(399), T, n, n)
     field = train_graph_field(CuArray(input))
     cpu = train_graph_field(input)
     plan = FresnelPropagation(cpu; distance_m=45)
     out = ElectricField(cpu, plan)
     Optics.propagate!(out, cpu, plan)
-    if isempty(ARGS)
+    result_graph = if isempty(ARGS)
         trial(f -> f(), field, out.values, "default")
         trial(f -> Backends.with_fft_tuning(f, Backends.CUDABackend()), field, out.values, "tune")
     else
@@ -85,9 +92,16 @@ function compare(T, n)
                 return graph
             end
         end
-        trial(cached, field, out.values, label)
+        trial(cached, field, out.values, label, previous)
     end
     @test Array(field.values) == input
+    return result_graph
+end
+
+# Avoid retaining the graph in the caller's stack during the release control.
+@noinline function previous_graph()
+    graph = compare(ComplexF64, 64)
+    return Ref{Union{Nothing,typeof(graph)}}(graph)
 end
 
 # Diagnostic control only. Charge the first native calls separately on
@@ -103,16 +117,30 @@ function measure_first_call(f, args...)
     return sample.value
 end
 
-if length(ARGS) == 3
-    ARGS[1] == "hit" && ARGS[3] in ("order", "prime") ||
-        error("expected hit <existing choices> order|prime")
+if length(ARGS) == 3 && ARGS[3] in ("retain", "release")
+    ARGS[1] == "hit" || error("lifetime controls require saved choices")
+    let previous = previous_graph()
+        GC.@preserve previous compare(ComplexF64, 480, previous)
+    end
+    compare(ComplexF64, 512)
+elseif length(ARGS) == 3
+    ARGS[1] == "hit" && ARGS[3] in ("order", "prime", "split") ||
+        error("expected hit <existing choices> order|prime|split|retain|release")
     compare(ComplexF64, 64)
-    if ARGS[3] == "prime"
+    if ARGS[3] in ("prime", "split")
         values64 = CUDA.ones(ComplexF64, 64, 64)
         transfer = copy(values64)
         fft = measure_first_call(Optics._native_fresnel_fft, values64)
-        measure_first_call(Optics._enqueue_fresnel!, values64, transfer, fft)
-        measure_first_call(Optics._enqueue_fresnel!, values64, transfer, fft)
+        for _ in 1:2
+            if ARGS[3] == "split"
+                style = Backends.execution_style(values64)
+                measure_first_call(Backends.enqueue_fft_plan!, values64, fft.forward)
+                measure_first_call(Optics._complex_hadamard_async!, style, values64, transfer)
+                measure_first_call(Backends.enqueue_fft_plan!, values64, fft.inverse)
+            else
+                measure_first_call(Optics._enqueue_fresnel!, values64, transfer, fft)
+            end
+        end
     else
         compare(ComplexF64, 512)
     end

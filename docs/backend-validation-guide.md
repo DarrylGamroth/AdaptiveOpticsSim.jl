@@ -2605,6 +2605,73 @@ medians were 272.37 µs on both revisions with relative field error
 passed CPU agreement, capture, reset and zero warmed host and device
 allocation checks.
 
+#### CUDA FFT cleanup and first-use variability
+
+For [#407](https://github.com/DarrylGamroth/AdaptiveOpticsSim.jl/issues/407)
+repeat the preceding protocol with the same benchmark on both revisions.
+Use the extension at `683a1494` as baseline. The three extra controls
+require the 64² axis choice followed by native 480² and 512².
+
+```bash
+for control in retain release split; do
+    taskset -c 8-15 julia --startup-file=no --project="$JULIA_PROJECT" \
+        --trace-compile=stderr --trace-compile-timing benchmarks/cuda/fft_tuning.jl \
+        hit "$work/choices1" "$control" 2>"$work/$control.trace"
+done
+```
+
+The lifetime controls stage the 480² input while holding the previous
+graph. Both request a full collection before starting the setup timer.
+Only `release` drops the reference before collection. CUDA.jl 6.6.0
+queues resource cleanup from finalizers and can drain the queue when
+acquiring another plan. The baseline release trace showed compilation
+of graph destruction, cuFFT plan cleanup and handle return. The
+extension now requests host precompilation of these calls, inverse
+plan preparation, axis execution and handle key comparison and hashing. Its local
+compiled image grew from 6.4 to 9.5 MB. Production collection and
+resource lifetimes are unchanged.
+
+| Traced 480² hit, ms (Julia compilation within setup) | Baseline | Updated |
+| --- | ---: | ---: |
+| Retain 64² graph | 110.6 (89.5) | 95.4 (74.9) |
+| Release 64² graph | 481.0 (460.3) | 121.2 (100.2) |
+
+Each cell is one fresh process with zero GC time **inside** setup.
+This reproduces a source of variability. Historical outliers without
+traces cannot be attributed individually.
+
+The usual hit penalty has a second cause. A save runs the native trial
+at 64² even when the axis layout wins. A hit skips it. The `split`
+control times the first native calls on independent 64² storage before
+the 480² hit. Plan construction fell from 29.0 to 13.8 ms. The first
+native transfer multiplication still took 21.3 ms (2.6 ms reported as
+Julia compilation), then 0.011 ms on repeat. The axis path uses a
+transposed transfer instead of the native matrix argument. The first
+forward and inverse calls took 1.84 and 0.07 ms after the change.
+With these calls primed, 480² setup took 61.9 ms. These synchronized
+diagnostic calls have their own dispatch overhead and do not add
+directly to the mixed-precision sweep below.
+
+[Untraced sweep](../benchmarks/results/cuda-fft-lifetime.csv), medians
+and ranges across three fresh processes per mode and revision on the
+RTX 3080. No forced collections or priming. As above, setup excludes
+package generation and loading.
+
+| Setup | Baseline | Updated |
+| --- | ---: | ---: |
+| 480² ComplexF64 save, ms | 64.1 (63.3–64.5) | 64.5 (63.7–64.7) |
+| 480² ComplexF64 hit, ms | 90.3 (90.1–91.5) | 82.8 (82.6–83.6) |
+| Ten saves, s | 10.19 (10.19–10.22) | 9.13 (9.11–9.14) |
+| Ten hits, s | 8.40 (8.40–8.43) | 7.67 (7.65–7.69) |
+
+The 18.4 ms residual hit penalty is consistent with first use of the
+native multiplication path. These measurements do not separate device
+code loading from other launch costs or establish a latency bound.
+All 60 reads matched saved choices. All 120 cases passed CPU
+agreement, capture, reset and zero warmed allocation checks. At 480²
+the median warmed ComplexF64 reader took 272.2 µs before and 272.5 µs
+after, with relative field error 6.4 × 10⁻¹⁶.
+
 ### CUDA follow-up to WP32–44
 
 The rtc validation on 2026-12-21 used the environment in
