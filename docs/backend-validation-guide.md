@@ -2546,6 +2546,65 @@ The concrete benefit is skipping repeated candidate evaluation and
 avoiding the unused candidate's workspace. This preserves the selected
 execution strategy. It does not guarantee faster graph steps.
 
+#### First native CUDA Fresnel graph after an axis choice
+
+The [follow-up to #405](../benchmarks/results/cuda-fft-first-use.csv)
+uses the same environment and paired command above. Compare the CUDA
+extension at `4679dede` with the precompiled version using the same
+benchmark for both. The replay measurement now specializes on the
+selected graph and warms it before checking allocations. Setup still
+includes compilation, file access and capture. Package loading and
+package precompilation are outside the timer.
+
+Use a file where ComplexF64 chose axes at 64 and native at 480 and 512.
+Run these extra controls in separate processes. Read the setup and Julia
+compilation times on stderr alongside the layout column on stdout.
+
+```bash
+for control in order prime; do
+    taskset -c 8-15 julia --startup-file=no --project="$JULIA_PROJECT" \
+        --trace-compile=stderr --trace-compile-timing benchmarks/cuda/fft_tuning.jl \
+        hit "$work/choices1" "$control" 2>"$work/$control.trace"
+done
+```
+
+On save, the 64² search runs both strategies. A reader builds only
+the chosen axis strategy. That leaves the first native 2-D plan and
+its enqueue path to specialize when a later graph needs them. Moving 512² ahead
+of 480² moved the baseline delay to 512² (513 ms including 493 ms
+compilation). The next 480² took 1.95 ms and the repeated 512² took
+0.88 ms. With precompilation these times were 112, 1.90 and 1.02 ms.
+A separate untraced run also saw a 518 ms first 512² setup after
+precompilation. The change gives no upper bound on latency.
+
+The `prime` control instead made native calls on separate 64² arrays
+after the axis hit. Baseline construction and first enqueue took 185
+and 263 ms, versus 29 and 19 ms after precompilation. In both cases
+the second enqueue took about 60 µs and 480² setup took 63 ms.
+The control moves work outside setup solely to identify its cost.
+
+The CUDA extension precompiles host calls for both complex precisions,
+including the dense native enqueue signature observed here with no
+cuFFT work area. It creates no GPU resources during precompilation.
+Other workspace types and graph bindings can still compile on first
+use. The extension's local package image grew from about 0.36 to 6.4 MB.
+
+| Setup | Baseline | Precompiled |
+| --- | ---: | ---: |
+| 480² ComplexF64 save, ms | 64.4 (63.5–64.6) | 63.7 (63.7–64.2) |
+| 480² ComplexF64 hit, ms | 439.3 (438.4–440.1) | 91.5 (90.5–302.9) |
+| Ten saves, s | 12.69 (12.68–12.71) | 10.22 (10.20–10.22) |
+| Ten hits, s | 10.86 (10.83–10.93) | 8.40 (8.39–8.62) |
+
+Each entry is the median and range across three fresh processes.
+The median 480² hit still took 28 ms longer than a save. The slowest
+hit allocated 24.2 MB during setup versus 7.9 MB for each of the other
+two. The cause of that variation remains unresolved. Warm 480² reader
+medians were 272.37 µs on both revisions with relative field error
+6.4 × 10⁻¹⁶. All 60 reads matched the saved choices. All 120 cases
+passed CPU agreement, capture, reset and zero warmed host and device
+allocation checks.
+
 ### CUDA follow-up to WP32–44
 
 The rtc validation on 2026-12-21 used the environment in

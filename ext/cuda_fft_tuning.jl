@@ -137,3 +137,18 @@ function Optics._prepare_fresnel_fft(values::CuMatrix{T,CUDA.DeviceMemory}) wher
         {T<:Union{ComplexF32,ComplexF64}}
     return _select_fresnel(values, _tune_ffts[])
 end
+
+# An axis-only cache hit skips the native trial. Compile the host path for
+# dense 2-D transforms without creating a context, a plan or device storage.
+if Base.generating_output()
+    for T in (ComplexF32, ComplexF64)
+        A = CuMatrix{T,CUDA.DeviceMemory}
+        forward = CUDA.cuFFT.CuFFTPlan{T,T,CUDA.cuFFT.CUFFT_FORWARD,true,2,2}
+        inverse = CUDA.cuFFT.CuFFTPlan{T,T,CUDA.cuFFT.CUFFT_INVERSE,true,2,2}
+        fft = Optics._NativeFresnelFFT{PreparedInplaceCuFFT{forward,Nothing,Nothing},
+            PreparedInplaceCuFFT{inverse,Nothing,real(T)}}
+        precompile(AbstractFFTs.plan_bfft!, (A, NTuple{2,Int}))
+        precompile(Optics._native_fresnel_fft, (A,))
+        precompile(Optics._enqueue_fresnel!, (A, A, fft))
+    end
+end
