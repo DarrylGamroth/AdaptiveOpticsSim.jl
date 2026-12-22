@@ -117,7 +117,32 @@ function measure_first_call(f, args...)
     return sample.value
 end
 
-if length(ARGS) == 3 && ARGS[3] in ("retain", "release")
+# Keep orientation fixed while changing the grid, then switch just the
+# orientation. Measure each dispatch separately from the graph timer.
+function transfer_control(n)
+    rng = Xoshiro(409)
+    input = randn(rng, ComplexF64, n, n)
+    transfer = randn(rng, ComplexF64, n, n)
+    values = CuArray(input)
+    weights = CuArray(transfer)
+    style = Backends.execution_style(values)
+    for flipped in (true, false), sample in 1:2
+        copyto!(values, input)
+        println(stderr, "side=", n, " transposed=", flipped, " sample=", sample)
+        measure_first_call(Optics._complex_hadamard_async!, style, values,
+            flipped ? transpose(weights) : weights)
+        @test Array(values) ≈ input .* (flipped ? transpose(transfer) : transfer)
+    end
+    @test Array(weights) == transfer
+end
+
+if length(ARGS) == 3 && ARGS[3] == "transfer"
+    ARGS[1] == "hit" || error("transfer control requires saved choices")
+    compare(ComplexF64, 64)
+    transfer_control(480)
+    transfer_control(64)
+    compare(ComplexF64, 480)
+elseif length(ARGS) == 3 && ARGS[3] in ("retain", "release")
     ARGS[1] == "hit" || error("lifetime controls require saved choices")
     let previous = previous_graph()
         GC.@preserve previous compare(ComplexF64, 480, previous)
@@ -125,7 +150,7 @@ if length(ARGS) == 3 && ARGS[3] in ("retain", "release")
     compare(ComplexF64, 512)
 elseif length(ARGS) == 3
     ARGS[1] == "hit" && ARGS[3] in ("order", "prime", "split") ||
-        error("expected hit <existing choices> order|prime|split|retain|release")
+        error("expected hit <existing choices> order|prime|split|retain|release|transfer")
     compare(ComplexF64, 64)
     if ARGS[3] in ("prime", "split")
         values64 = CUDA.ones(ComplexF64, 64, 64)

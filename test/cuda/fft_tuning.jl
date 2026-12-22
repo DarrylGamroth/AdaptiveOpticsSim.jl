@@ -25,6 +25,12 @@ const Provider = Base.get_extension(AdaptiveOpticsSim, :AdaptiveOpticsSimCUDAExt
         transfer = cispi.(randn(rng, real(T), n, n))
         dest = CUDA.CuArray(input)
         h = CUDA.CuArray(transfer)
+        # Switching the layout must reuse the same kernel argument types.
+        native = Optics._hadamard_layout(h)
+        transposed = Optics._hadamard_layout(transpose(h))
+        @test typeof(native) === typeof(transposed)
+        @test native === (h, false)
+        @test transposed === (h, true)
         default() = Optics._prepare_fresnel_fft(dest)
         @test default() isa Optics._NativeFresnelFFT
         picked = Backends.with_fft_tuning(default, Backends.CUDABackend())
@@ -85,7 +91,7 @@ end
         end
         cached(() -> prepare(b))
         @test length(readlines(path)) == 3
-        stale = replace(read(path, String), "fresnel-pair-v1" => "old-revision")
+        stale = replace(read(path, String), "fresnel-pair-v2" => "fresnel-pair-v1")
         write(path, stale)
         cached(() -> prepare(a))
         @test length(readlines(path)) == 4

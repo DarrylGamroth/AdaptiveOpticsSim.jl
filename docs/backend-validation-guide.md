@@ -2672,6 +2672,70 @@ agreement, capture, reset and zero warmed allocation checks. At 480²
 the median warmed ComplexF64 reader took 272.2 µs before and 272.5 µs
 after, with relative field error 6.4 × 10⁻¹⁶.
 
+#### Sharing the CUDA transfer multiplication across FFT layouts
+
+[Issue #409](https://github.com/DarrylGamroth/AdaptiveOpticsSim.jl/issues/409)
+isolated the first multiplication after the 64² ComplexF64 axis hit.
+Use the preceding RTX 3080 environment and paired save/read procedure
+with the same benchmark on both revisions. Create a fresh choices file
+for each pair. The shared kernel uses the `fresnel-pair-v2` key, so a
+previously saved v1 choice incurs a new search on first use.
+
+Run this control in a separate process with a 64² axis and 480² native
+choice. Check the layout on stdout and synchronized call times on stderr.
+
+```bash
+taskset -c 8-15 julia --startup-file=no --project="$JULIA_PROJECT" \
+    benchmarks/cuda/fft_tuning.jl hit "$work/choices1" transfer
+```
+
+The control changes the grid while keeping the transposed orientation,
+then switches orientation on the same buffers. It resets the input and
+checks asymmetric complex weights against CPU multiplication each time.
+Each column comes from one fresh process. Each row times a synchronized call.
+Dynamic dispatch and first-use compilation are included.
+
+| 480² ComplexF64 multiplication | Baseline b78a81bd | Shared kernel |
+| --- | ---: | ---: |
+| First transposed call after 64² | 1.91 ms | 1.95 ms |
+| First native call | 22.64 ms | 2.62 ms |
+| Repeated native call | 37 µs | 32 µs |
+
+The old launch specialized separately on a matrix and a transpose
+wrapper. A save already tried both at 64². A reader first encountered
+the native specialization at 480². Both CUDA layouts now pass a dense
+matrix and a uniform Boolean to the same kernel. The transposed
+spectrum still reads H[j, i] without conjugation. The control isolates
+the extra first use without separating compiler, driver and device
+loading costs.
+
+The extension also precompiles the host layout selection entry point for
+both precisions. A separate first-graph trace showed about 2 s compiling
+the binding call that selects the layout. In a single intermediate run
+with shared indexing alone, the first ComplexF32 hit took 4.37 s.
+With the extra precompile request that step took about 1.94 s. The
+extension's compiled image grew from 9.5 to 19.6 MB. No GPU access is
+needed to generate it.
+
+[Ordinary sweeps](../benchmarks/results/cuda-fft-transfer.csv) give
+medians and ranges across three fresh processes per mode and revision.
+Setup includes capture and excludes package generation and loading.
+
+| Setup | Baseline | Shared kernel and host precompilation |
+| --- | ---: | ---: |
+| 480² ComplexF64 save, ms | 63.2 (63.0–63.8) | 59.5 (58.7–59.7) |
+| 480² ComplexF64 hit, ms | 82.6 (82.6–85.0) | 57.6 (57.3–57.9) |
+| Ten saves, s | 9.093 (9.071–9.099) | 3.926 (3.925–3.927) |
+| Ten hits, s | 7.625 (7.620–7.640) | 2.933 (2.927–2.934) |
+
+All 60 reads reproduced saved layouts. All 120 cases passed CPU agreement,
+capture, reset and zero warmed host and device allocation checks. The
+480² ComplexF64 warmed reader median was 272.17 µs before and 272.37 µs
+after, with relative field error 6.4 × 10⁻¹⁶. Across all ten cases the
+change in warmed reader medians was under 0.6% in magnitude. These
+measurements demonstrate setup savings for this sequence. They do not
+establish a bound on first-use latency.
+
 ### CUDA follow-up to WP32–44
 
 The rtc validation on 2026-12-21 used the environment in
