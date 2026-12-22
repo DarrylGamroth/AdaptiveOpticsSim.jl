@@ -375,6 +375,36 @@ Serialize imports and avoid overlapping or nesting persistent scopes.
 For a read-only deployment, load a previously generated file once with
 `FFTW.import_wisdom(path)` and use the path-free scope for preparation.
 
+### Tuning a CUDA Fresnel FFT pair
+
+With CUDA loaded, wrap model or graph preparation in the tuning scope.
+
+```julia
+using AdaptiveOpticsSim, AdaptiveOpticsSim.Optics, CUDA
+
+drift = Backends.with_fft_tuning(Backends.CUDABackend()) do
+    FresnelPropagation(field; distance_m=45.0)
+end
+```
+
+Dense CUDA device matrices with complex Float32 or Float64 samples can
+use a native two-dimensional transform or two contiguous axis transforms
+with tiled transposes. The axis implementation multiplies by the transposed
+transfer and restores the original orientation. Both apply the inverse
+normalization once. This decision also applies to layered Fresnel waves
+and graph destinations prepared in the scope.
+
+During preparation, AOS checks the two outputs on an asymmetric synthetic
+field and phase transfer using private buffers. It then measures the
+forward transform, transfer multiplication and inverse together on the
+current stream. Seven CUDA event samples per candidate alternate order.
+The lower median wins and a tie keeps native execution. Run on an idle
+device and budget for both workspaces plus trial arrays. The scope
+propagates to child tasks. Existing models keep their chosen plans.
+Graph replay uses the selected workspace without repeating the search.
+Compare the [captured graph benchmark](../benchmarks/cuda/fft_tuning.jl)
+on the deployment device before opting in.
+
 ### Using profiles to choose defaults
 
 Start with an end-to-end baseline and a specific hypothesis. Separate

@@ -2468,3 +2468,37 @@ from other CUDA operations in the same process. The relative field error
 after 32 round trips was 9.23 × 10⁻⁶ in every run. Warm medians were close.
 This experiment does not isolate cuFFT compilation from other startup work
 or establish a steady-state benefit.
+
+### CUDA Fresnel strategy selection
+
+[The replay](../benchmarks/cuda/fft_tuning.jl) prepares a captured graph
+with one 45 m drift at 800 nm and 3 mm sampling. Use the compilation
+cache experiment's environment with the usual driver cache enabled.
+Run `taskset -c 8-15 julia --startup-file=no --project="$JULIA_PROJECT" benchmarks/cuda/fft_tuning.jl`
+in three fresh processes. Prepare the default before tuning at each grid.
+Each branch has its own graph. Check a seeded complex field against CPU
+propagation, reset, replay, then time 31 individually synchronized steps.
+
+The [process results](../benchmarks/results/cuda-fft-tuning.csv) include
+setup with compilation and capture. The first shape for each precision
+and the first use of a new work area type can include substantial
+compilation. Avoid interpreting the setup difference as pure search time.
+FFT bytes count explicit cuFFT work areas and the transposed spectrum.
+No other GPU application was present at launch. Unrelated CPU work was
+active during this series. Compare the range across runs before drawing
+conclusions from small differences.
+
+On the RTX 3080 all three trials chose native execution for ComplexF32
+at 64, 480, 512, 640 and 1024 samples per side. ComplexF64 chose native
+at 480, 512 and 1024. For the remaining two ComplexF64 cases, the
+following medians are over three per-process medians, in microseconds.
+
+| Grid | Default | Transposed | Default / transposed FFT bytes |
+| --- | ---: | ---: | ---: |
+| 64² | 50.31 (50.28–51.17) | 32.66 (32.53–33.47) | 0 / 65,536 |
+| 640² | 502.17 (501.73–502.98) | 492.51 (492.27–493.20) | 13,107,200 / 6,553,600 |
+
+Maximum relative field error was 4.31 × 10⁻⁷ or less. Every warmed
+graph step checked for zero host and device allocations. The search
+cost and temporary storage are incurred during preparation even when
+native wins. Keep the default for short runs or limited memory.

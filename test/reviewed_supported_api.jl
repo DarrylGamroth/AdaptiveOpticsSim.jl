@@ -33,7 +33,7 @@ const REVIEWED_SUPPORTED_API = (
             :AbstractComputeDevice, :AbstractComputeDeviceAvailability,
             :AcceleratorComputeDevice, :ComputeDeviceAvailable, :ComputeDeviceError,
             :ComputeDeviceUnavailable, :HostComputeDevice, :compute_device_backend,
-            :compute_device_identifier, :with_measured_ffts,
+            :compute_device_identifier, :with_fft_tuning, :with_measured_ffts,
         ),
         public_extension =
         (
