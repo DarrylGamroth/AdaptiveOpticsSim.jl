@@ -474,8 +474,8 @@ function _pyramid_point_storage(prototype, plan, resolution, phase_size)
     field = similar(prototype, phase_size)
     focal_field = similar(prototype)
     pupil_field = similar(prototype)
-    fft_plan = plan_repeated_fft_backend!(focal_field)
-    ifft_plan = plan_repeated_ifft_backend!(pupil_field)
+    fft_plan = _plan_resizable_fft!(plan_repeated_fft_backend!, focal_field)
+    ifft_plan = _plan_resizable_fft!(plan_repeated_ifft_backend!, pupil_field)
     column_fft = plan.phase_mask.psf_centering && resolution < size(focal_field, 1) ?
         _pyramid_column_fft(focal_field, resolution) : nothing
     return (; field, focal_field, pupil_field, fft_plan, ifft_plan, column_fft)
@@ -546,9 +546,9 @@ function ensure_pyramid_buffers!(wfs::PyramidWFS, pad::Int, pupil::PupilFunction
         propagation.scratch = similar(propagation.scratch, pad, pad)
         propagation.asterism_stack = similar(propagation.asterism_stack,
             pad, pad, propagation.asterism_capacity)
-        propagation.fft_plan = plan_repeated_fft_backend!(
+        propagation.fft_plan = _plan_resizable_fft!(plan_repeated_fft_backend!,
             propagation.focal_field)
-        propagation.ifft_plan = plan_repeated_ifft_backend!(
+        propagation.ifft_plan = _plan_resizable_fft!(plan_repeated_ifft_backend!,
             propagation.pupil_field)
         if !isnothing(propagation.column_fft)
             propagation.column_fft = _pyramid_column_fft(

@@ -79,3 +79,46 @@ function Backends._plan_workspace_fft!(planner::PlanePlanner,
     return _cached_layout(axes -> _plane_fft(planner, values, axes),
         () -> _tune_plane(planner, values), option, _fft_key(values, _plane_key(planner)))
 end
+
+# Geometry changes can switch both layout and cuFFT scratch requirements.
+# Keep the enclosing workspace concrete across resize and cloning, including
+# construction outside a tuning scope where cuFFT manages its own scratch.
+struct SensorCuFFT{P}
+    plan::P
+end
+
+const SensorWorkarea = Union{Nothing,CuVector{UInt8,CUDA.DeviceMemory}}
+
+_sensor_plan(p) = p
+_sensor_plan(p::PreparedInplaceCuFFT{P,W,S}) where {P,W,S} =
+    PreparedInplaceCuFFT{P,SensorWorkarea,S}(p.plan, p.workarea, p.scale)
+_sensor_plan(p::AxisCuFFT) = AxisCuFFT(p.spectrum, map(_sensor_plan, p.plans))
+
+const SensorForward = Union{typeof(Backends.plan_fft_backend!),
+    typeof(Backends.plan_repeated_fft_backend!)}
+const SensorInverse = Union{typeof(Backends.plan_ifft_backend!),
+    typeof(Backends.plan_repeated_ifft_backend!)}
+
+function Backends._plan_resizable_fft!(planner::Union{SensorForward,SensorInverse},
+        values::CuArray{T,N,CUDA.DeviceMemory}, dims...) where {T<:Union{ComplexF32,ComplexF64},N}
+    planes = (N == 2 && isempty(dims)) || (N in (2, 3) && dims == ((1, 2),))
+    planes || return planner(values, dims...)
+    inverse = planner isa SensorInverse
+    base = inverse ? Backends.plan_ifft_backend! : Backends.plan_fft_backend!
+    selected = Backends._plan_workspace_fft!(base, values, dims...)
+    K = inverse ? CUDA.cuFFT.CUFFT_INVERSE : CUDA.cuFFT.CUFFT_FORWARD
+    S = inverse ? real(T) : Nothing
+    plane = CUDA.cuFFT.CuFFTPlan{T,T,K,true,N,2}
+    raw = inverse ? AbstractFFTs.ScaledPlan{T,plane,S} : plane
+    native = PreparedInplaceCuFFT{plane,SensorWorkarea,S}
+    axis = CUDA.cuFFT.CuFFTPlan{T,T,K,true,N,1}
+    pair = Tuple{PreparedInplaceCuFFT{axis,SensorWorkarea,Nothing},
+        PreparedInplaceCuFFT{axis,SensorWorkarea,S}}
+    transposed = AxisCuFFT{typeof(values),pair}
+    return SensorCuFFT{Union{raw,native,transposed}}(_sensor_plan(selected))
+end
+
+Backends.enqueue_fft_plan!(values::CuArray, fft::SensorCuFFT) =
+    Backends.enqueue_fft_plan!(values, fft.plan)
+Backends.execute_fft_plan!(values::CuArray, fft::SensorCuFFT) =
+    Backends.execute_fft_plan!(values, fft.plan)

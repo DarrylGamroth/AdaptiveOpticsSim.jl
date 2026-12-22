@@ -8,9 +8,9 @@ public with_measured_ffts, with_fft_tuning
 
 Run `f()` with CUDA FFT tuning during preparation. Compare native and
 transposed transforms on private storage for Pyramid modulation pairs,
-Fresnel pairs and eligible
-single-writer planes and plane stacks. Existing plans and other backends
-are unchanged.
+Fresnel pairs and eligible single-writer planes and plane stacks.
+Include sensor resizing and cloning in the scope to tune replacement
+plans. Existing plans and other backends are unchanged.
 Tasks created in the scope inherit the option. Prepare before graph capture.
 Tuning temporarily requires both candidate workspaces and trial arrays.
 

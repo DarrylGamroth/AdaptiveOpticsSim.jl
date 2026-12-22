@@ -267,8 +267,8 @@ function _prepare_bi_o_edge_diffractive_storage(backend, ::Type{T}, tel,
     scratch = similar(temp)
     asterism_stack = similar(intensity, 2 * pad, 2 * pad, 0)
     fft_buffer = amplitude_mask.psf_centering ? similar(field, 0, 0) : similar(focal_field)
-    fft_plan = plan_fft_backend!(focal_field)
-    ifft_plan = plan_ifft_backend!(pupil_field)
+    fft_plan = _plan_resizable_fft!(plan_fft_backend!, focal_field)
+    ifft_plan = _plan_resizable_fft!(plan_ifft_backend!, pupil_field)
     elongation_kernel = backend{T}(undef, 1)
     lgs_kernel_fft = backend{Complex{T}}(undef, 0, 0)
     propagation_plan = BiOEdgePropagationPlan(
@@ -377,8 +377,8 @@ function ensure_bi_o_edge_buffers!(wfs::BiOEdgeWFS, pad::Int, pupil::PupilFuncti
             2 * pad, 2 * pad, propagation.asterism_capacity)
         propagation.fft_buffer = wfs.front_end.amplitude_mask.psf_centering ?
             similar(propagation.field, 0, 0) : similar(propagation.focal_field)
-        propagation.fft_plan = plan_fft_backend!(propagation.focal_field)
-        propagation.ifft_plan = plan_ifft_backend!(propagation.pupil_field)
+        propagation.fft_plan = _plan_resizable_fft!(plan_fft_backend!, propagation.focal_field)
+        propagation.ifft_plan = _plan_resizable_fft!(plan_ifft_backend!, propagation.pupil_field)
         propagation.lgs_kernel_fft = similar(propagation.focal_field,
             eltype(propagation.focal_field), 0, 0)
         propagation.lgs_kernel_tag = UInt(0)

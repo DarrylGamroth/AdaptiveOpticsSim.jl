@@ -39,8 +39,8 @@ function ensure_lgs_kernels!(model::ShackHartmannOptics,
         pupil_diameter, model, src, convolution_side, wavelength_m)
     if size(propagation.lgs_fft_stack) != size(kernels)
         stack = similar(kernels)
-        fft_plan = plan_repeated_fft_backend!(stack, (1, 2))
-        ifft_plan = plan_repeated_ifft_backend!(stack, (1, 2))
+        fft_plan = _plan_resizable_fft!(plan_repeated_fft_backend!, stack, (1, 2))
+        ifft_plan = _plan_resizable_fft!(plan_repeated_ifft_backend!, stack, (1, 2))
         propagation.lgs_fft_stack = stack
         propagation.lgs_fft_plan = fft_plan
         propagation.lgs_ifft_plan = ifft_plan
