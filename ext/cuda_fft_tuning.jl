@@ -13,11 +13,12 @@ end
 
 # The binary FFT families retain their existing file entries. Only padded
 # Pyramid modulation supports packed layouts, including in graph keys.
-const _FFTLayout = Union{Bool,PackedForwardPyramidFFT}
+const _FFTLayout = Union{Bool,PackedForwardPyramidFFT,DxPyramidFFT}
 const _LayoutMap = Dict{String,_FFTLayout}
 _supports_endpoints(key) = startswith(key, "pyramid-store-v4-")
 _supports_mask_store(key) = _supports_endpoints(key) || startswith(key, "pyramid-store-v3-")
 _supports_packing(key) = _supports_mask_store(key) || startswith(key, "pyramid-padded-v2-")
+_layout_name(p::DxPyramidFFT) = p == DxSingle ? "dx1" : "dx4"
 _layout_name(axes::Bool) = axes ? "axes" : "native"
 function _layout_name(p::PackedForwardPyramidFFT)
     p == PackedColumns && return "packed"
@@ -30,6 +31,10 @@ end
 # Use the same search space for synthetic operator timing, captured graph
 # replay and cache validation. Old mask-only keys remain readable.
 function _packed_layouts(key)
+    startswith(key, "pyramid-store-v4-dx14-") &&
+        return (instances(PackedForwardPyramidFFT)..., DxSingle, DxFour)
+    startswith(key, "pyramid-store-v4-dx1-") &&
+        return (instances(PackedForwardPyramidFFT)..., DxSingle)
     _supports_endpoints(key) && return instances(PackedForwardPyramidFFT)
     _supports_mask_store(key) && return (PackedColumns, FusedMask)
     _supports_packing(key) && return (PackedColumns,)

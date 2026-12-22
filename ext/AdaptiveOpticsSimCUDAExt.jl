@@ -43,6 +43,7 @@ function Optics._optical_train_cache(
 end
 
 struct TransposedPyramidFFT end
+@enum DxPyramidFFT DxSingle DxFour
 @enum PackedForwardPyramidFFT begin
     PackedColumns
     FusedMask
