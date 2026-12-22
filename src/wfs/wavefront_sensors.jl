@@ -9,6 +9,7 @@ detector response and acquisition physics remain owned by `Detectors`.
 module WavefrontSensors
 
 import Adapt
+import AbstractFFTs
 using FixedSizeArrays: FixedSizeVector, FixedSizeVectorDefault
 using KernelAbstractions
 using LinearAlgebra
