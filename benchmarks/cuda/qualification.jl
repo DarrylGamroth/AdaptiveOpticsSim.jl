@@ -20,7 +20,7 @@ function timing(run!, count=31)
     return (host, device, minimum(times), median(times), maximum(times))
 end
 
-function spatial_device(T)
+function spatial_device(T, rows)
     tel = Telescope(; resolution=24, diameter=8, T, backend=Backends.CUDABackend())
     dm = DeformableMirror(tel; n_act=8, influence_width=1/8, T)
     s = dm.state
@@ -33,10 +33,14 @@ function spatial_device(T)
     X = copy(C.prepare(probe, spec).modal_plan.positive_commands')
     method = R.StreamedCorrection(; rtol=T(1e-4), max_rank=8)
     args = (s.modes, nothing, blocks)
-    @test_throws ArgumentError C.prepare(method, args; block_rows=13)
-    plan = C.prepare(method, args)
-    @test plan.commands isa CuArray
-    @test Array(plan.commands) ≈ X rtol=100eps(T)
+    setup() = C.prepare(method, args; block_rows=rows)
+    plan = setup()
+    if iszero(rows)
+        @test plan.commands isa CuArray
+        @test Array(plan.commands) ≈ X rtol=100eps(T)
+    else
+        @test plan.commands === blocks
+    end
     @test size(plan.directions, 2) == 6
     M = columns(cpu)
     gain = T[1 + 0.1cos(i/20) for i in axes(M, 1)]
@@ -72,19 +76,41 @@ function spatial_device(T)
     c = clipped.state
     state = (c.coefs, c.actuator_coefs, c.opd)
     snapshot = map(Array, state)
-    rejected = C.prepare(method, (c.modes, nothing, blocks))
+    rejected = C.prepare(method, (c.modes, nothing, blocks); block_rows=rows)
     @test_throws InvalidConfiguration Cal._acquire_influence_correction!(
         (out, optic) -> error("clipped probe reached sensor"), clipped, rejected)
     @test map(Array, state) == snapshot
-    setup = timing(() -> C.prepare(method, args))
+    preparation = timing(setup)
     acquisition = timing(() -> Cal._acquire_influence_correction!(measure!, dm, plan))
-    println((; T, setup, acquisition,
-        retained=sum(sizeof, (plan.commands, plan.directions, plan.weights))))
+    println((; T, rows, preparation, acquisition))
 end
 
 
-# Match AOC benchmark/spatial.jl. CUDA currently uses the full command SVD.
-function spatial_storage(T, n, m)
+# Incremental pool use for one warmed call. Exclude existing inputs, cached
+# reservations and allocations outside the active CUDA memory pool.
+function memory_peaks(run!, retained)
+    # Drain retired allocations and synchronize pending frees before taking
+    # the baseline. Otherwise the next allocation can release older buffers.
+    CUDA.reclaim(CUDA.RECLAIM_GC)
+    CUDA.synchronize()
+    pool = CUDA.memory_pool(CUDA.device())
+    current = CUDA.attribute(UInt64, pool, CUDA.MEMPOOL_ATTR_USED_MEM_CURRENT)
+    CUDA.attribute!(pool, CUDA.MEMPOOL_ATTR_USED_MEM_HIGH, UInt64(0))
+    # Linux resets only this process's RSS high-water mark with value 5.
+    write("/proc/self/clear_refs", "5")
+    output = run!()
+    GC.@preserve output begin
+        CUDA.synchronize()
+        peak = CUDA.attribute(UInt64, pool, CUDA.MEMPOOL_ATTR_USED_MEM_HIGH)
+        @test peak >= current + retained
+        status = read("/proc/self/status", String)
+        rss = parse(Int, only(match(r"VmHWM:\s*(\d+) kB", status).captures)) * 1024
+        return Int(peak - current), rss
+    end
+end
+
+# Match AOC benchmark/spatial.jl.
+function spatial_storage(io, T, n, m, rows)
     rng = Xoshiro(35)
     spec = PB.SpatialSinusoidalSpecification(rand(rng, T, n, 2), 12rand(rng, T, m ÷ 2, 2))
     method = PB.SpatialSinusoidalPushPull(ones(T, m); normalization=:peak,
@@ -92,10 +118,14 @@ function spatial_storage(T, n, m)
     blocks = C.prepare(PB.ProbeBlocks(method), C.KernelExecution(spec, CUDA.CUDABackend()))
     fit = R.StreamedCorrection(; rtol=T(1e-4), max_rank=16)
     base = CUDA.zeros(T, 32, n)
-    setup() = C.prepare(fit, (base, nothing, blocks))
+    setup() = C.prepare(fit, (base, nothing, blocks); block_rows=rows)
     plan = setup()
     @test size(plan.directions) == (n, 16)
-    @test size(plan.commands) == (n, m)
+    if iszero(rows)
+        @test size(plan.commands) == (n, m)
+    else
+        @test plan.commands === blocks
+    end
     F = CuArray(randn(rng, T, size(base)))
     probe = C.allocate_result(blocks)
     function measure!(out, j, sign)
@@ -108,9 +138,13 @@ function spatial_storage(T, n, m)
     expected = F * (plan.directions * (plan.directions' * x))
     err = norm(result * x - expected) / norm(expected)
     @test err < 1000eps(T)
-    println((; T, n, m, commands=sizeof(plan.commands),
-        factors=sizeof(plan.directions)+sizeof(plan.weights), err,
-        setup=timing(setup, 3), acquisition=timing(acquire, 3)))
+    commands = iszero(rows) ? sizeof(plan.commands) : 0
+    factors = sizeof(plan.directions) + sizeof(plan.weights)
+    preparation = timing(setup, 3)
+    acquisition = timing(acquire, 3)
+    println(io, join((T, n, m, rows, commands, factors, err, memory_peaks(setup, commands + factors)...,
+        memory_peaks(acquire, sizeof(plan.directions))..., preparation..., acquisition...), ','))
+    flush(io)
 end
 
 function device_action(model::Matrix)
@@ -266,9 +300,14 @@ end
 
 @testset "Calibration CUDA qualification" begin
     for T in (Float32, Float64)
-        spatial_device(T)
-        for (n, m) in ((256, 32), (1024, 128), (4096, 256))
-            spatial_storage(T, n, m)
+        for rows in (0, 13)
+            spatial_device(T, rows)
+        end
+        open(joinpath(only(ARGS), "spatial-$T.csv"), "w") do io
+            println(io, "type,n,m,rows,commands_B,factors_B,error,setup_peak_B,setup_rss_B,acq_peak_B,acq_rss_B,setup_host_B,setup_device_B,setup_min_us,setup_median_us,setup_max_us,acq_host_B,acq_device_B,acq_min_us,acq_median_us,acq_max_us")
+            for (n, m) in ((256, 32), (1024, 128), (4096, 256)), rows in (0, m ÷ 2, m)
+                spatial_storage(io, T, n, m, rows)
+            end
         end
         open(joinpath(only(ARGS), "corrections-$T.csv"), "w") do io
             println(io, "type,seed,level,model,rank,error,host_B,device_B,min_us,median_us,max_us,folded_us,opd,command,bias,gain,noisy")
