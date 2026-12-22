@@ -1102,6 +1102,51 @@ function LinearAlgebra.mul!(out::AbstractVector{T},
     return mul!(out, map, samples, one(T), zero(T))
 end
 
+# Bound the union of nonzero actuator rows across the output columns.
+# Include even subnormal Gaussian tails.
+function _basis_rows(basis, columns)
+    lo, hi = size(basis, 1) + 1, 0
+    @inbounds for j in columns
+        for i in 1:(lo - 1)
+            if !iszero(basis[i, j])
+                lo = i
+                break
+            end
+        end
+        for i in size(basis, 1):-1:(hi + 1)
+            if !iszero(basis[i, j])
+                hi = i
+                break
+            end
+        end
+    end
+    return lo:hi
+end
+
+_separable_right!(out, tmp, basis) = mul!(out, tmp, basis)
+
+function _separable_right!(out::Matrix{T}, tmp::Matrix{T}, basis::Matrix{T}) where
+        {T<:Union{Float32,Float64}}
+    m, n = size(basis)
+    # Keep small or broad products on a single GEMM. A nonfinite input
+    # must still multiply explicit zero entries for IEEE propagation.
+    mid = cld(n, 2)
+    if m < 48 || n < 192 || 2 * length(_basis_rows(basis, mid:mid)) > m ||
+            BLAS.get_num_threads() != 1 || !all(isfinite, tmp)
+        return mul!(out, tmp, basis)
+    end
+    for j in 1:16:n
+        columns = j:min(j + 15, n)
+        rows = _basis_rows(basis, columns)
+        if isempty(rows)
+            fill!(view(out, :, columns), zero(T))
+        else
+            @views mul!(out[:, columns], tmp[:, rows], basis[rows, columns])
+        end
+    end
+    return out
+end
+
 @inline function _apply_opd_separable!(::ScalarCPUStyle,
     dm::DeformableMirror)
     xbasis = dm.state.separable_x::typeof(dm.state.opd)
@@ -1110,7 +1155,7 @@ end
     coefs_grid = dm.state.coefs_grid
     coefs_grid === nothing && throw(InvalidConfiguration("separable DM application requires a grid-backed command buffer"))
     mul!(tmp, xbasis, coefs_grid)
-    mul!(dm.state.opd, tmp, ybasis_t)
+    _separable_right!(dm.state.opd, tmp, ybasis_t)
     dm.state.opd .*= _separable_surface_support(dm.state.modes)
     return dm.state.opd
 end
