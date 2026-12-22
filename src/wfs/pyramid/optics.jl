@@ -181,6 +181,18 @@ end
 # The final reduction can restore the physical axes after a transposed inverse.
 _pyramid_intensity_destination(workspace, out) = out
 
+@inline function _pyramid_separate_modulation!(workspace, batch, args, mask, style,
+        launch::L, execute_fft!::F) where {L,F}
+    target = _pyramid_fft_input(workspace, batch.field_stack)
+    launch(style, pyramid_modulation_batch_kernel!, target, args.input, args.phases,
+        batch.operating_weights, args.phasor, args.offset, args.resolution,
+        args.first_point; ndrange=size(target))
+    return _pyramid_intensity_input!(workspace, batch, mask, style, launch, execute_fft!)
+end
+
+@inline _pyramid_modulated_planes!(workspace, args...) =
+    _pyramid_separate_modulation!(workspace, args...)
+
 # Both optical inputs use the same modulation weights, FFT, focal mask,
 # backward FFT and intensity integration. Only the incident field differs.
 function _pyramid_modulation_batches!(out, front_end, input, resolution,
@@ -188,7 +200,6 @@ function _pyramid_modulation_batches!(out, front_end, input, resolution,
     propagation = pyramid_propagation_workspace(front_end)
     batch = propagation.modulation_batch
     stack = batch.field_stack
-    forward_input = _pyramid_fft_input(batch.fft_workspace, stack)
     destination = _pyramid_intensity_destination(batch.fft_workspace, out)
     offset = div(size(stack, 1) - resolution, 2)
     phases = Optics._modulation_phase_storage(front_end.modulation)
@@ -196,10 +207,8 @@ function _pyramid_modulation_batches!(out, front_end, input, resolution,
     scale = pyramid_bfft_amplitude_scale(eltype(out), size(stack, 1))
     phasor = Optics._CenteringPhasor(propagation.phasor)
     for first_point in 1:batch.batch_size:modulation_point_count(front_end.modulation)
-        launch(style, pyramid_modulation_batch_kernel!, forward_input, input, phases,
-            batch.operating_weights, phasor, offset, resolution,
-            first_point; ndrange=size(forward_input))
-        planes = _pyramid_intensity_input!(batch.fft_workspace, batch,
+        args = (; input, phases, phasor, offset, resolution, first_point)
+        planes = _pyramid_modulated_planes!(batch.fft_workspace, batch, args,
             propagation.pyramid_mask, style, launch, execute_fft!)
         launch(style, pyramid_modulation_batch_intensity_kernel!, destination, planes,
             scale, first_point; ndrange=size(out))

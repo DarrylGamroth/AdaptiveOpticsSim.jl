@@ -173,7 +173,8 @@ function _pyramid_batch_storage(batch::PyramidModulationBatchWorkspace)
     stack_bytes = sizeof(batch.field_stack)
     phase_bytes = sizeof(batch.pupil_phase)
     weight_bytes = sizeof(batch.operating_weights)
-    owned_bytes = Base.checked_add(stack_bytes, fft.spectrum_bytes, phase_bytes, weight_bytes)
+    owned_bytes = Base.checked_add(stack_bytes, fft.spectrum_bytes, phase_bytes,
+        weight_bytes, get(fft, :callback_bytes, 0))
     plans = (batch.fft_plan, batch.bfft_plan, fft.plans...)
     work = map(_pyramid_fft_work_bytes, plans)
     # Opaque providers cannot promise that their plans are scratch-free.

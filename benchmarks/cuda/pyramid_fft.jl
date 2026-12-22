@@ -37,12 +37,12 @@ function compare(T, n, points, path)
     @test CUDA.@allocated(step!(graph)) == 0
     graph_batch = WavefrontSensors.pyramid_propagation_workspace(graph.sensor).modulation_batch
     storage = WavefrontSensors._pyramid_fft_storage(graph_batch.fft_workspace)
-    graph_layout = storage.callbacks === :mask ? :fused : storage.layout
+    graph_layout = storage.callbacks !== :none ? :fused : storage.layout
     trials = (forced(false), forced(true), forced(Provider.PackedForwardPyramidFFT()), hit)
     if Provider._supports_mask_store(key)
         fused = forced(Provider.PackedForwardPyramidFFT(true))
         ws = WavefrontSensors.pyramid_propagation_workspace(fused.sensor)
-        @test WavefrontSensors._pyramid_batch_storage(ws.modulation_batch).callbacks === :mask
+        @test WavefrontSensors._pyramid_batch_storage(ws.modulation_batch).callbacks !== :none
         trials = (trials..., fused)
     end
     times = replay_medians((trials..., graph))

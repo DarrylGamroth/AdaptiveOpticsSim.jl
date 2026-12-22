@@ -267,3 +267,68 @@ shared the housekeeping cores and memory bandwidth. Separate node probes
 even reversed direction (153.21 to 162.27 ms). The scratch saving is
 fixed. The observed frame timing benefit depends on contention and
 does not predict isolated latency.
+
+## CUDA Pyramid input and output callbacks
+
+For #434 and #435 use simulations e849bfd. The replay script reads the
+production definition directly and uses the generated optical-validation
+definition for the other three graphs. The baseline was AOS a7c3ec2b
+and Proper ccd3e31. The candidate included Proper e0b6411 and the
+CPU scratch experiment in #436. Neither changes the CUDA operators.
+Use the reproduction commands above with CPUs 8–15 and CUDA 13.5.
+These are warmed timings. Callback compilation, plan creation and
+capture take place during setup.
+
+| Graph | CUDA frame before → after (ms) | Pyramid before → after (ms) | Relay before → after (ms) |
+| --- | ---: | ---: | ---: |
+| production | 2.946 → 2.616 | 2.717 → 2.429 | absent |
+| optical-reference | 3.406 → 3.136 | 2.686 → 2.416 | 0.513 → 0.514 |
+| dm-plane-reference | 3.711 → 3.307 | 2.678 → 2.410 | 0.787 → 0.672 |
+| pwfs-dm-planes | 3.410 → 3.118 | 2.682 → 2.412 | 0.546 → 0.474 |
+
+Node probes are separate from complete frames. Even unchanged relay
+times moved between runs. In the baseline optical-reference trace,
+32 transforms at 480² accounted for about 392 µs per frame. See
+[Proper #9](https://github.com/DarrylGamroth/Proper.jl/issues/9).
+All four reset checks passed. Seventh-frame camera pixels and relay
+products matched exactly. Maximum photon-rate relative error was
+6.09 × 10⁻⁸. Warmed frame allocation checks returned zero host and
+device bytes.
+
+At 960² × 24, input fusion skips a write and read of the 240-column
+packed pupil (84.375 MiB). Storing real intensities instead of complex
+fields halves the inverse output and reduction input traffic, saving
+another 168.75 MiB. These are logical byte counts, excluding the
+binding table, tilt factors and cache effects. The tradeoff is an
+additional 84.375 MiB real workspace and 64 bytes of bindings.
+
+[Endpoint replay](../../../cuda/pyramid_endpoints.jl) rotates four
+captures for 33 rounds. All four share the mask callback. Poisoning the
+output, real planes and packed columns and changing the operating weights
+between launches gave a maximum relative error below 8.74 × 10⁻⁸
+against separate modulation and detection.
+
+| Input | Mask only (µs) | Add load | Add intensity | Both |
+| --- | ---: | ---: | ---: | ---: |
+| Sampled complex field | 2748 | 2699 | 2587 | 2545 |
+| Amplitude and phase | 2684 | 2624 | 2486 | 2423 |
+
+At 768² × 16, 101 rotating synthetic event trials gave 1182, 1178,
+1113 and 1103 µs respectively. Keep only the intensity callback for
+that tuned geometry. The smaller standalone input effect there does
+not justify a new default.
+
+For a paired check, prepare separate graph owners in one process.
+When constructing each packed workspace, keep the mask handle and
+replace either endpoint handle with `nothing` for its control. Use
+identical commands, verify the seventh products, warm 11 cycles and
+rotate execution order for 121 synchronized cycles per owner. The two
+intermediate production cases took 2.844 ms with load alone and 2.697 ms
+with intensity alone. All sampled cameras matched the recorded baseline.
+
+| Graph | Mask only (ms) | Both endpoints (ms) | Time saved |
+| --- | ---: | ---: | ---: |
+| production | 2.897 | 2.637 | 9.0% |
+| optical-reference | 3.390 | 3.115 | 8.1% |
+| dm-plane-reference | 3.597 | 3.368 | 6.4% |
+| pwfs-dm-planes | 3.306 | 3.097 | 6.3% |

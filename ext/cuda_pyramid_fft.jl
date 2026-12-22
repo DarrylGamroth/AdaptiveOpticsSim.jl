@@ -12,7 +12,8 @@ end
 
 function _pyramid_key(stack, points, width)
     if width < size(stack, 2) && _can_fuse_pyramid(stack)
-        return _fft_key(stack, "pyramid-store-v3-$width-$points")
+        profile = _prefer_pyramid_intensity(stack, width) ? "endpoints-" : ""
+        return _fft_key(stack, "pyramid-store-v3-$profile$width-$points")
     end
     kind = width < size(stack, 2) ? "padded" : "full"
     return _fft_key(stack, "pyramid-$kind-v2-$width-$points")
@@ -33,17 +34,15 @@ function _pyramid_trial!(trial, candidate)
     forward, backward, workspace = pair
     n, _, count = size(stack)
     width = size(input, 1)
-    batch = (; field_stack=stack, fft_plan=forward, bfft_plan=backward, batch_size=count)
+    batch = (; field_stack=stack, fft_plan=forward, bfft_plan=backward, batch_size=count,
+        operating_weights=weights)
     style = Backends.execution_style(stack)
-    target = WavefrontSensors._pyramid_fft_input(workspace, stack)
     destination = WavefrontSensors._pyramid_intensity_destination(workspace, out)
     scale = WavefrontSensors.pyramid_bfft_amplitude_scale(eltype(out), n)
     CUDA.record(first(events))
-    Backends.launch_kernel_async!(style, WavefrontSensors.pyramid_modulation_batch_kernel!,
-        target, input, phases, weights, phasor, div(n - width, 2), width, 1;
-        ndrange=size(target))
-    planes = WavefrontSensors._pyramid_intensity_input!(workspace, batch, mask, style,
-        Backends.launch_kernel_async!, Backends.enqueue_fft_plan!)
+    args = (; input, phases, phasor, offset=div(n - width, 2), resolution=width, first_point=1)
+    planes = WavefrontSensors._pyramid_modulated_planes!(workspace, batch, args, mask,
+        style, Backends.launch_kernel_async!, Backends.enqueue_fft_plan!)
     Backends.launch_kernel_async!(style,
         WavefrontSensors.pyramid_modulation_batch_intensity_kernel!,
         destination, planes, scale, 1; ndrange=size(out))
@@ -101,12 +100,14 @@ struct PackedForwardWorkspace{A,P}
     columns::A
     second_axis::P
     padding::Int
-    store::Union{Nothing,PyramidMaskStore}
+    store::Union{Nothing,PyramidCallback{CuMatrix{ComplexF32,CUDA.DeviceMemory}}}
+    intensity::Union{Nothing,PyramidCallback{CuArray{Float32,3,CUDA.DeviceMemory}}}
+    load::Union{Nothing,PyramidCallback{CuVector{UInt64,CUDA.DeviceMemory}}}
 end
 
 _trial_pyramid_mask!(workspace, mask) = mask
 function _trial_pyramid_mask!(ws::PackedForwardWorkspace, mask)
-    target = isnothing(ws.store) ? similar(mask) : ws.store.mask
+    target = isnothing(ws.store) ? similar(mask) : ws.store.data
     permutedims!(target, mask, (2, 1))
     return transpose(target)
 end
@@ -124,26 +125,42 @@ function _packed_forward_plans(stack, width, fuse=false)
     second = Backends.plan_repeated_fft_backend!(stack, (1,))
     backward = Backends.plan_repeated_bfft_backend!(stack, (1, 2))
     store = fuse ? _pyramid_mask_store(stack) : nothing
-    return forward, backward, PackedForwardWorkspace(columns, second, div(pad - width, 2), store)
+    intensity = isnothing(store) ? nothing : _pyramid_intensity_store(stack, width)
+    load = isnothing(store) ? nothing : _pyramid_load(stack, width)
+    return forward, backward,
+        PackedForwardWorkspace(columns, second, div(pad - width, 2), store, intensity, load)
 end
 
 WavefrontSensors._resize_pyramid_modulation_fft(ws::PackedForwardWorkspace, stack) =
     _packed_forward_plans(stack, size(ws.columns, 2), !isnothing(ws.store))
 WavefrontSensors._pyramid_fft_input(ws::PackedForwardWorkspace, stack) = ws.columns
 WavefrontSensors._pyramid_mask_layout(ws::PackedForwardWorkspace, storage) =
-    transpose(isnothing(ws.store) ? storage : ws.store.mask)
+    transpose(isnothing(ws.store) ? storage : ws.store.data)
 WavefrontSensors._pyramid_intensity_destination(::PackedForwardWorkspace, out) = transpose(out)
 WavefrontSensors._pyramid_modulation_fft_workspace_binding(ws::PackedForwardWorkspace) = ws
 WavefrontSensors._pyramid_fft_storage(ws::PackedForwardWorkspace) =
     (; layout=:packed_forward, spectrum_bytes=sizeof(ws.columns), packed_bytes=0,
-        intensity_bytes=0, callbacks=isnothing(ws.store) ? :none : :mask, plans=(ws.second_axis,))
+        intensity_bytes=0, callback_bytes=(isnothing(ws.load) ? 0 : sizeof(ws.load.data)) +
+            (isnothing(ws.intensity) ? 0 : sizeof(ws.intensity.data)),
+        callbacks=isnothing(ws.store) ? :none : isnothing(ws.intensity) ?
+            (isnothing(ws.load) ? :mask : :load_mask) :
+            (isnothing(ws.load) ? :mask_intensity : :load_mask_intensity),
+        plans=(ws.second_axis,))
 
 function WavefrontSensors._require_exact_pyramid_modulation_fft_target(
         ws::PackedForwardWorkspace, target)
     WavefrontSensors._require_exact_wfs_storage_target(ws.columns, target,
         :wfs_optics, "Pyramid packed forward columns")
+    if !isnothing(ws.intensity)
+        WavefrontSensors._require_exact_wfs_storage_target(ws.intensity.data, target,
+            :wfs_optics, "Pyramid cuFFT intensity planes")
+    end
+    if !isnothing(ws.load)
+        WavefrontSensors._require_exact_wfs_storage_target(ws.load.data, target,
+            :wfs_optics, "Pyramid cuFFT load bindings")
+    end
     if !isnothing(ws.store)
-        WavefrontSensors._require_exact_wfs_storage_target(ws.store.mask, target,
+        WavefrontSensors._require_exact_wfs_storage_target(ws.store.data, target,
             :wfs_optics, "Pyramid cuFFT mask")
     end
     return nothing
@@ -151,17 +168,46 @@ end
 
 @inline function WavefrontSensors._pyramid_intensity_input!(ws::PackedForwardWorkspace,
         batch, mask, style, launch::L, execute_fft!::F) where {L,F}
-    stack = batch.field_stack
     execute_fft!(ws.columns, batch.fft_plan)
+    return _packed_after_forward!(ws, batch, mask, style, launch, execute_fft!)
+end
+
+@inline function _packed_after_forward!(ws, batch, mask, style,
+        launch::L, execute_fft!::F) where {L,F}
+    stack = batch.field_stack
     Backends._transpose_fft_planes!(style, stack, ws.columns, launch, ws.padding)
     store = ws.store
-    if !isnothing(store) && transpose(mask) === store.mask
-        _enqueue_pyramid_store!(stack, store)
+    if !isnothing(store) && transpose(mask) === store.data
+        _enqueue_pyramid_callback!(stack, store, CUDA.cuFFT.CUFFT_FORWARD)
     else
         execute_fft!(stack, ws.second_axis)
         launch(style, WavefrontSensors.pyramid_modulation_batch_mask_kernel!,
             stack, transpose(mask), size(mask, 1), batch.batch_size; ndrange=size(mask))
     end
+    inverse = ws.intensity
+    if !isnothing(inverse)
+        _enqueue_pyramid_callback!(stack, inverse, CUDA.cuFFT.CUFFT_INVERSE)
+        return inverse.data
+    end
     execute_fft!(stack, batch.bfft_plan)
     return stack
+end
+
+@inline function WavefrontSensors._pyramid_modulated_planes!(ws::PackedForwardWorkspace,
+        batch, args, mask, style, launch::L, execute_fft!::F) where {L,F}
+    load = ws.load
+    input = _pyramid_load_input(args.input)
+    if isnothing(load) || isnothing(input) ||
+            !(args.phases isa Tuple{CuMatrix{ComplexF32},CuMatrix{ComplexF32}})
+        return WavefrontSensors._pyramid_separate_modulation!(ws, batch, args, mask,
+            style, launch, execute_fft!)
+    end
+    field, amplitude, scale = input
+    GC.@preserve args batch begin
+        CUDA.@cuda threads=1 blocks=1 _bind_pyramid_load!(load.data, field,
+            args.phases[1], args.phases[2], batch.operating_weights, args.phasor.phases,
+            args.first_point, amplitude, scale)
+        _enqueue_pyramid_callback!(ws.columns, load, CUDA.cuFFT.CUFFT_FORWARD)
+    end
+    return _packed_after_forward!(ws, batch, mask, style, launch, execute_fft!)
 end

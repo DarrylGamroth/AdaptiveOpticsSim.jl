@@ -122,8 +122,9 @@ function measure(b, mode, graph)
 end
 
 function prepare_system(mode)
-    return IC.prepare_system(scenario; target, execution, simulation_graph=mode,
-        settings=(pupil_resolution=240, optics=(resolution=480,)))
+    file = mode == "production" ? joinpath(ARGS[2], "gpi2/simulation/definition.yaml") : scenario
+    return IC.prepare_system(file; target, execution, simulation_graph=mode,
+        settings=Dict{String,Int}())
 end
 
 for mode in ("optical-reference", "production", "dm-plane-reference", "pwfs-dm-planes")
