@@ -19,12 +19,33 @@ fft_bytes(fft::Optics._NativeFresnelFFT) = work_bytes(fft.forward) + work_bytes(
 fft_bytes(fft::Backends._TransposedFFT) = sizeof(fft.spectrum) +
     sum(work_bytes, fft.forward) + sum(work_bytes, fft.backward)
 
+# Specialize the measurement on the actual graph selected at run time.
+function measure_replay(graph)
+    step_graph!(graph)
+    CUDA.synchronize()
+    host = @allocated step_graph!(graph)
+    device = CUDA.@allocated step_graph!(graph)
+    CUDA.synchronize()
+    @test host == device == 0
+    times = map(1:31) do _
+        1e6 * @elapsed begin
+            step_graph!(graph)
+            CUDA.synchronize()
+        end
+    end
+    return host, device, times
+end
+
 function trial(prepare, field, reference, label)
     CUDA.synchronize()
     setup = @timed begin
         graph = prepare(() -> graph_case(field))
         CUDA.synchronize()
         graph
+    end
+    if length(ARGS) == 3
+        println(stderr, "side=", size(reference, 1), " setup_ms=", 1000setup.time,
+            " compile_ms=", 1000setup.compile_time)
     end
     node = AlgorithmGraphs.prepared_graph_node(graph, Val(:drift))
     fft = only(node.model.stages).workspace
@@ -39,16 +60,7 @@ function trial(prepare, field, reference, label)
     step_graph!(graph)
     CUDA.synchronize()
     @test Array(result) ≈ reference rtol=(eltype(reference) === ComplexF32 ? 3e-5 : 2e-12)
-    host = @allocated step_graph!(graph)
-    device = CUDA.@allocated step_graph!(graph)
-    CUDA.synchronize()
-    @test host == device == 0
-    times = map(1:31) do _
-        1e6 * @elapsed begin
-            step_graph!(graph)
-            CUDA.synchronize()
-        end
-    end
+    host, device, times = measure_replay(graph)
     println(join((label, eltype(reference), size(reference, 1), layout, 1000setup.time,
         setup.bytes, fft_bytes(fft), host, device, minimum(times), median(times), maximum(times), err), ','))
 end
@@ -78,6 +90,36 @@ function compare(T, n)
     @test Array(field.values) == input
 end
 
-for T in (ComplexF32, ComplexF64), n in (64, 480, 512, 640, 1024)
-    compare(T, n)
+# Diagnostic control only. Charge the first native calls separately on
+# unrelated storage, outside the layout cache and graph preparation.
+function measure_first_call(f, args...)
+    CUDA.synchronize()
+    sample = @timed begin
+        result = Base.invokelatest(f, args...)
+        CUDA.synchronize()
+        result
+    end
+    println(stderr, f, " elapsed_ms=", 1000sample.time, " compile_ms=", 1000sample.compile_time)
+    return sample.value
+end
+
+if length(ARGS) == 3
+    ARGS[1] == "hit" && ARGS[3] in ("order", "prime") ||
+        error("expected hit <existing choices> order|prime")
+    compare(ComplexF64, 64)
+    if ARGS[3] == "prime"
+        values64 = CUDA.ones(ComplexF64, 64, 64)
+        transfer = copy(values64)
+        fft = measure_first_call(Optics._native_fresnel_fft, values64)
+        measure_first_call(Optics._enqueue_fresnel!, values64, transfer, fft)
+        measure_first_call(Optics._enqueue_fresnel!, values64, transfer, fft)
+    else
+        compare(ComplexF64, 512)
+    end
+    compare(ComplexF64, 480)
+    compare(ComplexF64, 512)
+else
+    for T in (ComplexF32, ComplexF64), n in (64, 480, 512, 640, 1024)
+        compare(T, n)
+    end
 end
