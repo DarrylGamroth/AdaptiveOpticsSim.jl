@@ -47,12 +47,15 @@ end
 # Layout dictionaries are never mutated after insertion into seen.
 function _search_fft_layouts(compare, native, extra_trials)
     best = _search_binary_layouts(compare, native, extra_trials)
-    # Try one packed substitution per eligible key against the current
-    # winner. This bounds the additional cost without invalid bit patterns.
+    # Compare packed execution with and without the store callback against
+    # the current winner. Only supported layouts consume a graph trial.
     for key in sort!(filter(_supports_packing, collect(keys(native.layouts))))
-        proposal = _LayoutMap(best.layouts)
-        proposal[key] = PackedForwardPyramidFFT()
-        best = compare(best, proposal)
+        for fuse in (false, true)
+            fuse && !_supports_mask_store(key) && continue
+            proposal = _LayoutMap(best.layouts)
+            proposal[key] = PackedForwardPyramidFFT(fuse)
+            best = compare(best, proposal)
+        end
     end
     return best.layouts
 end

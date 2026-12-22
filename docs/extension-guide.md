@@ -439,9 +439,20 @@ during detection. Its additional complex storage contains
 A miss also needs temporary candidate plans, input, mask and reference
 storage. Batch size, accumulation order and resize policy stay fixed.
 
+On Linux with matching CUDA runtime and compiler releases from 13.5,
+the tuner also tries multiplying the focal mask as cuFFT writes the second
+forward axis. Candidates use dense Float32 complex samples, a padded side
+from 512 through 1024 with prime factors at most seven, and compute
+capability 8.0 or later. The callback uses a private cuFFT handle with
+no additional FFT work area. Its transposed mask stays bound for the
+lifetime of the workspace. Ineligible plans and changes of mask storage
+use the separate multiplication kernel. The only untuned request for
+fusion is the qualified 960², 240² pupil, 24-point packed policy.
+Lazy tilt factors and the intensity reduction are unchanged.
+
 The Pyramid key includes the pupil width and total modulation point count
 alongside the device and actual stack shape. Older Pyramid decisions miss
-once. Older readers cannot load entries marked `packed`, so use separate
+once. Older readers may reject `packed` or `fused` entries, so use separate
 files when alternating software versions. Untuned preparation retains
 the measured defaults. See the [Pyramid benchmark](backend-validation-guide.md#cuda-pyramid-modulation).
 
@@ -541,8 +552,9 @@ can miss improvements requiring several simultaneous changes. Even
 exhaustive coverage ranks candidates using noisy measurements. Budget
 for simultaneous graph owners and transposed scratch.
 
-After this binary search each distinct padded Pyramid key gets one more
-trial, substituting packed propagation into the current best graph.
+After the binary search each distinct padded Pyramid key gets a packed
+trial, followed by a fused packed trial when eligible. Both substitutions
+use the current best graph.
 A win carries forward to the next trial. This greedy pass can miss
 improvements that require packing several keys together. The existing
 YAML graph tuning workflow uses the same search and cache automatically

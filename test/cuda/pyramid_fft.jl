@@ -171,4 +171,75 @@ end
     end
 end
 
+@testset "CUDA Pyramid fused mask store" begin
+    W = WavefrontSensors
+    n, width, count = 512, 128, 2
+    stack = CUDA.zeros(ComplexF32, n, n, count)
+    @test !Provider._can_fuse_pyramid(similar(stack, ComplexF64))
+    @test !Provider._can_fuse_pyramid(similar(stack, 256, 256, count))
+    @test !Provider._can_fuse_pyramid(similar(stack, 514, 514, count))
+    policy = Provider.PackedForwardPyramidFFT(true)
+    @test_throws ArgumentError Provider._read_layout("pyramid-padded-v2-128-2", "fused")
+    if Provider._can_fuse_pyramid(stack)
+        key = Provider._pyramid_key(stack, count, width)
+        @test Provider._read_layout(key, "fused") === policy
+        visited = Provider._FFTLayout[]
+        winner = Provider._search_fft_layouts((; layouts=Dict(key => false)), 0) do best, proposal
+            push!(visited, proposal[key])
+            return (; layouts=proposal)
+        end
+        @test visited == [true, Provider.PackedForwardPyramidFFT(), policy]
+        @test winner[key] === policy
+        field = similar(stack, n, n)
+        batch = W._pyramid_batch_workspace(field, (; count, fft=policy),
+            CUDA.zeros(ComplexF32, width, width), CUDA.ones(Float32, count))
+        ws = batch.fft_workspace
+        @test W._pyramid_batch_storage(batch).callbacks === :mask
+        mask = W._pyramid_mask_storage(batch, field)
+        @test parent(mask) === ws.store.mask
+        resized = W._resize_pyramid_modulation_batch(batch, similar(field, 514, 514))
+        @test typeof(resized) == typeof(batch)
+        @test isnothing(resized.fft_workspace.store)
+        @test size(W._pyramid_mask_storage(resized, similar(field, 514, 514))) == (514, 514)
+
+        rng = Xoshiro(432)
+        active = div(n - width, 2) .+ (1:width)
+        input = zeros(ComplexF32, n, n, count)
+        input[active, active, :] .= randn(rng, ComplexF32, width, width, count)
+        spectrum = FFTW.fft(input, (1, 2))
+        style = Backends.execution_style(stack)
+        function propagate!(weights)
+            W._pyramid_intensity_input!(ws, batch, weights, style,
+                Backends.launch_kernel_async!, Backends.enqueue_fft_plan!)
+        end
+        # A different address must use the plain plan. Returning to the bound
+        # address must read the new coefficients, even after graph capture.
+        alternate = transpose(similar(field))
+        stream = CUDA.CuStream(; flags=CUDA.STREAM_NON_BLOCKING)
+        for weights in (mask, alternate, mask)
+            host = randn(rng, ComplexF32, n, n)
+            W._copy_pyramid_mask!(weights, host)
+            reference = FFTW.bfft(spectrum .* host, (1, 2))
+            copyto!(ws.columns, input[:, active, :])
+            propagate!(weights)
+            CUDA.synchronize()
+            graph = CUDA.stream!(stream) do
+                CUDA.capture(() -> propagate!(weights); stream)
+            end
+            executable = CUDA.instantiate(graph)
+            GC.gc(false)
+            for factor in (1f0, -0.5f0)
+                W._copy_pyramid_mask!(weights, factor .* host)
+                copyto!(ws.columns, input[:, active, :])
+                fill!(batch.field_stack, ComplexF32(NaN))
+                CUDA.synchronize()
+                CUDA.launch(executable, stream)
+                CUDA.synchronize(stream)
+                actual = permutedims(Array(batch.field_stack), (2, 1, 3))
+                @test actual ≈ factor .* reference rtol=3e-5
+            end
+        end
+    end
+end
+
 end

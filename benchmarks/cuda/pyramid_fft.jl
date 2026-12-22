@@ -36,15 +36,23 @@ function compare(T, n, points, path)
     @test @allocated(step!(graph)) == 0
     @test CUDA.@allocated(step!(graph)) == 0
     graph_batch = WavefrontSensors.pyramid_propagation_workspace(graph.sensor).modulation_batch
-    graph_layout = WavefrontSensors._pyramid_fft_storage(graph_batch.fft_workspace).layout
+    storage = WavefrontSensors._pyramid_fft_storage(graph_batch.fft_workspace)
+    graph_layout = storage.callbacks === :mask ? :fused : storage.layout
     trials = (forced(false), forced(true), forced(Provider.PackedForwardPyramidFFT()), hit)
+    if Provider._supports_mask_store(key)
+        fused = forced(Provider.PackedForwardPyramidFFT(true))
+        ws = WavefrontSensors.pyramid_propagation_workspace(fused.sensor)
+        @test WavefrontSensors._pyramid_batch_storage(ws.modulation_batch).callbacks === :mask
+        trials = (trials..., fused)
+    end
     times = replay_medians((trials..., graph))
+    length(trials) == 4 && insert!(times, 5, NaN)
     println(join((T, n, size(batch.field_stack, 1), points, batch.batch_size,
         Provider._layout_name(choice), graph_layout, times..., 1e3miss.time, 1e3saved.time,
         max(error(graph), maximum(trial.err for trial in trials))), ','))
 end
 
-println("type,pupil,side,points,batch,operator,graph,native_us,axes_us,packed_us,hit_us,graph_us,miss_ms,hit_ms,error")
+println("type,pupil,side,points,batch,operator,graph,native_us,axes_us,packed_us,hit_us,fused_us,graph_us,miss_ms,hit_ms,error")
 mktempdir() do dir
     for T in (Float32, Float64), (n, points) in ((16, 4), (32, 4), (64, 8), (128, 12))
         compare(T, n, points, joinpath(dir, "choices"))
