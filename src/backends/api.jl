@@ -24,7 +24,7 @@ function with_fft_tuning end
 
 """
     Backends.prepare_fft_graph(build, replay!, validate, CUDABackend();
-        reset! = identity, cache_path=nothing, graph_key="")
+        reset! = identity, cache_path=nothing, graph_key="", extra_trials=0)
 
 Choose FFT layouts by timing complete CUDA graph replays. Each `build()`
 must prepare and capture the same workload with independent mutable storage,
@@ -41,8 +41,11 @@ side effects to a trial.
 With a trusted single-writer `cache_path`, supply a stable, nonempty
 `graph_key` identifying topology, configuration and input regime. Change it
 when these change. Matching hits skip trials and validation. Use a separate
-key for each workload. For K distinct FFT keys the search compares up to
-K + 2 configurations. Budget for concurrent trial graphs and their scratch.
+key for each workload. For K distinct FFT keys, compare up to
+K + 2 + `extra_trials` layouts. Set `extra_trials=10` to cover all combinations through
+four keys. Larger spaces use paired changes after the single-key sweep
+unless exhaustive search fits the budget. The default of zero preserves the original
+search and cache namespace. Budget for concurrent trial graphs and scratch.
 """
 function prepare_fft_graph end
 

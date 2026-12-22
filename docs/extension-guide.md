@@ -511,19 +511,72 @@ effects and unrecoverable state out of trials.
 AOS alternates 21 synchronized samples per candidate after warming both
 graphs. Reset and output validation are outside timing. The lower median
 wins, with ties retaining the incumbent. All uses of the same operator
-key share a choice. With one or two keys, the search covers every
-combination. With more keys, it compares all native and all transposed,
-then tries flipping each key once from the current winner. This can miss
-interactions. Budget for multiple captures, simultaneous graph owners,
-and transposed scratch. The result is a fresh build with no trial steps.
+key share a choice. The result is a fresh build with no trial steps.
+
+Start with the two uniform layouts and a sweep that flips each of K keys
+once. With one or two keys this covers all combinations. To investigate
+interactions, pass `extra_trials=10` to cover every combination through
+four keys. The budget counts additional distinct layout configurations,
+independently of replay samples. If all 2ᴷ configurations fit within
+`K + 2 + extra_trials`,
+the search completes the enumeration. Five keys need 25 extra trials.
+Otherwise it tries pairs of changes from the current winner, prioritizing
+keys with matching device, geometry, precision and alignment. Pair search
+can miss improvements requiring several simultaneous changes. Even
+exhaustive coverage ranks candidates using noisy measurements. Budget
+for simultaneous graph owners and transposed scratch.
 
 Use a unique versioned graph key for each topology, precision, geometry,
 input regime and execution policy. AOS compares the set of FFT keys and
 cannot infer changes such as different non-FFT kernels or repeated uses of
 one key. A hit builds once and skips validation and search. A miss replaces
-only this graph's entries after a successful final build. Operator entries
-stay separate. See the [replay measurements](backend-validation-guide.md#whole-graph-cuda-fft-tuning)
+only this graph's entries for the chosen budget after a successful final
+build. The default of zero extra trials preserves the original graph cache.
+Positive budgets use separate entries, so a previous sweep cannot suppress
+a wider search.
+Operator entries stay separate. See the [replay measurements](backend-validation-guide.md#whole-graph-cuda-fft-tuning)
 and [executable example](../benchmarks/cuda/graph_fft.jl).
+
+#### Tuning a YAML instrument offline
+
+For instruments in `adaptive-optics-simulations`, pass the simulation
+declaration to PipeWireAORTC's instrument compiler inside the builder.
+It resolves the selected graph, factories and bindings. The YAML
+declaration needs no new fields. This example uses the Copper internal
+source and checks the deterministic photon rate before detector noise.
+Pass the simulations repository root and a trusted cache file path.
+
+```julia
+using AdaptiveOpticsSim, AdaptiveOpticsSim.AlgorithmGraphs
+import CUDA, PipeWireAORTC, Proper, YAML, LinearAlgebra
+const IC = PipeWireAORTC.InstrumentConfiguration
+LinearAlgebra.BLAS.set_num_threads(1)
+Backends.set_fft_provider_threads!(1)
+CUDA.allowscalar(false)
+
+function tune_copper(root, cache_path)
+    path = joinpath(root, "revolt-copper", "simulation", "definition.yaml")
+    simulation_graph = "internal-source"
+    cpu = IC.prepare_system(path; simulation_graph).graph
+    step_graph!(cpu)
+    expected = copy(graph_output(cpu, :pwfs_photon_rate))
+    target = Backends.compute_device(CUDA.zeros(Float32, 1))
+    build() = IC.prepare_system(path; simulation_graph, target,
+        execution=CapturedGraphExecution()).graph
+    valid(graph) = isapprox(Array(graph_output(graph, :pwfs_photon_rate)),
+        expected; rtol=5e-4)
+    return Backends.prepare_fft_graph(build, step_graph!, valid, Backends.CUDABackend();
+        reset! = reset_graph!, graph_key="copper-internal-source-480-v1",
+        cache_path, extra_trials=10)
+end
+```
+
+Use fresh offline graphs only. For evolving atmospheres, restore the
+same physical screens, commands and RNG state before each timed frame.
+The [REVOLT benchmark](../benchmarks/cuda/instruments/graph_fft.jl)
+shows this for YAML-derived production models with noise disabled. See
+the [measurements](backend-validation-guide.md#interacting-fft-layouts-in-revolt-graphs).
+Do not wrap a running RTC or bind the trials to live transport.
 
 ### Using profiles to choose defaults
 
