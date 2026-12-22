@@ -2412,3 +2412,59 @@ on exposure four and rejection of a 2 nm stroke limit before measurement.
 Each exit restored the original 1 nm commands, realized values and OPD.
 See [AOC storage and timings](https://github.com/DarrylGamroth/AdaptiveOpticsCalibration/blob/7d05fe3/DESIGN.md#wp35-spatial-command-storage)
 for larger synthetic campaigns. These results cover simulated CPU acquisition.
+
+### CUDA FFT compilation cache
+
+The CUDA driver normally caches compiled binaries. Keep it enabled for
+repeated runs. Set `CUDA_CACHE_PATH` before starting Julia to choose a
+writable persistent directory on the host. This does not serialize plan
+handles, workspaces or graph bindings. The [cuFFT manual](https://docs.nvidia.com/cuda/cufft/index.html)
+describes the JIT cache and the limits of its FFTW compatibility interface.
+For [rocFFT](https://rocm.docs.amd.com/projects/rocFFT/en/latest/how-to/runtime-compilation.html),
+`ROCFFT_RTC_CACHE_PATH` names a writable **file**. Only CUDA was exercised
+in this series.
+
+Run [the cache probe](../benchmarks/cuda/compiler_cache.jl) in a Julia
+environment with this checkout and CUDA. Each invocation needs a fresh
+process. Never empty the deployment cache for a measurement.
+
+```bash
+export CUDA_VISIBLE_DEVICES=0 JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+work=$(mktemp -d)
+for i in 1 2 3; do
+    export CUDA_CACHE_PATH="$work/cache$i"
+    mkdir "$CUDA_CACHE_PATH"
+    modes="off empty warm"
+    if [ "$i" = 2 ]; then modes="empty warm off"; fi
+    for mode in $modes; do
+        if [ "$mode" = off ]; then export CUDA_CACHE_DISABLE=1; else export CUDA_CACHE_DISABLE=0; fi
+        taskset -c 8-15 julia --startup-file=no --project="$JULIA_PROJECT" \
+            benchmarks/cuda/compiler_cache.jl "$mode"
+        du -sb "$CUDA_CACHE_PATH"
+    done
+done
+unset CUDA_CACHE_DISABLE CUDA_CACHE_PATH
+```
+
+On 2026-12-21 rtc used a Ryzen 9 9950X3D, one Julia 1.13.5 worker on
+CPUs 8–15, RTX 3080 10 GiB, driver 620.70.10, CUDA.jl 6.6.0, runtime
+13.5 and cuFFT 12.5.0. AOS started at 552e076e with AOC 7d05fe3 and
+Proper 69a3c15. Input transfer and context creation precede setup. Setup
+includes the first prepared forward and normalized inverse cuFFT plans,
+work areas and any Julia compilation in that call. The first synchronized
+execution also includes specialization. Each process then measures 31
+synchronized in-place round trips on one 640² ComplexF32 field.
+
+| Cache | Median setup ms (range) | First execution ms | Warm median µs |
+| --- | ---: | ---: | ---: |
+| off | 324.69 (320.96–331.67) | 888.68 | 46.30 |
+| empty | 288.84 (287.96–289.51) | 884.14 | 46.42 |
+| warm | 254.10 (254.04–255.54) | 883.37 | 46.44 |
+
+The [nine process results](../benchmarks/results/cuda-compiler-cache.csv)
+show about 35 ms lower median setup with a populated cache than an empty
+one. The isolated directory reached 33,480 bytes. It may contain binaries
+from other CUDA operations in the same process. The relative field error
+after 32 round trips was 9.23 × 10⁻⁶ in every run. Warm medians were close.
+This experiment does not isolate cuFFT compilation from other startup work
+or establish a steady-state benefit.
