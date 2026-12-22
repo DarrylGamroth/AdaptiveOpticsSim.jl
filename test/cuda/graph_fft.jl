@@ -34,6 +34,53 @@ end
 
 layout(owner) = (owner.forward isa Provider.AxisCuFFT, owner.backward isa Provider.AxisCuFFT)
 
+# A pair of transposes only pays off together. Either single change is
+# slower than native, and flipping every key is worse still.
+function interaction_search(n, extra_trials)
+    baseline = Dict(string(i) => false for i in 1:n)
+    target = copy(baseline)
+    target["1"] = target["2"] = true
+    visited = Set([baseline])
+    result = Provider._search_fft_layouts((; layouts=baseline, time=2), extra_trials) do best, proposal
+        @test proposal ∉ visited
+        push!(visited, proposal)
+        time = proposal == target ? 1 : 3
+        return time < best.time ? (; layouts=proposal, time) : best
+    end
+    return result == target, length(visited)
+end
+
+@testset "Interacting graph layouts" begin
+    @test interaction_search(4, 0) == (false, 6)
+    @test interaction_search(3, 10) == (true, 8)
+    @test interaction_search(4, 10) == (true, 16)
+    @test interaction_search(5, 25) == (true, 32)
+    @test interaction_search(5, 1) == (true, 8)
+    @test interaction_search(5, 10) == (true, 17)
+    @test last(interaction_search(70, 3)) == 75
+
+    # If three successive flips win, the fourth returns to the already
+    # visited uniform layout. That duplicate must not prevent full coverage.
+    baseline = Dict(string(i) => false for i in 1:4)
+    visited = Set([baseline])
+    Provider._search_fft_layouts((; layouts=baseline, time=4), 10) do best, proposal
+        @test proposal ∉ visited
+        push!(visited, proposal)
+        time = all(values(proposal)) ? 5 : count(!, values(proposal))
+        return time < best.time ? (; layouts=proposal, time) : best
+    end
+    @test length(visited) == 16
+
+    # The first pair should exercise the matching forward and inverse
+    # transform even if their operator names sort into separate groups.
+    baseline = Dict("$op|$side" => false for op in ("fft", "ifft") for side in (32, 64, 96))
+    target = merge(baseline, Dict("fft|32" => true, "ifft|32" => true))
+    best = Provider._search_fft_layouts((; layouts=baseline), 1) do incumbent, proposal
+        return proposal == target ? (; layouts=proposal) : incumbent
+    end
+    @test best == target
+end
+
 @testset "Whole CUDA graph FFT tuning" begin
     mktempdir() do dir
         path = joinpath(dir, "choices")
@@ -55,7 +102,9 @@ layout(owner) = (owner.forward isa Provider.AxisCuFFT, owner.backward isa Provid
         end
         valid(owner) = isapprox(Array(owner.values), expected; rtol=2e-12)
         tune(key) = Backends.prepare_fft_graph(build, replay!, valid, backend;
-            reset! = restore!, cache_path=path, graph_key=key)
+            reset! = restore!, cache_path=path, graph_key=key, extra_trials=10)
+        @test_throws ArgumentError Backends.prepare_fft_graph(build, replay!, valid,
+            backend; extra_trials=-1)
         @test_throws ArgumentError tune("")
         @test_throws ArgumentError Backends.prepare_fft_graph(identity, replay!, valid, backend;
             cache_path=path)
@@ -108,12 +157,21 @@ layout(owner) = (owner.forward isa Provider.AxisCuFFT, owner.backward isa Provid
         @test read(path) == saved
         @test isnothing(Provider._tune_ffts[])
 
+        # The old search and the new budget must not satisfy each other's hits.
+        empty!(seen)
+        Backends.prepare_fft_graph(build, replay!, valid, backend;
+            reset! = restore!, cache_path=path, graph_key="pair/v1")
+        @test length(seen) == 5
+        empty!(seen)
+        tune("pair/v1")
+        @test length(seen) == 1
+
         # Reuse the label with a removed FFT. A subset must miss.
         resets[] = 0
         reference = FFTW.fft(host) .* ComplexF64(0.25, 0.75)
         single = Backends.prepare_fft_graph(() -> capture(input, false), replay!,
             owner -> isapprox(Array(owner.values), reference; rtol=2e-12), backend;
-            reset! = restore!, cache_path=path, graph_key="pair/v1")
+            reset! = restore!, cache_path=path, graph_key="pair/v1", extra_trials=10)
         @test resets[] > 0
         @test Array(single.values) == host
         @test Array(input) == host

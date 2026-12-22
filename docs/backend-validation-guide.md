@@ -2816,6 +2816,46 @@ and the final build. Cache hits took 0.19–0.68 ms. Neither figure
 includes cold driver or compiler initialization. Recheck on the deployment
 workload before choosing [whole-graph tuning](extension-guide.md#choosing-layouts-by-complete-cuda-graph-replay).
 
+#### Interacting FFT layouts in REVOLT graphs
+
+Run the [offline comparison](../benchmarks/cuda/instruments/graph_fft.jl)
+with the CUDA instrument environment and the simulations repository root.
+
+```sh
+taskset -c 8-15 julia --startup-file=no --threads=1 --project=benchmarks/cuda/instruments \
+    benchmarks/cuda/instruments/graph_fft.jl ~/workspaces/codex/adaptive-optics-simulations
+```
+
+The [measurements](../benchmarks/results/cuda-instrument-graph-fft.csv)
+used Julia 1.13.5, CUDA.jl 6.6.0, cuFFT 12.5, RTX 3080, PipeWireAORTC
+0.9.1 and simulations revision `83c846f` with unchanged REVOLT simulation
+definitions. The instrument replay fixture uses 240² pupils, five layers,
+Fresnel propagation, Fourier detector sampling on Classic and noiseless
+detectors. It resolves production YAML into offline test documents.
+Each capture includes all five nodes. Reset restores the same phase
+screens and mirror command before each search replay. CPU reference
+checks cover photon rates and detector frames.
+
+| Model | FFT keys | Trials, sweep → wider | Setup, sweep → wider | Cache hit | Frame, sweep → wider |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Copper | 3 | 5 → 8 | 0.43 → 0.82 s | 18 ms | 1065 → 1022 µs |
+| Classic | 11 | 13 → 23 | 3.46 → 7.26 s | 26 ms | 1510 → 1511 µs |
+
+The wider search used `extra_trials=10`. Setup includes validation and
+a fresh final capture after compiler warmup. Byte counts are cumulative
+CUDA allocations during setup, not peak memory. Each frame median uses
+60 additional synchronized steps with evolving screens and rotating
+order. Warmed steps allocated zero host and device bytes. Maximum
+relative photon-rate error was below 5 × 10⁻⁶.
+
+Copper chose identical native layouts in both searches. The frame spread
+therefore illustrates variation across independent captures. Classic
+changed two matrix choices and showed no measurable advantage. Prepared
+keys can include plans unused during replay. Neither result establishes
+a speedup from extra trials. Use the [YAML example](extension-guide.md#tuning-a-yaml-instrument-offline)
+to evaluate the tradeoff on another workload. The CSV records native (N)
+and transposed (A) choices in the sorted key order printed by the script.
+
 ### CUDA follow-up to WP32–44
 
 The rtc validation on 2026-12-21 used the environment in
