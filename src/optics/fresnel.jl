@@ -218,6 +218,10 @@ end
 function _prepare_fresnel_fft(values)
     _prefer_transposed_fft(values) && return _prepare_inplace_fft(
         _plan_transposed_fft(values, _fresnel_backward_axis!))
+    return _native_fresnel_fft(values)
+end
+
+function _native_fresnel_fft(values)
     return _NativeFresnelFFT(_prepare_inplace_fft(plan_fft_backend!(values)),
         _prepare_inplace_fft(plan_ifft_backend!(values)))
 end
