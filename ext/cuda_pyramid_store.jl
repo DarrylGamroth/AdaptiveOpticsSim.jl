@@ -199,7 +199,7 @@ _pyramid_load_input(input::NamedTuple{(:amplitude, :phase, :scale),
     <:Tuple{CuMatrix{T},CuMatrix{Complex{T}},T}}, ::Type{T}) where {T} =
     (input.phase, input.amplitude, input.scale)
 
-function _pyramid_intensity_store(stack, plan; single_axis=false)
+function _pyramid_intensity_store(stack, plan; consumed_spectrum=nothing)
     n, _, count = size(stack)
     T = real(eltype(stack))
     spec = _pyramid_precision(eltype(stack))
@@ -213,6 +213,12 @@ function _pyramid_intensity_store(stack, plan; single_axis=false)
         ((Real *)info)[offset] = x*x + y*y;
     }
     """
-    return _pyramid_callback(plan, spec, similar(stack, T), source, "intensity",
+    # In the split inverse, the return transpose has already consumed the
+    # entire spectrum on this stream. Keep the current inverse input separate.
+    single_axis = !isnothing(consumed_spectrum)
+    planes = single_axis ?
+        reshape(view(reinterpret(T, vec(consumed_spectrum)), 1:length(stack)), size(stack)) :
+        similar(stack, T)
+    return _pyramid_callback(plan, spec, planes, source, "intensity",
         spec.store, single_axis ? Cint[n] : Cint[n, n], single_axis ? n * count : count)
 end

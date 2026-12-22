@@ -1,0 +1,4 @@
+layout,callbacks,batch,owned_bytes,native_us,candidate_us,max_error
+packed_forward,load_mask_intensity,4,236978336,15625.740999999998,11585.56,7.3610984e-8
+packed_forward,load_mask_intensity,4,236978336,15618.920999999998,11585.552000000001,7.3610984e-8
+packed_forward,load_mask_intensity,8,471859360,15616.881000000001,11098.07,7.005226e-8

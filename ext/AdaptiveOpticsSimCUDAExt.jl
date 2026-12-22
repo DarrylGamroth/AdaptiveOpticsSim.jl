@@ -57,7 +57,18 @@ function WavefrontSensors._pyramid_batch_policy(
         field::AbstractMatrix{ComplexF32}, points, resolution)
     n, m = size(field)
     n == m || return WavefrontSensors._default_pyramid_policy(style)
-    return _pyramid_preference(style, _device_facts(field), n, points, resolution)
+    facts = _device_facts(field)
+    # Four split-axis planes plus their spectrum fit in the original eight
+    # native planes. Explicit searches retain their existing batch and keys.
+    if (n, resolution, points) == (2048, 512, 24) && _sm86_5mib(facts) &&
+            isnothing(_tune_ffts[]) && CUDA.math_mode() == CUDA.DEFAULT_MATH &&
+            _can_fuse_pyramid(field)
+        dx = _optional_mathdx(provider -> provider.cache_id(field))
+        fft = isnothing(dx) ? FusedMaskEndpoints : DxSingle
+        return (; WavefrontSensors._default_pyramid_policy(style)...,
+            limit=4, fft, reason=:packed_forward)
+    end
+    return _pyramid_preference(style, facts, n, points, resolution)
 end
 
 # Measurements cover these exact pairs. Interpolating to side 560 regressed.

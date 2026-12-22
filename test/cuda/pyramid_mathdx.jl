@@ -101,6 +101,18 @@ end
                 cache_path=path, graph_key)
             @test hit.fft_workspace isa Provider.DxWorkspace
             @test hit.fft_workspace.second_axis.spectrum !== batch.fft_workspace.second_axis.spectrum
+            ws = hit.fft_workspace
+            if !isnothing(ws.intensity)
+                data = ws.intensity.data
+                @test UInt(pointer(data)) == UInt(pointer(ws.second_axis.spectrum))
+                @test UInt(pointer(data)) != UInt(pointer(hit.field_stack))
+                @test size(data) == size(hit.field_stack)
+                storage = W._pyramid_batch_storage(hit)
+                @test storage.views.intensity_bytes == sizeof(data)
+                bindings = isnothing(ws.load) ? 0 : sizeof(ws.load.data)
+                @test storage.owned_bytes == 2 * sizeof(hit.field_stack) +
+                    sizeof(hit.pupil_phase) + sizeof(hit.operating_weights) + bindings
+            end
             check_intensity(hit, rng)
             resized = W._resize_pyramid_modulation_batch(batch, similar(field, 99, 99))
             @test typeof(resized) === typeof(batch)
