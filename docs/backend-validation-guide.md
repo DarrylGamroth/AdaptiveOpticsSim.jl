@@ -2545,3 +2545,92 @@ capture. Avoid extrapolating any single row to application startup.
 The concrete benefit is skipping repeated candidate evaluation and
 avoiding the unused candidate's workspace. This preserves the selected
 execution strategy. It does not guarantee faster graph steps.
+
+### CUDA follow-up to WP32–44
+
+The rtc validation on 2026-12-21 used the environment in
+[the cache experiment](#cuda-fft-compilation-cache) and disabled scalar
+indexing. Run the following from AOS using a temporary Julia project
+developing AOS, AOC and Proper, with CUDA, KernelAbstractions, FFTW,
+FixedSizeArrays, FITSIO and YAML installed. Use one Julia and BLAS worker,
+set JULIA_KA_CPU_THREADS=1 and pin each command to CPUs 8–15.
+
+```bash
+work=$(mktemp -d)
+run_check() {
+    taskset -c 8-15 julia --startup-file=no --project="$JULIA_PROJECT" "$@"
+}
+run_check test/runtests_cuda.jl
+run_check test/cuda_compiled_paths.jl
+run_check test/cuda_proper_optical_train.jl
+run_check ../Proper.jl/test/test_cuda_graph_example.jl
+run_check ../AdaptiveOpticsCalibration/test/cuda/runtests.jl
+run_check benchmarks/cuda/qualification.jl "$work"
+run_check benchmarks/weighted_mirror.jl cuda "$work/weighted.csv"
+CHECK_ONLY=1 run_check benchmarks/lenslet_batches.jl cuda "$work/lenslets.csv"
+CHECK_ONLY=1 run_check benchmarks/entrance_camera.jl cuda "$work/entrance.csv"
+```
+
+The AOS CUDA baseline at 552e076e passed 5,606 assertions. The AOS–Proper
+optical train passed 1,204, Proper's CUDA example passed 20, and AOC
+passed 1,754. The compiled paths passed 7,142 including independent
+sample replay. The calibration and compiled-path reruns used the source
+of 4191c67e with tuning disabled. All [12 weighted mirror solves](../benchmarks/results/wp32-cuda-recheck.csv)
+passed stationarity and independent dense command checks. The WP34
+lenslet and WP37 camera checks passed in both precisions. These are software and hardware regressions on simulated
+data. CPU-only FFTW wisdom, CPU scheduling and offline reference estimation
+have no CUDA implementation. No physical instrument or live loop was run.
+
+[The calibration replay](../benchmarks/cuda/qualification.jl) passed 10,362
+checks. CUDA application timings use resident inputs, one synchronization
+per sample and 31 trials after warmup. Host and device allocation counters
+sample one additional call and may include first-use allocations. They
+measure cumulative allocation, including library temporaries, rather than
+peak live memory. No allocation-free claim applies to these actions.
+
+#### WP35 on CUDA
+
+The 64-actuator mirror sees 16 signed exposures with duplicate frequencies
+and rank six. Both precisions restored all physical buffers after success,
+interruption and clipping. Held-out signed predictions matched the independent
+batch pseudoinverse. Median preparation and acquisition were 312 and 808 µs
+for Float32, 463 and 1,907 µs for Float64. The device path uses batch SVD.
+It rejects the CPU panel option and retains the full command matrix.
+
+[Campaign measurements](../benchmarks/results/wp35-cuda.csv) include three
+synchronized samples per phase for three increasing sizes. At 4,096 × 256
+Float64 the commands retained 8 MiB and factors 557,056 bytes. Setup allocated
+34,670,760 device bytes cumulatively. Median preparation took 36.30 ms and
+streaming acquisition took 22.83 ms. These results do not demonstrate bounded
+device command storage. Use CPU panels when that constraint matters.
+
+#### WP36 on CUDA
+
+The [correction sweep](../benchmarks/results/wp36-cuda.csv) applies the
+same CPU fits to the same synthetic fixtures. The relative matrix difference
+from the corresponding CPU model stayed below 1.12 × 10⁻⁷ in Float32
+and 2.09 × 10⁻¹⁶ in Float64. Each device action was reconstructed from
+basis columns and checked on opposite signs of new commands. The OPD,
+command, bias and noise metrics use the reconstructed matrix on the host.
+Changed registration and three noise repeats were checked against the CPU
+model. Across 176 combinations of precision, seed, severity, model and rank,
+the device matrix and CPU matrix made the same eligibility decisions
+(OPD error ≤ 0.03, command error ≤ 0.08, relative gain ≤ 1.25).
+The dense folded action took about 10 µs versus 36–69 µs for
+the factorized and sparse cases. On this small fixture, fold once when
+storage permits repeated dense application. This timing does not resolve
+model selection for an instrument.
+
+#### WP44 on CUDA
+
+The [inverse sweep](../benchmarks/results/wp44-cuda.csv) applies a CPU fit
+with a benchmark-only CUDA implementation of channel scatter, two-sided
+products, sparse gather and residual action. It tests the same 24 fits and
+dense control per precision on independent inputs and both 48-step feedback
+trajectories. Transfers for the simulated host loop are outside the action
+timer. Clipping counts matched and all three optical metrics agreed within
+the test tolerance. The error column is the maximum difference from the CPU
+action divided by the product of the dense inverse Frobenius norm and input
+norm. Agreement with a fitted action does not remove its approximation error.
+Dense application took 10.73 and 13.75 µs in Float32 and Float64. Compressed
+actions took 78–286 µs. Retain the dense reference for this fixture.
