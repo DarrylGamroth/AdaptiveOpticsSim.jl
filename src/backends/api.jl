@@ -1,7 +1,7 @@
 export CPUBackend, CUDABackend, AMDGPUBackend, MetalBackend
 export AbstractArrayBackend, backend, compute_device
 
-public with_measured_ffts, with_fft_tuning
+public with_measured_ffts, with_fft_tuning, prepare_fft_graph
 
 """
     Backends.with_fft_tuning(f, CUDABackend(); cache_path=nothing)
@@ -21,6 +21,30 @@ Use one writer per file and join child tasks before leaving the scope.
 Malformed files raise an error. Without a path each preparation tunes anew.
 """
 function with_fft_tuning end
+
+"""
+    Backends.prepare_fft_graph(build, replay!, validate, CUDABackend();
+        reset! = identity, cache_path=nothing, graph_key="")
+
+Choose FFT layouts by timing complete CUDA graph replays. Each `build()`
+must prepare and capture the same workload with independent mutable storage,
+returning an owner that keeps all graph resources alive. The result is a
+freshly built owner. Trial replays never run on it.
+
+`replay!(owner)` must launch one complete graph and wait for completion on
+its execution stream. Use deterministic, repeatable graphs or supply a
+synchronous `reset!(owner)` to restore inputs, state and RNG before each
+replay, outside timing. `validate(owner)` must return true for a correct
+result against an independent reference. Never bind live state or external
+side effects to a trial.
+
+With a trusted single-writer `cache_path`, supply a stable, nonempty
+`graph_key` identifying topology, configuration and input regime. Change it
+when these change. Matching hits skip trials and validation. Use a separate
+key for each workload. For K distinct FFT keys the search compares up to
+K + 2 configurations. Budget for concurrent trial graphs and their scratch.
+"""
+function prepare_fft_graph end
 
 public AbstractComputeDevice, HostComputeDevice, AcceleratorComputeDevice
 public compute_device_backend, compute_device_identifier

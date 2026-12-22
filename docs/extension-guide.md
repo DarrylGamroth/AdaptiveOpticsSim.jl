@@ -478,6 +478,53 @@ file. A failed callback does not publish its choices. Invalid headers,
 duplicate keys and unknown layouts raise errors. Avoid overlapping writer
 scopes. Independent writers may lose each other's additions.
 
+#### Choosing layouts by complete CUDA graph replay
+
+Use `Backends.prepare_fft_graph` when the time for a complete frame guides
+layout selection. This is an alternative preparation entry point. Keep
+the existing per-operator scope for workloads that cannot be replayed
+safely. For a prepared algorithm graph with a deterministic optical
+train and a CPU reference named `expected`, use
+
+```julia
+using AdaptiveOpticsSim, AdaptiveOpticsSim.AlgorithmGraphs
+import CUDA
+
+function prepare_relay(build, expected, cache_dir)
+    valid(graph) = isapprox(Array(graph_output(graph, Val(:field))), expected;
+        rtol=2e-12)  # ComplexF64
+    return Backends.prepare_fft_graph(build, step_graph!, valid, Backends.CUDABackend();
+        reset! = reset_graph!, graph_key="relay-45m-64-f64/v1",
+        cache_path=joinpath(cache_dir, "fft.tsv"))
+end
+```
+
+Each `build()` prepares and captures the same graph on fresh mutable
+storage. Keep its plans, arrays and execution context alive in the returned
+owner. Join child tasks before returning. Use the same representative
+inputs every time. The replay callback must wait for completion on the
+correct stream, as `step_graph!` does. Supply a synchronous reset for
+stateful graphs, including RNGs and mutable boundary inputs, or omit it
+for idempotent graphs. Keep live controllers, devices with external
+effects and unrecoverable state out of trials.
+
+AOS alternates 21 synchronized samples per candidate after warming both
+graphs. Reset and output validation are outside timing. The lower median
+wins, with ties retaining the incumbent. All uses of the same operator
+key share a choice. With one or two keys, the search covers every
+combination. With more keys, it compares all native and all transposed,
+then tries flipping each key once from the current winner. This can miss
+interactions. Budget for multiple captures, simultaneous graph owners,
+and transposed scratch. The result is a fresh build with no trial steps.
+
+Use a unique versioned graph key for each topology, precision, geometry,
+input regime and execution policy. AOS compares the set of FFT keys and
+cannot infer changes such as different non-FFT kernels or repeated uses of
+one key. A hit builds once and skips validation and search. A miss replaces
+only this graph's entries after a successful final build. Operator entries
+stay separate. See the [replay measurements](backend-validation-guide.md#whole-graph-cuda-fft-tuning)
+and [executable example](../benchmarks/cuda/graph_fft.jl).
+
 ### Using profiles to choose defaults
 
 Start with an end-to-end baseline and a specific hypothesis. Separate
