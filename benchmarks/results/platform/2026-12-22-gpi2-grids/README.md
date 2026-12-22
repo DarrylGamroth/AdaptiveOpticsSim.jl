@@ -5,6 +5,11 @@ compares zero padding in the production GPI2 graph. Only a disposable
 source snapshot changes. The instrument, calibration and AOS defaults
 remain unchanged.
 
+The [closed-loop follow-up](../2026-12-22-gpi2-loop/README.md) checks
+the calibration and controller implications. The shared setup now
+derives the readout from the detector geometry and accepts an optional
+third argument pointing to an instrument project file.
+
 ## Complete frames
 
 | Grid | CPU | CUDA default | CUDA fused cuFFT | CUDA tuned |
