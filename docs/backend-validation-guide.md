@@ -2904,15 +2904,16 @@ The 64-actuator mirror sees 16 signed exposures with duplicate frequencies
 and rank six. Both precisions restored all physical buffers after success,
 interruption and clipping. Held-out signed predictions matched the independent
 batch pseudoinverse. Median preparation and acquisition were 312 and 808 µs
-for Float32, 463 and 1,907 µs for Float64. The device path uses batch SVD.
-It rejects the CPU panel option and retains the full command matrix.
+for Float32, 463 and 1,907 µs for Float64. AOC 7d05fe3 used batch SVD on
+the device and retained the full command matrix.
 
 [Campaign measurements](../benchmarks/results/wp35-cuda.csv) include three
 synchronized samples per phase for three increasing sizes. At 4,096 × 256
 Float64 the commands retained 8 MiB and factors 557,056 bytes. Setup allocated
 34,670,760 device bytes cumulatively. Median preparation took 36.30 ms and
-streaming acquisition took 22.83 ms. These results do not demonstrate bounded
-device command storage. Use CPU panels when that constraint matters.
+streaming acquisition took 22.83 ms. See the
+[device panel replay](#wp35-device-panel-validation) for the later
+memory comparison.
 
 #### WP36 on CUDA
 
@@ -2944,3 +2945,49 @@ action divided by the product of the dense inverse Frobenius norm and input
 norm. Agreement with a fitted action does not remove its approximation error.
 Dense application took 10.73 and 13.75 µs in Float32 and Float64. Compressed
 actions took 78–286 µs. Retain the dense reference for this fixture.
+
+#### WP35 device panel validation
+
+Repeat the calibration replay above on Linux with AOS a50517bc plus this
+benchmark and [AOC 137c532](https://github.com/DarrylGamroth/AdaptiveOpticsCalibration/commit/137c532e90d32c849be31054bc8a3ad2c5c02f85).
+The [campaign CSV](../benchmarks/results/wp35-device-panels.csv) combines
+the two spatial files, Float32 first. Zero rows selects batch SVD. Positive
+rows select device sampling and host panel QR. For each of three sizes the
+reader uses 32 outputs, rank cap 16, relative cutoff 1e-4 and seed 35.
+The error compares the recovered response on a new command with the truth
+restricted to the retained directions. The small signed mirror case checks
+against a separate batch pseudoinverse.
+
+Each stage has three synchronized timing samples and separate memory calls.
+Peak bytes measure growth in used memory in the active CUDA pool above its
+synchronized baseline after garbage collection. They exclude borrowed
+inputs, cached reservations and allocations outside the pool. RSS is the
+whole process high-water mark reset for each stage, including Julia, CUDA
+and earlier retained pages. Use cumulative allocation columns to distinguish
+small changes masked by that baseline. Commands and factors count retained
+array payloads beyond the supplied probe geometry and nominal map.
+
+On 2026-12-22 the RTX 3080 replay passed 10,490 checks with Julia 1.13.5,
+CUDA.jl 6.6.0 and KernelAbstractions 0.10.9. The simulated mirror retained
+rank six and restored its buffers after interruption and clipping with
+both batch and 13-row panels. Across 18 campaigns the largest relative
+prediction errors were 2.59 × 10⁻⁶ in Float32 and 6.15 × 10⁻¹⁵ in Float64.
+
+| 4,096 × 256 | Rows | Setup peak (MiB) | Setup median (ms) | Acquisition median (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Float32 | Batch | 16.53 | 15.05 | 18.02 |
+| Float32 | 256 | 0.52 | 25.14 | 19.97 |
+| Float64 | Batch | 33.06 | 36.38 | 23.02 |
+| Float64 | 256 | 1.03 | 27.01 | 29.11 |
+
+For all panel cases, incremental setup peak equalled one panel plus the
+two retained factors. At 256 rows in Float64 the two passes transferred
+16 MiB of samples to the host and returned 557,056 bytes of factors.
+Cumulative setup allocations on the host rose from 0.22 to 7.79 MB.
+The plan no longer held 8 MiB of commands. Acquisition regenerated commands
+on the device and used 574,212 additional bytes versus 541,444 for batch.
+
+Choose panels explicitly in AOC when device memory matters. Allow room
+for batch fallback at ambiguous singular boundaries. The AOS public
+acquisition default stays unchanged. These runs exercise simulated probes
+and do not establish physical mirror accuracy or instrument stability.

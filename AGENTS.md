@@ -293,3 +293,6 @@
   and noise budgets first. Compare with the nominal and dense operators.
 - Qualify a compressed inverse on paired disturbances and noise. Include
   clipping and spatial contrast. Retain the dense inverse as fallback.
+- Compare device spatial panels with batch commands and held-out predictions.
+  Record peak CUDA pool growth separately from cumulative allocation and
+  distinguish host factorization from device sampling and acquisition.
