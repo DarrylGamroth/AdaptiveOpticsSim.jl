@@ -130,12 +130,38 @@ end
 
 # Only the illuminated columns need a first-axis FFT. The second axis and
 # the inverse still cover the full grid. Keep the 2-D plan for LGS convolution.
-_pyramid_column_fft(field, width) = nothing
-function _pyramid_column_fft(field::Matrix{<:Union{ComplexF32,ComplexF64}}, width)
+_pyramid_column_fft(field, width, mask) = nothing
+function _pyramid_column_fft(field::Matrix{<:Union{ComplexF32,ComplexF64}}, width, mask)
     active = div(size(field, 2) - width, 2) .+ (1:width)
     first_axis = plan_repeated_fft_backend!(view(field, :, active), (1,))
     second_axis = plan_repeated_fft_backend!(field, (2,))
-    return (; active, first_axis, second_axis)
+    tiles = _pyramid_axis_tiles(field, mask)
+    return (; active, first_axis, second_axis, tiles)
+end
+
+# A full sensor also needs the original axis plans to publish focal diagnostics.
+const _PYRAMID_TILE_WIDTH = 32
+
+_pyramid_axis_tiles(field, mask) = nothing
+function _pyramid_axis_tiles(field, ::Transpose)
+    tile = similar(field, size(field, 1), _PYRAMID_TILE_WIDTH)
+    forward = plan_repeated_fft_backend!(tile, (1,))
+    backward = plan_repeated_bfft_backend!(tile, (1,))
+    scale = pyramid_bfft_amplitude_scale(real(eltype(field)), size(field, 1))
+    finish = scale * plan_repeated_bfft_backend!(field, (1,))
+    return (; tile, forward, backward, finish)
+end
+
+# Store the sampled transmission once in the order consumed by the tile.
+# The optical mask still presents logical (fx, fy) indices to every caller.
+_pyramid_cpu_mask(storage, centered, width) = storage
+function _pyramid_cpu_mask(storage::Matrix{ComplexF32}, centered, width)
+    n = size(storage, 1)
+    if centered && 2width <= n && 512 <= n <= 2048 && iszero(n % _PYRAMID_TILE_WIDTH) &&
+            _native_fftw() && FFTW.get_num_threads() == 1
+        return transpose(storage)
+    end
+    return storage
 end
 
 # Keep the logical (fx, fy) axes even when an FFT backend stores (fy, fx).
@@ -437,7 +463,7 @@ function _prepare_pyramid(product, tel::Telescope, source, previous;
     phase_size = (resolution, field_input ? 0 : resolution)
     batch = _prepare_pyramid_modulation_batch(execution_style(storage), storage,
         phase_mask, modulation_data, modulation_propagation_strategy, phase_size)
-    mask = _pyramid_mask_layout(batch, storage)
+    mask = _pyramid_cpu_mask(_pyramid_mask_layout(batch, storage), psf_centering, resolution)
     if isnothing(geometry)
         phasor = Optics._fraunhofer_centering_phases(storage, pad)
         _build_pyramid_mask!(execution_style(mask), mask, plan, resolution)
@@ -446,7 +472,7 @@ function _prepare_pyramid(product, tel::Telescope, source, previous;
         # A new plan may require its own bound mask even when the
         # logical orientation and physical faces are unchanged.
         if mask !== geometry.pyramid_mask
-            mask = _pyramid_mask_storage(batch, storage)
+            mask = _pyramid_cpu_mask(_pyramid_mask_storage(batch, storage), psf_centering, resolution)
             _build_pyramid_mask!(execution_style(mask), mask, plan, resolution)
         end
     end
@@ -470,7 +496,7 @@ function _pyramid_geometry(previous::PyramidOpticalFrontEnd, plan, resolution, p
     return (; ws.pyramid_mask, ws.phasor)
 end
 
-function _pyramid_point_storage(prototype, plan, resolution, phase_size;
+function _pyramid_point_storage(prototype, plan, resolution, phase_size, mask;
         reuse_spectrum=false)
     field = similar(prototype, phase_size)
     focal_field = similar(prototype)
@@ -478,7 +504,7 @@ function _pyramid_point_storage(prototype, plan, resolution, phase_size;
     fft_plan = _plan_resizable_fft!(plan_repeated_fft_backend!, focal_field)
     ifft_plan = _plan_resizable_fft!(plan_repeated_ifft_backend!, pupil_field)
     column_fft = plan.phase_mask.psf_centering && resolution < size(focal_field, 1) ?
-        _pyramid_column_fft(focal_field, resolution) : nothing
+        _pyramid_column_fft(focal_field, resolution, mask) : nothing
     return (; field, focal_field, pupil_field, fft_plan, ifft_plan, column_fft)
 end
 
@@ -491,7 +517,7 @@ function _pyramid_workspace(::Type{PyramidOpticalFrontEnd}, plan, prototype, pha
     # uncentered shift and full sensor diagnostics need distinct planes.
     reuse_spectrum = _reuse_pyramid_spectrum(prototype, plan.phase_mask.psf_centering)
     points = _pyramid_has_batches(batch) ? nothing :
-        _pyramid_point_storage(prototype, plan, first(phase_size), phase_size;
+        _pyramid_point_storage(prototype, plan, first(phase_size), phase_size, mask;
             reuse_spectrum)
     return PyramidRateWorkspace(points, mask, phasor, intensity, batch)
 end
@@ -499,7 +525,7 @@ end
 function _pyramid_workspace(::Type{PyramidWFS}, plan, prototype, phase_size,
         mask, phasor, intensity, batch)
     pad = size(prototype, 1)
-    points = _pyramid_point_storage(prototype, plan, first(phase_size), size(prototype))
+    points = _pyramid_point_storage(prototype, plan, first(phase_size), size(prototype), mask)
     return PyramidPropagationWorkspace(points.field, points.focal_field, points.pupil_field,
         mask, phasor, intensity, similar(intensity), similar(intensity),
         similar(intensity, pad, pad, 1), points.fft_plan, points.ifft_plan, points.column_fft,
@@ -534,6 +560,12 @@ end
         source)
 end
 
+# Resizing retains the concrete layout of this workspace. An incomplete
+# final batch uses the original full transforms instead.
+_resize_pyramid_mask(batch, field, mask) = _pyramid_mask_storage(batch, field)
+_resize_pyramid_mask(::NoPyramidModulationBatchWorkspace, field::Matrix, ::Transpose) =
+    transpose(similar(field))
+
 function ensure_pyramid_buffers!(wfs::PyramidWFS, pad::Int, pupil::PupilFunction)
     propagation = pyramid_propagation_workspace(wfs)
     acquisition = pyramid_acquisition_products(wfs)
@@ -546,8 +578,8 @@ function ensure_pyramid_buffers!(wfs::PyramidWFS, pad::Int, pupil::PupilFunction
         propagation.field = field
         propagation.focal_field = similar(propagation.focal_field, pad, pad)
         propagation.pupil_field = similar(propagation.pupil_field, pad, pad)
-        propagation.pyramid_mask = _pyramid_mask_storage(
-            batch, propagation.field)
+        propagation.pyramid_mask = _resize_pyramid_mask(
+            batch, propagation.field, propagation.pyramid_mask)
         propagation.phasor = Optics._fraunhofer_centering_phases(propagation.field, pad)
         propagation.intensity = similar(propagation.intensity, pad, pad)
         propagation.temp = similar(propagation.temp, pad, pad)
@@ -560,7 +592,7 @@ function ensure_pyramid_buffers!(wfs::PyramidWFS, pad::Int, pupil::PupilFunction
             propagation.pupil_field)
         if !isnothing(propagation.column_fft)
             propagation.column_fft = _pyramid_column_fft(
-                propagation.focal_field, _pupil_resolution(pupil))
+                propagation.focal_field, _pupil_resolution(pupil), propagation.pyramid_mask)
         end
         propagation.modulation_batch = batch
         propagation.lgs_kernel_fft = similar(propagation.focal_field,

@@ -74,7 +74,7 @@ end
 
 _pyramid_fft_pupil(::AcceleratorStyle, scratch, active, incident) = incident
 
-function _pyramid_forward!(ws, incident, active, centered, cleared=false)
+function _pyramid_input!(ws, incident, active, centered, cleared)
     points = _pyramid_point_storage(ws)
     style = execution_style(points.focal_field)
     if points.focal_field === points.pupil_field
@@ -88,6 +88,12 @@ function _pyramid_forward!(ws, incident, active, centered, cleared=false)
         pupil = _pyramid_fft_pupil(style, points.pupil_field, active, incident)
         _prepare_focal_fft_input!(points.focal_field, pupil, active, ws.phasor, centered)
     end
+    return points.focal_field
+end
+
+function _pyramid_forward!(ws, incident, active, centered, cleared=false)
+    points = _pyramid_point_storage(ws)
+    _pyramid_input!(ws, incident, active, centered, cleared)
     columns = points.column_fft
     if !isnothing(columns) && columns.active == active
         execute_fft_plan!(view(points.focal_field, :, active), columns.first_axis)
@@ -118,6 +124,36 @@ function _accumulate_pyramid_inverse!(out::Matrix{T}, field::Matrix{Complex{T}},
     return out
 end
 
+# Gather 32 x frequencies at a time, with y contiguous for FFTW. Keep
+# the two y transforms and multiplication together. Groups of eight y
+# samples avoid conflicts between power-of-two column strides.
+function _pyramid_masked_axis!(dest, src, mask, columns)
+    (; active, tiles) = columns
+    (; tile, forward, backward) = tiles
+    n = size(src, 1)
+    width = _PYRAMID_TILE_WIDTH
+    @inbounds for offset in 0:width:(n - 1)
+        fill!(tile, zero(eltype(tile)))
+        for y in first(active):16:last(active), k in 1:width
+            @simd for j in y:min(y + 15, last(active))
+                tile[j, k] = src[offset + k, j]
+            end
+        end
+        execute_fft_plan!(tile, forward)
+        @simd for i in eachindex(tile)
+            tile[i] *= mask[offset * n + i]
+        end
+        execute_fft_plan!(tile, backward)
+        # This batch has consumed every input it overwrites when dest === src.
+        for y in 1:8:n, k in 1:width
+            @simd for j in y:(y + 7)
+                dest[offset + k, j] = tile[j, k]
+            end
+        end
+    end
+    return dest
+end
+
 # For each weighted pupil Eₖ, propagate through the focal mask M.
 # I = Σₖ |ifft(M .* fft(Eₖ))|². Centering is handled in _pyramid_forward!
 # or with an explicit shift of the spectrum. Only intensities add here.
@@ -131,6 +167,17 @@ function _pyramid_points!(incident::F, out, front_end, resolution, modulation) w
     # is dead after detection. Clear it there for the next tilt, but always
     # initialize the first tilt independently of prior calls and failures.
     reuse = points.pupil_field === points.focal_field
+    columns = points.column_fft
+    if !isnothing(columns) && !isnothing(columns.tiles) && columns.active == active &&
+            iszero(size(points.focal_field, 1) % _PYRAMID_TILE_WIDTH)
+        for point in 1:modulation_point_count(modulation)
+            field = _pyramid_input!(ws, incident(point), active, centered, reuse && point > 1)
+            execute_fft_plan!(view(field, :, active), columns.first_axis)
+            _pyramid_masked_axis!(points.pupil_field, field, parent(ws.pyramid_mask), columns)
+            _accumulate_pyramid_inverse!(out, points.pupil_field, columns.tiles.finish, reuse)
+        end
+        return out
+    end
     for point in 1:modulation_point_count(modulation)
         spectrum = _pyramid_forward!(ws, incident(point), active, centered, reuse && point > 1)
         if centered

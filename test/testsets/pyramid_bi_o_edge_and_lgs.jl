@@ -479,7 +479,8 @@ check_sodium_layer_profile_wfs(CPUBackend(), Float64)
 @testset "Pyramid active columns preserve the full sampled spectrum" begin
     W = WavefrontSensors
     for T in (Float32, Float64), (width, padding, centered) in
-            ((9, 2, true), (12, 3, true), (9, 1, true), (8, 2, false))
+            ((9, 2, true), (12, 3, true), (9, 1, true), (8, 2, false),
+                (128, 4, true), (127, 4, true))
         tel = Telescope(; resolution=width, diameter=T(8), T)
         pupil = PupilFunction(tel; T)
         src = Source(; band=:custom, wavelength=T(750e-9), photon_irradiance=T(10), T)
@@ -492,6 +493,10 @@ check_sodium_layer_profile_wfs(CPUBackend(), Float64)
         active = div(n - width, 2) .+ (1:width)
         @test length(ws.phasor) == 2n - 1
         @test !isnothing(ws.column_fft) == (centered && padding > 1)
+        if !isnothing(ws.column_fft)
+            tiled = T === Float32 && n == 512 && Backends._native_fftw()
+            @test !isnothing(ws.column_fft.tiles) == tiled
+        end
         # A full transform detects stale padding, missing edge columns and
         # centering a cropped pupil about the wrong sample.
         padded = zeros(ComplexF64, n, n)
@@ -513,6 +518,23 @@ check_sodium_layer_profile_wfs(CPUBackend(), Float64)
         @test ws.pupil_field ≈ expected rtol=tol
         @test result ≈ abs2.(expected) rtol=tol
         @test sum(Float64, result) ≈ sum(abs2, expected) rtol=tol
+        # A rate-only front end overwrites the spectrum in place. Poison
+        # both the reused plane and the output before each new exposure.
+        if n == 512 && T === Float32
+            front = W._prepare_pyramid(PyramidOpticalFrontEnd, tel, nothing, nothing;
+                pupil_samples=width, diffraction_padding=padding, modulation=0,
+                phase_mask_rotation_rad=0.23, T)
+            rate = pyramid_propagation_workspace(front)
+            @test rate.points.focal_field === rate.points.pupil_field
+            for factor in (1, 2)
+                fill!(rate.points.focal_field, ComplexF32(NaN))
+                fill!(rate.intensity, NaN32)
+                field.values .*= factor
+                measured = W._pyramid_native_rate!(front, field,
+                    Backends.launch_kernel!, Backends.execute_fft_plan!)
+                @test measured ≈ factor^2 .* abs2.(expected) rtol=tol
+            end
+        end
     end
 end
 
