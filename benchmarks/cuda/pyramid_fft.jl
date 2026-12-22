@@ -37,10 +37,10 @@ function compare(T, n, points, path)
     @test CUDA.@allocated(step!(graph)) == 0
     graph_batch = WavefrontSensors.pyramid_propagation_workspace(graph.sensor).modulation_batch
     storage = WavefrontSensors._pyramid_fft_storage(graph_batch.fft_workspace)
-    graph_layout = storage.callbacks !== :none ? :fused : storage.layout
-    trials = (forced(false), forced(true), forced(Provider.PackedForwardPyramidFFT()), hit)
+    graph_layout = storage.callbacks === :none ? storage.layout : storage.callbacks
+    trials = (forced(false), forced(true), forced(Provider.PackedColumns), hit)
     if Provider._supports_mask_store(key)
-        fused = forced(Provider.PackedForwardPyramidFFT(true))
+        fused = forced(Provider.FusedMask)
         ws = WavefrontSensors.pyramid_propagation_workspace(fused.sensor)
         @test WavefrontSensors._pyramid_batch_storage(ws.modulation_batch).callbacks !== :none
         trials = (trials..., fused)
@@ -57,6 +57,7 @@ mktempdir() do dir
     for T in (Float32, Float64), (n, points) in ((16, 4), (32, 4), (64, 8), (128, 12))
         compare(T, n, points, joinpath(dir, "choices"))
     end
+    compare(Float32, 160, 8, joinpath(dir, "choices"))
     compare(Float32, 192, 16, joinpath(dir, "choices"))
     compare(Float32, 240, 24, joinpath(dir, "choices"))
 end

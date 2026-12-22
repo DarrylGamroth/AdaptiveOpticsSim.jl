@@ -15,17 +15,34 @@ end
 # Pyramid modulation supports packed layouts, including in graph keys.
 const _FFTLayout = Union{Bool,PackedForwardPyramidFFT}
 const _LayoutMap = Dict{String,_FFTLayout}
-_supports_mask_store(key) = startswith(key, "pyramid-store-v3-")
+_supports_endpoints(key) = startswith(key, "pyramid-store-v4-")
+_supports_mask_store(key) = _supports_endpoints(key) || startswith(key, "pyramid-store-v3-")
 _supports_packing(key) = _supports_mask_store(key) || startswith(key, "pyramid-padded-v2-")
 _layout_name(axes::Bool) = axes ? "axes" : "native"
-_layout_name(p::PackedForwardPyramidFFT) = p.fuse_mask ? "fused" : "packed"
+function _layout_name(p::PackedForwardPyramidFFT)
+    p == PackedColumns && return "packed"
+    p == FusedMask && return "fused"
+    p == FusedMaskLoad && return "fused-load"
+    p == FusedMaskIntensity && return "fused-intensity"
+    return "fused-endpoints"
+end
+
+# Use the same search space for synthetic operator timing, captured graph
+# replay and cache validation. Old mask-only keys remain readable.
+function _packed_layouts(key)
+    _supports_endpoints(key) && return instances(PackedForwardPyramidFFT)
+    _supports_mask_store(key) && return (PackedColumns, FusedMask)
+    _supports_packing(key) && return (PackedColumns,)
+    return ()
+end
 
 function _read_layout(key, value)
     value == "axes" && return true
     value == "native" && return false
     operator = startswith(key, "graph-") ? last(split(key, '|'; limit=3)) : key
-    value == "fused" && _supports_mask_store(operator) && return PackedForwardPyramidFFT(true)
-    value == "packed" && _supports_packing(operator) && return PackedForwardPyramidFFT()
+    for layout in _packed_layouts(operator)
+        value == _layout_name(layout) && return layout
+    end
     throw(ArgumentError("invalid CUDA strategy"))
 end
 

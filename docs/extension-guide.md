@@ -448,23 +448,25 @@ no additional FFT work area. Its transposed mask stays bound for the
 lifetime of the workspace. Ineligible plans and changes of mask storage
 use the separate multiplication kernel. The only untuned request for
 fusion is the qualified 960², 240² pupil, 24-point packed policy.
-On the measured SM 8.6 device profile with 5 MiB L2, that policy also
-evaluates the weighted pupil, separable tilt and centering phase as
+This default applies on the measured SM 8.6 device profile with 5 MiB L2.
+
+For any eligible padded grid, tuning compares the mask alone, mask
+with pupil load, mask with intensity store, and all three callbacks.
+The load evaluates the weighted pupil, separable tilt and centering phase as
 cuFFT loads the first axis. A stream-ordered kernel binds the current
 field and tilt range through a 64-byte device table. Unsupported input
 representations still use explicit modulation.
 
-For that profile, the fused layout at 960² × 24 (240² pupil) and
-768² × 16 (192² pupil, tuning only) stores normalized intensity during
-the inverse FFT. The reduction still sums points in order. The inverse
+The store computes normalized intensity during the inverse FFT.
+The reduction still sums points in order. This strategy
 needs a separate Float32 stack to avoid overwriting live complex inputs,
-adding 84.375 MiB and 36 MiB respectively. Each callback can fall back
+adding 4 × side² × batch bytes (84.375 MiB at 960² × 24). Each callback can fall back
 to its separate operation if planning fails. The prepared context keeps
 the plan and the bound buffers alive through replay.
 
 The Pyramid key includes the pupil width and total modulation point count
 alongside the device and actual stack shape. Older Pyramid decisions miss
-once. Older readers may reject `packed` or `fused` entries, so use separate
+once. Older readers may reject new callback entries, so use separate
 files when alternating software versions. Untuned preparation retains
 the measured defaults. See the [Pyramid benchmark](backend-validation-guide.md#cuda-pyramid-modulation).
 
@@ -565,8 +567,8 @@ exhaustive coverage ranks candidates using noisy measurements. Budget
 for simultaneous graph owners and transposed scratch.
 
 After the binary search each distinct padded Pyramid key gets a packed
-trial, followed by a fused packed trial when eligible. Both substitutions
-use the current best graph.
+trial, followed by the four callback combinations when eligible.
+Each substitution uses the current best graph.
 A win carries forward to the next trial. This greedy pass can miss
 improvements that require packing several keys together. The existing
 YAML graph tuning workflow uses the same search and cache automatically

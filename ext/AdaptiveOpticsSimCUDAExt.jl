@@ -43,10 +43,13 @@ function Optics._optical_train_cache(
 end
 
 struct TransposedPyramidFFT end
-struct PackedForwardPyramidFFT
-    fuse_mask::Bool
+@enum PackedForwardPyramidFFT begin
+    PackedColumns
+    FusedMask
+    FusedMaskLoad
+    FusedMaskIntensity
+    FusedMaskEndpoints
 end
-PackedForwardPyramidFFT() = PackedForwardPyramidFFT(false)
 
 function WavefrontSensors._pyramid_batch_policy(
         style::Backends.AcceleratorStyle{CUDA.CUDABackend},
@@ -62,7 +65,7 @@ function _pyramid_preference(style, facts, side, points, width=side)
     default = WavefrontSensors._default_pyramid_policy(style)
     _sm86_5mib(facts) || return default
     if (side, width, points) == (960, 240, 24)
-        return (; default..., fft=PackedForwardPyramidFFT(true), reason=:packed_forward)
+        return (; default..., fft=FusedMaskEndpoints, reason=:packed_forward)
     elseif (side, points) in ((2880, 192), (3072, 256))
         fft = side == 2880 ? TransposedPyramidFFT() : style
         return (; limit=16, budget=1536 * 1024^2, fft, reason=:fine_grid)

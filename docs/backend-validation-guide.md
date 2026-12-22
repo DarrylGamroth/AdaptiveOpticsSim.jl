@@ -2791,12 +2791,33 @@ and 2.695 ms fused.
 
 The [cuFFT store callback](https://docs.nvidia.com/cuda/cufft/index.html#cufft-callback-routines)
 multiplies each output of the second forward axis by the transposed
-complex mask. The inverse remains separate. Skipping a complex read and
+complex mask. The mask-only case uses a separate inverse. Skipping a complex read and
 write per sample removes 2 × 960² × 24 × 8 bytes (337.5 MiB) of logical
 stack traffic. This excludes mask reads and does not measure physical
 DRAM traffic. A 256² synthetic batch took 52.22 µs fused versus 51.20 µs
 packed across 101 alternating CUDA event trials. Smaller sides remain
 outside the fusion search.
+
+For #439 the Float32 cases in `benchmarks/cuda/pyramid_fft.jl`
+used instrument-independent synthetic pupils on CPUs 8–15 and an
+RTX 3080 with Julia 1.13.5 and CUDA.jl 6.6.0. Each column reports
+median synchronized photon-rate replay in µs over 33 rotating rounds.
+All graph winners combined load, mask and intensity. The operator
+tuner chose mask and intensity at 768² and all three elsewhere.
+Maximum relative error against CPU was below 3.17 × 10⁻⁷. Warmed
+graph hits allocated zero measured host and device bytes.
+
+| Side | Pupil | Points | Native | Mask only | Operator hit | Graph hit |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 640 | 160 | 8 | 521.33 | 436.29 | 402.19 | 401.41 |
+| 768 | 192 | 16 | 1419.43 | 1182.53 | 1134.59 | 1119.00 |
+| 960 | 240 | 24 | 3303.00 | 2710.48 | 2457.06 | 2448.64 |
+
+Graph search took 7.03, 1.93 and 2.60 seconds respectively, including
+compilation effects. Cached preparation took 0.20, 0.20 and 0.23 seconds.
+These times exclude the rest of the instrument. Use
+`benchmarks/cuda/pyramid_endpoints.jl` to isolate the callbacks
+and repeat the search on the intended device.
 
 The [three-layout results](../benchmarks/results/cuda-pyramid-packed.csv)
 cover ten captured photon-rate cases on the RTX 3080, Julia 1.13.5,

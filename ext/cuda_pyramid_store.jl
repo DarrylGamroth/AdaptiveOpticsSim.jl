@@ -108,12 +108,7 @@ end
 
 # The first axis only needs the active rows. Compute the tilt and centering
 # product as cuFFT loads them, preserving the two incident-field conventions.
-_prefer_pyramid_load(stack, width) =
-    (size(stack, 1), width, size(stack, 3)) == (960, 240, 24) &&
-    _sm86_5mib(_device_facts(stack))
-
 function _pyramid_load(stack, width)
-    _prefer_pyramid_load(stack, width) || return nothing
     n, _, count = size(stack)
     offset = div(n - width, 2)
     source = """
@@ -170,12 +165,7 @@ _pyramid_load_input(input::NamedTuple{(:amplitude, :phase, :scale),
     <:Tuple{CuMatrix{Float32},CuMatrix{ComplexF32},Float32}}) =
     (input.phase, input.amplitude, input.scale)
 
-_prefer_pyramid_intensity(stack, width) =
-    (size(stack, 1), width, size(stack, 3)) in ((960, 240, 24), (768, 192, 16)) &&
-    _sm86_5mib(_device_facts(stack))
-
-function _pyramid_intensity_store(stack, width)
-    _prefer_pyramid_intensity(stack, width) || return nothing
+function _pyramid_intensity_store(stack)
     n, _, count = size(stack)
     scale = WavefrontSensors.pyramid_bfft_amplitude_scale(Float32, n)
     # Each thread owns one real intensity. Keep the point reduction ordered
