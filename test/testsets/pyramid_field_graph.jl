@@ -153,3 +153,33 @@ end
         @test sum(graph_output(graph, Val(:rate))) ≈ 36f0 rtol=1f-5
     end
 end
+
+@testset "Centered CPU rate propagation reuses the padded plane" begin
+    for T in (Float32, Float64), centered in (true, false)
+        n = 12
+        opd = T[1e-8 * (2i - j) for i in 1:n, j in 1:n]
+        graph = pyramid_field_graph(opd, :opd; T, psf_centering=centered)
+        owner = prepared_graph_node(graph, Val(:pyramid))
+        points = owner.prepared.workspace.points
+        @test (points.focal_field === points.pupil_field) == centered
+        # The camera sensor retains distinct diagnostic planes. Compare
+        # the same physical tilts with the graph's rate-only workspace.
+        telescope = Telescope(; resolution=n, diameter=T(2), T)
+        sensor = PyramidWFS(telescope; pupil_samples=n, modulation=2,
+            modulation_points=4, diffraction_padding=2, psf_centering=centered, T)
+        reference = WavefrontSensors.pyramid_propagation_workspace(sensor)
+        @test reference.focal_field !== reference.pupil_field
+        pupil = owner.prepared.input
+        source = owner.prepared.front_end.source
+        for factor in (one(T), T(-0.5))
+            opd .*= factor
+            WavefrontSensors.pyramid_intensity_core!(reference.intensity, sensor, pupil, source)
+            fill!(points.focal_field, Complex{T}(NaN))
+            fill!(points.pupil_field, Complex{T}(NaN))
+            fill!(owner.prepared.workspace.intensity, T(NaN))
+            step_graph!(graph)
+            @test owner.prepared.workspace.intensity ≈ reference.intensity rtol=100eps(T)
+        end
+        @test pyramid_field_graph_allocation(graph) == 0
+    end
+end

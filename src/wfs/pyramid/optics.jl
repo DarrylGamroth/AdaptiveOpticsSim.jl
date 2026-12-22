@@ -77,8 +77,17 @@ _pyramid_fft_pupil(::AcceleratorStyle, scratch, active, incident) = incident
 function _pyramid_forward!(ws, incident, active, centered)
     points = _pyramid_point_storage(ws)
     style = execution_style(points.focal_field)
-    pupil = _pyramid_fft_pupil(style, points.pupil_field, active, incident)
-    _prepare_focal_fft_input!(points.focal_field, pupil, active, ws.phasor, centered)
+    if points.focal_field === points.pupil_field
+        # Clear the previous inverse before materializing the weighted pupil.
+        # Clearing after modulation would also erase the active samples.
+        fill!(points.focal_field, zero(eltype(points.focal_field)))
+        pupil = _pyramid_fft_pupil(style, points.pupil_field, active, incident)
+        center = view(Optics._CenteringPhasor(ws.phasor), active, active)
+        @. pupil *= center
+    else
+        pupil = _pyramid_fft_pupil(style, points.pupil_field, active, incident)
+        _prepare_focal_fft_input!(points.focal_field, pupil, active, ws.phasor, centered)
+    end
     columns = points.column_fft
     if !isnothing(columns) && columns.active == active
         execute_fft_plan!(view(points.focal_field, :, active), columns.first_axis)

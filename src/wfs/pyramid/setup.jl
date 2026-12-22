@@ -183,7 +183,7 @@ end
 
 # A fixed, single-source rate product cannot acquire a camera frame, render
 # an asterism or convolve an LGS. Only pointwise propagation needs the
-# three single-plane buffers and their FFT plans.
+# single-plane buffers and their FFT plans.
 struct PyramidRateWorkspace{P,M,V,R,B}
     points::P
     pyramid_mask::M
@@ -470,10 +470,11 @@ function _pyramid_geometry(previous::PyramidOpticalFrontEnd, plan, resolution, p
     return (; ws.pyramid_mask, ws.phasor)
 end
 
-function _pyramid_point_storage(prototype, plan, resolution, phase_size)
+function _pyramid_point_storage(prototype, plan, resolution, phase_size;
+        reuse_spectrum=false)
     field = similar(prototype, phase_size)
     focal_field = similar(prototype)
-    pupil_field = similar(prototype)
+    pupil_field = reuse_spectrum ? focal_field : similar(prototype)
     fft_plan = _plan_resizable_fft!(plan_repeated_fft_backend!, focal_field)
     ifft_plan = _plan_resizable_fft!(plan_repeated_ifft_backend!, pupil_field)
     column_fft = plan.phase_mask.psf_centering && resolution < size(focal_field, 1) ?
@@ -481,10 +482,17 @@ function _pyramid_point_storage(prototype, plan, resolution, phase_size)
     return (; field, focal_field, pupil_field, fft_plan, ifft_plan, column_fft)
 end
 
+_reuse_pyramid_spectrum(prototype, centered) = false
+_reuse_pyramid_spectrum(::Matrix, centered) = centered
+
 function _pyramid_workspace(::Type{PyramidOpticalFrontEnd}, plan, prototype, phase_size,
         mask, phasor, intensity, batch)
+    # A centered rate calculation consumes its spectrum in place. The
+    # uncentered shift and full sensor diagnostics need distinct planes.
+    reuse_spectrum = _reuse_pyramid_spectrum(prototype, plan.phase_mask.psf_centering)
     points = _pyramid_has_batches(batch) ? nothing :
-        _pyramid_point_storage(prototype, plan, first(phase_size), phase_size)
+        _pyramid_point_storage(prototype, plan, first(phase_size), phase_size;
+            reuse_spectrum)
     return PyramidRateWorkspace(points, mask, phasor, intensity, batch)
 end
 

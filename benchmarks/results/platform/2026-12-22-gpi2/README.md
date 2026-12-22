@@ -227,3 +227,43 @@ The median of medians decreased from 3.354 to 3.077 ms (8.3%) on
 the shared host. The seventh camera frame matched the saved native
 frame exactly and relative photon-rate error was 6.25 × 10⁻⁸.
 Allocation probes recorded zero warmed host and device bytes.
+
+## Centered CPU Pyramid rate workspace
+
+[CPU #426](https://github.com/DarrylGamroth/AdaptiveOpticsSim.jl/issues/426)
+uses the same production workload with `GPI2_PLANT_BACKEND=cpu`.
+In a 16-frame Julia Profile run including C frames, 3,010 of 4,521
+samples included FFTW, with 1,016 at the second forward axis and 1,778
+at the inverse. Another 714 samples included the focal mask multiply.
+Splitting the second axis into strips gave inconsistent results. Instead,
+the centered CPU rate graph applies the mask and inverse in place. It
+clears the previous inverse before writing the modulated pupil. This
+saves one 960² ComplexF32 plane (7,372,800 bytes) for this case. Full
+sensors retain their diagnostic planes and uncentered propagation
+retains separate storage for the spectrum shift.
+
+With the CUDA change merged at 389a99d3, prepare two CPU graphs in a
+single process, disabling spectrum reuse for the control only. Give
+both the same changing commands, check the first twelve camera and
+photon-rate arrays for exact equality, reset and check the saved
+seventh frame. Both variants passed with zero warmed host allocation
+bytes. Alternate execution order across ten rounds of ten frames each.
+
+| Round | Separate planes (ms) | Shared plane (ms) |
+| --- | ---: | ---: |
+| 1 | 169.62 | 124.33 |
+| 2 | 148.69 | 136.34 |
+| 3 | 150.05 | 120.77 |
+| 4 | 145.38 | 141.34 |
+| 5 | 201.26 | 137.29 |
+| 6 | 156.81 | 138.01 |
+| 7 | 151.26 | 123.18 |
+| 8 | 189.45 | 131.55 |
+| 9 | 151.76 | 135.60 |
+| 10 | 149.72 | 123.48 |
+
+The median of round medians fell from 151.51 to 133.58 ms. Other simulations
+shared the housekeeping cores and memory bandwidth. Separate node probes
+even reversed direction (153.21 to 162.27 ms). The scratch saving is
+fixed. The observed frame timing benefit depends on contention and
+does not predict isolated latency.
