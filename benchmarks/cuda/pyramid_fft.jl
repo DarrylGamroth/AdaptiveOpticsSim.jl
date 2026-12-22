@@ -2,6 +2,8 @@ include("sensor_replay.jl")
 
 if "--mathdx" in ARGS
     import MathDx
+    @test pkgversion(MathDx) >= v"0.1.2"
+    @test !isnothing(Provider._mathdx())
 end
 
 function kernel_count(graph)
@@ -25,9 +27,12 @@ function kernel_count(graph)
     return kernels
 end
 
-function compare(T, n, points, path)
+function compare(T, n, points, path; pupil_samples=div(n, 4))
+    # Release previous graph owners outside the setup and replay timings.
+    GC.gc(true)
+    CUDA.reclaim()
     source, cpu, host, gpu, device = rate_inputs(T, n)
-    build(tel) = PyramidWFS(tel; pupil_samples=div(n, 4), diffraction_padding=4,
+    build(tel) = PyramidWFS(tel; pupil_samples, diffraction_padding=4,
         modulation=T(0.7), modulation_points=points, phase_mask_rotation_rad=T(0.17), T=T)
     front = PyramidOpticalFrontEnd(build(cpu), source)
     rate = photon_rate_map(front, host)
@@ -81,18 +86,27 @@ function compare(T, n, points, path)
         return trial
     end
     if "--mathdx" in ARGS
-        @test Provider.DxSingle in Provider._packed_layouts(key)
-        trials = (trials..., forced(Provider.FusedMaskEndpoints), forced_dx(Provider.DxSingle))
-        if Provider.DxFour in Provider._packed_layouts(key)
+        @test Provider._supports_mask_store(key)
+        trials = (trials..., forced(Provider.FusedMaskEndpoints))
+        layouts = Provider._packed_layouts(key)
+        if Provider.DxSingle in layouts
+            trials = (trials..., forced_dx(Provider.DxSingle))
+        end
+        if Provider.DxFour in layouts
             trials = (trials..., forced_dx(Provider.DxFour))
         end
     end
     times = replay_medians((trials..., graph))
     length(trials) == 4 && insert!(times, 5, NaN)
-    length(trials) == 7 && insert!(times, 8, NaN)
+    if "--mathdx" in ARGS
+        # Keep columns aligned when descriptor screening skips a candidate.
+        for index in (length(trials) + 1):8
+            insert!(times, index, NaN)
+        end
+    end
     setup_ms = "--mathdx" in ARGS ? (1e3setup.time, 1e3reuse.time) : ()
     kernels = "--mathdx" in ARGS ?
-        map(i -> kernel_count(trials[i].captured.graph), (1, 6, 7)) : ()
+        map(i -> i <= length(trials) ? kernel_count(trials[i].captured.graph) : NaN, (1, 6, 7)) : ()
     println(join((T, n, size(batch.field_stack, 1), points, batch.batch_size,
         Provider._layout_name(choice), graph_layout, times..., 1e3miss.time, 1e3saved.time, setup_ms...,
         kernels...,
@@ -105,6 +119,14 @@ setup_columns = "--mathdx" in ARGS ? "operator_miss_ms,operator_hit_ms,native_ke
 println("type,pupil,side,points,batch,operator,graph,native_us,axes_us,packed_us,hit_us,fused_us,$(extra)graph_us,miss_ms,hit_ms,$(setup_columns)error")
 mktempdir() do dir
     if "--mathdx" in ARGS
+        if "--controls" in ARGS
+            for T in (Float32, Float64)
+                compare(T, 250, 4, joinpath(dir, "choices"); pupil_samples=50)
+                compare(T, 192, 4, joinpath(dir, "choices"))
+                compare(T, 256, 4, joinpath(dir, "choices"))
+            end
+            return
+        end
         for T in (Float32, Float64), (n, points) in ((64, 8), (240, 4), (288, 4))
             compare(T, n, points, joinpath(dir, "choices"))
         end

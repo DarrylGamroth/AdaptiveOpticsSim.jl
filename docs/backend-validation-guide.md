@@ -2874,6 +2874,7 @@ AOS, CUDA, FFTW and MathDx 0.1.2 and run
 ```sh
 julia --project test/cuda/pyramid_mathdx.jl
 julia --project benchmarks/cuda/pyramid_fft.jl --mathdx
+julia --project benchmarks/cuda/pyramid_fft.jl --mathdx --controls
 ```
 
 The optional test forces cache hits and changes the mask between
@@ -2943,6 +2944,53 @@ points. Float32 and larger tested grids selected native. The two native
 512² Float64 medians differed by 0.13%. Results cover up to 512² and
 do not establish capacity or speed on larger grids. Spectrum bytes
 exclude provider scratch and temporary measurement arrays.
+
+##### cuFFTDx block expansion
+
+Run `julia --project benchmarks/cuda/pyramid_mathdx.jl --profile` in a
+project with MathDx 0.1.2, CUDACore, AbstractFFTs and cuFFT. Each row
+times four planes of contiguous FFT, mask and unnormalized inverse, with
+one transform per block. This isolates the pair from the packed pupil
+gather and return transpose. Set `MATHDX_CUBIN_DIR` to an existing output
+directory to save the compiled kernels for inspection.
+
+On an RTX 3080 with CUDA 13.5 and libMathDx 0.5.0, the generated code
+selected [Bluestein's algorithm](https://rocm.docs.amd.com/projects/rocFFT/en/docs-5.7.1/design/bluestein.html)
+in both directions at 768, 960 and 1152. It evaluates the requested DFT
+through a larger convolution without changing the optical grid. We read
+the single-byte `is_bluestein_required<…>::value` symbols in the compiled
+images using `readelf -Ws` and the section offsets from `readelf -WS`.
+Zero-initialized sections count as zero. This is diagnostic evidence for
+this build. Runtime selection uses only descriptor traits.
+
+| Side | Block slots | Float32 cuFFT / Dx (µs) | Float64 cuFFT / Dx (µs) | Float64 blocks per SM |
+| ---: | ---: | ---: | ---: | ---: |
+| 768 | 2048 | 210 / 206 | 983 / 5051 | 3 |
+| 960 | 2048 | 319 / 273 | 1766 / 6434 | 3 |
+| 1000 | 1000 | 336 / 164 | 2331 / 2138 | 6 |
+| 1024 | 1024 | 354 / 181 | 1753 / 1590 | 5 |
+| 1152 | 4096 | 445 / 657 | 2499 / 16343 | 1 |
+| 2048 | 2048 | 1376 / 661 | 7262 / 6507 | 3 |
+
+Block slots are threads times elements per thread. The driver reports a
+residency limit in blocks per SM. Actual occupancy can be lower. Each
+latency is the median of 101 alternating synchronized graph replays.
+Here cuFFT uses a separate mask kernel. The full sensor also competes
+against cuFFT with mask and endpoint callbacks, so an isolated win can
+disappear.
+For example, at 960² Float32 the isolated pair won but the complete
+sensor lost. Use `pyramid_fft.jl --mathdx` for full replay comparisons.
+A skipped cuFFTDx trial appears as `NaN` in the corresponding columns.
+Run the 768, 1000 and 1024 controls in a separate process with
+`--mathdx --controls` to bound the live graph and compilation resources.
+The controls use four modulation points in each precision. At 1000²
+the pupil spans 250 samples with 50 samples per re-imaged pupil.
+
+For #445 the descriptor check cut the first four-point Float32 operator
+search from 5.14 to 0.41 s at 960² and from 5.01 to 0.38 s at 1152².
+Both searches kept cuFFT. At 960² with 24 points, graph replay took
+2.43 ms before and 2.41 ms after. Treat that small difference as a tie.
+Setup includes compilation and depends on prior use in the process.
 
 #### Resizable CUDA sensor transforms
 

@@ -49,6 +49,28 @@ function check_intensity(batch, rng)
     end
 end
 
+@testset "Screen expanded single-transform blocks before compiling" begin
+    dx = Provider._mathdx()
+    @test !dx._expanded_block(ComplexF32, 960, v"9.0", v"0.5.0")
+    @test !dx._expanded_block(ComplexF64, 1152, v"8.6", v"0.5.1")
+    if CUDA.capability(CUDA.device()) == v"8.6" && pkgversion(MathDx) == v"0.1.2" &&
+            MathDx.library_version() == v"0.5.0"
+        for T in (ComplexF32, ComplexF64), n in (576, 768, 960, 1000, 1024, 1152, 2048)
+            stack = CUDA.CuArray{T}(undef, n, n, 1)
+            key = Provider._pyramid_key(stack, 1, div(n, 4))
+            layouts = Provider._packed_layouts(key)
+            @test Provider.FusedMaskEndpoints in layouts
+            if n in (768, 960, 1152)
+                @test layouts == instances(Provider.PackedForwardPyramidFFT)
+                @test_throws ArgumentError Provider._read_layout(key, "dx1")
+                @test_throws ArgumentError Provider._read_layout("graph-v1|model|" * key, "dx1")
+            else
+                @test Provider.DxSingle in layouts
+            end
+        end
+    end
+end
+
 @testset "Optional cuFFTDx masked axis" begin
     rng = Xoshiro(443)
     backend = Backends.CUDABackend()

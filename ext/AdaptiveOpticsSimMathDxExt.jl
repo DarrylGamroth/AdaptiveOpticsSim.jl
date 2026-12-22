@@ -48,6 +48,20 @@ function prepare_axis(stack, group)
     return MaskedAxis(kernel, div(n * count, group))
 end
 
+# The SM 8.6 profile found a large cost when one transform occupies a
+# convolution block at least twice its length. Query only the descriptor,
+# before paying for LTO. MathDx 0.1.2 exposes this via an internal helper,
+# so leave other provider versions and devices on the complete search.
+function _expanded_block(T, n, capability, version)
+    n > 512 && !ispow2(n) || return false
+    capability == v"8.6" && version == v"0.5.0" && pkgversion(MathDx) == v"0.1.2" ||
+        return false
+    op = MathDx.BlockFFT(T, n)
+    descriptor = Base.@lock MathDx.plan_lock MathDx.generate(op, 860; traits_only=true)
+    traits = descriptor.traits
+    return prod(traits.threads) * traits.elements_per_thread >= 2n
+end
+
 function cache_id(stack)
     # Existing pixel integration projects can keep the older block API.
     pkgversion(MathDx) >= v"0.1.2" || return nothing
@@ -56,6 +70,8 @@ function cache_id(stack)
     n <= 4096 && n * sizeof(eltype(stack)) <= limit || return nothing
     version = MathDx.library_version()
     v"0.5" <= version < v"0.6" || return nothing
+    _expanded_block(eltype(stack), n, CUDA.capability(CUDA.device(stack)), version) &&
+        return nothing
     # Also try grouping short transforms to populate more of a warp.
     groups = n <= 512 && n % 4 == 0 && 4n * sizeof(eltype(stack)) <= limit ? "14" : "1"
     return "dx$groups-$(pkgversion(MathDx))-$version-$(CUDA.CUDACore.compiler_version())"
