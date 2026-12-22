@@ -429,13 +429,21 @@ selects the other layout. Replacement plans created outside the scope
 use native cuFFT. Kernel generation during laser guide star calibration
 keeps its existing planner. See the [sensor benchmark](backend-validation-guide.md#resizable-cuda-sensor-transforms).
 
-For Pyramid modulation, the scope measures the forward transform,
-mask multiplication and unnormalized backward transform together.
-The transposed variant reads the mask in the corresponding orientation.
-The cache keys this pair separately for the actual batch shape. Batch size,
-memory policy and the layout family retained on resize are unchanged.
-Allow extra memory on a miss for the alternative workspace, input,
-reference and mask. See the [Pyramid benchmark](backend-validation-guide.md#cuda-pyramid-modulation).
+For Pyramid modulation, the scope times one complete synthetic batch from
+pupil modulation through intensity reduction. Native and transposed FFTs
+compete first. When the pupil is narrower than the diffraction grid, the
+winner also competes with a packed forward transform. This layout omits
+zero columns until the first transpose and restores the physical axes
+during detection. Its additional complex storage contains
+`side × pupil_width × batch_size` elements, excluding cuFFT work areas.
+A miss also needs temporary candidate plans, input, mask and reference
+storage. Batch size, accumulation order and resize policy stay fixed.
+
+The Pyramid key includes the pupil width and total modulation point count
+alongside the device and actual stack shape. Older Pyramid decisions miss
+once. Older readers cannot load entries marked `packed`, so use separate
+files when alternating software versions. Untuned preparation retains
+the measured defaults. See the [Pyramid benchmark](backend-validation-guide.md#cuda-pyramid-modulation).
 
 For a Fresnel pair, AOS checks the two outputs on an asymmetric synthetic
 field and phase transfer using private buffers. It then measures the
@@ -463,7 +471,7 @@ Use a trusted regular file in an existing directory with one writer. Join
 child tasks before leaving the scope. Matching entries skip timing and
 rebuild only the selected plans and private work areas. No optical arrays,
 pointers or graph bindings cross processes. Without a path each call
-measures both layouts. The [driver's compilation cache](backend-validation-guide.md#cuda-fft-compilation-cache)
+measures eligible layouts. The [driver's compilation cache](backend-validation-guide.md#cuda-fft-compilation-cache)
 remains independent.
 
 Persistence saves preparation time. Replay uses the captured layout without
@@ -520,9 +528,9 @@ graphs. Reset and output validation are outside timing. The lower median
 wins, with ties retaining the incumbent. All uses of the same operator
 key share a choice. The result is a fresh build with no trial steps.
 
-Start with the two uniform layouts and a sweep that flips each of K keys
-once. With one or two keys this covers all combinations. To investigate
-interactions, pass `extra_trials=10` to cover every combination through
+Start with the uniform native and transposed layouts and a sweep that flips each of K keys
+once. With one or two keys this covers all binary combinations. To investigate
+interactions, pass `extra_trials=10` to cover every binary combination through
 four keys. The budget counts additional distinct layout configurations,
 independently of replay samples. If all 2ᴷ configurations fit within
 `K + 2 + extra_trials`,
@@ -532,6 +540,13 @@ keys with matching device, geometry, precision and alignment. Pair search
 can miss improvements requiring several simultaneous changes. Even
 exhaustive coverage ranks candidates using noisy measurements. Budget
 for simultaneous graph owners and transposed scratch.
+
+After this binary search each distinct padded Pyramid key gets one more
+trial, substituting packed propagation into the current best graph.
+A win carries forward to the next trial. This greedy pass can miss
+improvements that require packing several keys together. The existing
+YAML graph tuning workflow uses the same search and cache automatically
+when enabled.
 
 Use a unique versioned graph key for each topology, precision, geometry,
 input regime and execution policy. AOS compares the set of FFT keys and

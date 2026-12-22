@@ -22,7 +22,7 @@ CUDA.allowscalar(false)
             @test default.fft_workspace isa WavefrontSensors.NoPyramidModulationFFTWorkspace
             first_batch = cached(prepare)
             @test first_batch.batch_size == default.batch_size
-            key = Provider._fft_key(first_batch.field_stack, "pyramid-mask-pair-v1")
+            key = Provider._pyramid_key(first_batch.field_stack, 4, 16)
             choices = Provider._read_choices(path)
             @test haskey(choices.axes, key)
             rng = Xoshiro(412)
@@ -55,6 +55,64 @@ CUDA.allowscalar(false)
             @test typeof(prepare()) === typeof(default)
         end
     end
+end
+
+@testset "Packed Pyramid choices survive operator and graph cache hits" begin
+    W = WavefrontSensors
+    backend = Backends.CUDABackend()
+    mktempdir() do dir
+        path = joinpath(dir, "choices")
+        for T in (ComplexF32, ComplexF64)
+            stack = CUDA.zeros(T, 35, 35, 3)
+            key = Provider._pyramid_key(stack, 6, 12)
+            @test key != Provider._pyramid_key(stack, 6, 13)
+            @test key != Provider._pyramid_key(stack, 3, 12)
+            full = Provider._pyramid_key(stack, 6, 35)
+            @test !Provider._supports_packing(full)
+            @test_throws ArgumentError Provider._read_layout(full, "packed")
+            @test_throws ArgumentError Provider._read_layout(Provider._fft_key(stack), "packed")
+            choices = Provider._read_choices(path)
+            choices.axes[key] = Provider.PackedForwardPyramidFFT()
+            Provider._save_choices(path, choices)
+            packed = Backends.with_fft_tuning(backend; cache_path=path) do
+                pair = W._prepare_pyramid_modulation_fft(Provider.TunedPyramidFFT(),
+                    stack, 6, 12)
+                @test !Provider._tune_ffts[].changed[]
+                return last(pair)
+            end
+            @test size(packed.columns) == (35, 12, 3)
+            @test !(last(Provider._tune_pyramid(stack, 35)) isa Provider.PackedForwardPyramidFFT)
+
+            # Force the graph winner so the hit test is independent of timing.
+            graph_key = "packed-$T"
+            prefix = "graph-v1|" * bytes2hex(codeunits(graph_key)) * "|"
+            choices.axes[prefix * key] = Provider.PackedForwardPyramidFFT()
+            Provider._save_choices(path, choices)
+            saved = read(path)
+            unexpected(_) = error("cache hit replayed a trial")
+            owner = Backends.prepare_fft_graph(unexpected, unexpected, backend;
+                    graph_key, cache_path=path) do
+                W._prepare_pyramid_modulation_fft(Provider.TunedPyramidFFT(),
+                    similar(stack), 6, 12)
+            end
+            @test last(owner) isa Provider.PackedForwardWorkspace
+            @test last(owner).columns !== packed.columns
+            @test read(path) == saved
+        end
+    end
+end
+
+@testset "Packed graph search retains earlier winners" begin
+    padded = ["pyramid-padded-v2-12-3|device", "pyramid-padded-v2-18-3|device"]
+    baseline = Dict(key => false for key in [padded; "fft|device"])
+    attempts = Ref(0)
+    winner = Provider._search_fft_layouts((; layouts=baseline), 10) do best, proposal
+        @test proposal["fft|device"] isa Bool
+        attempts[] += 1
+        return (; layouts=proposal)
+    end
+    @test attempts[] == 7 + length(padded)
+    @test all(key -> winner[key] isa Provider.PackedForwardPyramidFFT, padded)
 end
 
 @testset "Packed forward transform restores physical axes at detection" begin

@@ -46,6 +46,7 @@ function layout(owner)
         return axis(ws.fft_plan.plan) * axis(ws.ifft_plan.plan)
     end
     batch = WavefrontSensors.pyramid_propagation_workspace(owner.sensor).modulation_batch
+    batch.fft_workspace isa Provider.PackedForwardWorkspace && return "P"
     return batch.fft_workspace isa WavefrontSensors.PyramidTransposeFFTWorkspace ? "A" : "N"
 end
 

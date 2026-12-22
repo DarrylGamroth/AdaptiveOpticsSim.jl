@@ -8,7 +8,7 @@ function _cached_layout(build, measure, layouts::_GraphLayouts, key)
 end
 
 function _build_fft_graph(build, requested)
-    layouts = _GraphLayouts(ReentrantLock(), requested, Dict{String,Bool}())
+    layouts = _GraphLayouts(ReentrantLock(), requested, _LayoutMap())
     owner = Backends.with(build, _tune_ffts => layouts)
     isempty(layouts.observed) && throw(ArgumentError("graph prepared no eligible CUDA FFTs"))
     return (; owner, layouts=layouts.observed)
@@ -46,12 +46,24 @@ end
 # Keep the original uniform and single-key trials as the common prefix.
 # Layout dictionaries are never mutated after insertion into seen.
 function _search_fft_layouts(compare, native, extra_trials)
+    best = _search_binary_layouts(compare, native, extra_trials)
+    # Try one packed substitution per eligible key against the current
+    # winner. This bounds the additional cost without invalid bit patterns.
+    for key in sort!(filter(_supports_packing, collect(keys(native.layouts))))
+        proposal = _LayoutMap(best.layouts)
+        proposal[key] = PackedForwardPyramidFFT()
+        best = compare(best, proposal)
+    end
+    return best.layouts
+end
+
+function _search_binary_layouts(compare, native, extra_trials)
     baseline = native.layouts
     names = sort!(collect(keys(baseline)))
     n = length(names)
     transposed = Dict(key => true for key in names)
     best = compare(native, transposed)
-    n == 1 && return best.layouts
+    n == 1 && return best
     seen = Set((baseline, transposed))
     for key in names
         proposal = copy(n == 2 ? baseline : best.layouts)
@@ -60,7 +72,7 @@ function _search_fft_layouts(compare, native, extra_trials)
         push!(seen, proposal)
         best = compare(best, proposal)
     end
-    (n == 2 || iszero(extra_trials)) && return best.layouts
+    (n == 2 || iszero(extra_trials)) && return best
 
     # Enumerate only if the whole remaining space fits. Avoid computing
     # 2^n for large graphs, including ones wider than a machine word.
@@ -70,7 +82,7 @@ function _search_fft_layouts(compare, native, extra_trials)
             proposal in seen && continue
             best = compare(best, proposal)
         end
-        return best.layouts
+        return best
     end
 
     # _fft_key puts the operator before the first separator. Prioritize
@@ -89,7 +101,7 @@ function _search_fft_layouts(compare, native, extra_trials)
         extra_trials -= 1
         iszero(extra_trials) && break
     end
-    return best.layouts
+    return best
 end
 
 function Backends.prepare_fft_graph(build, replay!, validate, ::Backends.CUDABackend;
@@ -101,7 +113,7 @@ function Backends.prepare_fft_graph(build, replay!, validate, ::Backends.CUDABac
         throw(ArgumentError("graph_key is required for cached graph tuning"))
     policy = iszero(extra_trials) ? "graph-v1" : "graph-v2-$extra_trials"
     prefix = string(policy, '|', bytes2hex(codeunits(graph_key)), '|')
-    requested = Dict{String,Bool}()
+    requested = _LayoutMap()
     if !isnothing(path)
         choices = _read_choices(path)
         for (key, axes) in choices.axes
@@ -111,7 +123,7 @@ function Backends.prepare_fft_graph(build, replay!, validate, ::Backends.CUDABac
     first = _build_fft_graph(build, requested)
     first.layouts == requested && return first.owner
     # A partial hit cannot stand in for an all-native baseline.
-    native = any(values(first.layouts)) ?
+    native = any(!=(false), values(first.layouts)) ?
         _require_fft_graph(build, Dict(key => false for key in keys(first.layouts))) : first
     selected = _search_fft_layouts(native, extra_trials) do incumbent, proposal
         _compare_graphs!(reset!, replay!, validate, incumbent,
