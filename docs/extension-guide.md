@@ -413,6 +413,15 @@ a cuFFT work area and one transposed stack. Use a separate workspace
 for each concurrent writer and budget device memory before opting in.
 See the [plane benchmark](backend-validation-guide.md#standalone-cuda-plane-transforms).
 
+For resizable sensors, wrap construction **and** subsequent geometry
+changes or cloning in the scope to tune each new plan. Shack–Hartmann
+microlens, asterism and laser guide star convolution stacks, pointwise
+Pyramid and Bi-O-edge share the standalone plane keys. Each workspace
+owns its own scratch. The enclosing plan type stays fixed when a resize
+selects the other layout. Replacement plans created outside the scope
+use native cuFFT. Kernel generation during laser guide star calibration
+keeps its existing planner. See the [sensor benchmark](backend-validation-guide.md#resizable-cuda-sensor-transforms).
+
 For Pyramid modulation, the scope measures the forward transform,
 mask multiplication and unnormalized backward transform together.
 The transposed variant reads the mask in the corresponding orientation.

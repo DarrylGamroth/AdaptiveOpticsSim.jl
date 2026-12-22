@@ -2774,6 +2774,21 @@ points. Float32 and larger tested grids selected native. The two native
 do not establish capacity or speed on larger grids. Spectrum bytes
 exclude provider scratch and temporary measurement arrays.
 
+#### Resizable CUDA sensor transforms
+
+Run `julia --project=<CUDA environment> benchmarks/cuda/sensor_fft.jl`.
+The [Bi-O-edge measurements](../benchmarks/results/cuda-sensor-fft.csv)
+use the same RTX 3080 setup as Pyramid above. Each median covers 33
+synchronized captured photon-rate replays, rotating the default,
+prepared native, prepared transposed and cached plans. The tuner selects
+forward and inverse independently. Both chose transposed at 64², 128²
+and 256² Float64. Cached medians were 108.18, 113.67 and 214.75 µs
+compared with 145.08, 180.18 and 236.67 µs by default. At 512² Float64,
+both chose native and the cached median was 0.22% slower than default.
+All Float32 cases chose native. Every replay configuration passed CPU
+parity and warmed host and device allocation checks. These timings apply
+to this sensor and exclude preparation and resizing.
+
 ### CUDA follow-up to WP32–44
 
 The rtc validation on 2026-12-21 used the environment in

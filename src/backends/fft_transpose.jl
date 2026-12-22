@@ -83,3 +83,6 @@ end
 # Single-writer workspaces can own extra FFT scratch. Keep raw provider
 # planning separate for setup transforms and components of a tuned pair.
 _plan_workspace_fft!(planner, values, dims...) = planner(values, dims...)
+
+# Mutable sensor workspaces must accept replacement plans at different sizes.
+_plan_resizable_fft!(planner, values, dims...) = planner(values, dims...)

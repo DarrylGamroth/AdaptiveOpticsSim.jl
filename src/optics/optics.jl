@@ -164,7 +164,7 @@ import ..Backends:
     finish_kernel_phase!,
     launch_kernel!,
     launch_kernel_async!,
-    _plan_workspace_fft!,
+    _plan_workspace_fft!, _plan_resizable_fft!,
     plan_fft_backend!,
     plan_ifft_backend!,
     plan_repeated_fft_backend!,
