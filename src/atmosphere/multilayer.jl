@@ -347,61 +347,10 @@ function extract_shifted_screen_async!(out::AbstractMatrix{T}, screen::AbstractM
     return out
 end
 
-# At native sampling the x indices usually advance by one. Check the run
-# once per screen. Float32 addition can round a fractional coordinate into
-# the next cell, particularly near a power of two or after a long drift.
-function _unit_screen_run(start::T, n) where {T}
-    base = floor(Int, start)
-    for i in 1:(n - 1)
-        floor(Int, start + T(i)) == base + i || return false
-    end
-    return true
-end
-
-@inline function _unit_screen_fraction(start::T, base, i) where {T}
-    return (start + T(i - 1)) - T(base + (i - 1))
-end
-
-function _sample_unit_screen!(write!::F, out, screen, start_x::T, start_y::T,
-        output_scale, n, m) where {F,T}
-    base = floor(Int, start_x)
-    first = wrap_index(base, m)
-    seam = m - first + 1
-    @inbounds for j in 1:n
-        y = start_y + T(j - 1)
-        y0 = floor(Int, y)
-        fy = y - T(y0)
-        iy0, iy1 = wrap_index(y0, m), wrap_index(y0 + 1, m)
-        # Recompute the fractions in the original coordinates. Rounding
-        # need not be uniform across the row, even at a unit stride.
-        for i in 1:min(n, seam - 1)
-            fx = _unit_screen_fraction(start_x, base, i)
-            ix = first + (i - 1)
-            value = _bilinear_sample(screen, ix, ix + 1, iy0, iy1, fx, fy)
-            write!(out, output_scale * value, i, j)
-        end
-        if seam <= n
-            fx = _unit_screen_fraction(start_x, base, seam)
-            value = _bilinear_sample(screen, m, 1, iy0, iy1, fx, fy)
-            write!(out, output_scale * value, seam, j)
-            for i in (seam + 1):n
-                fx = _unit_screen_fraction(start_x, base, i)
-                ix = i - seam
-                value = _bilinear_sample(screen, ix, ix + 1, iy0, iy1, fx, fy)
-                write!(out, output_scale * value, i, j)
-            end
-        end
-    end
-    return out
-end
-
 # Keep the CPU column loop outside the contiguous x traversal. Device
 # kernels normalize the origin before launch and wrap each sample in place.
 function _sample_shifted_screen!(write!::F, launch!, ::ScalarCPUStyle, out, screen,
         start_x::T, start_y::T, footprint_scale, output_scale, n, m) where {F,T}
-    if footprint_scale === one(T) && 0 < n <= m && _unit_screen_run(start_x, n)
-        return _sample_unit_screen!(write!, out, screen, start_x, start_y, output_scale, n, m)
-    end
     @inbounds for j in 1:n
         y = start_y + footprint_scale * T(j - 1)
         y0 = floor(Int, y)
