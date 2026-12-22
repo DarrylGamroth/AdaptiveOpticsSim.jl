@@ -10,49 +10,81 @@ function WavefrontSensors._pyramid_fft_layout(
     return isnothing(_tune_ffts[]) ? policy : TunedPyramidFFT()
 end
 
-function _pyramid_pair(stack, axes)
+function _pyramid_key(stack, points, width)
+    kind = width < size(stack, 2) ? "padded" : "full"
+    return _fft_key(stack, "pyramid-$kind-v2-$width-$points")
+end
+
+function _pyramid_pair(stack, width, axes::Bool)
     return axes ? WavefrontSensors._prepare_pyramid_transpose_fft(stack) :
         WavefrontSensors._prepare_pyramid_native_fft(stack)
 end
+_pyramid_pair(stack, width, ::PackedForwardPyramidFFT) = _packed_forward_plans(stack, width)
 
-function _pyramid_trial!(stack, input, mask, pair, events)
+# Packing changes both the input extent and the reduction orientation.
+# Time the complete batch with the same kernels used in propagation.
+function _pyramid_trial!(trial, candidate)
+    (; stack, input, phases, weights, phasor, out, events) = trial
+    (; pair, mask) = candidate
     forward, backward, workspace = pair
-    batch = (; field_stack=stack, fft_plan=forward, bfft_plan=backward,
-        batch_size=size(stack, 3))
-    copyto!(stack, input)
+    n, _, count = size(stack)
+    width = size(input, 1)
+    batch = (; field_stack=stack, fft_plan=forward, bfft_plan=backward, batch_size=count)
+    style = Backends.execution_style(stack)
+    target = WavefrontSensors._pyramid_fft_input(workspace, stack)
+    destination = WavefrontSensors._pyramid_intensity_destination(workspace, out)
+    scale = WavefrontSensors.pyramid_bfft_amplitude_scale(eltype(out), n)
     CUDA.record(first(events))
-    WavefrontSensors._pyramid_fft_mask_bfft!(workspace, batch, mask,
-        Backends.execution_style(stack), Backends.launch_kernel_async!,
-        Backends.enqueue_fft_plan!)
+    Backends.launch_kernel_async!(style, WavefrontSensors.pyramid_modulation_batch_kernel!,
+        target, input, phases, weights, phasor, div(n - width, 2), width, 1;
+        ndrange=size(target))
+    planes = WavefrontSensors._pyramid_intensity_input!(workspace, batch, mask, style,
+        Backends.launch_kernel_async!, Backends.enqueue_fft_plan!)
+    Backends.launch_kernel_async!(style,
+        WavefrontSensors.pyramid_modulation_batch_intensity_kernel!,
+        destination, planes, scale, 1; ndrange=size(out))
     CUDA.record(last(events))
     CUDA.synchronize(last(events))
     return CUDA.elapsed(events...)
 end
 
-function _tune_pyramid(stack)
-    # The batch constructor just allocated this private stack. No incident
-    # light, pupil, mask or accumulated detector product is bound to it yet.
-    native = _pyramid_pair(stack, false)
-    transposed = _pyramid_pair(stack, true)
-    input = _trial_input!(similar(stack))
-    mask = _trial_input!(similar(stack, size(stack, 1), size(stack, 2)))
+function _tune_pyramid(stack, width)
+    n, _, count = size(stack)
+    T = real(eltype(stack))
+    input = _trial_input!(similar(stack, width, width))
+    phases = ntuple(_ -> _trial_input!(similar(stack, width, count)), 2)
+    weights = CUDA.ones(T, count)
+    phasor = Optics._CenteringPhasor(Optics._fraunhofer_centering_phases(input, n))
+    out = similar(stack, T, n, n)
+    mask = _trial_input!(similar(stack, n, n))
     events = (CUDA.CuEvent(), CUDA.CuEvent())
-    trial!(pair) = _pyramid_trial!(stack, input, mask, pair, events)
-    trial!(native)
-    reference = copy(stack)
-    trial!(transposed)
-    isapprox(stack, reference; rtol=eltype(stack) === ComplexF32 ? 3e-5 : 2e-12) ||
-        error("CUDA Pyramid modulation strategies disagree")
-    axes = _choose_fft!(trial!, native, transposed)
-    return axes ? transposed : native, axes
+    trial = (; stack, input, phases, weights, phasor, out, events)
+    run!(candidate) = _pyramid_trial!(trial, candidate)
+    best = (; pair=_pyramid_pair(stack, width, false), mask)
+    run!(best)
+    reference = copy(out)
+    choice = false
+    layouts = width < n ? (true, PackedForwardPyramidFFT()) : (true,)
+    for layout in layouts
+        pair = _pyramid_pair(stack, width, layout)
+        oriented = layout === true ? mask : transpose(permutedims(mask))
+        candidate = (; pair, mask=oriented)
+        run!(candidate)
+        isapprox(out, reference; rtol=T === Float32 ? 3e-5 : 2e-12) ||
+            error("CUDA Pyramid modulation strategies disagree")
+        if _choose_fft!(run!, best, candidate)
+            best, choice = candidate, layout
+        end
+    end
+    return best.pair, choice
 end
 
 function WavefrontSensors._prepare_pyramid_modulation_fft(::TunedPyramidFFT,
         stack, points, resolution)
     option = _tune_ffts[]
-    option === true && return first(_tune_pyramid(stack))
-    return _cached_layout(axes -> _pyramid_pair(stack, axes), () -> _tune_pyramid(stack),
-        option, _fft_key(stack, "pyramid-mask-pair-v1"))
+    option === true && return first(_tune_pyramid(stack, resolution))
+    return _cached_layout(layout -> _pyramid_pair(stack, resolution, layout),
+        () -> _tune_pyramid(stack, resolution), option, _pyramid_key(stack, points, resolution))
 end
 
 # Only the first transform has zero columns. Restore them while transposing,

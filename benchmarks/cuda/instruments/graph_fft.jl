@@ -47,7 +47,8 @@ function compare(root, name, dir)
         graph = IC.prepare_system(case.model; target, execution=CapturedGraphExecution()).graph
         @assert captured_graph_node_count(graph) == length(graph.nodes)
         choices = Provider._tune_ffts[].observed
-        layout[] = join(choices[key] ? 'A' : 'N' for key in sort!(collect(keys(choices))))
+        names = sort!(collect(keys(choices)))
+        layout[] = join(uppercase(first(Provider._layout_name(choices[k]))) for k in names)
         return graph
     end
     function restore!(graph)

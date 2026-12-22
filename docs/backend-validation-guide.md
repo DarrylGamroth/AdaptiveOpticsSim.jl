@@ -2763,10 +2763,37 @@ apply to this RTX 3080 and include no full sensor or instrument model.
 #### CUDA Pyramid modulation
 
 Run `julia --project=<CUDA environment> benchmarks/cuda/pyramid_fft.jl`.
-The [RTX 3080 measurements](../benchmarks/results/cuda-pyramid-fft.csv)
+The [three-layout results](../benchmarks/results/cuda-pyramid-packed.csv)
+cover ten captured photon-rate cases on the RTX 3080, Julia 1.13.5,
+CUDA.jl 6.6.0, cuFFT 12.5, driver 620.70.10, one Julia and BLAS thread
+on CPUs 8–15. Each row rotates five owners across 33 synchronized replays.
+The three forced layouts, operator hit and graph hit all passed CPU
+reference checks with zero warmed host and device allocations. The
+graph preparation columns include fresh capture and may include compilation,
+especially for the first case of each precision.
+
+For Float32 the graph retained native at 64², 128² and 512². At 768²
+it chose packed (1.272 versus 1.387 ms native), as it did at 960²
+(2.968 versus 3.270 ms). The latter matches the previously qualified
+untuned layout. This measures the sensor graph, excluding camera and
+controller. A graph cache hit took 21.6 ms to prepare at 960² versus
+891 ms for search. Other devices must measure their own choices.
+
+Run `benchmarks/cuda/pyramid_phase_storage.jl` to isolate lazy tilt
+evaluation with the same packed plans. The current kernel multiplies two
+axis factors per sample. Against precomputed planes at 960² with 240²
+pupils and 24 points, factor storage fell from 11,059,200 to 92,160 bytes.
+Input formation took 73.73 versus 89.09 µs and the complete synthetic
+batch took 2.965 versus 2.980 ms. At 768² with 192² pupils and 16 points
+the batch took 1.278 versus 1.285 ms. These are medians of 101 alternating
+CUDA event samples after 15 warmups. Intensities matched exactly. Storage
+counts exclude shared inputs and FFT scratch. They do not measure DRAM
+traffic or establish a compute bottleneck.
+
+The [earlier two-layout measurements](../benchmarks/results/cuda-pyramid-fft.csv)
 use Julia 1.13.5, CUDA.jl 6.6.0 and cuFFT 12.5. Each median covers 33
 synchronized captured photon-rate replays, rotating forced native,
-forced transposed and cached choices. The tuner measures only the FFT
+forced transposed and cached choices. That tuner measured only the FFT
 pair with mask multiplication. The full Float64 rate calculation fell
 from 62.61 to 44.75 µs at 64² and 90.02 to 75.92 µs at 128² with four
 points. Float32 and larger tested grids selected native. The two native

@@ -11,14 +11,30 @@ function _fft_key(values, operator="fresnel-pair-v2")
         eltype(values), size(values), strides(values), UInt(pointer(values)) % 256), '|')
 end
 
+# The binary FFT families retain their existing file entries. Only padded
+# Pyramid modulation supports the third layout, including in graph keys.
+const _FFTLayout = Union{Bool,PackedForwardPyramidFFT}
+const _LayoutMap = Dict{String,_FFTLayout}
+_supports_packing(key) = startswith(key, "pyramid-padded-v2-")
+_layout_name(axes::Bool) = axes ? "axes" : "native"
+_layout_name(::PackedForwardPyramidFFT) = "packed"
+
+function _read_layout(key, value)
+    value == "axes" && return true
+    value == "native" && return false
+    operator = startswith(key, "graph-") ? last(split(key, '|'; limit=3)) : key
+    value == "packed" && _supports_packing(operator) && return PackedForwardPyramidFFT()
+    throw(ArgumentError("invalid CUDA strategy"))
+end
+
 struct _FFTChoices
     lock::ReentrantLock
-    axes::Dict{String,Bool}
+    axes::_LayoutMap
     changed::Base.RefValue{Bool}
 end
 
 function _read_choices(path)
-    choices = _FFTChoices(ReentrantLock(), Dict{String,Bool}(), Ref(false))
+    choices = _FFTChoices(ReentrantLock(), _LayoutMap(), Ref(false))
     if islink(path) || (ispath(path) && !isfile(path))
         throw(ArgumentError("expected a regular CUDA strategy file at $path"))
     end
@@ -27,10 +43,10 @@ function _read_choices(path)
         readline(io) == _fft_header || throw(ArgumentError("invalid CUDA strategy header"))
         for line in eachline(io)
             fields = split(line, '\t')
-            length(fields) == 2 && !isempty(fields[1]) && fields[2] in ("axes", "native") &&
+            length(fields) == 2 && !isempty(fields[1]) &&
                 !haskey(choices.axes, fields[1]) ||
                 throw(ArgumentError("invalid or duplicate CUDA strategy"))
-            choices.axes[fields[1]] = fields[2] == "axes"
+            choices.axes[fields[1]] = _read_layout(fields...)
         end
     end
     return choices
@@ -40,7 +56,7 @@ function _save_choices(path, choices)
     mktemp(dirname(path)) do temp, io
         println(io, _fft_header)
         for key in sort!(collect(keys(choices.axes)))
-            println(io, key, '\t', choices.axes[key] ? "axes" : "native")
+            println(io, key, '\t', _layout_name(choices.axes[key]))
         end
         close(io)
         Base.rename(temp, path)
@@ -49,8 +65,8 @@ end
 
 struct _GraphLayouts
     lock::ReentrantLock
-    requested::Dict{String,Bool}
-    observed::Dict{String,Bool}
+    requested::_LayoutMap
+    observed::_LayoutMap
 end
 
 const _tune_ffts = Backends.ScopedValue{Union{Nothing,Bool,_FFTChoices,_GraphLayouts}}(nothing)
