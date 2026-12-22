@@ -448,7 +448,19 @@ no additional FFT work area. Its transposed mask stays bound for the
 lifetime of the workspace. Ineligible plans and changes of mask storage
 use the separate multiplication kernel. The only untuned request for
 fusion is the qualified 960², 240² pupil, 24-point packed policy.
-Lazy tilt factors and the intensity reduction are unchanged.
+On the measured SM 8.6 device profile with 5 MiB L2, that policy also
+evaluates the weighted pupil, separable tilt and centering phase as
+cuFFT loads the first axis. A stream-ordered kernel binds the current
+field and tilt range through a 64-byte device table. Unsupported input
+representations still use explicit modulation.
+
+For that profile, the fused layout at 960² × 24 (240² pupil) and
+768² × 16 (192² pupil, tuning only) stores normalized intensity during
+the inverse FFT. The reduction still sums points in order. The inverse
+needs a separate Float32 stack to avoid overwriting live complex inputs,
+adding 84.375 MiB and 36 MiB respectively. Each callback can fall back
+to its separate operation if planning fails. The prepared context keeps
+the plan and the bound buffers alive through replay.
 
 The Pyramid key includes the pupil width and total modulation point count
 alongside the device and actual stack shape. Older Pyramid decisions miss

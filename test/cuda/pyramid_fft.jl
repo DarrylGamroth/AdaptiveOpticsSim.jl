@@ -196,7 +196,7 @@ end
         ws = batch.fft_workspace
         @test W._pyramid_batch_storage(batch).callbacks === :mask
         mask = W._pyramid_mask_storage(batch, field)
-        @test parent(mask) === ws.store.mask
+        @test parent(mask) === ws.store.data
         resized = W._resize_pyramid_modulation_batch(batch, similar(field, 514, 514))
         @test typeof(resized) == typeof(batch)
         @test isnothing(resized.fft_workspace.store)
@@ -239,6 +239,47 @@ end
                 @test actual ≈ factor .* reference rtol=3e-5
             end
         end
+    end
+end
+
+@testset "CUDA Pyramid endpoint callbacks preserve the active tilt" begin
+    W = WavefrontSensors
+    n, width, count = 960, 240, 24
+    probe = CUDA.zeros(ComplexF32, n, n, 1)
+    if Provider._can_fuse_pyramid(probe) && Provider._sm86_5mib(Provider._device_facts(probe))
+        rng = Xoshiro(434)
+        stack = similar(probe, n, n, count)
+        forward, backward, ws = Provider._packed_forward_plans(stack, width, true)
+        @test !isnothing(ws.load) && !isnothing(ws.intensity)
+        # Only the last point in a second batch contributes. An incorrect
+        # pointer, stride or point origin changes the expected spot pattern.
+        weights = zeros(Float32, 2count)
+        weights[end] = 0.7f0
+        batch = (; field_stack=stack, fft_plan=forward, bfft_plan=backward,
+            batch_size=count, operating_weights=CUDA.CuArray(weights))
+        phases = ntuple(_ -> randn(rng, ComplexF32, width, 2count), 2)
+        field = randn(rng, ComplexF32, width, width)
+        mask = randn(rng, ComplexF32, n, n)
+        copyto!(ws.store.data, permutedims(mask))
+        offset = div(n - width, 2)
+        active = offset .+ (1:width)
+        center = Optics._fraunhofer_centering_phases(field, n)
+        args = (; input=CUDA.CuArray(field), phases=map(CUDA.CuArray, phases),
+            phasor=Optics._CenteringPhasor(CUDA.CuArray(center)), offset,
+            resolution=width, first_point=count + 1)
+        input = zeros(ComplexF32, n, n)
+        tilt = phases[1][:, end] * transpose(phases[2][:, end])
+        input[active, active] .= weights[end] .* field .* tilt .*
+            Optics._CenteringPhasor(center)[active, active]
+        expected = abs2.(FFTW.ifft(FFTW.fft(input) .* mask))
+        fill!(ws.intensity.data, NaN32)
+        fill!(ws.columns, ComplexF32(NaN))
+        planes = W._pyramid_modulated_planes!(ws, batch, args, transpose(ws.store.data),
+            Backends.execution_style(stack), Backends.launch_kernel_async!,
+            Backends.enqueue_fft_plan!)
+        @test planes === ws.intensity.data
+        @test Array(planes[:, :, end]) ≈ transpose(expected) rtol=3e-5
+        @test all(iszero, view(planes, :, :, 1:(count - 1)))
     end
 end
 
