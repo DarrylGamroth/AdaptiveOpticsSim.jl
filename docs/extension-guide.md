@@ -413,6 +413,14 @@ a cuFFT work area and one transposed stack. Use a separate workspace
 for each concurrent writer and budget device memory before opting in.
 See the [plane benchmark](backend-validation-guide.md#standalone-cuda-plane-transforms).
 
+For Pyramid modulation, the scope measures the forward transform,
+mask multiplication and unnormalized backward transform together.
+The transposed variant reads the mask in the corresponding orientation.
+The cache keys this pair separately for the actual batch shape. Batch size,
+memory policy and the layout family retained on resize are unchanged.
+Allow extra memory on a miss for the alternative workspace, input,
+reference and mask. See the [Pyramid benchmark](backend-validation-guide.md#cuda-pyramid-modulation).
+
 For a Fresnel pair, AOS checks the two outputs on an asymmetric synthetic
 field and phase transfer using private buffers. It then measures the
 forward transform, transfer multiplication and inverse together on the

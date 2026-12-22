@@ -2760,6 +2760,20 @@ event samples per candidate on the current stream. A captured replay
 can rank close candidates differently, as at 64 × 64 × 16. These timings
 apply to this RTX 3080 and include no full sensor or instrument model.
 
+#### CUDA Pyramid modulation
+
+Run `julia --project=<CUDA environment> benchmarks/cuda/pyramid_fft.jl`.
+The [RTX 3080 measurements](../benchmarks/results/cuda-pyramid-fft.csv)
+use Julia 1.13.5, CUDA.jl 6.6.0 and cuFFT 12.5. Each median covers 33
+synchronized captured photon-rate replays, rotating forced native,
+forced transposed and cached choices. The tuner measures only the FFT
+pair with mask multiplication. The full Float64 rate calculation fell
+from 62.61 to 44.75 µs at 64² and 90.02 to 75.92 µs at 128² with four
+points. Float32 and larger tested grids selected native. The two native
+512² Float64 medians differed by 0.13%. Results cover up to 512² and
+do not establish capacity or speed on larger grids. Spectrum bytes
+exclude provider scratch and temporary measurement arrays.
+
 ### CUDA follow-up to WP32–44
 
 The rtc validation on 2026-12-21 used the environment in

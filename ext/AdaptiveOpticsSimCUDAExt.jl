@@ -752,6 +752,7 @@ end
 
 include("cuda_fft_tuning.jl")
 include("cuda_plane_fft.jl")
+include("cuda_pyramid_fft.jl")
 include("cuda_conditional_graph.jl")
 
 struct CUDAOutputSnapshot{D,H,V,C,S,T}
