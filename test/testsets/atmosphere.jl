@@ -3,6 +3,36 @@
         kernel_style=KA_CPU_STYLE)
 end
 
+@testset "Native screen runs keep the original fractional coordinates" begin
+    # A constant fractional shift is not exact across exponent boundaries.
+    # Check the original coordinate at every pixel, including wraps and
+    # a near-integer that rounds up partway through the row.
+    for T in (Float32, Float64), n in (1, 11, 17, 21)
+        m = 17
+        screen = randn(MersenneTwister(51), T, m, m)
+        out = fill(T(NaN), n, n)
+        for sx in (T(14.3), T(-34.75), T(17), T(7.1), prevfloat(T(8)), T(2)^precision(T))
+            sy = T(-1.625)
+            expected = map(CartesianIndices(out)) do index
+                i, j = Tuple(index)
+                x, y = sx + T(i - 1), sy + T(j - 1)
+                a, b = floor(Int, x), floor(Int, y)
+                fx, fy = x - T(a), y - T(b)
+                sample(k) = (1 - fx) * screen[mod1(a, m), mod1(k, m)] +
+                    fx * screen[mod1(a + 1, m), mod1(k, m)]
+                return (1 - fy) * sample(b) + fy * sample(b + 1)
+            end
+            fill!(out, T(NaN))
+            Atmospheres._extract_shifted_screen!(ScalarCPUStyle(), out,
+                screen, sx, sy, one(T), one(T), n, m)
+            @test out == expected
+            Atmospheres._accumulate_shifted_screen!(ScalarCPUStyle(), out,
+                screen, sx, sy, one(T), T(-0.5), n, m)
+            @test out == expected ./ 2
+        end
+    end
+end
+
 function rendered_atmosphere_opd(atm::AbstractTimedAtmosphere,
     tel::Telescope,
     src::Union{AdaptiveOpticsSim.Optics.AbstractSource,Nothing}=nothing)
