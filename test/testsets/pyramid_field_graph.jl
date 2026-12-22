@@ -179,6 +179,7 @@ end
             fill!(owner.prepared.workspace.intensity, T(NaN))
             step_graph!(graph)
             @test owner.prepared.workspace.intensity ≈ reference.intensity rtol=100eps(T)
+            centered && @test all(iszero, points.pupil_field)
         end
         @test pyramid_field_graph_allocation(graph) == 0
     end

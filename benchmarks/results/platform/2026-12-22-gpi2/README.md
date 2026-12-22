@@ -332,3 +332,38 @@ with intensity alone. All sampled cameras matched the recorded baseline.
 | optical-reference | 3.390 | 3.115 | 8.1% |
 | dm-plane-reference | 3.597 | 3.368 | 6.4% |
 | pwfs-dm-planes | 3.306 | 3.097 | 6.3% |
+
+## Clearing consumed CPU inverses
+
+For #436 the centered rate path writes zero instead of the normalized
+complex sample while accumulating its intensity. The first point still
+initializes the plane. A 960² ComplexF32 plane with 24 tilts avoids
+23 subsequent fills (161.72 MiB of logical writes per frame). This
+does not reduce the allocated workspace. The separate diagnostic and
+uncentered planes retain their normalized values.
+
+The same separate-process comparison as above on the shared housekeeping
+cores produced the following medians. CPU load varied considerably.
+
+| Graph | CPU frame before → after (ms) | Pyramid before → after (ms) | Relay before → after (ms) |
+| --- | ---: | ---: | ---: |
+| production | 458.05 → 498.60 | 484.54 → 636.28 | absent |
+| optical-reference | 524.92 → 713.26 | 441.71 → 543.27 | 46.92 → 46.75 |
+| dm-plane-reference | 546.44 → 588.41 | 474.02 → 478.37 | 63.69 → 59.26 |
+| pwfs-dm-planes | 629.04 → 495.76 | 540.86 → 499.91 | 48.56 → 48.41 |
+
+All reset checks passed with zero warmed host allocation bytes. The
+seventh camera and relay products matched exactly, with maximum
+relative photon-rate error below 1.05 × 10⁻⁷ across processes.
+
+For a paired production comparison, use the same prepared graph with
+a process-local switch forcing `reuse = false` for the control. Reset
+before comparing the seventh camera and photon rates. Both were exactly
+equal. Alternating 24 individual pairs gave 450.75 → 442.02 ms for the
+frame and 430.28 → 384.72 ms for the Pyramid node. The median individual
+frame ratio was 1.035, so that run alone was inconclusive.
+
+Repeating on CPU 12 with ten alternating rounds of six frames per
+variant gave 404.41 → 399.08 ms for the median of round medians.
+The median paired round ratio was 0.975. The memory pass saving is
+deterministic. The small frame improvement depends on load.

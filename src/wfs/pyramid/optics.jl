@@ -74,13 +74,13 @@ end
 
 _pyramid_fft_pupil(::AcceleratorStyle, scratch, active, incident) = incident
 
-function _pyramid_forward!(ws, incident, active, centered)
+function _pyramid_forward!(ws, incident, active, centered, cleared=false)
     points = _pyramid_point_storage(ws)
     style = execution_style(points.focal_field)
     if points.focal_field === points.pupil_field
         # Clear the previous inverse before materializing the weighted pupil.
         # Clearing after modulation would also erase the active samples.
-        fill!(points.focal_field, zero(eltype(points.focal_field)))
+        cleared || fill!(points.focal_field, zero(eltype(points.focal_field)))
         pupil = _pyramid_fft_pupil(style, points.pupil_field, active, incident)
         center = view(Optics._CenteringPhasor(ws.phasor), active, active)
         @. pupil *= center
@@ -98,20 +98,21 @@ function _pyramid_forward!(ws, incident, active, centered)
     return points.focal_field
 end
 
-function _accumulate_pyramid_inverse!(out, field, plan)
+function _accumulate_pyramid_inverse!(out, field, plan, clear=false)
     execute_fft_plan!(field, plan)
     @. out += abs2(field)
+    clear && fill!(field, zero(eltype(field)))
     return out
 end
 
 # A scaled CPU inverse normally traverses the field again before detection.
-# Preserve the normalized complex scratch and round before taking the intensity.
+# Round before detection. Only diagnostic paths retain the normalized field.
 function _accumulate_pyramid_inverse!(out::Matrix{T}, field::Matrix{Complex{T}},
-        plan::AbstractFFTs.ScaledPlan{Complex{T},P,T}) where {T,P}
+        plan::AbstractFFTs.ScaledPlan{Complex{T},P,T}, clear=false) where {T,P}
     execute_fft_plan!(field, plan.p)
     @inbounds @simd for i in eachindex(out, field)
         value = plan.scale * field[i]
-        field[i] = value
+        field[i] = clear ? zero(value) : value
         out[i] += abs2(value)
     end
     return out
@@ -126,15 +127,19 @@ function _pyramid_points!(incident::F, out, front_end, resolution, modulation) w
     centered = front_end.phase_mask.psf_centering
     active = div(size(points.focal_field, 1) - resolution, 2) .+ (1:resolution)
     fill!(out, zero(eltype(out)))
+    # Only the centered rate workspace aliases the two planes. Its inverse
+    # is dead after detection. Clear it there for the next tilt, but always
+    # initialize the first tilt independently of prior calls and failures.
+    reuse = points.pupil_field === points.focal_field
     for point in 1:modulation_point_count(modulation)
-        spectrum = _pyramid_forward!(ws, incident(point), active, centered)
+        spectrum = _pyramid_forward!(ws, incident(point), active, centered, reuse && point > 1)
         if centered
             @. points.pupil_field = spectrum * ws.pyramid_mask
         else
             fftshift2d!(points.pupil_field, spectrum)
             @. points.pupil_field *= ws.pyramid_mask
         end
-        _accumulate_pyramid_inverse!(out, points.pupil_field, points.ifft_plan)
+        _accumulate_pyramid_inverse!(out, points.pupil_field, points.ifft_plan, reuse)
     end
     return out
 end
