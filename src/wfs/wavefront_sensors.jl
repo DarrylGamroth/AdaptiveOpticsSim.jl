@@ -10,6 +10,7 @@ module WavefrontSensors
 
 import Adapt
 import AbstractFFTs
+import FFTW
 using FixedSizeArrays: FixedSizeVector, FixedSizeVectorDefault
 using KernelAbstractions
 using LinearAlgebra
@@ -34,6 +35,7 @@ import ..AdaptiveOpticsSim:
     runtime_rng
 
 import ..Backends:
+    _native_fftw,
     _plan_transposed_fft,
     _transform_transposed!,
     AMDGPUBackend,
