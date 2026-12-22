@@ -2,10 +2,10 @@
 # cuFFT handle, pointer, graph binding or optical array.
 const _fft_header = "AOS CUDA FFT strategies 1"
 
-function _fft_key(values)
+function _fft_key(values, operator="fresnel-pair-v2")
     device = CUDA.device(values)
     driver = CUDA.has_nvml() ? CUDA.NVML.driver_version() : :unknown
-    return join(("fresnel-pair-v2", CUDA.uuid(device), CUDA.capability(device),
+    return join((operator, CUDA.uuid(device), CUDA.capability(device),
         driver, CUDA.driver_version(), CUDA.runtime_version(), CUDA.cuFFT.version(),
         pkgversion(CUDA), pkgversion(AdaptiveOpticsSim), VERSION, CUDA.math_mode(),
         eltype(values), size(values), strides(values), UInt(pointer(values)) % 256), '|')
@@ -64,17 +64,25 @@ end
 _select_fresnel(values, ::Nothing) = Optics._native_fresnel_fft(values)
 _select_fresnel(values, ::Bool) = _tune_fresnel(values)
 
-function _select_fresnel(values, choices::_FFTChoices)
-    key = _fft_key(values)
+function _cached_layout(build, measure, choices, key)
     @lock choices.lock begin
         if haskey(choices.axes, key)
-            return choices.axes[key] ? _axis_fresnel_fft(values) : Optics._native_fresnel_fft(values)
+            return build(choices.axes[key])
         end
-        plan = _tune_fresnel(values)
-        choices.axes[key] = _uses_axes(plan)
+        plan, axes = measure()
+        choices.axes[key] = axes
         choices.changed[] = true
         return plan
     end
+end
+
+function _select_fresnel(values, choices::_FFTChoices)
+    build(axes) = axes ? _axis_fresnel_fft(values) : Optics._native_fresnel_fft(values)
+    function measure()
+        plan = _tune_fresnel(values)
+        return plan, _uses_axes(plan)
+    end
+    return _cached_layout(build, measure, choices, _fft_key(values))
 end
 
 _uses_axes(::Backends._TransposedFFT) = true

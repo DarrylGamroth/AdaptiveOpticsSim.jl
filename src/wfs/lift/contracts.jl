@@ -168,7 +168,7 @@ function LiFTPropagationWorkspace(template::AbstractMatrix{T},
     resolution::Int) where {T<:AbstractFloat}
     pupil_field = similar(template, Complex{T}, resolution, resolution)
     fft_buffer = similar(pupil_field)
-    fft_plan = plan_fft_backend!(fft_buffer)
+    fft_plan = _plan_workspace_fft!(plan_fft_backend!, fft_buffer)
     return LiFTPropagationWorkspace(pupil_field, fft_buffer, fft_plan)
 end
 

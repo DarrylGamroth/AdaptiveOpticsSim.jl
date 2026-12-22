@@ -38,6 +38,7 @@ import ..Backends:
     execution_style,
     gpu_backend_name,
     launch_kernel!,
+    _plan_workspace_fft!,
     plan_fft_backend!,
     plan_ifft_backend!
 

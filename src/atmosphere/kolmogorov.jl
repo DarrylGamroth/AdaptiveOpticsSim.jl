@@ -96,7 +96,7 @@ function _prepare_kolmogorov_atmosphere(n::Int, sampling_m::T, r0::Real,
     noise_re_host = Matrix{T}(undef, n, n)
     noise_im_host = Matrix{T}(undef, n, n)
     freqs = backend{T}(undef, n)
-    ifft_plan = plan_ifft_backend!(spectrum)
+    ifft_plan = _plan_workspace_fft!(plan_ifft_backend!, spectrum)
     fill!(phase_rad, zero(T))
     fill!(psd, zero(T))
     fill!(spectrum, zero(eltype(spectrum)))

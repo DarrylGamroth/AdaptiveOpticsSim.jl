@@ -116,8 +116,8 @@ function _prepare_spatial_ao_filter(rejection, screens, sampling_m, device;
         transfer = allocate_device_array(device, T, n, n)
         copyto!(transfer, host_transfer)
         buffer = allocate_device_array(device, Complex{T}, n, n)
-        fft_plan = plan_fft_backend!(buffer)
-        ifft_plan = plan_ifft_backend!(buffer)
+        fft_plan = _plan_workspace_fft!(plan_fft_backend!, buffer)
+        ifft_plan = _plan_workspace_fft!(plan_ifft_backend!, buffer)
         return transfer, _SpatialAORejectionWorkspace(buffer, fft_plan, ifft_plan)
     end
 end

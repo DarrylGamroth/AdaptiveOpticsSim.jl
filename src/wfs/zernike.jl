@@ -157,8 +157,8 @@ function ZernikeWFS(tel::Telescope; pupil_samples::Int,
     pupil_intensity = backend{T}(undef, tel.params.resolution, tel.params.resolution)
     nominal_frame = backend{T}(undef, pupil_samples, pupil_samples)
     camera_frame = backend{T}(undef, n_signal, n_signal)
-    fft_plan = plan_fft_backend!(focal_field)
-    ifft_plan = plan_ifft_backend!(pupil_field)
+    fft_plan = _plan_workspace_fft!(plan_fft_backend!, focal_field)
+    ifft_plan = _plan_workspace_fft!(plan_ifft_backend!, pupil_field)
     propagation_workspace = ZernikePropagationWorkspace{
         T,
         typeof(field),

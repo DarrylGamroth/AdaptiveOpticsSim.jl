@@ -79,3 +79,7 @@ end
     execute_fft!(destination, last(plans))
     return destination
 end
+
+# Single-writer workspaces can own extra FFT scratch. Keep raw provider
+# planning separate for setup transforms and components of a tuned pair.
+_plan_workspace_fft!(planner, values, dims...) = planner(values, dims...)

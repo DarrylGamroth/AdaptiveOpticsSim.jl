@@ -157,7 +157,8 @@ function _prepare_shared_scc_defocus(owner)
     field = similar(batch.field, size(batch.field, 1), size(batch.field, 2), length(source_slots))
     fill!(field, zero(eltype(field)))
     groups = _compiled_paths_resident(plan.target, group_slots, Int32)
-    return SharedSCCDefocus(field, Backends.plan_fft_backend!(field, (1, 2)),
+    return SharedSCCDefocus(field,
+        Backends._plan_workspace_fft!(Backends.plan_fft_backend!, field, (1, 2)),
         _compiled_paths_seal(source_slots), groups)
 end
 

@@ -179,8 +179,8 @@ function prepare_pixel_mtf(input::AbstractMatrix, transfer::AbstractMatrix;
         owned_transfer = allocate_device_array(device, T, padded_shape...)
         copyto!(owned_transfer, host_transfer)
         buffer = allocate_device_array(device, Complex{T}, padded_shape...)
-        fft_plan = plan_fft_backend!(buffer)
-        ifft_plan = plan_ifft_backend!(buffer)
+        fft_plan = _plan_workspace_fft!(plan_fft_backend!, buffer)
+        ifft_plan = _plan_workspace_fft!(plan_ifft_backend!, buffer)
         return owned_transfer, PixelMTFWorkspace(buffer, fft_plan, ifft_plan)
     end
     plan = PixelMTFPlan(shape, padded_shape, pad, owned_transfer,

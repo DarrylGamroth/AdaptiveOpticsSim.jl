@@ -76,7 +76,7 @@ function PhaseStatsWorkspace(n::Int; T::Type{<:AbstractFloat}=Float64, backend::
     noise_re = backend{T}(undef, n, n)
     noise_im = backend{T}(undef, n, n)
     freqs = backend{T}(undef, n)
-    ifft_plan = plan_ifft_backend!(spectrum)
+    ifft_plan = _plan_workspace_fft!(plan_ifft_backend!, spectrum)
     return PhaseStatsWorkspace{T, typeof(spectrum), typeof(psd), typeof(freqs), typeof(ifft_plan)}(
         spectrum,
         buffer,
@@ -95,7 +95,7 @@ function PhaseStatsWorkspace(ref::AbstractMatrix, n::Int; T::Type{<:AbstractFloa
     noise_re = similar(ref, T, n, n)
     noise_im = similar(ref, T, n, n)
     freqs = similar(ref, T, n)
-    ifft_plan = plan_ifft_backend!(spectrum)
+    ifft_plan = _plan_workspace_fft!(plan_ifft_backend!, spectrum)
     return PhaseStatsWorkspace{T, typeof(spectrum), typeof(psd), typeof(freqs), typeof(ifft_plan)}(
         spectrum,
         buffer,

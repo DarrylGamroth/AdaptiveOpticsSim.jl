@@ -2736,6 +2736,30 @@ change in warmed reader medians was under 0.6% in magnitude. These
 measurements demonstrate setup savings for this sequence. They do not
 establish a bound on first-use latency.
 
+#### Standalone CUDA plane transforms
+
+For [#411](https://github.com/DarrylGamroth/AdaptiveOpticsSim.jl/issues/411)
+run `taskset -c 8-15 julia --startup-file=no --project="$JULIA_PROJECT" benchmarks/cuda/plane_fft.jl`
+in the CUDA environment above with FFTW available. The [36 cases](../benchmarks/results/cuda-plane-fft.csv)
+compare a native plan, contiguous axis plans with both transposes and
+a freshly prepared cache hit. Each median covers 31 synchronized CUDA
+graph replays including restoration of the same complex input by a
+device copy. FFT bytes count retained work areas and transposed storage.
+Each capture checks the result against FFTW and checks zero device
+allocation on replay. Setup and tuning are outside the timer.
+
+| ComplexF64 forward | Native µs | Axes µs | Hit µs |
+| --- | ---: | ---: | ---: |
+| 64 × 64 | 27.10 | 19.12 | 19.08 |
+| 64 × 64 × 4 | 26.39 | 19.40 | 19.41 |
+| 64 × 64 × 16 | 31.04 | 29.19 | 31.09 |
+| 256 × 256 × 4 | 104.34 | 121.79 | 104.18 |
+
+All ComplexF32 cases selected native. The tuner alternates seven CUDA
+event samples per candidate on the current stream. A captured replay
+can rank close candidates differently, as at 64 × 64 × 16. These timings
+apply to this RTX 3080 and include no full sensor or instrument model.
+
 ### CUDA follow-up to WP32–44
 
 The rtc validation on 2026-12-21 used the environment in

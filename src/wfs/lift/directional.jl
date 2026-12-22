@@ -54,7 +54,8 @@ end
 
 function _fourier_map(f::FourierDerivative{T}, kind) where {T}
     buffer = similar(f.pupil, f.padding, f.padding)
-    work = (; buffer, fft=plan_fft_backend!(buffer), inverse=plan_ifft_backend!(buffer),
+    work = (; buffer, fft=_plan_workspace_fft!(plan_fft_backend!, buffer),
+        inverse=_plan_workspace_fft!(plan_ifft_backend!, buffer),
         modes=similar(f.pupil, T, size(f.basis, 2)), opd=similar(f.pupil, T),
         pixels=similar(f.focal, T), synthesis=_modal_work(f.basis),
         analysis=_modal_work(adjoint(f.basis)))
