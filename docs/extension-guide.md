@@ -457,9 +457,8 @@ This default applies on the measured SM 8.6 device profile with 5 MiB L2.
 Loading `MathDx` 0.1.2 alongside CUDA adds cuFFTDx candidates to both
 tuning scopes on those same eligible grids. The remaining length limit
 is 4096 and the tile must fit the default shared memory per block.
-Use `Pkg.develop(path="../MathDx.jl")` for an adjacent checkout until
-that version is registered. Projects using 0.1.1 retain cuFFT-only tuning.
-Untuned preparation stays unchanged.
+Install MathDx from DarrylGamrothRegistry. Projects using 0.1.1 retain
+cuFFT-only tuning. Untuned preparation stays unchanged.
 
 Each block gathers one row from the packed first-axis transforms and
 inserts zeros for the omitted columns. It runs the forward FFT, focal
@@ -470,7 +469,17 @@ The outer cuFFT transforms can use the pupil load and intensity store.
 One tiled transpose restores the physical axes before detection. The
 packed input aliases the stack, so the additional complex storage is one
 full stack. A resize uses separate axis transforms until fresh preparation.
-The cache distinguishes candidate sets and versions of MathDx, libMathDx
+
+On SM 8.6 with MathDx 0.1.2 and libMathDx 0.5.0, the tuner checks the
+forward block descriptor before compiling non-power-of-two sides above
+512. When the block has at least twice as many element slots as the
+transform length, it searches only the cuFFT layouts. This skips the
+expensive 960 and 1152 candidates while retaining 1000. A power of two
+remains eligible for timing. Other devices and provider versions retain
+the full search. See the [profile](backend-validation-guide.md#cufftdx-block-expansion).
+
+Screened grids use the existing cuFFT-only cache key. For eligible grids
+the cache distinguishes candidate sets and versions of MathDx, libMathDx
 and the compiler. A cache hit still prepares the selected kernel locally.
 When block planning is unavailable the candidate uses the cuFFT endpoint
 path. Execution errors and numerical disagreements fail the trial.

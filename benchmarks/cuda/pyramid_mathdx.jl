@@ -57,15 +57,36 @@ function compare_pair(T, n, count, lanes)
         duration = @elapsed sample!(owners[j])
         i > 0 && (times[j, i] = duration * 1e6)
     end
-    println(join((T, n, count, lanes, median.(eachrow(times))..., err), ','))
+    resources = ()
+    if "--profile" in ARGS
+        traits = MathDx.traits(kernel)
+        stage = first(traits.stages)
+        k = kernel.code.kernel
+        threads = prod(traits.threads)
+        blocks = CUDACore.active_blocks(k.fun, threads; shmem=traits.shmem)
+        resources = (threads, stage.elements_per_thread, stage.storage_size, traits.shmem,
+            CUDACore.registers(k), CUDACore.memory(k).local, blocks)
+        if haskey(ENV, "MATHDX_CUBIN_DIR")
+            write(joinpath(ENV["MATHDX_CUBIN_DIR"], "$T-$n-$lanes.cubin"), kernel.code.image)
+        end
+    end
+    println(join((T, n, count, lanes, median.(eachrow(times))..., err, resources...), ','))
     flush(stdout)
 end
 
-println("type,side,batch,ffts_per_block,cufft_us,mathdx_us,relative_error")
-for T in (ComplexF32, ComplexF64)
-    for (n, count, lanes) in ((256, 8, 1), (256, 8, 4), (960, 4, 1), (1152, 4, 1))
-        compare_pair(T, n, count, lanes)
+header = "type,side,batch,ffts_per_block,cufft_us,mathdx_us,relative_error"
+if "--profile" in ARGS
+    println(header, ",threads,elements,storage,shared_bytes,registers,local_bytes,blocks_per_sm")
+    for T in (ComplexF32, ComplexF64), n in (960, 1024, 1152, 1000, 480, 512, 576, 768, 2048)
+        compare_pair(T, n, 4, 1)
     end
+else
+    println(header)
+    for T in (ComplexF32, ComplexF64)
+        for (n, count, lanes) in ((256, 8, 1), (256, 8, 4), (960, 4, 1), (1152, 4, 1))
+            compare_pair(T, n, count, lanes)
+        end
+    end
+    compare_pair(ComplexF32, 1024, 24, 1)
+    compare_pair(ComplexF32, 2048, 2, 1)
 end
-compare_pair(ComplexF32, 1024, 24, 1)
-compare_pair(ComplexF32, 2048, 2, 1)
