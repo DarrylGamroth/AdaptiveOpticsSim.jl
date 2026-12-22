@@ -585,7 +585,8 @@ const _measure_ffts = ScopedValue(false)
 
 Run `f()` with measured planning for newly prepared AOS dense complex CPU
 FFTs on non-Apple FFTW hosts. Wrap preparation of a reusable model or graph.
-Plans remain usable outside the scope. Tasks created inside inherit the
+This includes propagating Proper optical trains. Plans remain usable outside
+the scope. Tasks created inside inherit the
 setting. Existing plans, other providers and FFTW thread counts are unchanged.
 
 Supply a trusted local file path to import FFTW.jl wisdom before preparation
@@ -619,6 +620,7 @@ function with_measured_ffts(f; wisdom_path::Union{Nothing,AbstractString}=nothin
 end
 
 _native_fftw() = !Sys.isapple() && FFTW.fftw_provider == "fftw"
+_measured_ffts_enabled() = _native_fftw() && _measure_ffts[]
 
 # FFTW.jl 1.10.0 skips fclose on a failed import. Read its two-precision
 # format under the same planner lock, with explicit stream ownership.
@@ -644,7 +646,7 @@ end
 # MEASURE can destroy its input. Plan on disposable storage only when the
 # execution array has the same alignment class (including wrapped arrays).
 function _plan_cpu_fft!(estimate, measure, buffer, dims)
-    if _native_fftw() && _measure_ffts[]
+    if _measured_ffts_enabled()
         scratch = similar(buffer)
         if FFTW.alignment_of(scratch) == FFTW.alignment_of(buffer)
             return measure(scratch, dims)

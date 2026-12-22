@@ -138,3 +138,42 @@ end
         @test graph_output(graph, :intensity) ≈ expected
     end
 end
+
+@testset "Measured CPU train planning stays in preparation" begin
+    for T in (Float32, Float64)
+        config = (resolution=48, pupil_resolution=24, diameter_m=0.008,
+            wavelength_um=1.55, steps=((op="propagate", distance_m=0.05),))
+        amplitude = reshape(T.(1:576) ./ T(576), 24, 24)
+        opd = T(1e-7) .* amplitude
+        build(c) = train_graph(c; T, amplitude, opd)
+        context(g) = AlgorithmGraphs.prepared_graph_node(g, :optics).workspace.context
+        baseline = build(config)
+        step_graph!(baseline)
+        expected = copy(graph_output(baseline, :intensity))
+        measured, mask_only = AdaptiveOpticsSim.Backends.with_measured_ffts() do
+            build(config), build(merge(config, (steps=(),)))
+        end
+        ctx = context(measured)
+        @test Proper.fft_planning_style(context(baseline)) isa Proper.FFTEstimateStyle
+        @test Proper.fft_planning_style(context(mask_only)) isa Proper.FFTEstimateStyle
+        @test Proper.fft_planning_style(context(build(config))) isa Proper.FFTEstimateStyle
+        if AdaptiveOpticsSim.Backends._native_fftw()
+            @test Proper.fft_planning_style(ctx) isa Proper.FFTMeasureStyle
+            @test Proper.fft_workspace(ctx).plans_valid
+        else
+            @test Proper.fft_planning_style(ctx) isa Proper.FFTEstimateStyle
+        end
+        plans = Proper.fft_workspace(ctx)
+        forward, backward = plans.forward_plan, plans.backward_plan
+        step_graph!(measured)
+        result = copy(graph_output(measured, :intensity))
+        @test result ≈ expected rtol=(T === Float32 ? 2e-5 : 2e-12)
+        reset_graph!(measured)
+        step_graph!(measured)
+        @test graph_output(measured, :intensity) == result
+        if AdaptiveOpticsSim.Backends._native_fftw()
+            @test plans.forward_plan === forward
+            @test plans.backward_plan === backward
+        end
+    end
+end

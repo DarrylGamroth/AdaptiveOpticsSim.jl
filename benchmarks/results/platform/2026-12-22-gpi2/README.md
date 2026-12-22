@@ -136,3 +136,41 @@ In the separate revised CPU replay, the frame medians were 80.17, 113.92,
 zero. All seventh-frame camera pixels and relay products matched. The
 largest relative photon-rate difference was 5.74 × 10⁻⁸. The paired
 trials above isolate the changes from cross-process FFTW variability.
+
+## Scoped FFTW planning
+
+For [AOS #423](https://github.com/DarrylGamroth/AdaptiveOpticsSim.jl/issues/423)
+use the change on AOS ffb6a3f7 with Proper ccd3e31 and FFTW.jl 1.10.0.
+Append `"$work/relay.wisdom"` after `compare` above in a fresh process
+with a new private path. This wraps system preparation in
+`Backends.with_measured_ffts`. The measured rows in frames.csv include
+all eligible host FFTs. CUDA is a control.
+
+| Graph | CPU default ms | CPU measured ms | CUDA with scope ms |
+| --- | ---: | ---: | ---: |
+| production | 80.17 | 79.61 | 3.341 |
+| optical-reference | 113.92 | 96.25 | 3.829 |
+| dm-plane-reference | 118.35 | 101.10 | 4.010 |
+| pwfs-dm-planes | 103.74 | 94.46 | 3.807 |
+
+All sampled camera pixels matched at frame seven. The largest relative
+CPU errors were 1.08 × 10⁻⁶ for photon rate and 2.23 × 10⁻⁶ or less for
+the relay. CUDA products matched exactly. Warmed allocation probes
+recorded zero bytes on host and device.
+
+In the earlier paired experiment, changing just the optical-reference
+relay plans after both CPU changes reduced median relay time from
+32.65 to 17.27 ms and frame time from 114.06 to 97.95 ms. The 526 ms
+plan search pays back after about 35 frames at that relay saving.
+This estimate excludes other FFT searches and depends on the host.
+
+To isolate wisdom reuse, prepare a single 480² ComplexF32 propagation
+with a 240² uniform entrance after warming compilation at 16². Forget
+in-memory wisdom before each preparation. The initial search and graph
+setup took 520.85 ms. The first setup in a second process with the saved
+3,601-byte file took 2.60 ms. Before stepping, clear wisdom again,
+import the file and request both in-place directions with MEASURE and
+WISDOM_ONLY. Both succeeded and the propagated intensity summed to
+240² within Float32 tolerance. Proper uses one disposable 1,843,200-byte
+planning matrix for both directions at this size. The cache avoids the
+search on later runs. The selected plan determines execution time.
