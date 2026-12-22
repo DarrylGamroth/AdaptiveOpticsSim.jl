@@ -12,7 +12,7 @@ against the declared CPU result.
 ## Paired calibration validation
 
 The root, CPU, CUDA and AMDGPU test environments and the corresponding
-benchmarks resolve AOC 0.18.8 or later in the 0.18 series from the
+benchmarks resolve AOC 0.18.9 or later in the 0.18 series from the
 project registry. Update the registry before resolving these environments.
 
 To test local edits to AOC, resolve both worktrees together in a separate
