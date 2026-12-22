@@ -121,9 +121,19 @@ function measure(b, mode, graph)
     flush(stdout)
 end
 
-for mode in ("optical-reference", "production", "dm-plane-reference", "pwfs-dm-planes")
-    system = IC.prepare_system(scenario; target, execution, simulation_graph=mode,
+function prepare_system(mode)
+    return IC.prepare_system(scenario; target, execution, simulation_graph=mode,
         settings=(pupil_resolution=240, optics=(resolution=480,)))
+end
+
+for mode in ("optical-reference", "production", "dm-plane-reference", "pwfs-dm-planes")
+    if length(ARGS) == 5
+        system = B.with_measured_ffts(; wisdom_path=ARGS[5]) do
+            prepare_system(mode)
+        end
+    else
+        system = prepare_system(mode)
+    end
     measure(system.boundary, mode, system.graph)
     GC.gc(true)
 end

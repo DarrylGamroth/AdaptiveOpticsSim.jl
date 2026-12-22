@@ -341,6 +341,13 @@ each search uses a temporary array. If its alignment differs from the
 destination, preparation falls back to estimation. Sensor operations that
 already request measurement retain their own policy.
 
+The same scope prepares both directions for propagating Proper optical trains
+on dense CPU arrays. Wrap the call that prepares the graph or simulation
+system. Proper uses its own planning scratch before the entrance field is
+initialized. This lets a wisdom file include the relay plans on the first
+save. Trains without propagation skip that search. The default outside
+the scope remains estimated planning.
+
 Use fresh processes to compare choices. FFTW may reuse wisdom after the
 scope exits, and different algorithms can change roundoff. For short runs
 the extra planning time may exceed the savings. See the

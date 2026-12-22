@@ -438,6 +438,22 @@ Base.@nospecializeinfer function _prepare_train_owner(@nospecialize(plan::Optica
     return owner
 end
 
+_train_context(prototype, plan) = Proper.RunContext(typeof(prototype))
+
+function _train_context(prototype::Matrix{<:Union{ComplexF32,ComplexF64}}, plan)
+    if Backends._measured_ffts_enabled() &&
+            any(step -> step.op in (:propagate, :propagate_to_focus), plan.steps)
+        context = Proper.RunContext(typeof(prototype); fft_planning=Proper.FFTMeasureStyle())
+        # Proper normally plans on first propagation. Finish its search on
+        # disposable storage before the entrance is bound and wisdom exported.
+        n = plan.resolution
+        Proper.ensure_fft_plans!(Proper.fft_workspace(context), n, n,
+            Proper.fft_planning_style(context))
+        return context
+    end
+    return Proper.RunContext(typeof(prototype))
+end
+
 Base.@nospecializeinfer function _prepare_optical_train(
         @nospecialize(plan::OpticalTrainPlan{T}), @nospecialize(inputs), @nospecialize(outputs),
         target, @nospecialize(geometry=nothing); whole_train=true) where {T}
@@ -452,7 +468,7 @@ Base.@nospecializeinfer function _prepare_optical_train(
     # Own the FFT buffer from the entrance onwards. No disposable propagation
     # is needed to move the wavefront onto its final storage before capture.
     prototype = Backends.allocate_device_array(target, Complex{T}, 0, 0)
-    context = Proper.RunContext(typeof(prototype))
+    context = _train_context(prototype, plan)
     field = Proper.ensure_fft_scratch!(Proper.fft_workspace(context), n, n)
     wavefront = Proper.prop_begin!(field, plan.diameter_m, plan.wavelength_um * 1e-6;
         beam_diam_fraction=plan.pupil_resolution/n, geometry_type=Float64, context)
