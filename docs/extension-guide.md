@@ -441,10 +441,14 @@ storage. Batch size, accumulation order and resize policy stay fixed.
 
 On Linux with matching CUDA runtime and compiler releases from 13.5,
 the tuner also tries multiplying the focal mask as cuFFT writes the second
-forward axis. Candidates use dense Float32 complex samples, a padded side
-from 512 through 1024 with prime factors at most seven, and compute
-capability 8.0 or later. The callback uses a private cuFFT handle with
-no additional FFT work area. Its transposed mask stays bound for the
+forward axis. Candidates use dense ComplexF32 or ComplexF64 samples on
+a padded square grid with prime factors at most seven, and compute
+capability 8.0 or later. The stack must fit the signed 32-bit element
+limit used here for cuFFT planning. Each private callback handle shares
+the fixed work area of its corresponding ordinary plan. The workspace
+executes one transform at a time. If the callback needs more scratch
+than the ordinary plan provides, it falls back to separate execution.
+The transposed mask stays bound for the
 lifetime of the workspace. Ineligible plans and changes of mask storage
 use the separate multiplication kernel. The only untuned request for
 fusion is the qualified 960², 240² pupil, 24-point packed policy.
@@ -459,8 +463,9 @@ representations still use explicit modulation.
 
 The store computes normalized intensity during the inverse FFT.
 The reduction still sums points in order. This strategy
-needs a separate Float32 stack to avoid overwriting live complex inputs,
-adding 4 × side² × batch bytes (84.375 MiB at 960² × 24). Each callback can fall back
+needs a separate real stack at the input precision to avoid overwriting live complex inputs,
+adding 4 or 8 bytes per sample per tilt (84.375 MiB at 960² × 24 in
+single precision). Each callback can fall back
 to its separate operation if planning fails. The prepared context keeps
 the plan and the bound buffers alive through replay.
 

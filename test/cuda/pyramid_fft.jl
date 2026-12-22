@@ -175,8 +175,8 @@ end
     W = WavefrontSensors
     n, width, count = 512, 128, 2
     stack = CUDA.zeros(ComplexF32, n, n, count)
-    @test !Provider._can_fuse_pyramid(similar(stack, ComplexF64))
-    @test !Provider._can_fuse_pyramid(similar(stack, 256, 256, count))
+    @test !Provider._can_fuse_pyramid(similar(stack, Complex{Float16}))
+    @test !Provider._can_fuse_pyramid(similar(stack, 256, 255, count))
     @test !Provider._can_fuse_pyramid(similar(stack, 514, 514, count))
     policy = Provider.FusedMask
     @test_throws ArgumentError Provider._read_layout("pyramid-padded-v2-128-2", "fused")
@@ -250,41 +250,53 @@ end
 
 @testset "CUDA Pyramid endpoint callbacks preserve the active tilt" begin
     W = WavefrontSensors
-    n, width, count = 512, 127, 3
-    probe = CUDA.zeros(ComplexF32, n, n, 1)
-    if Provider._can_fuse_pyramid(probe)
+    probe = CUDA.zeros(ComplexF32, 512, 512, 1)
+    for (T, n, width, count) in ((Float32, 512, 127, 3), (Float64, 256, 63, 2),
+            (Float32, 1152, 288, 2), (Float64, 1152, 288, 2))
+        Provider._can_fuse_pyramid(probe) || continue
         rng = Xoshiro(434)
-        stack = similar(probe, n, n, count)
-        forward, backward, ws = Provider._packed_forward_plans(stack, width, Provider.FusedMaskEndpoints)
+        stack = similar(probe, Complex{T}, n, n, count)
+        @test Provider._can_fuse_pyramid(stack)
+        forward, backward, ws = Provider._packed_forward_plans(stack, width,
+            Provider.FusedMaskEndpoints)
         @test !isnothing(ws.load) && !isnothing(ws.intensity)
         # Only the last point in a second batch contributes. An incorrect
         # pointer, stride or point origin changes the expected spot pattern.
-        weights = zeros(Float32, 2count)
-        weights[end] = 0.7f0
+        @test ws.intensity.workarea === backward.workarea
+        weights = zeros(T, 2count)
+        weights[end] = T(0.7)
         batch = (; field_stack=stack, fft_plan=forward, bfft_plan=backward,
             batch_size=count, operating_weights=CUDA.CuArray(weights))
-        phases = ntuple(_ -> randn(rng, ComplexF32, width, 2count), 2)
-        field = randn(rng, ComplexF32, width, width)
-        mask = randn(rng, ComplexF32, n, n)
+        phases = ntuple(_ -> randn(rng, Complex{T}, width, 2count), 2)
+        field = randn(rng, Complex{T}, width, width)
+        mask = randn(rng, Complex{T}, n, n)
         copyto!(ws.store.data, permutedims(mask))
         offset = div(n - width, 2)
         active = offset .+ (1:width)
         center = Optics._fraunhofer_centering_phases(field, n)
-        args = (; input=CUDA.CuArray(field), phases=map(CUDA.CuArray, phases),
+        # Non-binary scale detects truncation of the high half of a Float64.
+        scale = T(0.71000000013)
+        amplitude = rand(rng, T, width, width)
+        pupil = (; amplitude=CUDA.CuArray(amplitude), phase=CUDA.CuArray(field), scale)
+        incident = T === Float64 ? pupil : CUDA.CuArray(field)
+        args = (; input=incident, phases=map(CUDA.CuArray, phases),
             phasor=Optics._CenteringPhasor(CUDA.CuArray(center)), offset,
             resolution=width, first_point=count + 1)
-        input = zeros(ComplexF32, n, n)
+        input = zeros(Complex{T}, n, n)
+        if T === Float64
+            field .*= scale .* amplitude
+        end
         tilt = phases[1][:, end] * transpose(phases[2][:, end])
         input[active, active] .= weights[end] .* field .* tilt .*
             Optics._CenteringPhasor(center)[active, active]
         expected = abs2.(FFTW.ifft(FFTW.fft(input) .* mask))
-        fill!(ws.intensity.data, NaN32)
-        fill!(ws.columns, ComplexF32(NaN))
+        fill!(ws.intensity.data, T(NaN))
+        fill!(ws.columns, Complex{T}(NaN))
         planes = W._pyramid_modulated_planes!(ws, batch, args, transpose(ws.store.data),
             Backends.execution_style(stack), Backends.launch_kernel_async!,
             Backends.enqueue_fft_plan!)
         @test planes === ws.intensity.data
-        @test Array(planes[:, :, end]) ≈ transpose(expected) rtol=3e-5
+        @test Array(planes[:, :, end]) ≈ transpose(expected) rtol=(T === Float32 ? 3e-5 : 2e-12)
         @test all(iszero, view(planes, :, :, 1:(count - 1)))
     end
 end

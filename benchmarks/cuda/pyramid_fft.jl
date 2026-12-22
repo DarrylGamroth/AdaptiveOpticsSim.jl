@@ -33,6 +33,7 @@ function compare(T, n, points, path)
     graph = saved.value
     step!(graph)
     @test valid(graph)
+    step!(graph)
     @test @allocated(step!(graph)) == 0
     @test CUDA.@allocated(step!(graph)) == 0
     graph_batch = WavefrontSensors.pyramid_propagation_workspace(graph.sensor).modulation_batch
@@ -57,6 +58,11 @@ mktempdir() do dir
     for T in (Float32, Float64), (n, points) in ((16, 4), (32, 4), (64, 8), (128, 12))
         compare(T, n, points, joinpath(dir, "choices"))
     end
+    for T in (Float32, Float64)
+        compare(T, 288, 4, joinpath(dir, "choices"))
+        compare(T, 512, 2, joinpath(dir, "choices"))
+    end
+    compare(Float64, 240, 4, joinpath(dir, "choices"))
     compare(Float32, 160, 8, joinpath(dir, "choices"))
     compare(Float32, 192, 16, joinpath(dir, "choices"))
     compare(Float32, 240, 24, joinpath(dir, "choices"))
