@@ -349,6 +349,9 @@ Allow for multiple prepared stages when budgeting a bundle or sweep.
 
 Workers share the input, pupil phase, mask and modulation tables. The caller
 adds individual intensities in the original order before detector binning.
+It reads up to four consecutive helper planes in one pass and rounds each
+addition separately. Tiled detection writes the first point directly into
+each fresh accumulation plane.
 Keep one caller per stage, and use one worker when already distributing
 independent simulations. Compare whole-loop times and memory for your
 geometry. See [CPU Pyramid measurements](../benchmarks/results/platform/2026-12-22-pyramid-workers/README.md).
@@ -440,6 +443,12 @@ system. Proper uses its own planning scratch before the entrance field is
 initialized. This lets a wisdom file include the relay plans on the first
 save. Trains without propagation skip that search. The default outside
 the scope remains estimated planning.
+
+Dense CPU trains also prepare fixed circular apertures and obscurations
+at the sampling of each incident surface. Their transmission maps use up
+to 32 MiB per independent train. Shared branches reuse these maps. A stop
+that exceeds the budget or whose antialiasing level has changed uses the
+ordinary Proper surface operation.
 
 Use fresh processes to compare choices. FFTW may reuse wisdom after the
 scope exits, and different algorithms can change roundoff. For short runs

@@ -177,3 +177,46 @@ end
         end
     end
 end
+
+@testset "CPU circular stops reuse the prescribed fractional coverage" begin
+    ext = Base.get_extension(AdaptiveOpticsSim, :AdaptiveOpticsSimProperExt)
+    for T in (Float32, Float64)
+        n = 32
+        steps = ((op="circular_aperture", radius_m=0.0117),
+            (op="circular_obscuration", radius_m=0.0041))
+        config = (; resolution=n, pupil_resolution=n, diameter_m=0.032, wavelength_um=1.55, steps)
+        amplitude = T[0.7 + 0.2sin(i + 2j) for i in 1:n, j in 1:n]
+        graph = train_graph(config; opd=zeros(T, n, n), amplitude, T)
+        owner = AlgorithmGraphs.prepared_graph_node(graph, :optics)
+        wf = owner.workspace.wavefront
+        masks = owner.workspace.masks
+        @test all(mask -> mask isa ext.CircularTransmission{T}, masks)
+        @test isnothing(ext._prepare_circle(wf, owner.surfaces[1], owner.plan.steps[1],
+            n^2 * sizeof(T) - 1))
+        subsamples = Proper.antialias_subsampling()
+        first_frame = nothing
+        try
+            for level in (subsamples, subsamples == 1 ? 3 : 1, subsamples)
+                Proper.prop_set_antialiasing(level)
+                direct = Proper.prop_begin!(zeros(Complex{T}, n, n), 0.032, 1.55e-6;
+                    geometry_type=Float64, beam_diam_fraction=1.0)
+                prop_multiply(direct, amplitude)
+                prop_circular_aperture(direct, steps[1].radius_m)
+                prop_circular_obscuration(direct, steps[2].radius_m)
+                expected = first(prop_end(direct))
+                fill!(graph_output(graph, :intensity), T(NaN))
+                step_graph!(graph)
+                result = graph_output(graph, :intensity)
+                @test result ≈ expected
+                if isnothing(first_frame)
+                    first_frame = copy(result)
+                else
+                    @test (result == first_frame) == (level == subsamples)
+                end
+            end
+        finally
+            Proper.prop_set_antialiasing(subsamples)
+        end
+        @test warmed_train_bytes(graph) == 0
+    end
+end

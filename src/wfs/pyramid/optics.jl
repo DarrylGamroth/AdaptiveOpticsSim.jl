@@ -163,7 +163,7 @@ end
 
 # The final x transform has exactly the same shape and strides as the
 # inverse y transform. Normalize and detect each block while it is hot.
-function _pyramid_detect_tiles!(out, field, tiles, reuse)
+function _pyramid_detect_tiles!(out, field, tiles, reuse, initialize)
     (; backward, scale) = tiles
     n = size(field, 1)
     width = _PYRAMID_TILE_WIDTH
@@ -174,7 +174,8 @@ function _pyramid_detect_tiles!(out, field, tiles, reuse)
         @inbounds @simd for i in eachindex(block)
             value = scale * block[i]
             reuse || (block[i] = value)
-            out[offset + i] += abs2(value)
+            intensity = abs2(value)
+            out[offset + i] = initialize ? intensity : out[offset + i] + intensity
         end
     end
     return out
@@ -193,7 +194,6 @@ function _pyramid_range!(incident::F, out, ws, resolution, centered, indices,
         initialize=true) where {F}
     points = _pyramid_point_storage(ws)
     active = div(size(points.focal_field, 1) - resolution, 2) .+ (1:resolution)
-    initialize && fill!(out, zero(eltype(out)))
     reuse = points.pupil_field === points.focal_field
     columns = points.column_fft
     if !isnothing(columns) && !isnothing(columns.tiles) && columns.active == active &&
@@ -204,10 +204,14 @@ function _pyramid_range!(incident::F, out, ws, resolution, centered, indices,
             input = _pyramid_active_input!(field, incident(point), ws.phasor, active)
             execute_fft_plan!(input, columns.first_axis)
             _pyramid_masked_axis!(points.pupil_field, field, parent(ws.pyramid_mask), columns)
-            _pyramid_detect_tiles!(out, points.pupil_field, columns.tiles, reuse)
+            # The first point fully overwrites the destination, including
+            # a helper plane left dirty by an interrupted exposure.
+            _pyramid_detect_tiles!(out, points.pupil_field, columns.tiles, reuse, initialize)
+            initialize = false
         end
         return out
     end
+    initialize && fill!(out, zero(eltype(out)))
     # A full second-axis FFT reads every column, including padding.
     # Clear the shared plane after each inverse and before the first tilt.
     for point in indices
