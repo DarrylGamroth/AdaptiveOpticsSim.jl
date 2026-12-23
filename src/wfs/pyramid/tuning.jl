@@ -1,16 +1,23 @@
 """
     WavefrontSensors.with_pyramid_tuning(f; max_workers=Threads.nthreads(:default),
-        scratch_bytes=256 * 1024^2)
+        scratch_bytes=256 * 1024^2, cache_dir=nothing)
 
 Time serial and feasible parallel CPU modulation counts for each Pyramid rate
 stage prepared by `f`. The limits and fallbacks are those of [`with_pyramid_workers`](@ref).
 Trials use a synthetic pupil and private outputs. No graph, detector or source
 state advances. Only the selected workers remain bound to the live stage.
-Selection runs at preparation, independently for each stage and each invocation.
+Pass a trusted local `cache_dir` to reuse the selected count across preparations.
+A hit skips timing and checks a parallel team against serial native intensity
+with the new FFT plans. Delete the directory entries to retune after load changes.
+Without a directory each invocation repeats the search.
 """
 function with_pyramid_tuning(f::F; max_workers::Int=Threads.nthreads(:default),
-        scratch_bytes::Int=256 * 1024^2) where {F}
-    return _with_pyramid_workers(f, max_workers, scratch_bytes, true)
+        scratch_bytes::Int=256 * 1024^2,
+        cache_dir::Union{Nothing,AbstractString}=nothing) where {F}
+    !isnothing(cache_dir) && isempty(strip(cache_dir)) &&
+        throw(ArgumentError("Pyramid cache directory must be nonempty"))
+    directory = isnothing(cache_dir) ? nothing : abspath(cache_dir)
+    return _with_pyramid_workers(f, max_workers, scratch_bytes, true, directory)
 end
 
 # Input bindings can be uninitialized at graph preparation. Use the declared
@@ -42,7 +49,18 @@ function _pyramid_trial!(output, front_end, probe, team, count, factor)
     return time_ns() - start
 end
 
-function _tune_pyramid_workers(front_end, input, buffers, points, bytes)
+function _valid_pyramid_team(front_end, input, buffers, points)
+    probe = _pyramid_probe(input)
+    native = _pyramid_native_rate!(front_end, probe, launch_kernel!, execute_fft_plan!)
+    all(isfinite, native) && maximum(native) > 0 || return false
+    reference = copy(native)
+    fill!(native, NaN)
+    team = _pyramid_team(front_end, probe, buffers, points)
+    _prepared_pyramid_rate!(team, front_end, probe, launch_kernel!, execute_fft_plan!)
+    return native == reference
+end
+
+function _tune_pyramid_workers(front_end, input, buffers, points, bytes, path)
     probe = _pyramid_probe(input)
     team = _pyramid_team(front_end, probe, buffers, points)
     n = input.metadata.dimensions[1]
@@ -73,6 +91,7 @@ function _tune_pyramid_workers(front_end, input, buffers, points, bytes)
     end
     medians = [valid[i] ? median(view(times, :, i)) : Inf for i in 1:limit]
     selected = argmin(medians)
-    @info "CPU Pyramid modulation" pupil=n points selected extra_bytes=(selected - 1) * bytes median_ms=medians
+    _save_pyramid_count(path, selected)
+    @info "CPU Pyramid modulation" pupil=n points selected extra_bytes=(selected - 1) * bytes median_ms=medians cache_hit=false
     return selected
 end

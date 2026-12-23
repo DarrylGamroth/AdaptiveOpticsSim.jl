@@ -359,3 +359,80 @@ end
         end
     end
 end
+
+@testset "Persistent CPU Pyramid worker selection" begin
+    W = WavefrontSensors
+    @test_throws ArgumentError W.with_pyramid_tuning(identity; cache_dir=" ")
+    mktempdir() do dir
+        values = Float32[1e-7 * cospi((2i + j) / 16) for i in 1:16, j in 1:16]
+        graph = pyramid_field_graph(values, :opd; T=Float32)
+        stage = prepared_graph_node(graph, Val(:pyramid)).prepared
+        step_graph!(graph)
+        reference = copy(stage.output.values)
+        function prepare_cached(; cache_dir=dir, max_workers=2, scratch_bytes=1024^2,
+                target=stage)
+            return Test.collect_test_logs() do
+                W.with_pyramid_tuning(; cache_dir, max_workers, scratch_bytes) do
+                    prepare_wfs_optics(target.front_end, target.input, target.output)
+                end
+            end
+        end
+        function decision(logs)
+            return only(filter(r -> r.message == "CPU Pyramid modulation", logs)).kwargs
+        end
+        fill!(stage.output.values, -1)
+        @test isnothing(last(prepare_cached(; scratch_bytes=0)).workers)
+        @test isempty(readdir(dir))
+        first_logs, first_stage = prepare_cached()
+        if !Backends._native_fftw() || Threads.nthreads(:default) == 1
+            @test isempty(readdir(dir)) && isnothing(first_stage.workers)
+            return
+        end
+        path = only(readdir(dir; join=true))
+        @test !decision(first_logs)[:cache_hit]
+        count = decision(first_logs)[:selected]
+        @test W._read_pyramid_count(path, 2) == count
+        next_logs, _ = prepare_cached()
+        @test decision(next_logs)[:cache_hit]
+        @test decision(next_logs)[:selected] == count
+        @test !haskey(decision(next_logs), :median_ms)
+
+        # Exercise both paths independently of which timing wins on this host.
+        for workers in (1, 2)
+            W._save_pyramid_count(path, workers)
+            fill!(stage.output.values, -1)
+            logs, cached = prepare_cached()
+            @test decision(logs)[:cache_hit] && decision(logs)[:selected] == workers
+            @test isnothing(cached.workers) == (workers == 1)
+            @test all(==(-1), stage.output.values)
+            form_wfs_optical_products!(stage.output, stage.input, cached)
+            @test stage.output.values == reference
+        end
+        saved = read(path)
+        for broken in (UInt8[0xff], saved[1:end-1], vcat(saved, zeros(UInt8, 200)),
+                W._pyramid_record(path, 3), W._pyramid_record(path, 0))
+            write(path, broken)
+            @test !decision(first(prepare_cached()))[:cache_hit]
+            @test W._read_pyramid_count(path, 2) in 1:2
+        end
+        @test !decision(first(prepare_cached(; scratch_bytes=2 * 1024^2)))[:cache_hit]
+        @test !decision(first(prepare_cached(; max_workers=3)))[:cache_hit]
+        for (data, quantity, n, T) in ((values, :opd, 5, Float32),
+                (Float64.(values), :opd, 4, Float64),
+                (cispi.(values), :electric_field, 4, Float32))
+            other = pyramid_field_graph(data, quantity; T, modulation_points=n)
+            target = prepared_graph_node(other, Val(:pyramid)).prepared
+            @test !decision(first(prepare_cached(; target)))[:cache_hit]
+        end
+        @test length(readdir(dir)) == 6
+        @test all(p -> endswith(p, ".workers"), readdir(dir))
+        other = first(filter(!=(path), readdir(dir; join=true)))
+        write(path, read(other))
+        @test !decision(first(prepare_cached()))[:cache_hit]
+        # A regular file cannot serve as a cache directory.
+        before = read(path)
+        logs, _ = prepare_cached(; cache_dir=path)
+        @test !decision(logs)[:cache_hit]
+        @test read(path) == before
+    end
+end
