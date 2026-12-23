@@ -349,6 +349,9 @@ Allow for multiple prepared stages when budgeting a bundle or sweep.
 
 Workers share the input, pupil phase, mask and modulation tables. The caller
 adds individual intensities in the original order before detector binning.
+It reads up to four consecutive helper planes in one pass and rounds each
+addition separately. Tiled detection writes the first point directly into
+each fresh accumulation plane.
 Keep one caller per stage, and use one worker when already distributing
 independent simulations. Compare whole-loop times and memory for your
 geometry. See [CPU Pyramid measurements](../benchmarks/results/platform/2026-12-22-pyramid-workers/README.md).

@@ -181,6 +181,39 @@ function _join_pyramid_workers!(helpers)
     return failure
 end
 
+# Fetch the destination once for several consecutive modulation points.
+# Keep a bounded number of streams even when the worker count is large.
+# Each addition rounds in the same order as the serial exposure.
+function _add_pyramid_planes!(out, planes::Tuple)
+    @inbounds @simd for i in eachindex(out, planes...)
+        value = out[i]
+        for plane in planes
+            value += plane[i]
+        end
+        out[i] = value
+    end
+    return out
+end
+
+function _merge_pyramid_points!(out, helpers)
+    count = length(helpers)
+    i = 1
+    while i + 3 <= count
+        planes = let first = i
+            ntuple(k -> helpers[first + k - 1].job.workspace.intensity, Val(4))
+        end
+        _add_pyramid_planes!(out, planes)
+        i += 4
+    end
+    if i + 1 <= count
+        _add_pyramid_planes!(out, (helpers[i].job.workspace.intensity,
+            helpers[i + 1].job.workspace.intensity))
+        i += 2
+    end
+    i <= count && _add_pyramid_planes!(out, (helpers[i].job.workspace.intensity,))
+    return out
+end
+
 function _prepared_pyramid_rate!(workers, front_end, input, launch, execute_fft!)
     ws = pyramid_propagation_workspace(front_end)
     _prepare_pyramid_phase!(ws, front_end, input)
@@ -212,9 +245,7 @@ function _prepared_pyramid_rate!(workers, front_end, input, launch, execute_fft!
             rethrow()
         end
         isnothing(failure) || throw(failure)
-        for helper in helpers
-            ws.intensity .+= helper.job.workspace.intensity
-        end
+        _merge_pyramid_points!(ws.intensity, helpers)
     end
     return ws.intensity
 end

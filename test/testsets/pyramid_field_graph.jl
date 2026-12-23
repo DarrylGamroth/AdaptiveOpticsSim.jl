@@ -185,6 +185,24 @@ end
     end
 end
 
+@testset "Ordered intensity sums across CPU modulation batches" begin
+    # At 2^precision, adding two ones separately rounds down twice. Adding
+    # their partial sum instead changes the first pixel by one ULP.
+    for T in (Float32, Float64)
+        initial = T[isodd(i) ? maxintfloat(T) : i / 7 for i in 1:35, j in 1:13]
+        planes = [T[isodd(i) ? 1 : k + j / 11 for i in 1:35, j in 1:13] for k in 1:13]
+        helpers = [(; job=(; workspace=(; intensity=plane))) for plane in planes]
+        expected = copy(initial)
+        for count in 0:length(helpers)
+            count > 0 && (expected .+= planes[count])
+            actual = copy(initial)
+            WavefrontSensors._merge_pyramid_points!(actual, view(helpers, 1:count))
+            @test actual == expected
+        end
+        @test expected[1] != initial[1] + T(length(helpers))
+    end
+end
+
 @testset "CPU modulation partitions prepared Pyramid rates" begin
     W = WavefrontSensors
     @test_throws ArgumentError W.with_pyramid_workers(identity, 0)
