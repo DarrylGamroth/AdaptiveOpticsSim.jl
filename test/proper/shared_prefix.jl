@@ -84,6 +84,31 @@ shared_prefix_exposure_state(exposure) = (exposure.start_ns,exposure.covered_ns,
 shared_prefix_feed!(owner,args...;kwargs...) =
     step_external_pupil!((name,image,metadata)->nothing,owner,args...;kwargs...)
 
+function shared_prefix_step_bytes(graph)
+    step_graph!(graph)
+    return @allocated step_graph!(graph)
+end
+
+@testset "Shared CPU propagation reuses storage across distinct suffixes" begin
+    for T in (Float32, Float64)
+        plant = shared_prefix_test_owner(; T, llowfs_keywords=(suffix_opd=true,))
+        @test plant.propagation !== nothing
+        graph = AlgorithmGraphs.optical_execution_graph(plant, :scc)
+        owner = AlgorithmGraphs.prepared_graph_node(graph, :propagation)
+        @test typeof(first(owner.branches)) !== typeof(last(owner.branches))
+        shared_prefix_stage_dm!(plant, fill(T(2e-8), 16, 16))
+        @test shared_prefix_step_bytes(graph) == 0
+
+        # Only the coordinated pupil stager may skip the pupil comparisons.
+        last_input = last(owner.inputs)
+        last_input.pupil_amplitude[end] = T(0.5)
+        @test !AlgorithmGraphs._shared_prefix_inputs_match(owner)
+        @test AlgorithmGraphs._shared_prefix_inputs_match(owner, false)
+        last_input.dm_opd[end] = T(3e-8)
+        @test !AlgorithmGraphs._shared_prefix_inputs_match(owner, false)
+    end
+end
+
 @testset "CPU optical train checks for shutdown during propagation" begin
     optics = AdaptiveOpticsSim.Optics
     domain = ntuple(_ -> UInt8(3), 16)

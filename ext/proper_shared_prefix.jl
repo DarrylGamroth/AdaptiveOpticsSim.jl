@@ -356,14 +356,30 @@ function _shared_train_capture_matches(context, capture)
     return all(iszero, capture.host)
 end
 
+# Keep accelerator and other array providers on their bulk reduction. Julia's
+# multi-array mapreduce materializes a temporary Bool array for dense CPU inputs.
+_shared_train_equal(a, b) = mapreduce(==, &, a, b)
+function _shared_train_equal(a::Array, b::Array)
+    return all(i -> a[i] == b[i], eachindex(a, b))
+end
+
+# Match one role at a time with statically known field names. Indexing
+# a large set of branch bindings by a runtime Symbol can box the whole tuple.
+function _shared_branch_matches(reference, branch, include_pupil, roles::Tuple)
+    isempty(roles) && return true
+    role = first(roles)
+    if include_pupil || role ∉ (:pupil_opd, :pupil_amplitude)
+        _shared_train_equal(getproperty(reference, role), getproperty(branch, role)) ||
+            return false
+    end
+    return _shared_branch_matches(reference, branch, include_pupil, Base.tail(roles))
+end
+
 function _shared_train_inputs_match(inputs, include_pupil)
     reference = first(inputs)
-    for branch in Base.tail(inputs), role in keys(reference)
-        !include_pupil && role in (:pupil_opd,:pupil_amplitude) && continue
-        a, b = getproperty(reference, role), getproperty(branch, role)
-        # Bulk reduction stays outside capture and never permits unequal
-        # branch-bound DM/phase/amplitude values to use the first path's field.
-        mapreduce(==, &, a, b) || return false
+    for branch in Base.tail(inputs)
+        _shared_branch_matches(reference, branch, include_pupil, keys(reference)) ||
+            return false
     end
     return true
 end
@@ -379,15 +395,21 @@ function _enqueue_shared_train!(owner)
     check = _train_checkpoint(prefix)
     # The prefix is a complete train. Only the suffix needs partial execution.
     _propagate_train_field!(owner.prefix, prefix.workspace.execution)
-    source = prefix.workspace.wavefront.field
-    for branch in owner.branches
-        train = _scalar_train(branch.owner)
-        _restore_wavefront_geometry!(train.workspace.wavefront, owner.geometry)
-        Backends.copyto_backend_async!(train.workspace.wavefront.field, source)
-        _enqueue_train_suffix!(branch, branch.owner, check)
-        _finish_optical_train!(train.workspace.wavefront, train.output, train.finish)
-    end
-    return nothing
+    return _enqueue_shared_branches!(owner.branches, prefix.workspace.wavefront.field,
+        owner.geometry, check)
+end
+
+# Different suffixes can have different step and mask types. Keep the branch
+# concrete and pass the fork geometry directly, without a captured closure.
+function _enqueue_shared_branches!(branches::Tuple, source, geometry, check::C) where {C}
+    isempty(branches) && return nothing
+    branch = first(branches)
+    train = _scalar_train(branch.owner)
+    _restore_wavefront_geometry!(train.workspace.wavefront, geometry)
+    Backends.copyto_backend_async!(train.workspace.wavefront.field, source)
+    _enqueue_train_suffix!(branch, branch.owner, check)
+    _finish_optical_train!(train.workspace.wavefront, train.output, train.finish)
+    return _enqueue_shared_branches!(Base.tail(branches), source, geometry, check)
 end
 
 function AOG.step_graph_node!(owner::SharedOpticalTrainOwner)
