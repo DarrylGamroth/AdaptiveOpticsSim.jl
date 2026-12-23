@@ -204,6 +204,7 @@ mutable struct PyramidPropagationWorkspace{T<:AbstractFloat,
     asterism_capacity::Int
     revision::UInt
     modulation_batch::MB
+    single_thread_fft::Bool
 end
 
 # A fixed, single-source rate product cannot acquire a camera frame, render
@@ -215,6 +216,7 @@ struct PyramidRateWorkspace{P,M,V,R,B}
     phasor::V
     intensity::R
     modulation_batch::B
+    single_thread_fft::Bool
 end
 
 _pyramid_point_storage(ws::PyramidRateWorkspace) = ws.points
@@ -518,7 +520,8 @@ function _pyramid_workspace(::Type{PyramidOpticalFrontEnd}, plan, prototype, pha
     points = _pyramid_has_batches(batch) ? nothing :
         _pyramid_point_storage(prototype, plan, first(phase_size), phase_size, mask;
             reuse_spectrum)
-    return PyramidRateWorkspace(points, mask, phasor, intensity, batch)
+    return PyramidRateWorkspace(points, mask, phasor, intensity, batch,
+        _pyramid_single_thread_fft(prototype))
 end
 
 function _pyramid_workspace(::Type{PyramidWFS}, plan, prototype, phase_size,
@@ -528,7 +531,8 @@ function _pyramid_workspace(::Type{PyramidWFS}, plan, prototype, phase_size,
     return PyramidPropagationWorkspace(points.field, points.focal_field, points.pupil_field,
         mask, phasor, intensity, similar(intensity), similar(intensity),
         similar(intensity, pad, pad, 1), points.fft_plan, points.ifft_plan, points.column_fft,
-        similar(intensity, 1), similar(prototype, 0, 0), UInt(0), pad, 1, UInt(0), batch)
+        similar(intensity, 1), similar(prototype, 0, 0), UInt(0), pad, 1, UInt(0), batch,
+        _pyramid_single_thread_fft(prototype))
 end
 
 _pyramid_product(::Type{PyramidOpticalFrontEnd}, front_end, selector, resolution) = front_end
@@ -594,6 +598,7 @@ function ensure_pyramid_buffers!(wfs::PyramidWFS, pad::Int, pupil::PupilFunction
                 propagation.focal_field, _pupil_resolution(pupil), propagation.pyramid_mask)
         end
         propagation.modulation_batch = batch
+        propagation.single_thread_fft = _pyramid_single_thread_fft(field)
         propagation.lgs_kernel_fft = similar(propagation.focal_field,
             eltype(propagation.focal_field), 0, 0)
         propagation.lgs_kernel_tag = UInt(0)

@@ -90,6 +90,7 @@ public PreparedPyramidOptics
 public PreparedPyramidOpticsBundle
 public AbstractPyramidModulationPropagationStrategy
 public PyramidPupilTiltStrategy
+public with_pyramid_workers
 public BiOEdgeOpticsPlan
 public BiOEdgeOpticsBundlePlan
 public PreparedBiOEdgeOptics

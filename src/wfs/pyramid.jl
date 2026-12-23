@@ -8,6 +8,7 @@
 include("pyramid/setup.jl")
 include("pyramid/batching.jl")
 include("pyramid/optics.jl")
+include("pyramid/parallel.jl")
 include("pyramid/stages.jl")
 
 @inline supports_sensor_preparation(::PyramidWFS, ::AbstractSource) = true

@@ -317,6 +317,42 @@ consumer can authorize discarding phase. A branch that needs a complex
 field retains the ordinary inverse. This decision belongs to the operator
 even when two different graphs exercise it.
 
+### Parallel CPU Pyramid modulation
+
+Independent modulation points can use separate single-threaded FFTs. Start
+Julia with enough default-pool threads, set FFTW once before constructing
+the sensor and wrap the call that prepares the graph.
+
+```julia
+using AdaptiveOpticsSim, AdaptiveOpticsSim.AlgorithmGraphs
+
+Backends.set_fft_provider_threads!(1)
+graph = WavefrontSensors.with_pyramid_workers(4; scratch_bytes=64 * 1024^2) do
+    prepare_algorithm_graph(definition)
+end
+step_graph!(graph)
+```
+
+The same scope works around `prepare_wfs_optics` and around preparation of
+a YAML simulation. Each prepared Pyramid rate stage retains its own team.
+The setting applies to pupil OPD and electric fields. Direct diagnostic
+calls, accelerator batching and graphs prepared outside the scope keep
+their existing execution paths.
+
+The requested count includes the caller. The number of points, available
+Julia threads and extra array budget per stage (256 MiB by default) cap it.
+Each helper owns an intensity plane, one centered or two uncentered complex
+planes, any FFT tile and independent FFT handles. Only the arrays count
+towards the cap. A single point, insufficient budget, a multithreaded plan
+or a provider other than native FFTW leaves the stage serial over points.
+Allow for multiple prepared stages when budgeting a bundle or sweep.
+
+Workers share the input, pupil phase, mask and modulation tables. The caller
+adds individual intensities in the original order before detector binning.
+Keep one caller per stage, and use one worker when already distributing
+independent simulations. Compare whole-loop times and memory for your
+geometry. See [CPU Pyramid measurements](../benchmarks/results/platform/2026-12-22-pyramid-workers/README.md).
+
 ### Preparing repeated CPU FFTs
 
 For a long run, let FFTW time candidate algorithms during preparation.
