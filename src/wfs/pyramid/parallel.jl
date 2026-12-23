@@ -1,4 +1,4 @@
-const _pyramid_workers = Base.ScopedValues.ScopedValue((count=1, bytes=0))
+const _pyramid_workers = Base.ScopedValues.ScopedValue((count=1, bytes=0, tune=false))
 
 """
     WavefrontSensors.with_pyramid_workers(f, count; scratch_bytes=256 * 1024^2)
@@ -15,9 +15,13 @@ modulation order. As with serial execution, one caller owns
 the stage and its buffers until the exposure completes.
 """
 function with_pyramid_workers(f::F, count::Int; scratch_bytes::Int=256 * 1024^2) where {F}
+    return _with_pyramid_workers(f, count, scratch_bytes, false)
+end
+
+function _with_pyramid_workers(f::F, count, scratch_bytes, tune) where {F}
     count > 0 || throw(ArgumentError("Pyramid worker count must be positive"))
     scratch_bytes >= 0 || throw(ArgumentError("Pyramid scratch budget must be nonnegative"))
-    return Base.ScopedValues.with(f, _pyramid_workers => (; count, bytes=scratch_bytes))
+    return Base.ScopedValues.with(f, _pyramid_workers => (; count, bytes=scratch_bytes, tune))
 end
 
 _pyramid_single_thread_fft(field) = false
@@ -106,11 +110,22 @@ function _prepare_pyramid_workers(front_end, input, ws)
     iszero(extra) && return nothing
 
     n = input.metadata.dimensions[1]
-    helpers = map(1:extra) do _
+    buffers = map(1:extra) do _
         scratch = _pyramid_point_storage(field, front_end.propagation.plan, n, (n, 0),
             ws.pyramid_mask; reuse_spectrum=centered)
-        local_ws = PyramidRateWorkspace(scratch, ws.pyramid_mask, ws.phasor,
+        PyramidRateWorkspace(scratch, ws.pyramid_mask, ws.phasor,
             similar(ws.intensity), NoPyramidModulationBatchWorkspace(), true)
+    end
+    if policy.tune
+        count = _tune_pyramid_workers(front_end, input, buffers, points, bytes)
+        count == 1 && return nothing
+        resize!(buffers, count - 1)
+    end
+    return _pyramid_team(front_end, input, buffers, points)
+end
+
+function _pyramid_team(front_end, input, buffers, points)
+    helpers = map(buffers) do local_ws
         _pyramid_worker(_PyramidJob(local_ws, front_end, input, 0))
     end
     return (; points, helpers=FixedSizeVectorDefault{eltype(helpers)}(helpers))
