@@ -191,15 +191,22 @@ end
     for T in (Float32, Float64)
         initial = T[isodd(i) ? maxintfloat(T) : i / 7 for i in 1:35, j in 1:13]
         planes = [T[isodd(i) ? 1 : k + j / 11 for i in 1:35, j in 1:13] for k in 1:13]
-        helpers = [(; job=(; workspace=(; intensity=plane))) for plane in planes]
         expected = copy(initial)
-        for count in 0:length(helpers)
+        for count in 0:length(planes)
             count > 0 && (expected .+= planes[count])
             actual = copy(initial)
-            WavefrontSensors._merge_pyramid_points!(actual, view(helpers, 1:count))
+            WavefrontSensors._merge_pyramid_points!(actual, view(planes, 1:count))
+            @test actual == expected
+            # Reverse scheduling, an uneven pixel count and extra stale
+            # planes catch overlap, missing tails and partial-batch reads.
+            copyto!(actual, initial)
+            for index in (count + 1):-1:1
+                part = WavefrontSensors._PyramidPartition(index, count + 1)
+                WavefrontSensors._merge_pyramid_partition!(actual, planes, part)
+            end
             @test actual == expected
         end
-        @test expected[1] != initial[1] + T(length(helpers))
+        @test expected[1] != initial[1] + T(length(planes))
     end
 end
 
@@ -235,6 +242,8 @@ end
                 planes = (p.workspace.points.focal_field,
                     (j.workspace.points.focal_field for j in jobs)...)
                 @test allunique(objectid.(planes))
+                @test all(i -> p.workers.planes[i] === jobs[i].workspace.intensity,
+                    eachindex(jobs))
             end
             for factor in (one(T), T(-0.5))
                 x .*= factor
@@ -260,6 +269,17 @@ end
                 @test p.output.values == first_rate
             end
             @test pyramid_field_graph_allocation(graph) == 0
+            if available && n == 128
+                # Five points end with a caller-only batch on two workers
+                # or a single helper on three workers.
+                # This grid crosses the wakeup threshold with even one helper.
+                @test sizeof(p.workspace.intensity) >= 1024^2
+                for h in p.workers.helpers
+                    @test h.job.work isa W._PyramidPartition
+                    @test isnothing(h.signal.job)
+                    @test isnothing(h.signal.failure)
+                end
+            end
         end
     end
 
