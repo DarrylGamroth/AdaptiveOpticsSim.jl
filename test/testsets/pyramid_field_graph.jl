@@ -310,3 +310,52 @@ end
     form_wfs_optical_products!(rate, pupil, parallel)
     @test rate.values == expected
 end
+
+@testset "CPU Pyramid worker tuning leaves the live bindings untouched" begin
+    W = WavefrontSensors
+    @test_throws ArgumentError W.with_pyramid_tuning(identity; max_workers=0)
+    @test_throws ArgumentError W.with_pyramid_tuning(identity; scratch_bytes=-1)
+    eligible = Backends._native_fftw() && Threads.nthreads(:default) >= 2
+    for (T, quantity) in ((Float32, :opd), (Float64, :electric_field))
+        values = quantity == :opd ? fill(T(NaN), 16, 16) : fill(Complex{T}(NaN), 16, 16)
+        serial = pyramid_field_graph(values, quantity; modulation_points=5, T)
+        stage = prepared_graph_node(serial, Val(:pyramid)).prepared
+        fill!(stage.output.values, T(-7))
+        # This limits even a large thread pool to one helper at 32².
+        bytes = 32^2 * 3 * sizeof(T)
+        logs, tuned = Test.collect_test_logs() do
+            W.with_pyramid_tuning(; max_workers=4, scratch_bytes=bytes) do
+                prepare_wfs_optics(stage.front_end, stage.input, stage.output)
+            end
+        end
+        @test all(isnan, values)
+        @test all(==(-7), stage.output.values)
+        @test tuned.input === stage.input && tuned.output === stage.output
+        selections = filter(r -> r.message == "CPU Pyramid modulation", logs)
+        if eligible
+            decision = only(selections).kwargs
+            @test length(decision[:median_ms]) == 2
+            @test decision[:selected] == argmin(decision[:median_ms])
+            @test decision[:extra_bytes] == (decision[:selected] - 1) * bytes
+            @test decision[:selected] == (isnothing(tuned.workers) ? 1 : 2)
+        else
+            @test isempty(selections) && isnothing(tuned.workers)
+        end
+        @test isnothing(prepare_wfs_optics(stage.front_end, stage.input, stage.output).workers)
+        limited = W.with_pyramid_tuning(; scratch_bytes=bytes - 1) do
+            prepare_wfs_optics(stage.front_end, stage.input, stage.output)
+        end
+        @test isnothing(limited.workers)
+        # Change the live phase after the search. A helper retaining the
+        # synthetic trial input would contribute the wrong intensity.
+        for a in (0.2, -0.7)
+            ripple = T[a * sinpi((i + 2j) / 16) for i in 1:16, j in 1:16]
+            values .= quantity == :opd ? T(1e-7) .* ripple : cispi.(ripple)
+            step_graph!(serial)
+            expected = copy(stage.output.values)
+            fill!(stage.output.values, T(NaN))
+            form_wfs_optical_products!(stage.output, stage.input, tuned)
+            @test stage.output.values == expected
+        end
+    end
+end

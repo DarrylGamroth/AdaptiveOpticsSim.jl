@@ -353,6 +353,35 @@ Keep one caller per stage, and use one worker when already distributing
 independent simulations. Compare whole-loop times and memory for your
 geometry. See [CPU Pyramid measurements](../benchmarks/results/platform/2026-12-22-pyramid-workers/README.md).
 
+#### Selecting the worker count during preparation
+
+When the best count is unknown, replace the fixed worker scope with a
+search. Use a single FFTW thread and the Julia thread pool intended for
+the production run.
+
+```julia
+graph = WavefrontSensors.with_pyramid_tuning(; max_workers=8,
+        scratch_bytes=256 * 1024^2) do
+    prepare_algorithm_graph(definition)
+end
+```
+
+Each eligible Pyramid stage warms serial and every feasible worker count.
+The search rotates the order of three timed trials and keeps the lowest
+median, preferring fewer workers on ties. The timing includes modulation,
+ordered intensity integration and binning of an asymmetric synthetic input.
+The search rejects any parallel count that changes native intensity before
+binning or guide-star elongation. A dark or nonfinite serial reference keeps
+the serial path. Timing excludes elongation, camera noise and the rest of
+the graph. Preparation never advances the live simulation.
+
+The log reports the selected count, extra helper array bytes and candidate
+medians in milliseconds starting at one worker. The search shares one set
+of helper arrays and FFT plans across counts. Allow additional temporary
+memory for the probe, one native reference plane and binned output. Only
+the winning team is retained. Every preparation repeats the search. For
+short runs or a fixed partition, use `with_pyramid_workers` instead.
+
 ### Preparing repeated CPU FFTs
 
 For a long run, let FFTW time candidate algorithms during preparation.
