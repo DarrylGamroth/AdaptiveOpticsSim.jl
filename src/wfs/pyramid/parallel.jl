@@ -48,10 +48,17 @@ mutable struct _PyramidSignal{J}
     failure::Union{Nothing,Base.CapturedException}
 end
 
+# Partition only the output pixels. All partitions read the same ordered
+# prefix of completed helper planes, including in a partial final batch.
+struct _PyramidPartition
+    index::Int
+    count::Int
+end
+
 # Keep the job on a separate stack frame so a parked task retains no scratch.
 @noinline function _run_pyramid_job!(signal)
     job = something(signal.job)
-    _pyramid_one_point!(job.workspace, job.front_end, job.input, job.point, true)
+    _execute_pyramid_work!(job, job.work)
     return nothing
 end
 
@@ -70,11 +77,21 @@ function _serve_pyramid!(signal)
 end
 
 # One stable reference crosses the event boundary without boxing the bindings.
-mutable struct _PyramidJob{W,F,I}
+mutable struct _PyramidJob{W,F,I,P}
     const workspace::W
     const front_end::F
     const input::I
-    point::Int
+    const planes::P
+    work::Union{Int,_PyramidPartition}
+end
+
+function _execute_pyramid_work!(job, point::Int)
+    return _pyramid_one_point!(job.workspace, job.front_end, job.input, point, true)
+end
+
+function _execute_pyramid_work!(job, part::_PyramidPartition)
+    out = pyramid_propagation_workspace(job.front_end).intensity
+    return _merge_pyramid_partition!(out, job.planes, part)
 end
 
 function _pyramid_worker(job)
@@ -137,10 +154,13 @@ function _prepare_pyramid_workers(front_end, input, ws)
 end
 
 function _pyramid_team(front_end, input, buffers, points)
+    # Share references only. The optical scratch budget is unchanged.
+    storage = map(ws -> ws.intensity, buffers)
+    planes = FixedSizeVectorDefault{eltype(storage)}(storage)
     helpers = map(buffers) do local_ws
-        _pyramid_worker(_PyramidJob(local_ws, front_end, input, 0))
+        _pyramid_worker(_PyramidJob(local_ws, front_end, input, planes, 0))
     end
-    return (; points, helpers=FixedSizeVectorDefault{eltype(helpers)}(helpers))
+    return (; points, planes, helpers=FixedSizeVectorDefault{eltype(helpers)}(helpers))
 end
 
 function _prepare_pyramid_phase!(ws, front_end, input::PupilFunction)
@@ -171,8 +191,8 @@ end
 # Fetch the destination once for several consecutive modulation points.
 # Keep a bounded number of streams even when the worker count is large.
 # Each addition rounds in the same order as the serial exposure.
-function _add_pyramid_planes!(out, planes::Tuple)
-    @inbounds @simd for i in eachindex(out, planes...)
+function _add_pyramid_planes!(out, planes::Tuple, indices)
+    @inbounds @simd for i in indices
         value = out[i]
         for plane in planes
             value += plane[i]
@@ -182,23 +202,62 @@ function _add_pyramid_planes!(out, planes::Tuple)
     return out
 end
 
-function _merge_pyramid_points!(out, helpers)
-    count = length(helpers)
+function _merge_pyramid_points!(out, planes, indices=eachindex(out))
     i = 1
-    while i + 3 <= count
-        planes = let first = i
-            ntuple(k -> helpers[first + k - 1].job.workspace.intensity, Val(4))
+    while i + 3 <= length(planes)
+        group = let first = i
+            ntuple(k -> planes[first + k - 1], Val(4))
         end
-        _add_pyramid_planes!(out, planes)
+        _add_pyramid_planes!(out, group, indices)
         i += 4
     end
-    if i + 1 <= count
-        _add_pyramid_planes!(out, (helpers[i].job.workspace.intensity,
-            helpers[i + 1].job.workspace.intensity))
+    if i + 1 <= length(planes)
+        _add_pyramid_planes!(out, (planes[i], planes[i + 1]), indices)
         i += 2
     end
-    i <= count && _add_pyramid_planes!(out, (helpers[i].job.workspace.intensity,))
+    i <= length(planes) && _add_pyramid_planes!(out, (planes[i],), indices)
     return out
+end
+
+function _merge_pyramid_partition!(out, planes, part)
+    n = length(out)
+    first = fld((part.index - 1) * n, part.count) + 1
+    last = fld(part.index * n, part.count)
+    return _merge_pyramid_points!(out, view(planes, 1:(part.count - 1)), first:last)
+end
+
+_pyramid_work(point::Int, i, count) = point + i
+_pyramid_work(::Nothing, i, count) = _PyramidPartition(i + 1, count + 1)
+
+# A batch is either a group of independent propagations or a group of
+# disjoint output partitions. Both must drain before any plane is reused.
+function _pyramid_batch!(ws, front_end, input, helpers, planes, point)
+    failure = try
+        Base.disable_sigint() do
+            for (i, helper) in enumerate(helpers)
+                helper.job.work = _pyramid_work(point, i, length(helpers))
+                signal = helper.signal
+                signal.job = helper.job
+                reset(signal.done)
+                notify(signal.start)
+            end
+        end
+        if isnothing(point)
+            part = _PyramidPartition(1, length(helpers) + 1)
+            _merge_pyramid_partition!(ws.intensity, planes, part)
+        else
+            _pyramid_one_point!(ws, front_end, input, point, point == 1)
+        end
+        _join_pyramid_workers!(helpers)
+    catch
+        # A second interrupt must not strand a reader during cleanup.
+        Base.disable_sigint() do
+            _join_pyramid_workers!(helpers)
+        end
+        rethrow()
+    end
+    isnothing(failure) || throw(failure)
+    return nothing
 end
 
 function _prepared_pyramid_rate!(workers, front_end, input, launch, execute_fft!)
@@ -211,28 +270,15 @@ function _prepared_pyramid_rate!(workers, front_end, input, launch, execute_fft!
     for point in 1:stride:workers.points
         count = min(stride - 1, workers.points - point)
         helpers = view(workers.helpers, 1:count)
-        failure = try
-            # Defer Ctrl-C only across publication of the jobs and their wakeups.
-            Base.disable_sigint() do
-                for (i, helper) in enumerate(helpers)
-                    helper.job.point = point + i
-                    signal = helper.signal
-                    signal.job = helper.job
-                    reset(signal.done)
-                    notify(signal.start)
-                end
-            end
-            _pyramid_one_point!(ws, front_end, input, point, point == 1)
-            _join_pyramid_workers!(helpers)
-        catch
-            # A second interrupt must not strand a reader during cleanup.
-            Base.disable_sigint() do
-                _join_pyramid_workers!(helpers)
-            end
-            rethrow()
+        _pyramid_batch!(ws, front_end, input, helpers, workers.planes, point)
+        iszero(count) && continue
+        # Keep small reductions on the caller. Below 1 MiB of helper
+        # samples a second round of wakeups can cost more than the sum.
+        if sizeof(ws.intensity) * count >= 1024^2
+            _pyramid_batch!(ws, front_end, input, helpers, workers.planes, nothing)
+        else
+            _merge_pyramid_points!(ws.intensity, view(workers.planes, 1:count))
         end
-        isnothing(failure) || throw(failure)
-        _merge_pyramid_points!(ws.intensity, helpers)
     end
     return ws.intensity
 end

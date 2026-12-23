@@ -386,11 +386,15 @@ towards the cap. A single point, insufficient budget, a multithreaded plan
 or a provider other than native FFTW leaves the stage serial over points.
 Allow for multiple prepared stages when budgeting a bundle or sweep.
 
-Workers share the input, pupil phase, mask and modulation tables. The caller
-adds individual intensities in the original order before detector binning.
-It reads up to four consecutive helper planes in one pass and rounds each
-addition separately. Tiled detection writes the first point directly into
-each fresh accumulation plane.
+Workers share the input, pupil phase, mask and modulation tables. After each
+batch finishes, the team splits the output pixels into disjoint ranges if
+the completed helper planes contain at least 1 MiB of samples. The caller
+handles smaller sums alone. Every pixel receives the original sequence of
+additions, with a separate rounding at each point. All ranges finish before
+any helper reuses its plane. This needs no extra optical arrays. Tiled
+detection writes the first point directly into each fresh accumulation
+plane. See the [CPU pipeline measurements](../benchmarks/results/platform/2026-12-23-cpu-pipelines/README.md).
+
 Keep one caller per stage, and use one worker when already distributing
 independent simulations. Compare whole-loop times and memory for your
 geometry. See [CPU Pyramid measurements](../benchmarks/results/platform/2026-12-22-pyramid-workers/README.md).

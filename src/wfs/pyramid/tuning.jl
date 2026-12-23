@@ -45,7 +45,7 @@ end
 # Their tasks bind only the probe and may be collected after selection.
 function _pyramid_trial!(output, front_end, probe, team, count, factor)
     workers = count == 1 ? nothing :
-        (; team.points, helpers=view(team.helpers, 1:(count - 1)))
+        (; team.points, team.planes, helpers=view(team.helpers, 1:(count - 1)))
     start = time_ns()
     native = _prepared_pyramid_rate!(workers, front_end, probe, launch_kernel!, execute_fft_plan!)
     bin2d!(output, native, factor)
