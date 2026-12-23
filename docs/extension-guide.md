@@ -385,6 +385,41 @@ memory for the probe, one native reference plane and binned output. Only
 the winning team is retained. For short runs or a fixed partition, use
 `with_pyramid_workers` to skip tuning entirely.
 
+#### Joint tuning of CPU FFTs and modulation
+
+To include multithreaded FFTs in the same search, start with a single
+FFTW thread during construction and preparation. Set an upper bound for
+the number of FFT threads per modulation point.
+
+```julia
+graph = Backends.with_measured_ffts() do
+    WavefrontSensors.with_pyramid_tuning(; max_workers=8, max_fft_threads=8,
+            scratch_bytes=256 * 1024^2, cache_dir=cache) do
+        prepare_algorithm_graph(definition)
+    end
+end
+```
+
+The default `max_fft_threads=1` keeps the modulation-only search. Each
+stage tries powers of two through the capped FFT limit and includes the
+limit itself. Each group tests every feasible modulation count subject
+to `fft_threads * workers <= Threads.nthreads(:default)`, the point count
+and the helper budget. Set `max_workers=1` to compare FFT teams alone.
+The search logs `candidates` as (FFT threads, modulation workers) in the
+same order as `median_ms`. Counts rotate within each FFT group.
+
+Multithreaded candidates use private whole-axis plans over the same
+scratch planes. Only the Pyramid propagation changes. Pyramid FFTs use measured planning, which
+can substantially increase setup time. The optional outer scope also
+measures other eligible transforms and supports persistent wisdom. The planner
+thread count is restored before execution. Serialize planning with other
+FFTW users. The native intensity of a threaded plan must agree with the
+one-thread reference within relative L² tolerance `64eps(T)`. For a given
+FFT decomposition every parallel modulation count must match its own
+serial intensity exactly. A change in FFT decomposition may affect
+detector rounding. Use the default search for exact modulation ordering
+with the original FFT plans. Check your own full replay before deployment.
+
 #### Reusing CPU Pyramid worker counts
 
 Pass a trusted host directory to reuse choices across Julia processes.
@@ -397,7 +432,8 @@ end
 ```
 
 Without `cache_dir` each preparation repeats the search. AOS stores a
-count and checksum per workload. The key includes input type, precision,
+candidate index and checksum per workload. The key includes FFT thread
+limits, measured planning mode, workspace type, input type, precision,
 pupil and FFT geometry, mask, modulation, CPU model, Linux affinity when
 available, thread pools, worker and memory limits, and Julia, AOS and FFTW
 versions. Use separate directories for different pinning or load policies.
@@ -406,7 +442,7 @@ or choose a fresh directory to retune after a change in load.
 
 On a hit AOS allocates only the selected helpers. A parallel hit checks
 one synthetic exposure against serial native intensity with the current
-FFT plans. A serial hit needs no probe. The log includes `cache_hit=true`
+FFT plans. Only the original serial option needs no probe. The log includes `cache_hit=true`
 and omits timings. Bad records or failed comparisons trigger a new search.
 Writers replace individual records atomically. Concurrent misses may both
 tune, and the last completed write wins. Storage errors leave the selected

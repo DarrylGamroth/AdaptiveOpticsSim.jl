@@ -36,7 +36,7 @@ import ..AdaptiveOpticsSim:
     runtime_rng
 
 import ..Backends:
-    _native_fftw,
+    _native_fftw, _measured_ffts_enabled,
     _plan_transposed_fft,
     _transform_transposed!,
     AMDGPUBackend,

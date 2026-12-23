@@ -454,3 +454,107 @@ end
         @test read(path) == before
     end
 end
+
+@testset "Joint CPU Pyramid FFT and modulation tuning" begin
+    W = WavefrontSensors
+    pool = Threads.nthreads(:default)
+    @test_throws ArgumentError W.with_pyramid_tuning(identity; max_fft_threads=0)
+    @test W._pyramid_candidates(3, 5, 6) ==
+        [(1, 1), (1, 2), (1, 3), (2, 1), (2, 2), (2, 3), (4, 1), (5, 1)]
+    @test !W._pyramid_fft_agrees(Float32[0, 2], Float32[1, 1])
+    @test !W._pyramid_fft_agrees(Float64[NaN], Float64[1])
+    for (T, quantity) in ((Float32, :opd), (Float64, :electric_field))
+        values = quantity == :opd ? zeros(T, 16, 16) : ones(Complex{T}, 16, 16)
+        graph = pyramid_field_graph(values, quantity; modulation_points=5, T)
+        stage = prepared_graph_node(graph, Val(:pyramid)).prepared
+        before = copy(values)
+        fill!(stage.output.values, -1)
+        mktempdir() do dir
+            function build(; scratch_bytes=1024^2, max_fft_threads=3)
+                Test.collect_test_logs() do
+                    W.with_pyramid_tuning(; max_workers=2, max_fft_threads,
+                            scratch_bytes, cache_dir=dir) do
+                        prepare_wfs_optics(stage.front_end, stage.input, stage.output)
+                    end
+                end
+            end
+            logs, prepared = build()
+            @test values == before && all(==(-1), stage.output.values)
+            @test Backends.FFTW.get_num_threads() == 1
+            if pool == 1 || !Backends._native_fftw()
+                @test isnothing(prepared.workers) && isempty(readdir(dir))
+                return
+            end
+            decision(records) = only(filter(r -> r.message == "CPU Pyramid modulation",
+                records)).kwargs
+            first_run = decision(logs)
+            pairs = first_run[:candidates]
+            @test all(((t, w),) -> t * w <= pool && w <= 2, pairs)
+            @test pairs[argmin(first_run[:median_ms])] ==
+                (first_run[:fft_threads], first_run[:selected])
+            path = only(readdir(dir; join=true))
+            # Exercise the cached threaded and mixed paths regardless of which
+            # execution was fastest on this machine. Change the optical input
+            # after preparation to detect stale bindings to the synthetic probe.
+            for (index, (threads, workers)) in enumerate(pairs)
+                threads == 1 && continue
+                W._save_pyramid_count(path, index)
+                records, tuned = build()
+                hit = decision(records)
+                @test hit[:cache_hit] && hit[:fft_threads] == threads
+                @test hit[:selected] == workers
+                @test Backends.FFTW.get_num_threads() == 1
+                for phase in (0.3, -0.9)
+                    ripple = T[phase * sinpi((2i + 3j) / 16) for i in 1:16, j in 1:16]
+                    values .= quantity == :opd ? T(1e-7) .* ripple : cispi.(ripple)
+                    step_graph!(graph)
+                    expected = copy(stage.output.values)
+                    fill!(stage.output.values, T(NaN))
+                    form_wfs_optical_products!(stage.output, stage.input, tuned)
+                    @test isapprox(stage.output.values, expected; rtol=64eps(T))
+                end
+            end
+            constrained = decision(first(build(; scratch_bytes=0)))
+            @test !constrained[:cache_hit] && all(p -> last(p) == 1, constrained[:candidates])
+            @test !decision(first(build(; max_fft_threads=1)))[:cache_hit]
+        end
+    end
+end
+
+@testset "Threaded plans on a tiled full Pyramid sensor" begin
+    if Backends._native_fftw() && Threads.nthreads(:default) >= 2
+        W = WavefrontSensors
+        tel = Telescope(; resolution=128, diameter=8.0, T=Float32)
+        pupil = PupilFunction(tel)
+        source = Source(; band=:custom, wavelength=750e-9, photon_irradiance=10f0,
+            T=Float32)
+        sensor = PyramidWFS(tel; pupil_samples=64, modulation=2, modulation_points=5,
+            diffraction_padding=4, T=Float32)
+        front = PyramidOpticalFrontEnd(sensor, source)
+        rate = photon_rate_map(front, pupil)
+        serial = prepare_wfs_optics(front, pupil, rate)
+        @test !isnothing(serial.workspace.column_fft.tiles)
+        mktempdir() do cache_dir
+            function build()
+                W.with_pyramid_tuning(; max_workers=2, max_fft_threads=2, cache_dir) do
+                    prepare_wfs_optics(front, pupil, rate)
+                end
+            end
+            logs, _ = Test.collect_test_logs(build)
+            pairs = only(filter(r -> r.message == "CPU Pyramid modulation", logs)).kwargs[:candidates]
+            path = only(readdir(cache_dir; join=true))
+            W._save_pyramid_count(path, length(pairs))
+            tuned = build()
+            @test tuned.workers isa W._ThreadedPyramid
+            @test tuned.workspace === serial.workspace
+            for phase in (1f-7, -2f-8)
+                pupil.opd .= [phase * sinpi((i + 3j) / 16) for i in 1:128, j in 1:128]
+                form_wfs_optical_products!(rate, pupil, serial)
+                expected = copy(rate.values)
+                fill!(rate.values, NaN)
+                form_wfs_optical_products!(rate, pupil, tuned)
+                @test isapprox(rate.values, expected; rtol=64eps(Float32))
+            end
+        end
+    end
+end

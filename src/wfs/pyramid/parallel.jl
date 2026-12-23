@@ -1,11 +1,12 @@
 struct _PyramidWorkerPolicy
     count::Int
     bytes::Int
+    fft_threads::Int
     tune::Bool
     cache_dir::Union{Nothing,String}
 end
 
-const _pyramid_workers = Base.ScopedValues.ScopedValue(_PyramidWorkerPolicy(1, 0, false, nothing))
+const _pyramid_workers = Base.ScopedValues.ScopedValue(_PyramidWorkerPolicy(1, 0, 1, false, nothing))
 
 """
     WavefrontSensors.with_pyramid_workers(f, count; scratch_bytes=256 * 1024^2)
@@ -25,10 +26,12 @@ function with_pyramid_workers(f::F, count::Int; scratch_bytes::Int=256 * 1024^2)
     return _with_pyramid_workers(f, count, scratch_bytes, false)
 end
 
-function _with_pyramid_workers(f::F, count, scratch_bytes, tune, cache_dir=nothing) where {F}
+function _with_pyramid_workers(f::F, count, scratch_bytes, tune, cache_dir=nothing,
+        fft_threads=1) where {F}
     count > 0 || throw(ArgumentError("Pyramid worker count must be positive"))
     scratch_bytes >= 0 || throw(ArgumentError("Pyramid scratch budget must be nonnegative"))
-    policy = _PyramidWorkerPolicy(count, scratch_bytes, tune, cache_dir)
+    fft_threads > 0 || throw(ArgumentError("Pyramid FFT thread limit must be positive"))
+    policy = _PyramidWorkerPolicy(count, scratch_bytes, fft_threads, tune, cache_dir)
     return Base.ScopedValues.with(f, _pyramid_workers => policy)
 end
 
@@ -106,7 +109,8 @@ function _prepare_pyramid_workers(front_end, input, ws)
     policy = _pyramid_workers[]
     points = modulation_point_count(front_end.modulation)
     limit = min(policy.count, Threads.nthreads(:default), points)
-    limit > 1 && ws.single_thread_fft || return nothing
+    fft_limit = min(policy.fft_threads, Threads.nthreads(:default))
+    max(limit, fft_limit) > 1 && ws.single_thread_fft || return nothing
     storage = _pyramid_point_storage(ws)
     field = storage.focal_field
     _pyramid_single_thread_fft(field) || return nothing
@@ -115,38 +119,21 @@ function _prepare_pyramid_workers(front_end, input, ws)
     tile_bytes = isnothing(columns) || isnothing(columns.tiles) ? 0 : sizeof(columns.tiles.tile)
     bytes = sizeof(ws.intensity) + (centered ? 1 : 2) * sizeof(field) + tile_bytes
     extra = min(limit - 1, div(policy.bytes, bytes))
-    iszero(extra) && return nothing
+    iszero(extra) && fft_limit == 1 && return nothing
 
     n = input.metadata.dimensions[1]
-    path = _pyramid_cache_path(policy, front_end, input, field, points, bytes)
-    cached = _read_pyramid_count(path, extra + 1)
-    if cached == 1
-        @info "CPU Pyramid modulation" pupil=n points selected=1 extra_bytes=0 cache_hit=true
-        return nothing
-    end
-
     function make_buffer(_)
         scratch = _pyramid_point_storage(field, front_end.propagation.plan, n, (n, 0),
             ws.pyramid_mask; reuse_spectrum=centered)
         PyramidRateWorkspace(scratch, ws.pyramid_mask, ws.phasor,
             similar(ws.intensity), NoPyramidModulationBatchWorkspace(), true)
     end
-    buffers = map(make_buffer, 1:(isnothing(cached) ? extra : cached - 1))
-    if !isnothing(cached)
-        if _valid_pyramid_team(front_end, input, buffers, points)
-            @info "CPU Pyramid modulation" pupil=n points selected=cached extra_bytes=(cached - 1) * bytes cache_hit=true
-            return _pyramid_team(front_end, input, buffers, points)
-        end
-        # The FFT plans may differ across processes. Reuse the allocated
-        # buffers and repeat the search if the cached team loses equivalence.
-        append!(buffers, map(make_buffer, cached:extra))
-    end
     if policy.tune
-        count = _tune_pyramid_workers(front_end, input, buffers, points, bytes, path)
-        count == 1 && return nothing
-        resize!(buffers, count - 1)
+        path = _pyramid_cache_path(policy, front_end, input, field, points, bytes)
+        return _tune_pyramid_workers(make_buffer, front_end, input, points, bytes,
+            path, extra + 1, fft_limit)
     end
-    return _pyramid_team(front_end, input, buffers, points)
+    return _pyramid_team(front_end, input, map(make_buffer, 1:extra), points)
 end
 
 function _pyramid_team(front_end, input, buffers, points)
