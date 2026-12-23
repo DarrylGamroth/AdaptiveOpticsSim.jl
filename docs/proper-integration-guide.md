@@ -615,6 +615,14 @@ original execution. Unequal runtime prefix inputs also select the retained
 independent graphs for that sample; suffix-only inputs stay branch-specific.
 Both execution choices retain the requested stream or captured policy.
 
+On CPU the shared train compares dense input arrays directly, stopping
+at the first unequal value. It propagates the common field once, then
+restores the fork geometry into each branch's private workspace in order.
+The warmed comparison and branch traversal require no temporary Julia
+arrays, even when the suffixes have different steps. Allocating user
+callbacks and threaded FFT providers can still contribute to the full
+step. See [CPU FFTW workers](extension-guide.md#cpu-fftw-workers).
+
 On a GPU, each branch keeps its input planes, optical workspace and products on
 the device. After staging the same host pupil into every branch for a sample,
 the coordinated submission compares only the other shared inputs, such as DM
