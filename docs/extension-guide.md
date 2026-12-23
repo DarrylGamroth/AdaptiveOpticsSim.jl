@@ -379,8 +379,36 @@ The log reports the selected count, extra helper array bytes and candidate
 medians in milliseconds starting at one worker. The search shares one set
 of helper arrays and FFT plans across counts. Allow additional temporary
 memory for the probe, one native reference plane and binned output. Only
-the winning team is retained. Every preparation repeats the search. For
-short runs or a fixed partition, use `with_pyramid_workers` instead.
+the winning team is retained. For short runs or a fixed partition, use
+`with_pyramid_workers` to skip tuning entirely.
+
+#### Reusing CPU Pyramid worker counts
+
+Pass a trusted host directory to reuse choices across Julia processes.
+
+```julia
+graph = WavefrontSensors.with_pyramid_tuning(; max_workers=8,
+        cache_dir=joinpath(homedir(), ".cache", "aos", "pyramid")) do
+    prepare_algorithm_graph(definition)
+end
+```
+
+Without `cache_dir` each preparation repeats the search. AOS stores a
+count and checksum per workload. The key includes input type, precision,
+pupil and FFT geometry, mask, modulation, CPU model, Linux affinity when
+available, thread pools, worker and memory limits, and Julia, AOS and FFTW
+versions. Use separate directories for different pinning or load policies.
+The key cannot predict contention. Remove the relevant `.workers` files
+or choose a fresh directory to retune after a change in load.
+
+On a hit AOS allocates only the selected helpers. A parallel hit checks
+one synthetic exposure against serial native intensity with the current
+FFT plans. A serial hit needs no probe. The log includes `cache_hit=true`
+and omits timings. Bad records or failed comparisons trigger a new search.
+Writers replace individual records atomically. Concurrent misses may both
+tune, and the last completed write wins. Storage errors leave the selected
+team usable for this preparation. No file access occurs during exposures.
+FFTW wisdom is separate and can be used alongside worker selection.
 
 ### Preparing repeated CPU FFTs
 

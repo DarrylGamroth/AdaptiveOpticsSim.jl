@@ -15,6 +15,7 @@ using FixedSizeArrays: FixedSizeVector, FixedSizeVectorDefault
 using KernelAbstractions
 using LinearAlgebra
 using Random
+using SHA: sha256
 using Statistics
 
 import ..AdaptiveOpticsCalibration

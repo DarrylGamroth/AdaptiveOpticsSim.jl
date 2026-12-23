@@ -9,6 +9,7 @@ include("pyramid/setup.jl")
 include("pyramid/batching.jl")
 include("pyramid/optics.jl")
 include("pyramid/parallel.jl")
+include("pyramid/cache.jl")
 include("pyramid/tuning.jl")
 include("pyramid/stages.jl")
 

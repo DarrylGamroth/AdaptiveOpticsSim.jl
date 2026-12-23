@@ -1,4 +1,11 @@
-const _pyramid_workers = Base.ScopedValues.ScopedValue((count=1, bytes=0, tune=false))
+struct _PyramidWorkerPolicy
+    count::Int
+    bytes::Int
+    tune::Bool
+    cache_dir::Union{Nothing,String}
+end
+
+const _pyramid_workers = Base.ScopedValues.ScopedValue(_PyramidWorkerPolicy(1, 0, false, nothing))
 
 """
     WavefrontSensors.with_pyramid_workers(f, count; scratch_bytes=256 * 1024^2)
@@ -18,10 +25,11 @@ function with_pyramid_workers(f::F, count::Int; scratch_bytes::Int=256 * 1024^2)
     return _with_pyramid_workers(f, count, scratch_bytes, false)
 end
 
-function _with_pyramid_workers(f::F, count, scratch_bytes, tune) where {F}
+function _with_pyramid_workers(f::F, count, scratch_bytes, tune, cache_dir=nothing) where {F}
     count > 0 || throw(ArgumentError("Pyramid worker count must be positive"))
     scratch_bytes >= 0 || throw(ArgumentError("Pyramid scratch budget must be nonnegative"))
-    return Base.ScopedValues.with(f, _pyramid_workers => (; count, bytes=scratch_bytes, tune))
+    policy = _PyramidWorkerPolicy(count, scratch_bytes, tune, cache_dir)
+    return Base.ScopedValues.with(f, _pyramid_workers => policy)
 end
 
 _pyramid_single_thread_fft(field) = false
@@ -110,14 +118,31 @@ function _prepare_pyramid_workers(front_end, input, ws)
     iszero(extra) && return nothing
 
     n = input.metadata.dimensions[1]
-    buffers = map(1:extra) do _
+    path = _pyramid_cache_path(policy, front_end, input, field, points, bytes)
+    cached = _read_pyramid_count(path, extra + 1)
+    if cached == 1
+        @info "CPU Pyramid modulation" pupil=n points selected=1 extra_bytes=0 cache_hit=true
+        return nothing
+    end
+
+    function make_buffer(_)
         scratch = _pyramid_point_storage(field, front_end.propagation.plan, n, (n, 0),
             ws.pyramid_mask; reuse_spectrum=centered)
         PyramidRateWorkspace(scratch, ws.pyramid_mask, ws.phasor,
             similar(ws.intensity), NoPyramidModulationBatchWorkspace(), true)
     end
+    buffers = map(make_buffer, 1:(isnothing(cached) ? extra : cached - 1))
+    if !isnothing(cached)
+        if _valid_pyramid_team(front_end, input, buffers, points)
+            @info "CPU Pyramid modulation" pupil=n points selected=cached extra_bytes=(cached - 1) * bytes cache_hit=true
+            return _pyramid_team(front_end, input, buffers, points)
+        end
+        # The FFT plans may differ across processes. Reuse the allocated
+        # buffers and repeat the search if the cached team loses equivalence.
+        append!(buffers, map(make_buffer, cached:extra))
+    end
     if policy.tune
-        count = _tune_pyramid_workers(front_end, input, buffers, points, bytes)
+        count = _tune_pyramid_workers(front_end, input, buffers, points, bytes, path)
         count == 1 && return nothing
         resize!(buffers, count - 1)
     end
