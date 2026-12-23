@@ -52,6 +52,13 @@ executors. They continue to work and do not automatically receive a compiled-pat
 speedup. CPU execution does not require CUDA. A result on one GPU is not a
 throughput guarantee for another system or simulation.
 
+On CPU, choose [FFTW workers](extension-guide.md#cpu-fftw-workers)
+before constructing any plans. For Pyramid sensors with several modulation
+points, start with [parallel modulation](extension-guide.md#parallel-cpu-pyramid-modulation)
+and one FFT thread. If memory limits the number of workers, include
+threaded FFTs in the [joint search](extension-guide.md#joint-tuning-of-cpu-ffts-and-modulation).
+Benchmark the complete simulation with the intended CPU placement.
+
 Compatible prepared paths can keep fields in raw FFT order across sampled
 masks. A PTP immediately followed by Fourier resampling can also omit the
 cancelling inverse/forward FFT pair. Phases, gains, centering and normalization

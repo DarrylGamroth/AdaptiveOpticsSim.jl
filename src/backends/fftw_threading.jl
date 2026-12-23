@@ -1,0 +1,69 @@
+# FFTW dispatches threaded work through a process-wide callback, even for
+# existing plans. Only select it during startup, before AOS plans anything.
+const _fftw_workers = Base.OncePerProcess(() -> Ref(:unset))
+
+"""
+    Backends.fftw_threading()
+
+Return the CPU FFTW worker policy selected through AOS, `:default` or `:native`.
+This reports the process policy, not the number of threads embedded in a plan.
+"""
+function fftw_threading()
+    FFTW.@exclusive begin
+        mode = _fftw_workers()[]
+        return mode === :unset ? :default : mode
+    end
+end
+
+"""
+    Backends.configure_fftw_threading!(mode::Symbol)
+
+Choose `:native` to run threaded transforms on FFTW's own worker pool in a
+dedicated simulation process. The default `:default` leaves FFTW.jl in
+control. Call once at startup before creating plans or starting other FFT
+users. Repeating the choice is safe. Changing it requires a fresh process.
+
+This affects *all* FFTW users in the process, including Proper, and replaces
+any installed thread callback. Only use `:native` with non-Apple native FFTW
+and exclusive control of FFTW startup. It avoids Julia task allocation on
+each threaded dispatch. Native workers and planning still consume resources.
+Set the CPU affinity before startup. This option leaves plan thread counts
+and transform normalization unchanged.
+"""
+function configure_fftw_threading!(mode::Symbol)
+    mode in (:default, :native) ||
+        throw(ArgumentError("FFTW threading must be :default or :native"))
+    FFTW.@exclusive begin
+        state = _fftw_workers()
+        state[] === mode && return mode
+        state[] === :unset ||
+            throw(ArgumentError("FFTW threading is already set to $(state[]). Start a new process to change it."))
+        if mode === :native
+            _native_fftw() || throw(ArgumentError("native FFTW workers require non-Apple FFTW"))
+            # FFTW.jl loads each precision lazily. Either first load may
+            # register Julia callbacks for BOTH, so finish both loads first.
+            ccall((:fftw_planner_nthreads, FFTW.libfftw3), Cint, ())
+            ccall((:fftwf_planner_nthreads, FFTW.libfftw3f), Cint, ())
+            # FFTW threads/threads.c selects its worker queue for a null
+            # callback. Do not run cleanup_threads, which invalidates plans.
+            Base.disable_sigint() do
+                ccall((:fftw_threads_set_callback, FFTW.libfftw3), Cvoid,
+                    (Ptr{Cvoid}, Ptr{Cvoid}), C_NULL, C_NULL)
+                ccall((:fftwf_threads_set_callback, FFTW.libfftw3f), Cvoid,
+                    (Ptr{Cvoid}, Ptr{Cvoid}), C_NULL, C_NULL)
+                state[] = mode
+            end
+        else
+            state[] = mode
+        end
+        return mode
+    end
+end
+
+function _bind_fftw_threading!()
+    FFTW.@exclusive begin
+        state = _fftw_workers()
+        state[] === :unset && (state[] = :default)
+    end
+    return nothing
+end

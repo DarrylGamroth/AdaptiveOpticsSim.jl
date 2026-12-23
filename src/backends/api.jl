@@ -1,6 +1,7 @@
 export CPUBackend, CUDABackend, AMDGPUBackend, MetalBackend
 export AbstractArrayBackend, backend, compute_device
 
+public configure_fftw_threading!, fftw_threading
 public with_measured_ffts, with_fft_tuning, prepare_fft_graph
 
 """

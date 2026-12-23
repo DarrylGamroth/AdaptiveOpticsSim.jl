@@ -27,6 +27,7 @@ import ..AdaptiveOpticsSim:
     splitmix64,
     uniform01
 
+include("fftw_threading.jl")
 include("arrays.jl")
 include("fft_transpose.jl")
 include("output_snapshot.jl")

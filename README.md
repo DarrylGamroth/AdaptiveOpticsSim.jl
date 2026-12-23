@@ -194,6 +194,34 @@ The user-facing details for those surfaces live in:
 - [docs/user-guide.md](docs/user-guide.md)
 - [docs/api-reference.md](docs/api-reference.md)
 
+## CPU FFT execution
+
+In a dedicated CPU simulation process, select FFTW's native workers at
+startup to avoid Julia task allocations during threaded transforms.
+This affects every FFTW client in the process, including Proper. The
+default leaves FFTW.jl in control. Use a fresh process to change policy.
+
+```julia
+using AdaptiveOpticsSim
+Backends.configure_fftw_threading!(:native)  # before constructing any plans
+```
+
+For the [shared YAML simulation tools](https://github.com/DarrylGamroth/adaptive-optics-simulations#configuring-a-cpu-simulation-host),
+the corresponding host settings below also request four FFTW threads.
+Launch Julia with at least four default-pool threads.
+
+```yaml
+simulation:
+  backend: cpu
+  cpu:
+    fftw_threading: native
+    fftw_threads: 4
+```
+
+AOS 0.4.18 supports this option on non-Apple FFTW hosts. See the
+[CPU FFT guide](docs/extension-guide.md#cpu-fftw-workers) for tuning,
+memory limits and measured tradeoffs.
+
 ## Tutorials
 
 Runnable tutorials live in `examples/tutorials/`. Start with:

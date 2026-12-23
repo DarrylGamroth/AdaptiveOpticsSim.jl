@@ -646,6 +646,7 @@ end
 # MEASURE can destroy its input. Plan on disposable storage only when the
 # execution array has the same alignment class (including wrapped arrays).
 function _plan_cpu_fft!(estimate, measure, buffer, dims)
+    _bind_fftw_threading!()
     if _measured_ffts_enabled()
         scratch = similar(buffer)
         if FFTW.alignment_of(scratch) == FFTW.alignment_of(buffer)
@@ -723,6 +724,7 @@ function plan_repeated_fft_backend!(
     buffer::Union{Array{T,N},SubArray{T,N,<:Array,<:Tuple,true}}, dims) where {
     T<:Union{ComplexF32,ComplexF64},N}
     Sys.isapple() && return plan_fft_backend!(buffer, dims)
+    _bind_fftw_threading!()
     return FFTW.plan_fft!(buffer, dims; flags=FFTW.MEASURE)
 end
 
@@ -734,6 +736,7 @@ end
 function plan_repeated_ifft_backend!(buffer::Array{T,N}, dims) where {
     T<:Union{ComplexF32,ComplexF64},N}
     Sys.isapple() && return plan_ifft_backend!(buffer, dims)
+    _bind_fftw_threading!()
     return FFTW.plan_ifft!(buffer, dims; flags=FFTW.MEASURE)
 end
 
@@ -745,6 +748,7 @@ end
 function plan_repeated_bfft_backend!(buffer::Array{T,N}, dims) where {
     T<:Union{ComplexF32,ComplexF64},N}
     Sys.isapple() && return plan_bfft_backend!(buffer, dims)
+    _bind_fftw_threading!()
     return FFTW.plan_bfft!(buffer, dims; flags=FFTW.MEASURE)
 end
 

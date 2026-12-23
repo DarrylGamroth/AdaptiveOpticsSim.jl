@@ -317,6 +317,45 @@ consumer can authorize discarding phase. A branch that needs a complex
 field retains the ordinary inverse. This decision belongs to the operator
 even when two different graphs exercise it.
 
+### CPU FFTW workers
+
+Choose the worker implementation once at startup, before constructing
+optics, planning or starting other FFTW clients. Since 0.4.18 a dedicated
+process can use the following setup on non-Apple hosts using FFTW.jl's
+FFTW provider. Set affinity before launching Julia.
+
+```julia
+using AdaptiveOpticsSim, AdaptiveOpticsSim.AlgorithmGraphs
+import FFTW
+
+Backends.configure_fftw_threading!(:native)
+@assert Backends.fftw_threading() === :native
+graph = FFTW.set_num_threads(4) do
+    Backends.with_measured_ffts() do
+        prepare_algorithm_graph(definition)
+    end
+end
+```
+
+`definition` is the graph to prepare. The four-thread setting applies to
+plans created inside the block. The worker policy lasts until process
+exit. Omitting the startup call leaves the FFTW.jl callback unchanged
+(`:default`). Repeating a choice is safe. AOS rejects conflicting choices
+after selection or dense CPU planning. It cannot detect other packages'
+plans or execution. Use this only when you control every FFTW client.
+Never switch callbacks externally during a simulation.
+
+FFTW.jl 1.10 schedules Julia tasks for threaded work on multithreaded
+Julia. The native option clears the [FFTW threading callback](https://www.fftw.org/fftw3_doc/Usage-of-Multi_002dthreaded-FFTW.html)
+for both precisions, including plans used by Proper. This removes Julia
+task allocation during execution. Native allocations, stacks and plan
+storage remain outside Julia heap measurements. Avoid oversubscribing
+the CPUs with concurrent callers or threaded BLAS. Single-thread FFTs
+already avoid dispatching a team. Measure the complete simulation before
+choosing a policy. The [four CPU replays](https://github.com/DarrylGamroth/adaptive-optics-simulations/tree/main/benchmarks/fftw-threading)
+showed lower Julia heap allocation and mixed timing results with eight
+FFT threads. For strict replay keep all thread counts at one.
+
 ### Parallel CPU Pyramid modulation
 
 Independent modulation points can use separate single-threaded FFTs. Start
@@ -400,6 +439,28 @@ graph = Backends.with_measured_ffts() do
 end
 ```
 
+With the startup policy above, the equivalent joint search in the
+[shared simulation host file](https://github.com/DarrylGamroth/adaptive-optics-simulations/blob/main/host.cpu.example.yaml)
+uses a Julia default pool of eight threads and the following settings.
+
+```yaml
+simulation:
+  backend: cpu
+  cpu:
+    fftw_threading: native
+    fftw_wisdom: true
+    pyramid_tuning:
+      max_fft_threads: 8
+      helper_memory_mib: 256
+      cache: true
+```
+
+The shared tools also persist wisdom when enabled. With the Julia API
+supply a separate `wisdom_path` per worker policy and thread count for
+this behavior. The YAML helper budget (formerly `scratch_mib`) is in
+mebibytes. Multiply by 1,048,576 for Julia's `scratch_bytes`. Zero
+prevents additional modulation helpers while still allowing FFT teams.
+
 The default `max_fft_threads=1` keeps the modulation-only search. Each
 stage tries powers of two through the capped FFT limit and includes the
 limit itself. Each group tests every feasible modulation count subject
@@ -433,7 +494,7 @@ end
 
 Without `cache_dir` each preparation repeats the search. AOS stores a
 candidate index and checksum per workload. The key includes FFT thread
-limits, measured planning mode, workspace type, input type, precision,
+limits, FFTW worker policy, measured planning mode, workspace type, input type, precision,
 pupil and FFT geometry, mask, modulation, CPU model, Linux affinity when
 available, thread pools, worker and memory limits, and Julia, AOS and FFTW
 versions. Use separate directories for different pinning or load policies.

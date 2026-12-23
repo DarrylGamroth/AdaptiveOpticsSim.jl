@@ -78,3 +78,17 @@ if !Sys.isapple() && Backends.FFTW.fftw_provider == "fftw"
         end
     end
 end
+
+@testset "FFTW worker policy at startup" begin
+    @test Backends.fftw_threading() === :default
+    @test_throws ArgumentError Backends.configure_fftw_threading!(:unknown)
+    @test_throws ArgumentError Backends.configure_fftw_threading!(:native)
+    @test Backends.configure_fftw_threading!(:default) === :default
+    if Backends._native_fftw()
+        # Never change the worker callback of this test process.
+        script = joinpath(@__DIR__, "..", "native_fftw.jl")
+        project = dirname(Base.active_project())
+        julia = `$(Base.julia_cmd()) --project=$project --startup-file=no --threads=2,0`
+        @test success(`$julia --code-coverage=none --track-allocation=none $script`)
+    end
+end
