@@ -184,3 +184,129 @@ end
         @test pyramid_field_graph_allocation(graph) == 0
     end
 end
+
+@testset "CPU modulation partitions prepared Pyramid rates" begin
+    W = WavefrontSensors
+    @test_throws ArgumentError W.with_pyramid_workers(identity, 0)
+    @test_throws ArgumentError W.with_pyramid_workers(identity, 1; scratch_bytes=-1)
+    available = Backends._native_fftw() && Threads.nthreads(:default) > 1
+    prepared(g) = prepared_graph_node(g, Val(:pyramid)).prepared
+    function build(x, quantity, workers; scratch_bytes=256 * 1024^2, kwargs...)
+        return W.with_pyramid_workers(workers; scratch_bytes) do
+            pyramid_field_graph(x, quantity; kwargs...)
+        end
+    end
+    for (T, n, centered) in ((Float32, 12, false), (Float64, 12, true),
+            (Float32, 128, true))
+        opd = T[1e-8 * (i - 2j) for i in 1:n, j in 1:n]
+        for (quantity, x) in ((:opd, opd), (:electric_field, cispi.(opd ./ T(375e-9))))
+            options = (; T, psf_centering=centered, modulation_points=5,
+                diffraction_padding=n == 128 ? 4 : 2, pupil_samples=n ÷ 2, binning=2)
+            serial = pyramid_field_graph(x, quantity; options...)
+            graph = build(x, quantity, 3; options...)
+            p = prepared(graph)
+            @test isnothing(prepared(serial).workers)
+            @test isnothing(p.workers) == !available
+            if available
+                jobs = map(h -> h.job, p.workers.helpers)
+                @test length(jobs) == min(3, Threads.nthreads(:default)) - 1
+                @test p.workers.points == 5
+                @test all(j -> j.workspace.pyramid_mask === p.workspace.pyramid_mask, jobs)
+                @test all(j -> j.workspace.phasor === p.workspace.phasor, jobs)
+                @test all(j -> isempty(j.workspace.points.field), jobs)
+                planes = (p.workspace.points.focal_field,
+                    (j.workspace.points.focal_field for j in jobs)...)
+                @test allunique(objectid.(planes))
+            end
+            for factor in (one(T), T(-0.5))
+                x .*= factor
+                step_graph!(serial)
+                expected = copy(graph_output(serial, Val(:rate)))
+                @test maximum(expected) > 0
+                fill!(p.output.values, T(NaN))
+                fill!(p.workspace.intensity, T(NaN))
+                if available
+                    for h in p.workers.helpers
+                        scratch = h.job.workspace
+                        fill!(scratch.intensity, T(NaN))
+                        fill!(scratch.points.focal_field, Complex{T}(NaN))
+                        fill!(scratch.points.pupil_field, Complex{T}(NaN))
+                    end
+                end
+                step_graph!(graph)
+                @test p.output.values == expected
+                first_rate = copy(p.output.values)
+                fill!(p.output.values, T(NaN))
+                reset_graph!(graph)
+                step_graph!(graph)
+                @test p.output.values == first_rate
+            end
+            @test pyramid_field_graph_allocation(graph) == 0
+        end
+    end
+
+    opd = zeros(Float32, 16, 16)
+    bytes = 32^2 * (sizeof(ComplexF32) + sizeof(Float32))
+    @test isnothing(prepared(build(opd, :opd, 4; scratch_bytes=bytes - 1)).workers)
+    @test isnothing(prepared(build(opd, :opd, 4; modulation=0)).workers)
+    if available
+        graph = build(opd, :opd, 8; scratch_bytes=bytes, modulation_points=3)
+        workers = prepared(graph).workers
+        helper = only(workers.helpers)
+        @test workers.points == 3
+        # Force an out-of-range point on the helper. The caller must join it
+        # before returning the error and the next exposure must still work.
+        stage = prepared(graph)
+        invalid = merge(workers, (; points=4))
+        @test_throws Base.CapturedException W._prepared_pyramid_rate!(
+            invalid, stage.front_end, stage.input, nothing, nothing)
+        @test isnothing(helper.signal.job)
+        @test isnothing(helper.signal.failure)
+        # Make the caller fail at point 3 while a helper owns point 4.
+        four = prepared(build(opd, :opd, 2))
+        one_point = prepared(build(opd, :opd, 1; modulation=0))
+        caller_error = try
+            W._prepared_pyramid_rate!(four.workers, one_point.front_end,
+                one_point.input, nothing, nothing)
+            nothing
+        catch err
+            err
+        end
+        @test_throws typeof(caller_error) one_point.front_end.modulation.amplitude_weights[3]
+        @test isnothing(only(four.workers.helpers).signal.job)
+        step_graph!(graph)
+        @test all(isfinite, prepared(graph).output.values)
+        @test isnothing(helper.signal.failure)
+        try
+            Backends.set_fft_provider_threads!(2)
+            @test isnothing(prepared(build(opd, :opd, 4)).workers)
+        finally
+            Backends.set_fft_provider_threads!(1)
+        end
+    end
+end
+
+@testset "Prepared Pyramid sampled path preserves serial point order" begin
+    W = WavefrontSensors
+    tel = Telescope(; resolution=16, diameter=8.0)
+    pupil = PupilFunction(tel)
+    pupil.opd .= [2e-8 * sinpi((i + 3j) / 8) for i in 1:16, j in 1:16]
+    source = Source(; band=:custom, wavelength=750e-9, photon_irradiance=10.0)
+    path = ((1.25, -0.75, 2), (-0.5, 1.5, 1), (0.0, 0.0, 0), (1.5, 0.5, 4))
+    sensor = PyramidWFS(tel; pupil_samples=8, user_modulation_path=path,
+        phase_mask_rotation_rad=0.23)
+    front = PyramidOpticalFrontEnd(sensor, source)
+    rate = photon_rate_map(front, pupil)
+    serial = prepare_wfs_optics(front, pupil, rate)
+    form_wfs_optical_products!(rate, pupil, serial)
+    expected = copy(rate.values)
+    parallel = W.with_pyramid_workers(8) do
+        prepare_wfs_optics(front, pupil, rate)
+    end
+    if Backends._native_fftw() && Threads.nthreads(:default) > 1
+        @test length(parallel.workers.helpers) == min(Threads.nthreads(:default), 4) - 1
+    end
+    fill!(rate.values, NaN)
+    form_wfs_optical_products!(rate, pupil, parallel)
+    @test rate.values == expected
+end

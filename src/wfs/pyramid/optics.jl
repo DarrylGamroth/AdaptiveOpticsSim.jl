@@ -185,17 +185,22 @@ end
 # or with an explicit shift of the spectrum. Only intensities add here.
 function _pyramid_points!(incident::F, out, front_end, resolution, modulation) where {F}
     ws = pyramid_propagation_workspace(front_end)
+    return _pyramid_range!(incident, out, ws, resolution, front_end.phase_mask.psf_centering,
+        1:modulation_point_count(modulation))
+end
+
+function _pyramid_range!(incident::F, out, ws, resolution, centered, indices,
+        initialize=true) where {F}
     points = _pyramid_point_storage(ws)
-    centered = front_end.phase_mask.psf_centering
     active = div(size(points.focal_field, 1) - resolution, 2) .+ (1:resolution)
-    fill!(out, zero(eltype(out)))
+    initialize && fill!(out, zero(eltype(out)))
     reuse = points.pupil_field === points.focal_field
     columns = points.column_fft
     if !isnothing(columns) && !isnothing(columns.tiles) && columns.active == active &&
             iszero(size(points.focal_field, 1) % _PYRAMID_TILE_WIDTH) &&
             axes(out) == axes(points.pupil_field)
         field = points.focal_field
-        for point in 1:modulation_point_count(modulation)
+        for point in indices
             input = _pyramid_active_input!(field, incident(point), ws.phasor, active)
             execute_fft_plan!(input, columns.first_axis)
             _pyramid_masked_axis!(points.pupil_field, field, parent(ws.pyramid_mask), columns)
@@ -205,8 +210,9 @@ function _pyramid_points!(incident::F, out, front_end, resolution, modulation) w
     end
     # A full second-axis FFT reads every column, including padding.
     # Clear the shared plane after each inverse and before the first tilt.
-    for point in 1:modulation_point_count(modulation)
-        spectrum = _pyramid_forward!(ws, incident(point), active, centered, reuse && point > 1)
+    for point in indices
+        spectrum = _pyramid_forward!(ws, incident(point), active, centered,
+            reuse && point != first(indices))
         if centered
             @. points.pupil_field = spectrum * ws.pyramid_mask
         else

@@ -16,7 +16,7 @@ struct PyramidOpticsPlan{P,O,S,L<:AbstractPreparedFourPupilLGS} <:
 end
 
 """Exact live owner for one prepared pyramid optics execution."""
-struct PreparedPyramidOptics{P,F,W,I,O,R,B,D}
+struct PreparedPyramidOptics{P,F,W,I,O,R,B,D,C}
     plan::P
     front_end::F
     workspace::W
@@ -25,6 +25,7 @@ struct PreparedPyramidOptics{P,F,W,I,O,R,B,D}
     workspace_binding::R
     backend::B
     device::D
+    workers::C
 end
 
 """Run-immutable contract for one fixed Pyramid optics-product bundle."""
@@ -174,7 +175,8 @@ function prepare_wfs_optics(front_end::PyramidOpticalFrontEnd,
         front_end.source, lgs_model, _pyramid_revision(workspace))
     return PreparedPyramidOptics(plan, front_end, workspace, input, output,
         _pyramid_propagation_workspace_binding(workspace),
-        input.metadata.backend, input.metadata.device)
+        input.metadata.backend, input.metadata.device,
+        _prepare_pyramid_workers(front_end, input, workspace))
 end
 
 function prepare_wfs_optics(front_end::PyramidOpticalFrontEnd,
@@ -277,7 +279,8 @@ function form_wfs_optical_products!(output::IntensityMap,
     input::Union{PupilFunction,ElectricField},
     plan::PreparedPyramidOptics)
     validate_wfs_optics_binding(output, input, plan)
-    native = _pyramid_native_rate!(plan.front_end, input, launch_kernel!, execute_fft_plan!)
+    native = _prepared_pyramid_rate!(plan.workers, plan.front_end, input,
+        launch_kernel!, execute_fft_plan!)
     _apply_prepared_pyramid_lgs!(plan.plan.lgs_model, plan.workspace)
     factor = pyramid_output_sampling_factor(plan.front_end,
         input.metadata.dimensions[1])
@@ -292,7 +295,8 @@ function enqueue_wfs_optical_products!(
     input::Union{PupilFunction,ElectricField},
     plan::PreparedPyramidOptics,
 )
-    native = _pyramid_native_rate!(plan.front_end, input, launch_kernel_async!, enqueue_fft_plan!)
+    native = _prepared_pyramid_rate!(plan.workers, plan.front_end, input,
+        launch_kernel_async!, enqueue_fft_plan!)
     _enqueue_prepared_pyramid_lgs!(plan.plan.lgs_model)
     factor = pyramid_output_sampling_factor(
         plan.front_end,

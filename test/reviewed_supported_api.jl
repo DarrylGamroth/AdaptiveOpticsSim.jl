@@ -270,6 +270,7 @@ const REVIEWED_SUPPORTED_API = (
             :PreparedWFSCountingAcquisition, :PreparedWFSDetectorAcquisition,
             :PreparedWFSMultipleDetectorAcquisition, :PreparedZernikeOptics,
             :PyramidOpticsBundlePlan, :PyramidOpticsPlan, :PyramidPupilTiltStrategy,
+            :with_pyramid_workers,
             :ShackHartmannOptics, :ShackHartmannOpticsBundlePlan,
             :ShackHartmannOpticsPlan, :WFSCountingAcquisitionPlan,
             :WFSDetectorAcquisitionPlan, :WFSMultipleDetectorAcquisitionPlan,
