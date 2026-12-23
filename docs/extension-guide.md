@@ -444,6 +444,12 @@ initialized. This lets a wisdom file include the relay plans on the first
 save. Trains without propagation skip that search. The default outside
 the scope remains estimated planning.
 
+Dense CPU trains also prepare fixed circular apertures and obscurations
+at the sampling of each incident surface. Their transmission maps use up
+to 32 MiB per independent train. Shared branches reuse these maps. A stop
+that exceeds the budget or whose antialiasing level has changed uses the
+ordinary Proper surface operation.
+
 Use fresh processes to compare choices. FFTW may reuse wisdom after the
 scope exits, and different algorithms can change roundoff. For short runs
 the extra planning time may exceed the savings. See the

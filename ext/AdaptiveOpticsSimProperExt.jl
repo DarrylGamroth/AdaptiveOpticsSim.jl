@@ -187,6 +187,22 @@ function _train_optic!(wf, step, mask::AbstractMatrix, context)
     return nothing
 end
 
+# Proper's antialias setting can change after graph preparation. Keep
+# the ordinary surface operation available if the sampled edge is stale.
+struct CircularTransmission{T}
+    values::Matrix{T}
+    subsamples::Int
+end
+
+function _train_optic!(wf, step, mask::CircularTransmission, context)
+    if mask.subsamples == Proper.antialias_subsampling()
+        _train_optic!(wf, step, mask.values, context)
+    else
+        _train_surface!(wf, step, context, step.name)
+    end
+    return nothing
+end
+
 function _train_optic!(wf, step, ::Nothing, context)
     if step.op === :multiply
         Proper.prop_multiply(wf, step.amplitude)
@@ -372,8 +388,30 @@ _entrance_geometry(plan) = Proper.WaveFrontGeometry(plan.diameter_m,
     plan.wavelength_um * 1e-6, plan.resolution;
     beam_diam_fraction=plan.pupil_resolution / plan.resolution)
 
+# Only a bound dense CPU train has a live wavefront to sample. Geometry
+# queries and accelerator preparation keep their existing execution policy.
+_prepare_circle(wf, surface, step, remaining) = nothing
+
+function _prepare_circle(wf::Proper.WaveFront{T,Matrix{Complex{T}}}, surface,
+        step, remaining) where {T}
+    length(wf.field) <= div(remaining, sizeof(T)) || return nothing
+    initial = _wavefront_geometry(wf)
+    subsamples = Proper.antialias_subsampling()
+    mask = similar(wf.field, T)
+    # Use the same fractional coverage and precision as Proper's CPU
+    # circle. Obscuration complements the rounded coverage in field precision.
+    try
+        _restore_wavefront_geometry!(wf, surface)
+        Proper.prop_ellipse!(mask, wf, step.radius_m, step.radius_m)
+    finally
+        _restore_wavefront_geometry!(wf, initial)
+    end
+    step.op === :circular_obscuration && (mask .= one(T) .- mask)
+    return CircularTransmission(ifftshift(mask), subsamples)
+end
+
 Base.@nospecializeinfer function _prepare_train_geometry(
-        @nospecialize(plan::OpticalTrainPlan{T}), target) where {T}
+        @nospecialize(plan::OpticalTrainPlan{T}), target, @nospecialize(wavefront=nothing)) where {T}
     n = plan.resolution
     wf = _entrance_geometry(plan)
     # Index 1 is the entrance. Each following surface is the geometry just after
@@ -381,7 +419,10 @@ Base.@nospecializeinfer function _prepare_train_geometry(
     entrance = _wavefront_geometry(wf)
     surfaces = Vector{typeof(entrance)}(undef, length(plan.steps) + 1)
     surfaces[1] = entrance
-    masks = Vector{Union{Nothing,AbstractMatrix}}(undef, length(plan.steps))
+    masks = Vector{Union{Nothing,AbstractMatrix,CircularTransmission{T}}}(undef, length(plan.steps))
+    # Limit extra retained transmissions per independent train. Shared
+    # prefixes and suffixes borrow the same masks as the original paths.
+    remaining = 32 * 1024^2
     for index in eachindex(masks)
         step = getfield(plan.steps, index)
         sampling = Proper.prop_get_sampling(wf)
@@ -414,6 +455,10 @@ Base.@nospecializeinfer function _prepare_train_geometry(
         masks[index] = if mask !== nothing
             # The prescription is centered. Store fixed masks in the FFT order of wf.field.
             copyto!(Backends.allocate_device_array(target, eltype(mask), n, n), ifftshift(mask))
+        elseif step.op in (:circular_aperture, :circular_obscuration)
+            circle = _prepare_circle(wavefront, surfaces[index], step, remaining)
+            isnothing(circle) || (remaining -= sizeof(circle.values))
+            circle
         end
     end
     _require_output_reference(plan.output_quantity, wf)
@@ -477,7 +522,7 @@ Base.@nospecializeinfer function _prepare_optical_train(
     fill!(padded_opd, 0)
     fill!(padded_amplitude, 0)
     if geometry === nothing
-        geometry = _prepare_train_geometry(plan, target)
+        geometry = _prepare_train_geometry(plan, target, wavefront)
     end
     pupil_only = plan.pupil_grid === nothing && _use_pupil_support(
         Backends.execution_style(field), plan.pupil_resolution, n)
