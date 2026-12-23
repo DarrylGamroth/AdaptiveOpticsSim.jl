@@ -53,6 +53,14 @@ device-array allocation.
 Backend selection identifies array and execution mechanics. It does not select
 AO physics, graph topology, or an implicit host/device transfer.
 
+For [CPU FFT execution](extension-guide.md#cpu-fftw-workers),
+`Backends.configure_fftw_threading!(:native)` selects FFTW's workers for
+the entire Julia process at startup. `:default` leaves FFTW.jl in control.
+`Backends.fftw_threading()` reports the AOS policy. Use
+`Backends.with_measured_ffts(f; wisdom_path=nothing)` to measure new plans
+during preparation. Use `WavefrontSensors.with_pyramid_tuning` to choose
+modulation and FFT thread counts for each eligible Pyramid stage.
+
 ## Optics
 
 ~~~julia

@@ -108,7 +108,9 @@ stable owner identity and explicit frame or event sequence.
 
 - Use fixed seeds and record them with the run.
 - Keep Julia, BLAS, and FFT-provider thread counts at one when strict replay
-  matters.
+  matters. For parallel comparisons record the
+  [FFTW worker policy](extension-guide.md#cpu-fftw-workers), plan thread
+  counts, wisdom and selected modulation team. Retuning can change rounding.
 - Disable detector noise for deterministic optical baselines unless noise is
   the subject of the test.
 - Record configuration, graph file, command inputs, package revision, Julia
