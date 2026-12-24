@@ -17,7 +17,7 @@ end
 
 function _pyramid_cache_path(policy, front_end, input, field, points, bytes, width)
     isnothing(policy.cache_dir) && return nothing
-    key = join(("pyramid-workers-v10", width, fftw_threading(), policy.fft_threads, _measured_ffts_enabled(),
+    key = join(("pyramid-workers-v11", width, fftw_threading(), policy.fft_threads, _measured_ffts_enabled(),
         typeof(pyramid_propagation_workspace(front_end)), pkgversion(@__MODULE__), VERSION,
         Sys.MACHINE, Sys.CPU_NAME, first(Sys.cpu_info()).model, _pyramid_cpu_affinity(),
         Threads.nthreads(:default), Threads.nthreads(:interactive), FFTW.get_provider(),

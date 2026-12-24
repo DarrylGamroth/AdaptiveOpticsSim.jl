@@ -552,10 +552,33 @@ check_sodium_layer_profile_wfs(CPUBackend(), Float64)
     end
 end
 
+@testset "Tiled Pyramid return transpose preserves every sample bit" begin
+    # The phase is complex. A conjugating transpose or an exchange of real
+    # and imaginary lanes corrupts these distinct samples. Check untouched
+    # neighbours as well as the entire overwritten region.
+    rng = Xoshiro(505)
+    for (n, width) in ((96, 32), (192, 64))
+        words = rand(rng, UInt64, n, width)
+        words[1:4] .= (0x0000000080000000, 0x8000000000000000, 0x7fc000ff3f800000,
+            0x3f8000007fc00001)
+        tile = copy(reinterpret(ComplexF32, words))
+        original = copy(tile)
+        dest = similar(tile, n, n)
+        for offset in 0:width:(n - width)
+            fill!(dest, ComplexF32(NaN, -Inf))
+            expected = copy(reinterpret(UInt64, dest))
+            expected[(offset + 1):(offset + width), :] .= permutedims(words)
+            WavefrontSensors._pyramid_scatter!(dest, tile, offset)
+            @test reinterpret(UInt64, dest) == expected
+            @test reinterpret(UInt64, tile) == reinterpret(UInt64, original)
+        end
+    end
+end
+
 @testset "Masked Pyramid axis consumes only active columns before each overwrite" begin
     if Backends._native_fftw()
         rng = Xoshiro(942)
-        # A 2048 × 64 tile leaves 32 rows after the last full 48-row strip.
+        # Exercise both widths and the largest tiled grid.
         for n in (512, 544, 2048)
             # Deliberately end in a partial group. NaNs outside the pupil expose
             # a gather that reads past the last active column.
