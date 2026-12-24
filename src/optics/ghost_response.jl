@@ -52,6 +52,7 @@ struct _GhostLinearization{T,P}
     directions::FixedSizeVectorDefault{_GhostDirection{T}}
     intensity::Bool
     checkpoints::Union{Nothing,FixedSizeVectorDefault{_GhostCheckpoint{T}}}
+    first_step::Int
 end
 
 struct _GhostResponseWorkspace{T,F}
@@ -218,7 +219,8 @@ function prepare_ghost_response(input::ElectricField, faces, gaps, modes;
         intensity, mode, T) for mode in modes]
     work = model.workspace
     plan = _GhostLinearization(model.plan, copy(model.input), work.phasors, work.total,
-        FixedSizeVectorDefault{_GhostDirection{T}}(directions), intensity, checkpoints)
+        FixedSizeVectorDefault{_GhostDirection{T}}(directions), intensity, checkpoints,
+        _ghost_first_step(model.plan.steps, checkpoints, directions))
     tangents = [similar(model.input) for _ in work.slots]
     workspace = _GhostResponseWorkspace(work.fft, work.slots,
         FixedSizeVectorDefault{eltype(tangents)}(tangents), similar(model.input),

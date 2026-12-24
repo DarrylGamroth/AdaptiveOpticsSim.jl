@@ -268,7 +268,9 @@ derivatives of any parameter-dependent spectral visibility separately.
 By default the operator saves the native fields needed at active surface
 visits, the spectrum after each varied gap and the exit field on paths with
 variable excess delay. One tangent or reverse traversal then serves all
-coefficients. The number of FFTs per traversal is independent of mode count.
+coefficients. Both traversals skip fixed initial transmissions up to the first
+requested optical derivative or branch. An entrance shift requires the entire
+path. With checkpoints, more modes at the same locations cost no extra FFTs.
 Projection onto sampled direction maps still scales with the number of modes.
 
 `max_checkpoint_bytes` limits the combined payload of these saved planes
@@ -277,6 +279,8 @@ metadata, plans and workspace. If the planes exceed the limit, the operator
 recomputes one response column at a time with one field and tangent per
 active reflection depth. Set the limit to zero to force recomputation.
 Both strategies use the same fixed path selection and real inner product.
+Vectorized sums over pixels can change rounding. Compare gradients with a
+tolerance appropriate to their scale.
 Use one operator per concurrent caller. Pass it to
 `Calibration.prepare_projected_reconstruction` with a trial basis and
 `block_size=1` for fitting with AdaptiveOpticsCalibration. Supply variances,

@@ -29,6 +29,20 @@ function _ghost_checkpoints(model::PreparedGhostPaths{T}, surfaces, gaps, limit)
     return FixedSizeVectorDefault{_GhostCheckpoint{T}}(snapshots)
 end
 
+# With fixed entrance illumination the tangent stays zero until a local
+# derivative is needed. Stop at the first fork so no skipped visit can
+# leave a live branch slot uninitialized. The adjoint stops at the same cut.
+function _ghost_first_step(steps, checkpoints, directions)
+    isnothing(checkpoints) && return 1
+    any(mode -> !isnothing(mode.incident), directions) && return 1
+    for (i, step) in enumerate(steps)
+        step.source == step.target || return i
+        (; source, spectrum, exit) = checkpoints[i]
+        isnothing(source) && isnothing(spectrum) && isnothing(exit) || return i
+    end
+    return length(steps) + 1
+end
+
 # Terminal phasors use only the extra thickness relative to the direct beam.
 @inline function _ghost_piston(paths, step, mode)
     return mode.gap == 0 ? zero(mode.carrier_rate) :
@@ -45,7 +59,8 @@ function _ghost_pushforward!(y, A, x, checkpoints)
         input = mode.incident
         isnothing(input) || (@. tangents[1] += x[j] * input)
     end
-    for (i, step) in enumerate(paths.steps)
+    for i in plan.first_step:length(paths.steps)
+        step = paths.steps[i]
         action = paths.actions[step.action]
         t = _ghost_visit!(tangents[step.target], tangents[step.source], action,
             plan.phasors[action.face])
@@ -119,7 +134,8 @@ end
 # contributes 1 / length(field) because the forward FFT is unnormalised.
 function _ghost_contract(seed, source, factor)
     value = zero(real(eltype(seed)))
-    @inbounds for i in eachindex(seed)
+    # Independent pixels permit a vector reduction of the real pairing.
+    @inbounds @simd for i in eachindex(seed)
         value += real(conj(seed[i]) * (factor[i] * source[i]))
     end
     return value
@@ -159,7 +175,10 @@ function _ghost_reverse_visit!(parent, seed, action)
         end
         fill!(seed, 0)
     elseif isnothing(weights)
-        @. parent = conj(action.weight) * seed
+        # Unit transmission already has the phased seed in the parent slot.
+        if parent !== seed || !isone(action.weight)
+            @. parent = conj(action.weight) * seed
+        end
     else
         @. parent = conj(weights) * seed
     end
@@ -167,7 +186,7 @@ end
 
 # Reverse the depth-first schedule. Transmission overwrites a slot, reflection
 # forks it. A slot with no surviving transmitted child starts with zero seed.
-function _ghost_reverse!(projection, paths, phasors, checkpoints, work)
+function _ghost_reverse!(projection, paths, phasors, checkpoints, work, first_step=1)
     (; tangents, fft) = work
     kernel = paths.interpolation
     if !isnothing(kernel)
@@ -180,7 +199,7 @@ function _ghost_reverse!(projection, paths, phasors, checkpoints, work)
     for slot in tangents
         fill!(slot, 0)
     end
-    for i in reverse(eachindex(paths.steps))
+    for i in length(paths.steps):-1:first_step
         step = paths.steps[i]
         action = paths.actions[step.action]
         seed = tangents[step.target]
@@ -229,7 +248,7 @@ function _ghost_pullback!(x, A, y, checkpoints)
         end
     end
     projection = _GhostProjection(x, plan.directions)
-    input = _ghost_reverse!(projection, plan.paths, plan.phasors, checkpoints, work)
+    input = _ghost_reverse!(projection, plan.paths, plan.phasors, checkpoints, work, plan.first_step)
     for (j, mode) in enumerate(plan.directions)
         isnothing(mode.incident) || (x[j] += real(dot(input, mode.incident)))
     end
