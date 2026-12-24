@@ -139,6 +139,7 @@ _lift_refs(b) = (b,)
 _lift_refs(b::_LiftComposition) = isnothing(b.support) ? (b.outer, b.inner) :
     (b.outer, b.inner, b.support)
 
+"""Fixed configuration for predicting focal-plane data with the LiFT forward model."""
 struct LiFTForwardPlan{T<:AbstractFloat,
     PM<:AbstractMatrix{Bool},PA<:AbstractMatrix{T},B,
     D<:AbstractMatrix{T},K,M<:AbstractLiFTObservationMapping,
@@ -172,6 +173,10 @@ function LiFTPropagationWorkspace(template::AbstractMatrix{T},
     return LiFTPropagationWorkspace(pupil_field, fft_buffer, fft_plan)
 end
 
+"""
+Reusable numerical scratch for LiFT prediction. Give concurrent predictions separate
+workspaces.
+"""
 struct LiFTForwardWorkspace{W<:LiFTPropagationWorkspace,B<:AbstractMatrix,
     C<:AbstractMatrix,RB,SB,OB,CB}
     propagation::W

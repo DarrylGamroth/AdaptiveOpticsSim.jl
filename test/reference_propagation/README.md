@@ -210,7 +210,7 @@ separately tests rounding field storage and translating the axial origin.
 It checks that both unmodified paths reproduce the saved fields exactly.
 This checks the optical handoff and scalar prescription. Live transport,
 chopper exposure timing, detector noise and controller feedback are outside
-the comparison. See the [measured results](../../ANALYSIS_PLAN.md#follow-up-validation-2026-12-12).
+the comparison.
 
 ## SPIDERS coronagraph
 

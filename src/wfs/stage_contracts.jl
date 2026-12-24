@@ -146,11 +146,17 @@ function WFSMeasurement(storage; units, kind)
     return WFSMeasurement(storage, units, metadata)
 end
 
+"""Return the existing detector data buffer bound to an observation."""
 @inline observation_storage(observation::WFSObservation) = observation.storage
+"""Return the declared units of an acquired observation."""
 @inline observation_units(observation::WFSObservation) = observation.units
+"""Return the metadata describing an acquired wavefront-sensor observation."""
 @inline observation_metadata(observation::WFSObservation) = observation.metadata
+"""Return the existing storage bound to the wavefront measurement."""
 @inline measurement_storage(measurement::WFSMeasurement) = measurement.storage
+"""Return the declared units of a measurement."""
 @inline measurement_units(measurement::WFSMeasurement) = measurement.units
+"""Return the description of a measurement's quantity and sampling."""
 @inline measurement_metadata(measurement::WFSMeasurement) = measurement.metadata
 
 @inline _require_declared_wfs_units(units, ::Symbol) = units
@@ -457,6 +463,12 @@ function prepare_wfs_optics(model, input, output)
         "$(typeof(model)) does not implement prepared WFS optics"))
 end
 
+"""
+    form_wfs_optical_products!(output, input, prepared)
+
+Propagate the current optical input and overwrite the bound sensor products before
+detector acquisition.
+"""
 function form_wfs_optical_products! end
 
 """
@@ -515,6 +527,12 @@ function _prepare_wfs_acquisition_candidate(
         "$(typeof(model)) does not implement transactional WFS acquisition preparation"))
 end
 
+"""
+    acquire_wfs_observation!(observation, optical_products, prepared, rng)
+
+Run the bound detector acquisition and write the complete observation. Retain the
+explicit random stream between acquisitions.
+"""
 function acquire_wfs_observation! end
 
 """
@@ -1189,6 +1207,12 @@ function prepare_wfs_estimation(model, input, measurement)
         "$(typeof(model)) does not implement prepared WFS estimation"))
 end
 
+"""
+    estimate_wfs_measurement!(measurement, input, prepared)
+
+Write an estimator's result into its bound measurement. An estimator implementation
+must supply this method for the prepared path.
+"""
 function estimate_wfs_measurement! end
 
 """
@@ -1203,6 +1227,10 @@ function validate_wfs_estimation_binding(measurement, input, prepared)
         "$(typeof(prepared)) does not validate its prepared estimator binding"))
 end
 
+"""
+Describe how a prepared estimator obtains a wavefront measurement from its declared
+input.
+"""
 abstract type AbstractWFSMeasurementPath end
 
 """The estimator consumes one or more acquired WFS observations."""
@@ -1211,6 +1239,7 @@ struct AcquiredObservationPath <: AbstractWFSMeasurementPath end
 """The estimator intentionally produces a measurement without optical/acquisition intermediates."""
 struct DirectMeasurementPath <: AbstractWFSMeasurementPath end
 
+"""Identify the measurement path declared by a prepared estimator."""
 function wfs_measurement_path(prepared)
     throw(WFSPreparationError(:estimation, :estimator,
         "$(typeof(prepared)) must declare AcquiredObservationPath() or DirectMeasurementPath()"))

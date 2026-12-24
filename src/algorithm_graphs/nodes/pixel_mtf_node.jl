@@ -2,6 +2,7 @@ using FixedSizeArrays: FixedSizeMatrixDefault
 import ..Backends
 import ..Detectors
 
+"""Apply a sampled pixel modulation transfer function to the optical input."""
 struct PixelMTFNode{T<:AbstractFloat} end
 
 """Cold graph contract and owned calibration snapshot for a pixel MTF filter."""

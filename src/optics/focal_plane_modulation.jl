@@ -7,6 +7,7 @@
 # intensities over one modulation cycle and never represent elapsed exposure.
 #
 
+"""Base type for a modulation applied in a focal plane."""
 abstract type AbstractFocalPlaneModulation end
 
 """A stationary focal-plane sensor with one unit-weight optical sample."""

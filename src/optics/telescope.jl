@@ -119,6 +119,13 @@ mutable struct TelescopeAperture{T<:AbstractFloat,
     revision::UInt
 end
 
+"""
+    Telescope(; resolution, diameter, central_obstruction=0, ...)
+
+Construct a sampled aperture with `resolution` samples per side and diameter in metres.
+The central obstruction is a diameter ratio. Use `PupilFunction(tel)` to allocate the
+corresponding optical input.
+"""
 struct Telescope{P<:TelescopeParams,A<:TelescopeAperture,
     B<:AbstractArrayBackend} <: AbstractTelescope
     params::P
@@ -126,7 +133,9 @@ struct Telescope{P<:TelescopeParams,A<:TelescopeAperture,
 end
 
 @inline backend(::Telescope{<:Any,<:Any,B}) where {B} = B()
+"""Return the telescope's Boolean aperture mask. Use `set_pupil!` to replace the mask."""
 @inline pupil_mask(tel::Telescope) = tel.aperture.pupil
+"""Return the sampled aperture reflectivity of a telescope."""
 @inline pupil_reflectivity(tel::Telescope) = tel.aperture.reflectivity
 @inline aperture_revision(tel::Telescope) = tel.aperture.revision
 
@@ -373,6 +382,7 @@ function initialize_reflectivity(pupil::AbstractMatrix{Bool}, reflectivity::Abst
     return out
 end
 
+"""Update a telescope's aperture using a matching Boolean pupil mask."""
 function set_pupil!(tel::Telescope, pupil::AbstractMatrix{Bool})
     if size(pupil) != size(pupil_mask(tel))
         throw(DimensionMismatchError("pupil mask size does not match telescope resolution"))
@@ -383,6 +393,7 @@ function set_pupil!(tel::Telescope, pupil::AbstractMatrix{Bool})
     return tel
 end
 
+"""Update the telescope aperture's reflectivity using a scalar or sampled map."""
 function set_pupil_reflectivity!(tel::Telescope, reflectivity::Real)
     _require_valid_pupil_reflectivity(reflectivity)
     fill!(pupil_reflectivity(tel), eltype(pupil_reflectivity(tel))(reflectivity))
@@ -402,6 +413,10 @@ function set_pupil_reflectivity!(tel::Telescope, reflectivity::AbstractMatrix)
     return tel
 end
 
+"""
+Compute the photon arrival rate in each sampled pupil cell from physical source
+irradiance and aperture throughput.
+"""
 function pupil_photon_rate_map(tel::Telescope, src::AbstractSource)
     irradiance = _require_physical_photon_irradiance(src,
         "pupil_photon_rate_map")
@@ -413,6 +428,9 @@ function pupil_photon_rate_map(tel::Telescope, src::AbstractSource)
     return out
 end
 
+"""
+Modify the telescope aperture to include obscuration from the configured support vanes.
+"""
 function apply_spiders!(tel::Telescope; thickness::Real,
     angles_deg::AbstractVector, offset_x::Real=0.0, offset_y::Real=0.0)
     Base.require_one_based_indexing(pupil_mask(tel))

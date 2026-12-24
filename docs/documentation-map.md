@@ -2,10 +2,10 @@
 
 Status: active
 
-This is the maintained navigation surface for the documentation set. The docs
-directory is intentionally small. Historical plans, audits, inventories, and
-triage notes are not kept as live documentation; use git history if old
-implementation records are needed.
+Start with [installation and a first image](../README.md#installation).
+For simulations, the user guide covers the Julia API and YAML graph definitions.
+Use the model cookbook for complete workflows and the validity matrix to
+check the assumptions behind a result.
 
 ## User Docs
 
@@ -34,12 +34,6 @@ implementation records are needed.
 - [`glossary.md`](./glossary.md), canonical scientific and API terminology
 - [`deterministic-simulation.md`](./deterministic-simulation.md)
 - [`units-policy.md`](./units-policy.md)
-
-## Archive Policy
-
-The April 2026 cleanup removed completed plans and one-off audit records from
-the live docs tree. [`archive/2026-04/README.md`](./archive/2026-04/README.md)
-records that decision. Use git history for the deleted documents.
 
 ## Adding New Docs
 

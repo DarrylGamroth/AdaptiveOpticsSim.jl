@@ -1,5 +1,7 @@
 abstract type AbstractSensingMode end
+"""Use diffractive propagation when forming the sensor response."""
 struct Diffractive <: AbstractSensingMode end
+"""Select the geometric sensor model where supported."""
 struct Geometric <: AbstractSensingMode end
 
 sensing_mode(::AbstractWFS) = Diffractive()

@@ -1,3 +1,4 @@
+"""Map a complete physical mirror command to sampled surface optical path difference."""
 struct DeformableMirrorSurfaceNode{T<:AbstractFloat} end
 
 """Construction values for one measured deformable-mirror surface node."""
@@ -346,6 +347,7 @@ end
     return nothing
 end
 
+"""Evaluate Gaussian actuator influences at explicitly supplied mirror coordinates."""
 struct GaussianMirrorNode{T<:AbstractFloat} end
 
 """Construction values for one analytic Gaussian deformable-mirror node."""
@@ -544,6 +546,7 @@ function prepare_graph_node(
     )
 end
 
+"""Evaluate Gaussian mirror influences on a regular actuator grid."""
 struct GridGaussianMirrorNode{T<:AbstractFloat} end
 
 """Construction values for one separable regular-grid Gaussian DM node."""

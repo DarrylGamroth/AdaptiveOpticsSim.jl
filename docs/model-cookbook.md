@@ -232,14 +232,9 @@ FilterGraphAlgorithms and FilterGraphs own reconstruction, controller state,
 frame delay, and VDM/PDM routing; AdaptiveOpticsCalibration owns reusable
 inverse products.
 
-The legacy AOS closed-loop examples are retired. A complete Pyramid feedback
-loop, and Bi-O-edge, Zernike, and Curvature RTC composition, must be defined and
-accepted by the downstream package that owns the assembled system. Bi-O-edge
-and Zernike use registered FGA estimators; Curvature uses the registered FGA
-paired-image or paired-channel estimator. AOS is not the RTC owner. The
-combined Subaru AO188/AO3k plant/RTC
-model is likewise retired from AOS pending its downstream instrument-package
-home.
+To close the loop on another sensor, calibrate the estimator and validate
+feedback on the assembled system. FilterGraphAlgorithms provides estimators
+for Bi-O-edge, Zernike and paired-image or paired-channel Curvature data.
 
 ## Recipe 5: Independent Controllable Optics
 
@@ -266,22 +261,21 @@ MOAO DMs.
 
 ## Recipe 6: External RTC Lockstep
 
-Prepare a static sensor graph and bind its complete command input and detector
-frame output:
+With YAML.jl installed, prepare the reference sensor and simulate one
+external response with a zero command. In an application send the complete
+frame to the RTC and copy its reply into the command buffer before adoption.
 
 ~~~julia
-using AdaptiveOpticsSim.AlgorithmGraphs
+using AdaptiveOpticsSim, AdaptiveOpticsSim.AlgorithmGraphs
 using YAML
 
+include(pkgdir(AdaptiveOpticsSim, "examples", "support", "hil_reference_systems.jl"))
 definition = load_algorithm_graph(
-    "examples/graphs/shack_hartmann_hil_reference.yaml";
+    HILReferenceSystems.graph_path(:shack_hartmann);
     bindings=(;
         dm_command=zeros(Float32, 25),
         uncompensated_opd=zeros(Float32, 64, 64),
-        dm_actuator_coordinates,
-        valid_subapertures,
-        reference_signal,
-        lenslet_order,
+        dm_actuator_coordinates=HILReferenceSystems.actuator_coordinates(Float32),
     ),
 )
 graph = prepare_algorithm_graph(definition)
@@ -292,8 +286,9 @@ boundary = prepare_graph_hil_boundary(
 )
 
 sequence = step_hil_frame!(boundary)
-send_frame(sequence, hil_frame_buffer(boundary))
-receive_command!(hil_command_buffer(boundary), sequence)
+frame = hil_frame_buffer(boundary)
+@assert size(frame) == (64, 64)
+fill!(hil_command_buffer(boundary), 0f0)
 adopt_hil_command!(boundary, sequence)
 ~~~
 
@@ -333,15 +328,15 @@ import CUDA
 using AdaptiveOpticsSim.Backends
 using AdaptiveOpticsSim.Optics
 
-backend = CUDABackend()
+gpu_backend = CUDABackend()
 telescope_gpu = Telescope(
     resolution=128,
     diameter=8.0f0,
     central_obstruction=0.1f0,
     T=Float32,
-    backend=backend,
+    backend=gpu_backend,
 )
-pupil_gpu = PupilFunction(telescope_gpu; T=Float32, backend=backend)
+pupil_gpu = PupilFunction(telescope_gpu; T=Float32, backend=gpu_backend)
 target = compute_device(opd_map(pupil_gpu))
 ~~~
 
@@ -615,7 +610,7 @@ the same pointing. Neither ratio accounts for noise or post-processing.
 ## Pairwise acquisition, control and error budgets
 
 Use [the two-mirror and covariance examples](../examples/integrations/high_contrast/README.md)
-with registered AOC 0.18.1. AOS propagates the optics,
+with registered AOC 0.18.9 or later in the 0.18 series. AOS propagates the optics,
 adopts each physical probe through the application callback and records
 calibrated detector samples. AOC estimates the field and computes a
 correction. The application applies the loop gain, enforces operational

@@ -116,6 +116,10 @@ function MKIDArraySensor(; qe::Real=0.7, dark_count_rate::Real=0.0,
     )
 end
 
+"""
+Describe the detector configuration and channel interpretation for exported MKID array
+data.
+"""
 struct MKIDArrayExportMetadata{T<:AbstractFloat}
     counting::CountingDetectorExportMetadata{T}
     characteristics::MKIDArrayCharacteristics{T}

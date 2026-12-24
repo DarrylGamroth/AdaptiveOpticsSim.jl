@@ -1,6 +1,10 @@
 """Internal model trait for atmosphere-coupled complex-field propagation."""
 abstract type AbstractAtmosphericFieldModel end
 
+"""
+Accumulate geometric phase along a line of sight without Fresnel propagation between
+layers.
+"""
 struct GeometricAtmosphericPropagation{T<:AbstractFloat} <: AbstractAtmosphericFieldModel
     chromatic_reference_wavelength::Union{Nothing,T}
 end
@@ -53,6 +57,10 @@ struct AtmosphericFieldPropagationState{
     intensity::R
 end
 
+"""
+Prepared atmospheric field propagation for a particular atmosphere and propagation
+model. Reuse it with `propagate_atmosphere_field!` at the desired epochs.
+"""
 struct AtmosphericFieldPropagation{P<:AtmosphericFieldPropagationParams,S<:AtmosphericFieldPropagationState}
     params::P
     state::S

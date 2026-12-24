@@ -1,7 +1,7 @@
 # Focal-plane control and contrast budgets
 
 These examples use the local AOS checkout and registered
-[AdaptiveOpticsCalibration 0.18.1](https://github.com/DarrylGamroth/AdaptiveOpticsCalibration/releases/tag/v0.18.1)
+[AdaptiveOpticsCalibration 0.18.9](https://github.com/DarrylGamroth/AdaptiveOpticsCalibration/tree/v0.18.9)
 or a later 0.18.x release. Add the [project registry](../../../README.md#installation)
 once. From the AOS root on Julia 1.13 run
 

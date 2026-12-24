@@ -7,12 +7,17 @@ struct MaskGrid{T<:AbstractFloat}
     scale_j::T
 end
 
+"""Circular aperture mask defined by a radius and centre in the mask grid's coordinates."""
 struct CircularAperture{T<:AbstractFloat} <: AbstractMaskPrimitive
     radius::T
     center_x::T
     center_y::T
 end
 
+"""
+Annular mask primitive with inner and outer radii measured in the mask grid's
+coordinates.
+"""
 struct AnnularAperture{T<:AbstractFloat} <: AbstractMaskPrimitive
     inner_radius::T
     outer_radius::T
@@ -20,6 +25,7 @@ struct AnnularAperture{T<:AbstractFloat} <: AbstractMaskPrimitive
     center_y::T
 end
 
+"""Mask primitive describing obscuration by telescope support vanes."""
 struct SpiderMask{T<:AbstractFloat} <: AbstractMaskPrimitive
     thickness::T
     angle_rad::T
@@ -28,6 +34,7 @@ struct SpiderMask{T<:AbstractFloat} <: AbstractMaskPrimitive
     normal::NTuple{2,T}
 end
 
+"""Rectangular mask region bounded by inclusive row and column indices."""
 struct RectangularROI <: AbstractMaskPrimitive
     row_start::Int
     row_stop::Int
@@ -35,6 +42,7 @@ struct RectangularROI <: AbstractMaskPrimitive
     col_stop::Int
 end
 
+"""Select subapertures on a grid using an illumination threshold."""
 struct SubapertureGridMask{T<:AbstractFloat} <: AbstractMaskPrimitive
     threshold::T
 end
@@ -124,6 +132,7 @@ end
     end
 end
 
+"""Rasterize a mask primitive into supplied storage on the specified grid."""
 function build_mask!(out::AbstractMatrix, primitive::CircularAperture;
     grid::MaskGrid=default_mask_grid(out),
     inside=_mask_inside_value(eltype(out)),
@@ -147,6 +156,7 @@ function build_mask!(out::AbstractMatrix, roi::RectangularROI;
     return out
 end
 
+"""Apply a mask primitive to existing samples in place on the specified grid."""
 function apply_mask!(out::AbstractMatrix, primitive::SpiderMask;
     grid::MaskGrid=default_mask_grid(out),
     masked=_mask_outside_value(eltype(out)))

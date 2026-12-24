@@ -15,6 +15,7 @@ struct StackedFraunhoferDirectImagingBatchCapability <:
 struct UnsupportedDirectImagingBatchCapability <:
     AbstractDirectImagingBatchCapability end
 
+"""Report the execution capability selected for the prepared imaging batch."""
 @inline direct_imaging_batch_capability(
     ::Type{<:AbstractPropagationModel},
 ) = UnsupportedDirectImagingBatchCapability()
@@ -194,12 +195,15 @@ end
 @inline direct_imaging_batch_signature(
     prepared::PreparedDirectImagingBatch,
 ) = prepared.signature
+"""Return the sources associated with the prepared imaging batch in batch order."""
 @inline direct_imaging_batch_sources(
     prepared::PreparedDirectImagingBatch,
 ) = prepared.sources
+"""Return the optical inputs bound to a prepared direct-imaging batch."""
 @inline direct_imaging_batch_inputs(
     prepared::PreparedDirectImagingBatch,
 ) = prepared.inputs
+"""Return the number of entries in a prepared direct-imaging batch."""
 @inline direct_imaging_batch_count(
     prepared::PreparedDirectImagingBatch,
 ) = prepared.signature.sample_count

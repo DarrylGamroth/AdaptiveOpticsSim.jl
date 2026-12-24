@@ -57,7 +57,10 @@ before constructing any plans. For Pyramid sensors with several modulation
 points, start with [parallel modulation](extension-guide.md#parallel-cpu-pyramid-modulation)
 and one FFT thread. If memory limits the number of workers, include
 threaded FFTs in the [joint search](extension-guide.md#joint-tuning-of-cpu-ffts-and-modulation).
-Benchmark the complete simulation with the intended CPU placement.
+The [tiled CPU path](extension-guide.md#choosing-the-final-inverse-block-width)
+also selects a final inverse block width. It uses SIMD for the return
+transpose on eligible ComplexF32 grids. Benchmark the complete simulation
+with the intended CPU placement.
 
 Compatible prepared paths can keep fields in raw FFT order across sampled
 masks. A PTP immediately followed by Fourier resampling can also omit the
@@ -163,9 +166,6 @@ frame delay, and VDM/PDM routing. The Pyramid S4 fixture qualifies the
 complete-frame estimator and command boundary; it does not feed that command
 back into the plant.
 
-The former AOS RTC examples and tutorials are retired. Bi-O-edge, Zernike, and
-Curvature RTC composition, and the combined Subaru AO188/AO3k model, belong to
-downstream packages that also own their composition and acceptance evidence.
 Bi-O-edge, Zernike, and Curvature physical optics and complete acquisition are
 maintained in AOS, while FilterGraphAlgorithms and FilterGraphs
 provide their calibrated estimation and RTC processing.
@@ -270,13 +270,14 @@ declared ready node at each step. Direct links cannot form a cycle. RTC feedback
 composition is maintained by FGA and FilterGraphs in the linked integration fixture.
 
 For a GPU-resident application that has independent CPU work before it needs
-the frame, split submission from completion:
+the frame, split submission from completion. Here `graph` is already
+prepared and the application supplies `do_independent_cpu_work`.
 
 ~~~julia
 ticket = step_graph_async!(graph)
 do_independent_cpu_work()
 wait_graph_step!(ticket)
-command = graph_output(graph, :command)
+frame = graph_output(graph, :wfs_frame)  # for the sensor graph below
 ~~~
 
 One graph permits only one pending frame. Its inputs, outputs, node state,
@@ -287,27 +288,38 @@ host-visible frame boundary.
 
 ## YAML Graphs
 
-YAML is the convenient static authoring surface. Add YAML.jl to the application
-environment and load it to activate file parsing:
+Add YAML.jl to your application environment with `Pkg.add("YAML")` and
+load it to activate file parsing. This example uses a noiseless reference
+plant shipped with the package. Its mirror has 25 actuators on a 5 × 5
+grid in normalized pupil coordinates, with x varying fastest.
 
 ~~~julia
+using AdaptiveOpticsSim, AdaptiveOpticsSim.AlgorithmGraphs
 using YAML
 
+include(pkgdir(AdaptiveOpticsSim, "examples", "support", "hil_reference_systems.jl"))
+sensor_kind = :shack_hartmann
 bindings = (
     dm_command=zeros(Float32, 25),
     uncompensated_opd=zeros(Float32, 64, 64),
-    dm_actuator_coordinates=actuator_coordinates,
-    valid_subapertures=valid_subapertures,
-    reference_signal=reference_signal,
-    lenslet_order=lenslet_order,
+    dm_actuator_coordinates=HILReferenceSystems.actuator_coordinates(Float32),
 )
-
 definition = load_algorithm_graph(
-    "examples/graphs/shack_hartmann_hil_reference.yaml";
+    HILReferenceSystems.graph_path(sensor_kind);
     bindings,
 )
 graph = prepare_algorithm_graph(definition)
+step_graph!(graph)
+frame = graph_output(graph, :wfs_frame)
+expected_size = sensor_kind == :pyramid ? (36, 36) : (64, 64)
+@assert size(frame) == expected_size
+reset_graph!(graph)
 ~~~
+
+Set `sensor_kind = :pyramid` for the 36 × 36 Pyramid frame. The
+Shack–Hartmann frame is 64 × 64. Both fixtures use the same input and
+actuator bindings. Lenslet masks,
+reference signals and estimator order belong to the RTC integration.
 
 Graph files embed scalar configuration but not large calibration arrays or
 arbitrary filenames. `bindings` supplies caller-owned inputs, delayed initial
@@ -324,6 +336,10 @@ maintained in
 `adaptive-optics-simulations`.
 
 ## External RTC Lockstep
+
+Use the prepared graph above. The application supplies the loop condition
+`running` and the transport callbacks `send_frame` and `receive_command!`.
+For a self-contained single exchange, see the [cookbook](model-cookbook.md#recipe-6-external-rtc-lockstep).
 
 ~~~julia
 boundary = prepare_graph_hil_boundary(
@@ -405,6 +421,7 @@ cd "$AO_HIL_ROOT/AdaptiveOpticsSim.jl"
 export PYRTC_PYTHON="$AO_HIL_ROOT/.venv/bin/python"
 export JULIA_PYTHONCALL_EXE="$PYRTC_PYTHON"
 
+julia --startup-file=no -e 'using Pkg; Pkg.Registry.add("General"); Pkg.Registry.add(Pkg.RegistrySpec(url="https://github.com/DarrylGamroth/PackageRegistry.git"))'
 julia --project=. --startup-file=no \
   -e 'using Pkg; Pkg.instantiate(); using AdaptiveOpticsSim'
 julia --project=examples/integrations/pyrtc --startup-file=no \

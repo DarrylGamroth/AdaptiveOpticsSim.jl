@@ -107,7 +107,7 @@ end
     prepare_tomographic_commands(prepared, dm, wfs, fit; slope_order, scaling_factor,
         build_backend, kwargs...)
 
-Compose the model-based WP6 preparation with an AOC IterativeFit. Call the
+Compose model-based tomography with an AOC `IterativeFit`. Call the
 result on a slope vector to obtain commands and both solver diagnostics.
 The ordering matches assemble_reconstructor_and_fitting for all guide
 channels. Apply the negative command scale once, after fitting in metres.

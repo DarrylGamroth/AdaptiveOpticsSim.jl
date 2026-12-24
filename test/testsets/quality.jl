@@ -139,8 +139,5 @@ end
 end
 
 @testset "Aqua" begin
-    Aqua.test_all(
-        AdaptiveOpticsSim;
-        undocumented_names=false,
-    )
+    Aqua.test_all(AdaptiveOpticsSim)
 end

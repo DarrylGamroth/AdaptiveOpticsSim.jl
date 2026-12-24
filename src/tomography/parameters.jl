@@ -1,3 +1,4 @@
+"""Atmospheric layer and viewing geometry parameters for tomographic reconstruction."""
 struct TomographyAtmosphereParams{
     T<:AbstractFloat,
     A<:AbstractVector{T},
@@ -80,6 +81,7 @@ function TomographyAtmosphereParams(;
     )
 end
 
+"""Geometry of the laser guide stars used for tomography."""
 struct LGSAsterismParams{T<:AbstractFloat}
     radius_arcsec::T
     wavelength_m::T
@@ -105,6 +107,7 @@ function LGSAsterismParams(;
     return LGSAsterismParams{T}(T(radius_arcsec), T(wavelength_m), T(base_height_m), Int(n_lgs))
 end
 
+"""Laser guide sensor sampling, pupil geometry and valid lenslet map for tomography."""
 struct LGSWFSParams{
     T<:AbstractFloat,
     M<:AbstractMatrix{Bool},
@@ -166,6 +169,7 @@ function LGSWFSParams(;
     )
 end
 
+"""Configuration of the reconstruction geometry and numerical sampling for tomography."""
 struct TomographyParams{T<:AbstractFloat}
     n_fit_src::Int
     fov_optimization_arcsec::T
@@ -187,6 +191,7 @@ function TomographyParams(;
     return TomographyParams{T}(Int(n_fit_src), T(fov_optimization_arcsec), T(fit_src_height_m))
 end
 
+"""Mirror parameters used to fit the reconstructed wavefront."""
 struct TomographyDMParams{
     T<:AbstractFloat,
     H<:AbstractVector{T},
@@ -233,6 +238,7 @@ function TomographyDMParams(;
 end
 
 @inline zenith_angle_rad(params::TomographyAtmosphereParams) = params.zenith_angle_rad
+"""Return the atmospheric model's zenith angle in degrees."""
 @inline zenith_angle_deg(params::TomographyAtmosphereParams) = rad2deg(params.zenith_angle_rad)
 
 @inline airmass(params::TomographyAtmosphereParams) = inv(cos(params.zenith_angle_rad))
@@ -241,6 +247,7 @@ end
     params.layer_altitudes_m .* airmass(params)
 
 @inline wind_direction_rad(params::TomographyAtmosphereParams) = params.wind_direction_rad
+"""Return the atmospheric layer wind directions in degrees."""
 @inline wind_direction_deg(params::TomographyAtmosphereParams) = rad2deg.(params.wind_direction_rad)
 
 @inline function wind_velocity_components(params::TomographyAtmosphereParams)

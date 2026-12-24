@@ -1,4 +1,9 @@
+"""Report whether the detector is ready for readout."""
 readout_ready(det::Detector) = det.state.readout_ready
+"""
+Return the detector's current output storage. A subsequent acquisition can overwrite
+it.
+"""
 output_frame(det::Detector) = det.products.output_buffer === nothing ?
     det.products.frame : det.products.output_buffer
 detector_output_type(det::Detector) = det.params.output_type
@@ -10,10 +15,15 @@ detector_reference_cube(det::Detector) = detector_reference_cube(det.products.re
 detector_signal_cube(det::Detector) = detector_signal_cube(det.products.readout)
 detector_read_cube(det::Detector) = detector_read_cube(det.products.readout)
 detector_read_offsets_s(det::Detector) = detector_read_offsets_s(det.products.readout)
+"""Return the fitted slope image of the read ramp, or `nothing` when absent."""
 detector_ramp_slope(det::Detector) = detector_ramp_slope(det.products.readout)
+"""Return the fitted intercept image of the read ramp, or `nothing` when absent."""
 detector_ramp_intercept(det::Detector) = detector_ramp_intercept(det.products.readout)
+"""Return the retained cube of nondestructive reads, or `nothing` when absent."""
 detector_ramp_cube(det::Detector) = detector_ramp_cube(det.products.readout)
+"""Return the ramp read offsets in seconds, or `nothing` when absent."""
 detector_ramp_read_offsets_s(det::Detector) = detector_ramp_read_offsets_s(det.products.readout)
+"""Return the acquisition convention of a retained read ramp, or `nothing` when absent."""
 detector_ramp_acquisition(det::Detector) =
     detector_ramp_acquisition(det.products.readout)
 
@@ -70,6 +80,7 @@ function ramp_acquisition_symbol(kind::RampAcquisitionKind)
     throw(InvalidConfiguration("unsupported ramp acquisition kind"))
 end
 
+"""Return the detector's configured thermal response model."""
 thermal_model(det::Detector) = det.params.thermal_model
 thermal_state(det::Detector) = det.state.thermal_state
 
@@ -253,6 +264,10 @@ detector_readout_sigma(noise::NoiseReadout, sensor::AbstractFrameSensor, ::Type{
 detector_readout_sigma(noise::NoisePhotonReadout, sensor::AbstractFrameSensor, ::Type{T}) where {T<:AbstractFloat} =
     T(effective_readout_sigma(sensor, T(noise.sigma)))
 
+"""
+Describe the detector and its acquisition settings for exporting simulated
+observations.
+"""
 function detector_export_metadata(det::Detector; T::Type{<:AbstractFloat}=eltype(det.products.frame))
     output = output_frame(det)
     full_well = det.params.full_well === nothing ? nothing : T(det.params.full_well)
@@ -343,6 +358,7 @@ function detector_export_metadata(det::Detector; T::Type{<:AbstractFloat}=eltype
     )
 end
 
+"""Reset the current integration according to the detector's acquisition model."""
 function reset_integration!(det::Detector)
     fill!(det.state.accum_buffer, zero(eltype(det.state.accum_buffer)))
     det.state.integrated_time = zero(det.state.integrated_time)

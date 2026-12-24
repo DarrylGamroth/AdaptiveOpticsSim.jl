@@ -22,7 +22,7 @@ change.
 
 Use Julia 1.13 or newer. Bootstrap General and the project registry before
 resolving any candidate environment. The project registry supplies
-AdaptiveOpticsCalibration. AOS 0.4.24 requires AOC 0.18.9 or a later 0.18.x release.
+AdaptiveOpticsCalibration. AOS 0.4.25 requires AOC 0.18.9 or a later 0.18.x release.
 
 ~~~bash
 julia --startup-file=no -e 'using Pkg; Pkg.Registry.add("General"); Pkg.Registry.add(Pkg.RegistrySpec(url="https://github.com/DarrylGamroth/PackageRegistry.git"))'
@@ -118,11 +118,11 @@ exposures with registered Proper.jl. The full CPU suite also runs the `zemax`
 selector for sequential model inspection and paraxial conversion. These checks
 do not qualify instrument optical fidelity, detector response, or GPU execution.
 
-For changes to the legacy prescription integration, use its companion environment:
+For the prescription integration, use the same initialized Proper environment.
 
 ~~~bash
-julia --project=. examples/integrations/proper_hil_coronagraph.jl
-julia --project=. scripts/profile_proper_hil_coronagraph.jl
+julia --project=test/proper examples/integrations/proper_hil_coronagraph.jl cpu 5
+julia --project=test/proper scripts/profile_proper_hil_coronagraph.jl cpu 3 10
 ~~~
 
 Record the Proper revision and prescription inputs. Passing integration tests

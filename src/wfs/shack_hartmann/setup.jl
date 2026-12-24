@@ -112,6 +112,7 @@ end
     microlens_array(model.front_end)
 @inline n_lenslets(model::ShackHartmannOptics) =
     n_lenslets(model.front_end)
+"""Return the sensor's sampling geometry and valid lenslet selection."""
 @inline subaperture_layout(model::ShackHartmannOptics) =
     subaperture_layout(model.front_end)
 @inline backend(front_end::ShackHartmannOpticalFrontEnd) =
@@ -179,6 +180,10 @@ function ShackHartmannWFS(tel::Telescope; n_lenslets::Int, threshold::Real=0.1,
     return wfs
 end
 
+"""
+Obtain the Shack–Hartmann optical model. Supply a source to prepare the illuminated
+front end.
+"""
 @inline shack_hartmann_optics(wfs::ShackHartmannWFS) = wfs.optics
 @inline shack_hartmann_optics(wfs::ShackHartmannWFS, source) =
     ShackHartmannOptics(wfs.optics, source)

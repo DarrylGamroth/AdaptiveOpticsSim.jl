@@ -10,6 +10,7 @@ end
 _sensor_pupil(telescope, inputs) =
     PupilFunction(telescope, inputs.opd; amplitude=get(inputs, :amplitude, nothing))
 
+"""Graph adapter for the Shack–Hartmann lenslet mosaic photon rate before acquisition."""
 struct ShackHartmannRateNode{T<:AbstractFloat} end
 
 """Construction values for one diffractive Shack–Hartmann photon-rate node."""
@@ -348,6 +349,7 @@ end
 
 @inline reset_graph_node!(::_ShackHartmannRateOwner) = nothing
 
+"""Graph adapter for the Pyramid detector-plane photon rate before acquisition."""
 struct PyramidRateNode{T<:AbstractFloat} end
 
 """Construction values for one diffractive Pyramid photon-rate node."""

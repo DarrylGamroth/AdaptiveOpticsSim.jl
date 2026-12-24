@@ -47,9 +47,12 @@ struct CapturedModelTimestamp{Provenance}
     end
 end
 
+"""Extract the model timestamp from a captured time record."""
 @inline model_timestamp(capture::CapturedModelTimestamp) = capture.timestamp
+"""Return the uncertainty recorded for a captured model timestamp."""
 @inline model_time_uncertainty(capture::CapturedModelTimestamp) =
     capture.has_uncertainty ? capture.uncertainty : nothing
+"""Return the recorded origin of a captured model timestamp."""
 @inline model_time_provenance(capture::CapturedModelTimestamp) =
     capture.provenance
 
@@ -228,13 +231,16 @@ function prepare_boundary_model_time_driver(
     return prepare_boundary_model_time_driver(boundaries)
 end
 
+"""Return the current sequence counter of a model-time driver."""
 @inline model_time_sequence(driver::_ModelTimeDriver) = driver.state.sequence
+"""Report whether the model-time driver has exhausted its available sequence."""
 @inline model_time_exhausted(driver::_ModelTimeDriver) = driver.state.exhausted
 
 @noinline function _throw_model_time_exhausted()
     throw(AlgorithmGraphError("the model-time driver is exhausted"))
 end
 
+"""Read the next timestamp without advancing the model-time driver."""
 @inline function next_model_timestamp(driver::FixedStepModelTimeDriver)
     model_time_exhausted(driver) && _throw_model_time_exhausted()
     sequence = driver.state.sequence + UInt64(1)

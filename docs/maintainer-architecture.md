@@ -211,7 +211,7 @@ of an analytic model with empirical residuals. Fit on one set of directions,
 test on other disturbances and noise, and check convergence under a stated
 feedback law. Control, acceptance and timing policy stay outside calibration.
 
-### WP5 projected reconstruction
+### Projected reconstruction
 
 `Calibration.prepare_projected_reconstruction` decodes signed observations.
 Use derivatives in measurement units per applied command coordinate. Raw
@@ -231,7 +231,7 @@ an injected nuisance. Keep the original coordinates and normalization
 for the adjoint. Measure storage and synchronized latency before choosing
 a representation. This operation does not change the feedback law.
 
-### WP6 matrix-free covariance tomography
+### Matrix-free covariance tomography
 
 `Tomography.prepare_tomographic_reconstruction` prepares an opt-in AOC
 solve and returns the masked pupil ordering. Reuse the same slant ranges,
@@ -253,30 +253,30 @@ slope reordering and feedback remain separate. The dense builder keeps
 its existing return type and diagnostics. Compare both paths before
 choosing between repeated solves and a stored reconstructor.
 
-### WP7–12 physical calibration paths
+### Physical calibration paths
 
-WP7 keeps double-Gaussian centers, stretch, signed lobes and pupil row
+The influence model keeps double-Gaussian centers, stretch, signed lobes and pupil row
 ordering in AOS. Sample only supported rows for explicit inverse requests.
 An optional operator maps actuator commands to masked wavefront samples
 and provides its transpose. AOC fits a vector without forming a fitting
 matrix. Apply the negative command scale once after fitting and preserve
 the selected slope order before tomography.
 
-WP8 stages each signed command in acquisition order. AOC consumes the
+Acquisition stages each signed command in acquisition order. AOC consumes the
 pair immediately while AOS owns measurement validation and restoration
 of commands, mirror surface, pupil and measurement on every exit. Request
 the full observation product explicitly when diagnostic replay is needed.
 
-WP9 applies the atmospheric OPD spectrum on the same doubled grid as the
+The covariance operator applies the atmospheric OPD spectrum on the same doubled grid as the
 dense builder. Keep wavelength conversion, FFT cell area, support count,
 piston constraint and pupil order. Use a partial AOC eigensolve and
-synthesize sampled modes on demand. WP10 reuses the transformed guide
+synthesize sampled modes on demand. Tomography reuses the transformed guide
 coordinates and noise model with optional tabulation. Direct residual
 checks and the final fit use the original covariance evaluator.
 
-WP11 uses the physical LiFT adapter to generate analytic derivative
+LiFT uses the physical LiFT adapter to generate analytic derivative
 columns in selected mode order. AOC computes a weighted coefficient step
-in the physical photon-rate domain. WP12 combines the nominal influence
+in the physical photon-rate domain. The hybrid model combines the nominal influence
 model with local calibration and a bounded empirical residual. Decide
 whether to retain a correction on independent disturbances and noise.
 
@@ -284,55 +284,55 @@ These are calibration options. Keep existing dense products, defaults,
 feedback and graph execution unchanged. Synchronize device measurements
 and account separately for host decisions and reduced host solves.
 
-### WP13–18 calibration and representation choices
+### Calibration and representation choices
 
 AOS keeps the physical side of each prepared calibration. AOC owns the
 linear algebra and validation of mathematical inputs. Keep these opt-in
 methods independent of simulation stepping, feedback and graph capture.
 
-* **WP13.** Evaluate positive and negative applied actuator probes in
+* Evaluate positive and negative applied actuator probes in
   metres of mirror OPD. Stream the half differences into the AOC empirical
   fit, restore mirror buffers and keep the analytic influence map read-only.
-* **WP14.** Give AOC the column-major support and transformed guide
+* Give AOC the column-major support and transformed guide
   coordinates. Use FFT covariance only on a validated shared lattice.
   Guide translations are allowed. Different lattice vectors require
   direct products. Preserve cone geometry, offsets, noise and output
   scaling. Group consecutive rows only on request for block Jacobi.
-* **WP15.** Compose the physical response with measurement and command
+* Compose the physical response with measurement and command
   transforms. A positive fit is separate from the controller sign.
-* **WP16.** Freeze the pupil at the operating OPD. Propagate one perturbation
+* Freeze the pupil at the operating OPD. Propagate one perturbation
   and reverse the crop, Fourier normalization, pupil phase and modal
   expansion for its real adjoint. Intensity uses 2 Re(conj(E) δE).
   Preserve selected metre coefficients and physical photon rates.
   The directional path assumes a point source and identity mapping.
   Use pre-binning complex samples for EFC. A pure phase change conserves
   total power, so verify controllability on the intended focal region.
-* **WP17.** Form central differences per command block at the requested
+* Form central differences per command block at the requested
   registration zero point. Supply ordered physical fields and units and
   compare measured and reference response columns in the same units.
-* **WP18.** Bind construction to the selected device and supplied costs.
+* Bind construction to the selected device and supplied costs.
   Prepare only the chosen optical representation. Timing must include
   synchronization and separate setup from repeated application. No online
   switching or universal crossover threshold is implied.
 
-### WP19–24 physical operator integration
+### Physical operator integration
 
-* **WP19.** Carry modal synthesis from partial KL to pupil OPD and the
+* Carry modal synthesis from partial KL to pupil OPD and the
   directional LiFT and field adjoints. Keep the operating point and selected
   order fixed. Sampled cubes remain supported.
-* **WP20.** Generate signed commands from the AOC probe description and
+* Generate signed commands from the AOC probe description and
   check actual actuator coordinates. Restore the original mirror on exit.
-* **WP21.** Evaluate Zernike modes in the selected order on the masked pupil
+* Evaluate Zernike modes in the selected order on the masked pupil
   with the sampled coordinate, scaling and normalization conventions.
   Support analytic evaluation, a selected cache and the sampled reference.
-* **WP22.** Supply physical guide and fit geometry for the selected covariance
+* Supply physical guide and fit geometry for the selected covariance
   action. Reuse permutation, phase and fitting storage across calls. Apply
   the negative command scale once after the fit. Allow a prepared dense
   command map for workloads that justify its setup cost.
-* **WP23.** Supply mode blocks and reference frames to AOC optical gain
+* Supply mode blocks and reference frames to AOC optical gain
   sensing. Keep Fourier conventions, sensitivity thresholds and numerical
   policy in calibration.
-* **WP24.** Supply the response operator and backend vectors to the AOC
+* Supply the response operator and backend vectors to the AOC
   projected solve. Preserve measurement masks, nuisance units and actuator
   order. Compare against dense references and held-out probes.
 
@@ -340,30 +340,30 @@ Validate with CPU and CUDA on the same host. Compare setup time, repeated
 latency, array storage and numerical error before choosing a representation.
 The new alternatives do not change the default simulator or graph semantics.
 
-### WP25–30 bounded optical calculations
+### Bounded optical calculations
 
-* **WP25.** Refresh the point-source model and its analytic derivative at
+* Refresh the point-source model and its analytic derivative at
   each nonlinear LiFT iterate. Hold the operating point fixed through each
   AOC least-squares solve. Preserve metre coefficients and rate units.
-* **WP26.** Compose coherent linear propagation with the pupil phase
+* Compose coherent linear propagation with the pupil phase
   tangent. Reverse optical stages with their true adjoints. Stack wavelength
   samples in order for complex field control and differentiate intensity
   at the frozen field, including the zero response at a perfect null.
-* **WP27.** Deliver positive and negative measurements and realized commands
+* Deliver positive and negative measurements and realized commands
   in pairs. AOC owns the QR fit. Restore the baseline even on interruption.
   Retain complete observations only when requested for separate analysis.
-* **WP28.** For measured planes S, command permutation P, interpolation R
+* For measured planes S, command permutation P, interpolation R
   and signed OPD scale α, apply α R S P and α Pᵀ Sᵀ Rᵀ. The transpose sums
   all overlapping contributions. Keep the measured source grid resident.
-* **WP29.** Batch independent products within an explicit storage bound.
+* Batch independent products within an explicit storage bound.
   Keep scalar actions for operators without a block implementation. Choose
   widths using measured cost and peak storage on the target backend.
-* **WP30.** Retain the stencil, predictor and innovation factor for compact
+* Retain the stencil, predictor and innovation factor for compact
   infinite screen execution. Full covariance diagnostics remain available
   through ordinary preparation. Preserve draw order, coordinate conventions
   and the seeded stochastic process.
 
-### WP31 representation assessment
+### Representation assessment
 
 On a regular Gaussian mirror, compare sampled influences, direct analytic
 evaluation and the two one-dimensional factors on identical metre commands.
@@ -380,10 +380,7 @@ A kernel advantage may disappear in the complete frame. Use the measured
 range only for the tested configuration. Keep graph execution and selection
 defaults unchanged. AOC owns numerical calibration and residual fitting.
 
-See [WP31 measurements and scope](backend-validation-guide.md#wp31-representation-assessment)
-for the two tested sampling configurations and the observed wait sensitivity.
-
-### Scientific contracts after the WP31 review
+### Scientific contracts
 
 `ZernikeOpticBasis(ids)` preserves one-based sequential IDs. Degrees n
 increase from zero and m runs from −n to n by twos. Negative m denotes

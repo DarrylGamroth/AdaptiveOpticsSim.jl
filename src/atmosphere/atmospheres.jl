@@ -134,6 +134,10 @@ abstract type AbstractTimedAtmosphereDefinition end
 
 # Extension seam retained for untimed/static test atmospheres and user models.
 # Maintained stochastic atmospheres use `advance_by!` / `advance_to!` instead.
+"""
+Atmosphere extension point. For built-in timed atmospheres, call `advance_by!` with an
+interval or `advance_to!` with an absolute time and render at the returned epoch.
+"""
 function advance! end
 
 include("source_geometry.jl")

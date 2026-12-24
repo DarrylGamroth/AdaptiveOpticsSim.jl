@@ -2,6 +2,7 @@
 # Prepared Curvature WFS stages
 #
 
+"""Fixed optical configuration for propagating a Curvature input to its defocus planes."""
 struct CurvatureOpticsPlan{P,S,C,M} <: AbstractWFSOpticsPlan
     propagation::P
     source::S
@@ -9,6 +10,7 @@ struct CurvatureOpticsPlan{P,S,C,M} <: AbstractWFSOpticsPlan
     defocus_masks::M
 end
 
+"""Prepared Curvature propagation with its bound input and defocused optical products."""
 struct PreparedCurvatureOptics{P,F,W,I,O,R,B,D}
     plan::P
     front_end::F

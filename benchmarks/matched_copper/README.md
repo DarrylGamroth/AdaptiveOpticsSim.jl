@@ -42,9 +42,6 @@ to the runtime complex storage and applying the native field stop and pupil
 centering ramp. Use `--native-prism` with `run_python.py` to isolate native
 arithmetic under the same common prescription. Use `--native` for an
 unmodified SPECULA prescription diagnostic.
-Use archived harness snapshots when reproducing the
-[October benchmark](../results/platform/2026-10-22-matched-copper/README.md)
-or [precision rerun](../results/platform/2026-10-22-centering-precision/README.md).
 
 `protocol.toml` freezes accuracy thresholds and timing boundaries before
 numerical results. No fitted gain, flux, registration or response scaling is
@@ -56,12 +53,11 @@ formation remains included. SPECULA's native auxiliary PSF work remains part
 of its propagation, while OOPAO's optional focal-plane diagnostic is disabled.
 Report that output-work difference when interpreting performance.
 
-## Reproduce the captured campaign
+## Prepare the comparison
 
-The archived fixture is the comparison input. Reuse its `fixture/` directory
-unchanged for validation and performance runs. `common.py` checks the saved
-array metadata and checksums. For a new campaign, use the Copper declaration
-from an `adaptive-optics-simulations` checkout and record its revision.
+Generate the fixture from a versioned `adaptive-optics-simulations` checkout.
+Record the revision and keep the same `fixture/` directory for validation and
+performance runs. `common.py` verifies the saved array metadata and checksums.
 
 ```sh
 julia --project=BENCH_ENV benchmarks/matched_copper/fixture.jl INSTRUMENTS_ROOT OUTPUT_DIRECTORY
@@ -155,6 +151,3 @@ closed-loop controller.
 The campaign records whole-process peak host RSS. GPU allocator
 counters describe engine-specific pools. Use per-process driver memory for a
 common CUDA footprint measurement.
-
-The [November AOS–SPECULA campaign](../results/platform/2026-11-11-specula-copper/README.md)
-uses the archived Copper fixture with current library revisions.

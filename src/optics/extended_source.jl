@@ -32,6 +32,7 @@ function _validate_normalized_source_model_storage(
     return nothing
 end
 
+"""Represent an extended source by weighted points at specified angular offsets."""
 struct PointCloudSourceModel{T<:AbstractFloat,V<:AbstractVector{NTuple{2,T}},W<:AbstractVector{T}} <: AbstractExtendedSourceModel
     offsets_xy_arcsec::V
     weights::W
@@ -94,6 +95,10 @@ function PointCloudSourceModel(offsets_xy_arcsec::AbstractMatrix, weights::Abstr
     return PointCloudSourceModel(offsets, weights; T=T)
 end
 
+"""
+Sample a spatially extended Gaussian source on a finite disk with angular offsets in
+arcseconds.
+"""
 struct GaussianDiskSourceModel{T<:AbstractFloat,V<:AbstractVector{NTuple{2,T}},W<:AbstractVector{T}} <: AbstractExtendedSourceModel
     sigma_arcsec::T
     radius_sigma::T
@@ -183,6 +188,7 @@ function GaussianDiskSourceModel(; sigma_arcsec::Real, radius_sigma::Real=2.0, n
         sigma, radius, n_side, normalized_offsets, normalized_weights)
 end
 
+"""Derive weighted angular source components from a sampled image."""
 struct SampledImageSourceModel{T<:AbstractFloat,M<:AbstractMatrix{T},V<:AbstractVector{NTuple{2,T}},W<:AbstractVector{T}} <: AbstractExtendedSourceModel
     image::M
     pixel_scale_arcsec::T
@@ -306,6 +312,7 @@ function with_spectrum(::ExtendedSource, ::SpectralBundle)
         "prepare and combine wavelength-by-spatial components explicitly"))
 end
 
+"""Attach a sampled spatial model to a supported point source."""
 function with_extended_source(src::Union{Source,LGSSource}, model::AbstractExtendedSourceModel)
     frozen_source = freeze_source(src)
     frozen_model = freeze_extended_source_model(model)
@@ -421,6 +428,7 @@ end
 
 freeze_source(src::ExtendedSource) = with_extended_source(src.source, src.model)
 
+"""Expand the sampled directions of an extended source into an asterism."""
 function extended_source_asterism(src::ExtendedSource)
     return src.quadrature
 end

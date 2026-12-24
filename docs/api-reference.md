@@ -2,19 +2,22 @@
 
 Status: active
 
-This is a navigation guide, not a duplicated symbol inventory. Routine
+For the current package use Julia 1.13 or newer and AOC 0.18.9 or later
+in the 0.18 series. See [installation](../README.md#installation). Routine
 cross-domain vocabulary is exported by `AdaptiveOpticsSim`. Dense APIs are
 exported from their canonical modules. Stable advanced seams are marked
 `public` and should be imported explicitly from the owner module.
 
-For exact signatures and keyword defaults, use Julia help mode:
+For documentation use Julia help mode at the REPL. For available methods
+in a script, use `methods(prepare_direct_imaging)`. Consult the function
+definitions for exact keyword defaults.
 
 ~~~julia
 using AdaptiveOpticsSim
 using AdaptiveOpticsSim.Optics
 
-?prepare_direct_imaging
-?AdaptiveOpticsSim.AlgorithmGraphs.prepare_graph_node
+display(@doc(prepare_direct_imaging))
+display(@doc(AdaptiveOpticsSim.AlgorithmGraphs.prepare_graph_node))
 ~~~
 
 ## Root Package
@@ -341,8 +344,7 @@ complete set of signed observations.
 command_modes=B, folded=true)` returns a prepared AOC action. C is the host
 noise covariance and N contains nuisance measurements. Supply either B or
 `calibration_slopes`. Apply the result with AOC `process!` to a residual WFS
-vector on the observation backend. See the [paired validation guide](backend-validation-guide.md#paired-calibration-validation)
-for the local WP5 dependency.
+vector on the observation backend.
 
 `KarhunenLoeveBasis` is owned by
 `AdaptiveOpticsCalibration.ModalBases`. AOS supplies the physical DM map,
@@ -399,9 +401,6 @@ inverse; AOS retains the physical `TomographyFitting` adapter and its legacy
 threshold convention. The GPU covariance build path retains its existing solve
 pending separate accelerator qualification.
 
-For an individual fit, use AOC 0.18.6 or later in the 0.18 series.
-The [validation guide](backend-validation-guide.md#wp6-matrix-free-tomography)
-compares its storage and latency with the dense builder.
 With the same atmosphere, asterism, WFS and optimization geometry as the
 dense builder, prepare the action once.
 
@@ -425,9 +424,8 @@ throws. No command matrix, slope reordering or DM fitting is implicit.
 
 ### Calibration with bounded storage
 
-AOS 0.4.10 uses these methods from the registered AOC 0.18.6 release.
 See the [validation guide](backend-validation-guide.md#paired-calibration-validation)
-for paired development and benchmarks. The examples use a
+to test changes across both packages. The examples use a
 model-based preparation, the same WFS geometry and a matching DM.
 
 ~~~julia
@@ -469,9 +467,8 @@ from the dense singular-value cutoff.
   The optional local map supplies known defects. Apply the returned plan
   or its adjoint with AOC. Use independent probes and noise to choose rank.
 
-### Physical operator inputs for WP19–24
+### Physical operator inputs
 
-AOS 0.4.10 adds these opt-in methods with AOC 0.18.6.
 Keep each borrowed mode map fixed for the lifetime of its prepared users.
 
 * Pass `partial_kl_basis(...).synthesis` or a real sample-by-mode matrix
@@ -510,7 +507,6 @@ Keep each borrowed mode map fixed for the lifetime of its prepared users.
 
 ### Streaming and directional calibration
 
-AOS 0.4.9 adds these opt-in methods with AOC 0.18.5.
 Use `AdaptiveOpticsCalibration.process(plan, input)` for numerical products.
 
 * `Calibration.prepare_influence_correction(measure!, dm, commands; rtol,
@@ -817,17 +813,20 @@ explicit model timestamp.
 
 ### Lockstep HIL
 
+The [reference sensor graph](user-guide.md#yaml-graphs) publishes
+`:wfs_frame`. Supply a complete array `rtc_command` for the returned sequence.
+
 ~~~julia
 boundary = prepare_graph_hil_boundary(
     graph;
     command_input=:dm_command,
-    frame_output=:detector_frame,
+    frame_output=:wfs_frame,
 )
 
 sequence = step_hil_frame!(boundary)
+frame = hil_frame_buffer(boundary)
 copyto!(hil_command_buffer(boundary), rtc_command)
 adopt_hil_command!(boundary, sequence)
-frame = hil_frame_buffer(boundary)
 ~~~
 
 The boundary exchanges complete host arrays. Before stepping again, use
@@ -851,20 +850,15 @@ Proper.jl is application-owned; see
 [`proper-integration-guide.md`](proper-integration-guide.md). Plotting belongs
 in the companion `AdaptiveOpticsSimPlots.jl` package.
 
-### Zernike indexing in AOS 0.4.13
+### Zernike indexing
 
 Use `Optics.ZernikeOpticBasis(ids; indexing=:noll)` to import Noll indices.
 For example, Noll 4 denotes defocus. Existing coefficient sets retain
 the default sequential convention, where defocus is 5. The conversion
 preserves column order and leaves normalization unchanged.
 
-AOS 0.4.13 requires AdaptiveOpticsCalibration 0.18.8 or later in the
-0.18 series. See the [WP31 measurements](backend-validation-guide.md#wp31-representation-assessment)
-and [review fixes](../REVIEW.md#follow-up-to-27e9b1f1).
+### Bounded optical workflows
 
-### Bounded optical workflows for WP25–30
-
-AOS 0.4.12 adds these methods with AdaptiveOpticsCalibration (AOC) 0.18.7.
 Existing dense entry points retain their defaults.
 
 * Use `WavefrontSensors.prepare_directional_lift(forward, initial, modes, variance;

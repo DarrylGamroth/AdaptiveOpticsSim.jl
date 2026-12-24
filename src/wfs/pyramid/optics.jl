@@ -412,6 +412,12 @@ function pyramid_intensity!(out::AbstractMatrix{T}, wfs::PyramidWFS, pupil::Pupi
     return out
 end
 
+"""
+    pyramid_modulation_frame!(out, wfs, pupil, source)
+
+Sum the focal intensities over the operating Pyramid modulation points into a full
+padded frame before the phase mask.
+"""
 function pyramid_modulation_frame!(out::AbstractMatrix{T}, wfs::PyramidWFS, pupil::PupilFunction,
     src::AbstractSource) where {T<:AbstractFloat}
     prepare_pyramid_sampling!(wfs, pupil)
