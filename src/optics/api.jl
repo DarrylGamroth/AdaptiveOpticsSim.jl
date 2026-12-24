@@ -87,6 +87,7 @@ export ZernikePhaseSpot, CurvatureDefocusPair
 public AbstractSource, AbstractTelescope
 public SpectralSynthesisPlan, SpectralSynthesisWorkspace, SpectralSynthesisProducts
 public RectangularWavenumberChannel, FiniteOPDScan
+public SellmeierGlass, OpticalLayer, material_indices, optical_path_delays, coating_coefficients
 public PreparedSpectralCube, prepare_spectral_cube, synthesize_spectral_cube!
 public PreparedSpectralSynthesis, prepare_spectral_synthesis, synthesize_spectrum!
 public prepare_compiled_optical_paths, propagate_compiled_optical_paths!
