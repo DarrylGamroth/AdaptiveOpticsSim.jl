@@ -400,7 +400,9 @@ second axis, applies the sampled mask and reverses that axis. The return
 transpose writes eight adjacent x frequencies at a time. It processes
 [48 rows per strip for tiles of at least 1 MiB](../benchmarks/results/platform/2026-12-23-masked-axis/README.md)
 and eight rows for smaller tiles. Once all blocks are back in the field,
-the final inverse writes into the same tile. Detection reads it immediately.
+the final inverse writes into the same tile. The fixed path uses its
+full width. The tuner can use a narrower view for this axis alone.
+Detection reads the result immediately.
 Only the full diagnostic path also writes normalized complex samples
 back into the field. This adds one
 measured FFTW plan per workspace without increasing the array budget.
@@ -462,6 +464,29 @@ memory for the probe, one native reference plane and binned output. Only
 the winning team is retained. For short runs or a fixed partition, use
 `with_pyramid_workers` to skip tuning entirely.
 
+#### Choosing the final inverse block width
+
+When a tiled configuration wins, the tuner holds the worker count and
+masked FFT tile fixed. It compares the original width with successively
+halved widths down to 16 columns. A 64-column tile offers 64, 32 and 16.
+A 32-column tile offers 32 and 16. This search also works with one
+worker and no helper memory. Whole-axis FFT plans skip it.
+
+Each candidate warms once and then runs 21 synthetic exposures in
+rotating order. The timings include the final inverse, detection,
+ordered sums and binning as part of the complete rate calculation.
+A candidate must match the original native intensity exactly on every
+trial. The lowest median wins among widths whose p95 does not exceed
+the original width's p95. Ties favor the wider block. This comparison
+protects the measured probe. Check the full simulation's p95 separately
+under the intended load.
+
+The log reports widths, medians and p95 in milliseconds. The modulation
+decision includes `final_width` in columns, or zero for whole-axis
+execution. Narrower inverses use a separate FFTW plan per participant
+and overwrite a view of the original tile. They require no additional
+optical arrays. See the [paired CPU results](../benchmarks/results/platform/2026-12-24-pyramid-inverse-width/README.md).
+
 #### Joint tuning of CPU FFTs and modulation
 
 To include multithreaded FFTs in the same search, start with a single
@@ -499,7 +524,7 @@ this behavior. The YAML helper budget (formerly `scratch_mib`) is in
 mebibytes. Multiply by 1,048,576 for Julia's `scratch_bytes`. Zero
 prevents additional modulation helpers while still allowing FFT teams.
 
-The default `max_fft_threads=1` keeps the modulation-only search. Each
+The default `max_fft_threads=1` keeps FFTW single-threaded. Each
 stage tries powers of two through the capped FFT limit and includes the
 limit itself. Each group tests every feasible modulation count subject
 to `fft_threads * workers <= Threads.nthreads(:default)`, the point count
@@ -531,17 +556,20 @@ end
 ```
 
 Without `cache_dir` each preparation repeats the search. AOS stores a
-candidate index and checksum per workload. The key includes FFT thread
-limits, FFTW worker policy, measured planning mode, workspace type, input type, precision,
+worker candidate index and final inverse width with a shared checksum.
+Existing count-only entries miss once. The key includes the masked tile
+width, FFT thread limits, FFTW worker policy, measured planning mode,
+workspace type, input type, precision,
 pupil and FFT geometry, mask, modulation, CPU model, Linux affinity when
 available, thread pools, worker and memory limits, and Julia, AOS and FFTW
 versions. Use separate directories for different pinning or load policies.
 The key cannot predict contention. Remove the relevant `.workers` files
 or choose a fresh directory to retune after a change in load.
 
-On a hit AOS allocates only the selected helpers. A parallel hit checks
-one synthetic exposure against serial native intensity with the current
-FFT plans. Only the original serial option needs no probe. The log includes `cache_hit=true`
+On a hit AOS allocates only the selected helpers and skips both timing
+searches. It checks parallel or narrower execution against serial native
+intensity with the current FFT plans. Only the original serial option
+needs no probe. The log includes `cache_hit=true`
 and omits timings. Bad records or failed comparisons trigger a new search.
 Writers replace individual records atomically. Concurrent misses may both
 tune, and the last completed write wins. Storage errors leave the selected
