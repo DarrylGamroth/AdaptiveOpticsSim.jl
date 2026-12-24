@@ -191,9 +191,10 @@ end
         max_checkpoint_bytes=64 * 1024^2, kwargs...)
 
 Freeze the operating field, live screens and `GhostPerturbation` directions.
-The same path selection and detector grid options as `prepare_ghost_paths`
-apply. Return a real operator for one wavelength. In field mode stack the
-real samples followed by the imaginary samples in column-major order.
+The path selection, detector grid and `fft_threads` options of
+`prepare_ghost_paths` apply to both tangent and adjoint execution.
+Return a real operator for one wavelength. In field mode stack the real
+samples followed by the imaginary samples in column-major order.
 
 Save only fields required by the specified directions. When their payload
 exceeds `max_checkpoint_bytes`, or the limit is zero, replay one column at

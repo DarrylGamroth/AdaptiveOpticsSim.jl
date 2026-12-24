@@ -187,11 +187,18 @@ absorption, oblique incidence and surface scatter require other models.
 ### Internal reflections
 
 `Optics.prepare_ghost_paths(input, faces, gaps; max_bounces=2, min_power=0,
-max_visits=100_000, max_paths=4096, output_size)` binds a monochromatic CPU
+max_visits=100_000, max_paths=4096, output_size, fft_threads=nothing)` binds a monochromatic CPU
 `ElectricField` and live OPD matrices. `Optics.propagate_ghost_paths!(model)`
 overwrites `model.envelopes` and returns `model.image`, the coherent intensity
 at the final interface. See [the plate example](model-cookbook.md#trace-internal-reflections).
 
+- Omit `fft_threads` to inherit the provider thread count. On non-Apple
+  native FFTW, a positive integer scopes the thread count to the model's FFT
+  plans. The previous planner setting is restored after preparation, even
+  on failure. The same plans serve `ghost_field` and its pullback. For a
+  response operator, supply `fft_threads` to `prepare_ghost_response`.
+  Worker policy, measured planning and BLAS threads are separate controls.
+  See [CPU FFTW workers](extension-guide.md#cpu-fftw-workers).
 - Supply one `Optics.OpticalLayer` between successive `Optics.OpticalInterface`
   entries. Exterior indices are unity. A cemented glass pair shares one
   interface. Include a separate cement layer when its thickness matters.
@@ -234,7 +241,7 @@ or change compiled model execution.
 
 `Optics.prepare_ghost_response(input, faces, gaps, modes; intensity=true,
 max_checkpoint_bytes=64 * 1024^2, kwargs...)` prepares a real linear operator at a frozen operating point.
-It accepts the same search and sampling options as `prepare_ghost_paths`.
+It accepts the same search, sampling and `fft_threads` options as `prepare_ghost_paths`.
 `J.plan.reference` gives the complex field relative to the direct carrier.
 `mul!(y, J, x)` predicts the change for real coefficient increments x.
 `mul!(x, J', y)` computes its real adjoint. The intensity derivative is

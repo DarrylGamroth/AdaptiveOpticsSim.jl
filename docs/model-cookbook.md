@@ -167,6 +167,39 @@ Use zero to recompute each column. The same `J' * weights` call works for both.
 [Response conventions](api-reference.md#ghost-response) describe the
 supported perturbations and when to recompute the linearization.
 
+### Prepare threaded optical adjoints
+
+For repeated CPU derivatives on native FFTW, set affinity before startup.
+In a dedicated Julia process, select the optional native worker pool before
+creating any FFT plans. This is a process-wide choice for all FFTW clients.
+See [CPU FFTW workers](extension-guide.md#cpu-fftw-workers) for restrictions.
+
+```julia
+using AdaptiveOpticsSim
+Backends.configure_fftw_threading!(:native)
+```
+
+Using the inputs from [the plate model](#differentiate-a-plate-model),
+prepare both operators with the same FFT thread budget. Four is an example.
+Use a count within the available CPU budget and avoid nested parallelism.
+
+```julia
+J, model = Backends.with_measured_ffts() do
+    input = ElectricField(meta, u)
+    response = Optics.prepare_ghost_response(input, faces, gaps, modes; fft_threads=4)
+    paths = Optics.prepare_ghost_paths(input, faces, gaps; fft_threads=4)
+    response, paths
+end
+mul!(gradient, J', weights)
+```
+
+Measured planning costs more at startup. Supply a trusted `wisdom_path`
+to `Backends.with_measured_ffts` to reuse plans' tuning information across
+runs. Compare complete warmed actions at several counts, including one.
+Small transforms can slow down when extra workers synchronize. For a local
+sweep, run `benchmarks/ghost_threading.jl` with this checkout and ChainRulesCore
+in the project, passing the maximum thread count as its argument.
+
 ### Differentiate live optical screens
 
 Add `ChainRulesCore` to your Julia application environment. The following CPU

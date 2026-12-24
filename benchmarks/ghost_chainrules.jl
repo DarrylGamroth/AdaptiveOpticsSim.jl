@@ -12,7 +12,7 @@ function time_optical_rule(f)
     return (; median_ms=median(times), p95_ms=quantile(times, 0.95), heap_bytes)
 end
 
-function benchmark_field_pullback(n)
+function ghost_screen_inputs(n; kwargs...)
     q = (0:(n - 1)) ./ n
     u = [(1 + 0.2cospi(4x)) * (1 + 0.3im * sinpi(2y)) for x in q, y in q]
     metadata = OpticalPlaneMetadata(PupilPlane(), u; coordinate_domain=MetricCoordinates(),
@@ -21,9 +21,14 @@ function benchmark_field_pullback(n)
     face = Optics.OpticalInterface()
     faces = (face, Optics.OpticalInterface(ideal=true, opd_m=opd), face)
     gap = Optics.OpticalLayer(1.5, 0.001)
-    model = Optics.prepare_ghost_paths(ElectricField(metadata, u), faces, (gap, gap))
+    model = Optics.prepare_ghost_paths(ElectricField(metadata, u), faces, (gap, gap); kwargs...)
     seed = reshape(cis.(0.03 .* (0:(n^2 - 1))), n, n)
-    record() = rrule(Optics.ghost_field, model, u, (nothing, opd, nothing))
+    return model, u, (nothing, opd, nothing), seed
+end
+
+function benchmark_field_pullback(n)
+    model, u, screens, seed = ghost_screen_inputs(n)
+    record() = rrule(Optics.ghost_field, model, u, screens)
     output, pullback = record()
     _, _, du, ds = pullback(seed)
     forward = time_optical_rule(record)

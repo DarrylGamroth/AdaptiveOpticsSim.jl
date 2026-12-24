@@ -150,6 +150,7 @@ import ..Backends:
     _prepare_mul_coefficients,
     _prepare_inplace_fft,
     _bind_fftw_threading!,
+    _with_fft_threads,
     _throw_compute_device_error,
     _with_compute_device,
     _resolve_array_backend,

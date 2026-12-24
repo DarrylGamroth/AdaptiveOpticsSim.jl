@@ -1,5 +1,6 @@
 # Run in a dedicated Julia process before any application creates plans.
 using AdaptiveOpticsSim, LinearAlgebra, Test
+using AdaptiveOpticsSim.Optics
 
 function check_transform(T)
     field = zeros(T, 512, 512)
@@ -42,4 +43,34 @@ end
     b = Threads.@spawn second_run()
     @test fetch(a)
     @test fetch(b)
+end
+
+@testset "Threaded single-mode Fresnel adjoint" begin
+    n, dx, λ, distance = 256, 25e-6, 1.55e-6, 0.001
+    wave = [cispi(2 * (11i - 5j) / n) for i in 1:n, j in 1:n]
+    slope = -π * λ * (11^2 + 5^2) / (n * dx)^2
+    ideal = Optics.OpticalInterface(ideal=true)
+    gaps = (Optics.OpticalLayer(1, distance),)
+    modes = (Optics.GhostPerturbation(gap=1, thickness_m=distance),)
+    Backends.set_fft_provider_threads!(1)
+    for T in (Float32, Float64)
+        u = Complex{T}.(wave)
+        meta = OpticalPlaneMetadata(PupilPlane(), u; coordinate_domain=MetricCoordinates(),
+            sampling=(dx, dx), spectral=MonochromaticChannel(λ))
+        J = Backends.with_measured_ffts() do
+            Optics.prepare_ghost_response(ElectricField(meta, u), (ideal, ideal),
+                gaps, modes; intensity=false, fft_threads=2)
+        end
+        @test Backends.FFTW.get_num_threads() == 1
+        expected = wave .* cis(slope * distance)
+        derivative = vec(expected .* (im * slope * distance))
+        seed = T.(vcat(real.(derivative), imag.(derivative)))
+        tol = T === Float32 ? 3e-5 : 1e-11
+        @test J.plan.reference ≈ expected rtol=tol
+        @test J * ones(T, 1) ≈ seed rtol=tol
+        gradient = fill(T(NaN), 1)
+        mul!(gradient, J', seed)
+        @test only(gradient) ≈ sum(abs2, derivative) rtol=tol
+        @test iszero(@allocated mul!(gradient, J', seed))
+    end
 end

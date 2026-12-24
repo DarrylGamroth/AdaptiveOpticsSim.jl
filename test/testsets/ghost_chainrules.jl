@@ -120,3 +120,50 @@ end
     @test output == u && output !== u
     @test identity_pullback(u)[3] == u
 end
+
+if Backends._native_fftw()
+    @testset "Scoped optical FFT threads" begin
+        fftw = Backends.FFTW
+        original = fftw.get_num_threads()
+        @test Backends._with_fft_threads(fftw.get_num_threads, nothing) == original
+        @test Backends._with_fft_threads(fftw.get_num_threads, 2) == 2
+        @test_throws ErrorException Backends._with_fft_threads(2) do
+            error("planning interrupted")
+        end
+        @test fftw.get_num_threads() == original
+        for T in (Float32, Float64)
+            field, faces, gaps, modes, _ = perturbed_plate(zeros(7), T)
+            u = field.values
+            saved = copy(u)
+            screens = map(face -> face.opd_m, faces)
+            build(threads) = Optics.prepare_ghost_response(field, faces, gaps, modes;
+                fft_threads=threads, output_size=18)
+            @test_throws ArgumentError build(0)
+            @test_throws ArgumentError build(-1)
+            single = build(1)
+            threaded, model = Backends.with_measured_ffts() do
+                J = build(2)
+                paths = Optics.prepare_ghost_paths(field, faces, gaps;
+                    fft_threads=2, output_size=18)
+                J, paths
+            end
+            @test fftw.get_num_threads() == original
+            @test threaded.workspace.fft.forward.flags == fftw.MEASURE
+            @test model.workspace.fft.inverse.p.flags == fftw.MEASURE
+            @test u == saved
+            x = T.(cos.(1:7))
+            w = T.(sin.(1:324))
+            tol = T === Float32 ? 3e-5 : 1e-11
+            @test threaded * x ≈ single * x rtol=tol
+            @test threaded' * w ≈ single' * w rtol=tol
+            E, back = CRC.rrule(Optics.ghost_field, model, u, screens)
+            @test E ≈ single.plan.reference rtol=tol
+            @test Optics.propagate_ghost_paths!(model) ≈ abs2.(E) rtol=tol
+            # Project the nonlinear OPD gradient onto the first physical
+            # direction. The screen contributes on three separate visits.
+            _, _, _, ds = back(2 .* reshape(w, size(E)) .* E)
+            @test dot(ds[2], modes[1].opd_m) ≈ (single' * w)[1] rtol=tol
+            @test fftw.get_num_threads() == original
+        end
+    end
+end
