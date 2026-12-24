@@ -121,6 +121,7 @@ const REVIEWED_SUPPORTED_API = (
             :RectangularWavenumberChannel, :FiniteOPDScan,
             :SellmeierGlass, :OpticalLayer, :material_indices, :optical_path_delays, :coating_coefficients,
             :PreparedSpectralCube, :prepare_spectral_cube, :synthesize_spectral_cube!,
+            :OpticalInterface, :PreparedGhostPaths, :prepare_ghost_paths, :propagate_ghost_paths!,
             :PreparedSpectralSynthesis, :SpectralSynthesisPlan,
             :SpectralSynthesisProducts, :SpectralSynthesisWorkspace, :SpatialFilterPlan,
             :StackedFraunhoferDirectImagingBatchCapability, :TelescopeDefinition,
