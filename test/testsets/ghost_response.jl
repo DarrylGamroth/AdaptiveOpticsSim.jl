@@ -106,6 +106,44 @@ end
     end
 end
 
+@testset "Surface directions across repeated transmissions" begin
+    # With zero spacing and n = 1.5 the direct and round-trip amplitudes
+    # are 0.96 and 0.96 * 0.04. The screen acts once and three times.
+    n, λ = 13, 1.55e-6
+    for T in (Float32, Float64)
+        u = Complex{T}[cispi((i + j) / n) for i in 1:n, j in 1:n]
+        field = ghost_test_field(u, λ, 25e-6)
+        shapes = ntuple(3) do k
+            T[6e-8 * cospi(2 * (i + k * j) / n) for i in 1:n, j in 1:n]
+        end
+        opd = T.(0.4 .* shapes[1] .+ λ / 9)
+        face = Optics.OpticalInterface()
+        faces = (face, Optics.OpticalInterface(ideal=true, opd_m=opd), face)
+        gap = Optics.OpticalLayer(1.5, 0)
+        modes = map(a -> Optics.GhostPerturbation(face=2, opd_m=a), shapes)
+        p = cispi.(2 .* opd ./ λ)
+        e = 0.96 .* u .* (p .+ 0.04 .* p .^ 3)
+        slope = (0.96 * 2π * im / λ) .* u .* (p .+ 0.12 .* p .^ 3)
+        tol = T === Float32 ? 4e-5 : 1e-12
+        for intensity in (false, true)
+            J = Optics.prepare_ghost_response(field, faces, (gap, gap), modes; intensity)
+            @test J.plan.reference ≈ e rtol=tol
+            column(a) = intensity ? vec(2 .* real.(conj.(e) .* a)) :
+                vcat(vec(real.(a)), vec(imag.(a)))
+            reference = hcat(map(s -> column(slope .* s), shapes)...)
+            w = T.(sin.(0.31 .* axes(reference, 1)))
+            @test J' * w ≈ reference' * w rtol=tol
+            y = similar(w)
+            for x in (T[1, -0.4, 0.7], T[0, 0.1, 0], zeros(T, 3), T[0, 0.2, -0.6])
+                fill!(y, NaN)
+                fill!(first(J.workspace.fields), NaN)
+                @test mul!(y, J, x) ≈ reference * x rtol=tol
+            end
+            @test ghost_response_heap(J, ones(T, 3), y, zeros(T, 3)) == 0
+        end
+    end
+end
+
 # An independent Fourier-series oracle. The on-axis mode and two slanted
 # waves propagate by their analytic eigenvalues through up to two round trips.
 function plate_series(λ, state, illumination)

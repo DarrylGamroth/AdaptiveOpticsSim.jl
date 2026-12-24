@@ -134,7 +134,7 @@ function _ghost_surface_derivative(model, meta, faces, indices, mode, ::Type{T})
         _ghost_translation(face.pattern, mode.mask_shift_m, meta, model.workspace.fft, T)
     end
     phasor = model.workspace.phasors[i]
-    return ntuple(4) do port
+    maps = ntuple(4) do port
         action = model.plan.actions[4 * (i - 1) + port]
         backward = port > 2
         slope = _ghost_slope(left, right, backward, action.reflection)
@@ -158,6 +158,10 @@ function _ghost_surface_derivative(model, meta, faces, indices, mode, ::Type{T})
         end
         return gradient
     end
+    # Freeze identical front/back maps once. Equality of transmission does
+    # not imply equality of reflection, especially for tilted surfaces.
+    return (maps[1], maps[2], isequal(maps[1], maps[3]) ? maps[1] : maps[3],
+        isequal(maps[2], maps[4]) ? maps[2] : maps[4])
 end
 
 function _ghost_direction(model, meta, faces, indices, intensity, mode::GhostPerturbation,
