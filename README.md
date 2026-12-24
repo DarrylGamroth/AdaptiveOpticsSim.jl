@@ -220,9 +220,33 @@ simulation:
     fftw_threads: 4
 ```
 
-AOS 0.4.18 supports this option on non-Apple FFTW hosts. See the
-[CPU FFT guide](docs/extension-guide.md#cpu-fftw-workers) for tuning,
-memory limits and measured tradeoffs.
+AOS 0.4.18 introduced this option on non-Apple FFTW hosts. For a Pyramid
+WFS, start with one FFTW thread and let the tuner choose modulation
+workers and the final inverse FFT block width for each tiled stage.
+
+```julia
+graph = WavefrontSensors.with_pyramid_tuning(; max_workers=8,
+        cache_dir=joinpath(homedir(), ".cache", "aos", "pyramid")) do
+    AlgorithmGraphs.prepare_algorithm_graph(definition)
+end
+```
+
+The shared YAML workflow enables the same search with its existing
+host settings. The cache saves both choices.
+
+```yaml
+simulation:
+  backend: cpu
+  cpu:
+    fftw_threading: native
+    fftw_threads: 1
+    pyramid_tuning:
+      max_workers: 8
+      cache: true
+```
+
+See the [CPU FFT guide](docs/extension-guide.md#choosing-the-final-inverse-block-width)
+for the p95 comparison, memory limits and joint FFTW thread tuning.
 
 ## Tutorials
 

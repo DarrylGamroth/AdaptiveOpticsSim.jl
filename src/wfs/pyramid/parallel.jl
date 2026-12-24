@@ -58,9 +58,12 @@ end
 
 # The caller and helpers publish complex fields in modulation order.
 # No helper intensity planes are needed for the tiled inverse.
-struct _PyramidTileBatch{F}
+struct _PyramidTileBatch{F,D}
     fields::F
+    detection::D
 end
+
+_PyramidTileBatch(fields) = _PyramidTileBatch(fields, nothing)
 
 # Keep the job on a separate stack frame so a parked task retains no scratch.
 @noinline function _run_pyramid_job!(signal)
@@ -150,7 +153,10 @@ function _prepare_pyramid_workers(front_end, input, ws)
     points = modulation_point_count(front_end.modulation)
     limit = min(policy.count, Threads.nthreads(:default), points)
     fft_limit = min(policy.fft_threads, Threads.nthreads(:default))
-    max(limit, fft_limit) > 1 && ws.single_thread_fft || return nothing
+    ws.single_thread_fft || return nothing
+    tiled = _pyramid_team_uses_tiles(ws, input)
+    tune_width = policy.tune && tiled
+    max(limit, fft_limit) > 1 || tune_width || return nothing
     storage = _pyramid_point_storage(ws)
     field = storage.focal_field
     _pyramid_single_thread_fft(field) || return nothing
@@ -159,11 +165,11 @@ function _prepare_pyramid_workers(front_end, input, ws)
     tile_bytes = isnothing(columns) || isnothing(columns.tiles) ? 0 : sizeof(columns.tiles.tile)
     # Joint tuning lends the same buffers to whole-axis threaded FFTs,
     # which still need independent intensity images.
-    need_intensity = !_pyramid_team_uses_tiles(ws, input) || fft_limit > 1
+    need_intensity = !tiled || fft_limit > 1
     bytes = (need_intensity ? sizeof(ws.intensity) : 0) +
         (centered ? 1 : 2) * sizeof(field) + tile_bytes
     extra = min(limit - 1, div(policy.bytes, bytes))
-    iszero(extra) && fft_limit == 1 && return nothing
+    iszero(extra) && fft_limit == 1 && !tune_width && return nothing
 
     n = input.metadata.dimensions[1]
     function make_buffer(_)
@@ -173,23 +179,26 @@ function _prepare_pyramid_workers(front_end, input, ws)
             need_intensity ? similar(ws.intensity) : nothing, NoPyramidModulationBatchWorkspace(), true)
     end
     if policy.tune
-        path = _pyramid_cache_path(policy, front_end, input, field, points, bytes)
+        width = tiled ? size(columns.tiles.tile, 2) : 0
+        path = _pyramid_cache_path(policy, front_end, input, field, points, bytes, width)
         return _tune_pyramid_workers(make_buffer, front_end, input, points, bytes,
-            path, extra + 1, fft_limit)
+            path, extra + 1, fft_limit, width)
     end
     return _pyramid_team(front_end, input, map(make_buffer, 1:extra), points)
 end
 
-function _pyramid_team(front_end, input, buffers, points)
+function _pyramid_team(front_end, input, buffers, points, detection=nothing)
     parent = pyramid_propagation_workspace(front_end)
     planes = if _pyramid_team_uses_tiles(parent, input)
-        fields = map(ws -> ws.points.pupil_field, buffers)
-        pushfirst!(fields, _pyramid_point_storage(parent).pupil_field)
-        _PyramidTileBatch(FixedSizeVectorDefault{eltype(fields)}(fields))
+        fields = [_pyramid_point_storage(parent).pupil_field]
+        append!(fields, (ws.points.pupil_field for ws in buffers))
+        _PyramidTileBatch(FixedSizeVectorDefault{eltype(fields)}(fields), detection)
     else
         storage = map(ws -> ws.intensity, buffers)
         FixedSizeVectorDefault{eltype(storage)}(storage)
     end
+    # A narrower inverse can also win for the caller alone.
+    isempty(buffers) && return (; points, planes, helpers=1:0)
     helpers = map(buffers) do local_ws
         _pyramid_worker(_PyramidJob(local_ws, front_end, input, planes, 0))
     end
@@ -267,7 +276,8 @@ end
 # worker each and use its private tile and plan for every point. Preserve
 # the caller's normalized field when a diagnostic workspace is bound.
 function _finish_pyramid_partition!(ws, parent, batch::_PyramidTileBatch, part)
-    tiles = _pyramid_point_storage(ws).column_fft.tiles
+    tiles = isnothing(batch.detection) ? _pyramid_point_storage(ws).column_fft.tiles :
+        batch.detection[part.index]
     points = _pyramid_point_storage(parent)
     reuse = points.pupil_field === points.focal_field
     n, width = size(tiles.tile)

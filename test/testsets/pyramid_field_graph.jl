@@ -469,7 +469,7 @@ end
         path = only(readdir(dir; join=true))
         @test !decision(first_logs)[:cache_hit]
         count = decision(first_logs)[:selected]
-        @test W._read_pyramid_count(path, 2) == count
+        @test first(W._read_pyramid_choice(path, 2)) == count
         next_logs, _ = prepare_cached()
         @test decision(next_logs)[:cache_hit]
         @test decision(next_logs)[:selected] == count
@@ -477,7 +477,7 @@ end
 
         # Exercise both paths independently of which timing wins on this host.
         for workers in (1, 2)
-            W._save_pyramid_count(path, workers)
+            W._save_pyramid_choice(path, workers)
             fill!(stage.output.values, -1)
             logs, cached = prepare_cached()
             @test decision(logs)[:cache_hit] && decision(logs)[:selected] == workers
@@ -491,7 +491,7 @@ end
                 W._pyramid_record(path, 3), W._pyramid_record(path, 0))
             write(path, broken)
             @test !decision(first(prepare_cached()))[:cache_hit]
-            @test W._read_pyramid_count(path, 2) in 1:2
+            @test first(W._read_pyramid_choice(path, 2)) in 1:2
         end
         @test !decision(first(prepare_cached(; scratch_bytes=2 * 1024^2)))[:cache_hit]
         @test !decision(first(prepare_cached(; max_workers=3)))[:cache_hit]
@@ -558,7 +558,7 @@ end
             # after preparation to detect stale bindings to the synthetic probe.
             for (index, (threads, workers)) in enumerate(pairs)
                 threads == 1 && continue
-                W._save_pyramid_count(path, index)
+                W._save_pyramid_choice(path, index)
                 records, tuned = build()
                 hit = decision(records)
                 @test hit[:cache_hit] && hit[:fft_threads] == threads
@@ -603,10 +603,15 @@ end
             logs, _ = Test.collect_test_logs(build)
             pairs = only(filter(r -> r.message == "CPU Pyramid modulation", logs)).kwargs[:candidates]
             path = only(readdir(cache_dir; join=true))
-            W._save_pyramid_count(path, something(findfirst(==((1, 2)), pairs)))
+            W._save_pyramid_choice(path, something(findfirst(==((1, 2)), pairs)), 64)
             tiled = build()
             @test tiled.workers.planes isa W._PyramidTileBatch
-            W._save_pyramid_count(path, length(pairs))
+            # A width valid for single-threaded tiles cannot be restored
+            # on the whole-axis FFT path.
+            W._save_pyramid_choice(path, length(pairs), 16)
+            records, _ = Test.collect_test_logs(build)
+            @test !only(filter(r -> r.message == "CPU Pyramid modulation", records)).kwargs[:cache_hit]
+            W._save_pyramid_choice(path, length(pairs))
             tuned = build()
             @test tuned.workers isa W._ThreadedPyramid
             @test tuned.workspace === serial.workspace
@@ -646,6 +651,100 @@ end
                 fill!(resized.values, NaN)
                 form_wfs_optical_products!(resized, pupil, stage)
                 @test resized.values == expected
+            end
+        end
+    end
+end
+
+@testset "CPU Pyramid final inverse selection" begin
+    W = WavefrontSensors
+    # An attractive median with a slower tail must lose. Ties keep the
+    # original block. Invalid trials cannot win on a partial sample.
+    @test W._pyramid_width_index([5, 3, 4], [7, 8, 6]) == 3
+    @test W._pyramid_width_index([5, 5, 4], [7, 6, 8]) == 1
+    @test W._pyramid_width_index([5.0, Inf, 4.0], [7.0, Inf, 7.0]) == 3
+    @test W._pyramid_width_index([Inf, 4.0], [Inf, 6.0]) == 1
+    @test W._pyramid_widths(0) == (0,)
+    @test W._pyramid_widths(32) == (32, 16)
+    @test W._pyramid_widths(64) == (64, 32, 16)
+
+    if Backends._native_fftw()
+        # Cover a caller alone, complete teams, the last one-point batch
+        # and an uneven split of the 544-wide inverse across workers.
+        for (n, quantity, count) in ((128, :opd, 1), (136, :electric_field, 2))
+            workers = min(count, Threads.nthreads(:default))
+            values = quantity == :opd ? zeros(Float32, n, n) : ones(ComplexF32, n, n)
+            function build()
+                pyramid_field_graph(values, quantity; T=Float32, modulation_points=5,
+                    diffraction_padding=4, pupil_samples=n ÷ 2, binning=2)
+            end
+            serial = build()
+            parent = prepared_graph_node(serial, Val(:pyramid)).prepared
+            width = n == 128 ? 64 : 32
+            budget = (16n^2 + 4n * width) * sizeof(ComplexF32) * (workers - 1)
+            mktempdir() do cache_dir
+                function cached()
+                    Test.collect_test_logs() do
+                        W.with_pyramid_tuning(build; max_workers=count,
+                            scratch_bytes=budget, cache_dir)
+                    end
+                end
+                decision(logs) = only(filter(r -> r.message == "CPU Pyramid modulation",
+                    logs)).kwargs
+                logs, _ = cached()
+                trials = only(filter(r -> r.message == "CPU Pyramid final inverse", logs)).kwargs
+                @test trials[:widths] == W._pyramid_widths(width)
+                @test trials[:final_width] == decision(logs)[:final_width]
+                @test all(trials[:p95_ms] .>= trials[:median_ms])
+                path = only(readdir(cache_dir; join=true))
+                @test W._read_pyramid_choice(path, workers) ==
+                    (decision(logs)[:selected], decision(logs)[:final_width])
+
+                # Even a valid checksum cannot authorize an impossible width.
+                W._save_pyramid_choice(path, workers, 2width)
+                @test !decision(first(cached()))[:cache_hit]
+                # The checksum must cover the width as well as the worker choice.
+                write(path, replace(W._pyramid_record(path, workers, width),
+                    "\t$width\t" => "\t16\t"))
+                @test isnothing(W._read_pyramid_choice(path, workers))
+                for final_width in W._pyramid_widths(width)
+                    W._save_pyramid_choice(path, workers, final_width)
+                    records, graph = cached()
+                    hit = decision(records)
+                    # A host may choose a different FFTW decomposition for
+                    # narrower blocks. Reject it if rounding changed the probe.
+                    if !hit[:cache_hit]
+                        @test final_width != width
+                        retry = only(filter(r -> r.message == "CPU Pyramid final inverse", records)).kwargs
+                        @test isinf(retry[:median_ms][findfirst(==(final_width), retry[:widths])])
+                        continue
+                    end
+                    @test hit[:final_width] == final_width
+                    @test hit[:extra_bytes] == budget
+                    @test !any(r -> r.message == "CPU Pyramid final inverse", records)
+                    stage = prepared_graph_node(graph, Val(:pyramid)).prepared
+                    if final_width != width
+                        blocks = stage.workers.planes.detection
+                        @test length(blocks) == workers
+                        for (i, block) in enumerate(blocks)
+                            owner = i == 1 ? stage.workspace : stage.workers.helpers[i - 1].job.workspace
+                            @test size(block.tile) == (4n, final_width)
+                            @test Base.parent(block.tile) === owner.points.column_fft.tiles.tile
+                        end
+                    end
+                    for phase in (0.2f0, -0.7f0)
+                        ripple = Float32[phase * cospi((5i + j) / n) for i in 1:n, j in 1:n]
+                        values .= quantity == :opd ? 1f-7 .* ripple : cispi.(ripple)
+                        step_graph!(serial)
+                        expected = copy(parent.workspace.intensity)
+                        fill!(stage.workspace.intensity, NaN32)
+                        fill!(stage.output.values, NaN32)
+                        step_graph!(graph)
+                        @test stage.workspace.intensity == expected
+                        @test stage.output.values == parent.output.values
+                    end
+                    @test pyramid_field_graph_allocation(graph) == 0
+                end
             end
         end
     end
