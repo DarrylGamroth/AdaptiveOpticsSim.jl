@@ -66,6 +66,18 @@ to verify portability of the same algorithms and execution contracts.
 Check numerical correctness, device residency, type stability, capture
 where required, and steady-state allocations on both backends.
 
+## Spectral cubes
+
+Use the analytic CPU checks for phase, group delay, channel response and
+signed reconstruction. The [CPU benchmark](../benchmarks/spectral_cube.jl)
+reports preparation and warmed execution separately for seven paths and 25
+channels. The scratch figure excludes input fields and output storage.
+
+~~~sh
+julia --threads=1 --project=. test/ci/run_selected_tests.jl spectral-synthesis
+julia --threads=1 --project=. benchmarks/spectral_cube.jl
+~~~
+
 ## Paired calibration validation
 
 The root project resolves AdaptiveOpticsCalibration (AOC) 0.18.9 or later

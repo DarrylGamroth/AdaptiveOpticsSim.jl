@@ -118,6 +118,8 @@ const REVIEWED_SUPPORTED_API = (
             :PreparedDirectImagingBatch, :PreparedIncoherentDirectImaging,
             :PreparedMicrolensPropagation, :PreparedSpatialFilter, :PreparedSecondOrderResponse,
             :SecondOrderResponsePlan, :Zemax,
+            :RectangularWavenumberChannel, :FiniteOPDScan,
+            :PreparedSpectralCube, :prepare_spectral_cube, :synthesize_spectral_cube!,
             :PreparedSpectralSynthesis, :SpectralSynthesisPlan,
             :SpectralSynthesisProducts, :SpectralSynthesisWorkspace, :SpatialFilterPlan,
             :StackedFraunhoferDirectImagingBatchCapability, :TelescopeDefinition,

@@ -71,6 +71,36 @@ basis, complex path coefficients, per-channel coherence, and normalized
 photon-number weights. This combines calibrated fields and intensities; it does
 not propagate, resample, or infer photometry.
 
+### Resolve interference by wavelength
+
+Run this example with the source checkout. The second path carries half
+the field amplitude and an extra 1 µm of nondispersive optical path. Its
+phase changes from a full turn to a half turn across the two channels.
+A single anchor models constant envelopes.
+
+```julia
+using AdaptiveOpticsSim
+
+fields = [ones(ComplexF64, 3, 4), fill(0.5 + 0im, 3, 4)]
+anchors = [1.5e-6]
+wavelengths = [1e-6, 2e-6]
+delay = [0.0 1e-6; 0.0 1e-6]
+coherent = Optics.prepare_spectral_cube(fields, anchors, wavelengths, delay)
+cube = Optics.synthesize_spectral_cube!(coherent)
+@assert cube[1, 1, :] ≈ [2.25, 0.25]
+
+scan = Optics.prepare_spectral_cube(fields, anchors, wavelengths, delay;
+    group_opd_m=delay, line_shape=Optics.FiniteOPDScan(0.75e-6))
+@assert all(==(1.25), Optics.synthesize_spectral_cube!(scan))
+```
+
+The finite scan excludes the cross term because the delay exceeds the scan
+limit. With multiple paths a truncated interferogram can yield negative
+spectral estimates. Preserve these for analysis. For a photon-counting
+detector, supply a physical channel coherence matrix to
+[`prepare_spectral_synthesis`](api-reference.md#spectral-synthesis) and
+apply the appropriate radiometric calibration.
+
 ## Recipe 2: Atmosphere Plus Shack–Hartmann Sensing
 
 ```julia
