@@ -38,6 +38,12 @@ struct _GhostDirection{T}
     detector_gain::Union{T,Matrix{T}}
 end
 
+struct _GhostCheckpoint{T}
+    source::Union{Nothing,Matrix{Complex{T}}}
+    spectrum::Union{Nothing,Matrix{Complex{T}}}
+    exit::Union{Nothing,Matrix{Complex{T}}}
+end
+
 struct _GhostLinearization{T,P}
     paths::P
     incident::Matrix{Complex{T}}
@@ -45,6 +51,7 @@ struct _GhostLinearization{T,P}
     reference::Matrix{Complex{T}}
     directions::FixedSizeVectorDefault{_GhostDirection{T}}
     intensity::Bool
+    checkpoints::Union{Nothing,FixedSizeVectorDefault{_GhostCheckpoint{T}}}
 end
 
 struct _GhostResponseWorkspace{T,F}
@@ -180,23 +187,26 @@ function _ghost_direction(model, meta, faces, indices, intensity, mode::GhostPer
 end
 
 """
-    prepare_ghost_response(input, faces, gaps, modes; intensity=true, kwargs...)
+    prepare_ghost_response(input, faces, gaps, modes; intensity=true,
+        max_checkpoint_bytes=64 * 1024^2, kwargs...)
 
 Freeze the operating field, live screens and `GhostPerturbation` directions.
 The same path selection and detector grid options as `prepare_ghost_paths`
 apply. Return a real operator for one wavelength. In field mode stack the
 real samples followed by the imaginary samples in column-major order.
 
-Columns are recomputed through the shared prefix schedule, with one field
-and tangent per active reflection depth. Adjoint multiplication contracts
-each column immediately. Rebuild after changing the operating point. The
-response excludes derivatives of path selection, hard edges and sampling.
+Save only fields required by the specified directions. When their payload
+exceeds `max_checkpoint_bytes`, or the limit is zero, replay one column at
+a time instead. The limit excludes direction maps, scratch and metadata.
+Rebuild after changing the operating point. The response excludes derivatives
+of path selection, hard edges and sampling.
 """
 function prepare_ghost_response(input::ElectricField, faces, gaps, modes;
-        intensity::Bool=true, kwargs...)
+        intensity::Bool=true, max_checkpoint_bytes::Int=64 * 1024^2, kwargs...)
     isempty(modes) && throw(ArgumentError("expected at least one optical direction"))
     model = prepare_ghost_paths(input, faces, gaps; kwargs...)
-    propagate_ghost_paths!(model)
+    checkpoints = _ghost_checkpoints(model, modes, max_checkpoint_bytes)
+    _propagate_ghost_paths!(model, checkpoints)
     T = real(eltype(input.values))
     indices = Float64[1.0]
     for gap in gaps
@@ -207,7 +217,7 @@ function prepare_ghost_response(input::ElectricField, faces, gaps, modes;
         intensity, mode, T) for mode in modes]
     work = model.workspace
     plan = _GhostLinearization(model.plan, copy(model.input), work.phasors, work.total,
-        FixedSizeVectorDefault{_GhostDirection{T}}(directions), intensity)
+        FixedSizeVectorDefault{_GhostDirection{T}}(directions), intensity, checkpoints)
     tangents = [similar(model.input) for _ in work.slots]
     workspace = _GhostResponseWorkspace(work.fft, work.slots,
         FixedSizeVectorDefault{eltype(tangents)}(tangents), similar(model.input),
@@ -284,6 +294,8 @@ function _ghost_column!(A, mode)
     return output
 end
 
+@inline _ghost_inactive_gain(gain::Real) = iszero(gain)
+@inline _ghost_inactive_gain(::AbstractMatrix) = false
 @inline _ghost_gain(gain::Real, i) = gain
 @inline _ghost_gain(gain::AbstractMatrix, i) = gain[i]
 
@@ -310,6 +322,8 @@ end
 function LinearAlgebra.mul!(y::AbstractVector{T}, A::GhostResponse{T},
         x::AbstractVector{T}) where {T}
     _check_ghost_action(y, A, x, size(A))
+    checkpoints = A.plan.checkpoints
+    isnothing(checkpoints) || return _ghost_pushforward!(y, A, x, checkpoints)
     fill!(y, 0)
     for (j, mode) in enumerate(A.plan.directions)
         iszero(x[j]) && continue
@@ -325,6 +339,8 @@ function LinearAlgebra.mul!(x::AbstractVector{T}, At::Adjoint{T,<:GhostResponse{
         y::AbstractVector{T}) where {T}
     A = parent(At)
     _check_ghost_action(x, A, y, size(At))
+    checkpoints = A.plan.checkpoints
+    isnothing(checkpoints) || return _ghost_pullback!(x, A, y, checkpoints)
     for (j, mode) in enumerate(A.plan.directions)
         field = _ghost_column!(A, mode)
         value = zero(T)

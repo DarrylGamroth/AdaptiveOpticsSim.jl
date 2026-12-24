@@ -336,6 +336,10 @@ Read the bound field and live screens, overwrite all path envelopes, and
 return the retained coherent intensity image. Inputs remain unchanged.
 """
 function propagate_ghost_paths!(prepared::PreparedGhostPaths)
+    return _propagate_ghost_paths!(prepared, nothing)
+end
+
+function _propagate_ghost_paths!(prepared, checkpoints)
     (; plan, input, screens, workspace, envelopes, image) = prepared
     (; slots, phasors, total, fft) = workspace
     for i in eachindex(screens)
@@ -348,13 +352,34 @@ function propagate_ghost_paths!(prepared::PreparedGhostPaths)
     end
     copyto!(first(slots), input)
     fill!(total, 0)
-    for step in plan.steps
+    for (i, step) in enumerate(plan.steps)
+        checkpoint = isnothing(checkpoints) ? nothing : checkpoints[i]
+        if !isnothing(checkpoint) && !isnothing(checkpoint.source)
+            copyto!(checkpoint.source, slots[step.source])
+        end
         action = plan.actions[step.action]
         field = _ghost_visit!(slots[step.target], slots[step.source], action, phasors[action.face])
         if step.gap != 0
             transfer = plan.transfers[step.gap]
-            isempty(transfer) || _enqueue_fresnel!(field, transfer, fft)
+            if !isnothing(checkpoint) && !isnothing(checkpoint.spectrum)
+                if isempty(transfer)
+                    # A zero gap is exactly the identity, even while recording
+                    # its nonzero thickness derivative.
+                    copyto!(checkpoint.spectrum, field)
+                    enqueue_fft_plan!(checkpoint.spectrum, fft.forward)
+                else
+                    enqueue_fft_plan!(field, fft.forward)
+                    field .*= transfer
+                    copyto!(checkpoint.spectrum, field)
+                    enqueue_fft_plan!(field, fft.inverse)
+                end
+            else
+                isempty(transfer) || _enqueue_fresnel!(field, transfer, fft)
+            end
         else
+            if !isnothing(checkpoint) && !isnothing(checkpoint.exit)
+                copyto!(checkpoint.exit, field)
+            end
             out = envelopes[step.output]
             kernel = plan.interpolation
             if isnothing(kernel)
