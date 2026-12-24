@@ -237,20 +237,47 @@ end
 AlgorithmGraphs.step_graph_node!(owner::RateBranch) = owner.advance!(owner.branch)
 AlgorithmGraphs.reset_graph_node!(owner::RateBranch) = reset_graph!(owner.graph)
 
-function prepare_rates(pyramid, science, workers, scheduling)
-    workers == 1 && return nothing
+function rate_definition(pyramid, science)
     wfs = RateBranch(step_graph!, pyramid, pyramid)
     camera = RateBranch(propagate_science!, science, science.graph)
-    definition = algorithm_graph((
+    return algorithm_graph((
         algorithm_node(:pyramid_rate, RateBranch, wfs),
         algorithm_node(:science_rate, RateBranch, camera),
     ))
-    execution = ThreadedGraphExecution(workers; scheduling)
+end
+
+# The two adapter types distinguish the native and Proper prescriptions.
+# Their grids vary with resolution and their other settings are fixed here.
+function AlgorithmGraphs.graph_node_cost_key(::Type{RateBranch}, owner)
+    inputs = map(name -> size(graph_input(owner.graph, name)), keys(owner.graph.inputs))
+    return (; inputs, outputs=map(size, owner.graph.outputs),
+        diameter=DIAMETER, wavelength=WAVELENGTH, irradiance=IRRADIANCE)
+end
+
+function prepare_optics(opd, path)
+    pyramid = prepare_pyramid(opd)
+    telescope = Telescope(; resolution=size(opd, 1), diameter=DIAMETER, T=Float32,
+        backend=backend(opd))
+    pupil = PupilFunction(telescope, opd)
+    synchronize_product!(opd)
+    return pyramid, prepare_science(pupil, Val(path))
+end
+
+function prepare_rates(pyramid, science, workers, scheduling, path, resolution, cached)
+    workers == 1 && return nothing
+    definition = rate_definition(pyramid, science)
+    profile = if scheduling === :ranked
+        AlgorithmGraphs.profile_graph_costs(definition; workers, cached) do
+            rate_definition(prepare_optics(zeros(Float32, resolution, resolution), path)...)
+        end
+    end
+    execution = ThreadedGraphExecution(workers; scheduling, profile)
     return prepare_algorithm_graph(definition; execution)
 end
 
 function prepare_plant(t, seed, path, target=Backends.HostComputeDevice(),
-        resolution=DEFAULT_RESOLUTION, branch_workers=1, branch_scheduling=:levels)
+        resolution=DEFAULT_RESOLUTION, branch_workers=1, branch_scheduling=:levels,
+        cached=nothing)
     branch_workers in (1, 2) || throw(ArgumentError("use one or two optical workers"))
     branch_workers == 1 && branch_scheduling !== :levels &&
         throw(ArgumentError("select two optical workers to change branch scheduling"))
@@ -262,13 +289,9 @@ function prepare_plant(t, seed, path, target=Backends.HostComputeDevice(),
     mirror = prepare_mirror(target, resolution)
     composition = prepare_pupil(air, mirror, target, resolution)
     opd = graph_output(composition, Val(:opd))
-    pyramid = prepare_pyramid(opd)
-    telescope = Telescope(; resolution, diameter=DIAMETER, T=Float32,
-        backend=backend(opd))
-    pupil = PupilFunction(telescope, opd)
-    synchronize_product!(opd)
-    science = prepare_science(pupil, Val(path))
-    rates = prepare_rates(pyramid, science, branch_workers, branch_scheduling)
+    pyramid, science = prepare_optics(opd, path)
+    rates = prepare_rates(pyramid, science, branch_workers, branch_scheduling,
+        path, resolution, cached)
     wfs_rate = graph_output(pyramid, Val(:rate))
     # The CCD requires angular metadata. The illustrative WFS plate scale
     # does not rescale the cell-integrated Pyramid photon rate.

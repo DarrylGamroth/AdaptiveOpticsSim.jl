@@ -11,8 +11,8 @@ mutable struct _GraphSignal{J}
     failure::Union{Nothing,ThreadedNodeError,Base.CapturedException}
 end
 
-struct _PreparedThreadedGraphExecution{S,H<:Tuple}
-    policy::ThreadedGraphExecution
+struct _PreparedThreadedGraphExecution{P<:ThreadedGraphExecution,S,H<:Tuple}
+    policy::P
     schedule::S
     helpers::H
 end
@@ -78,7 +78,7 @@ end
 
 function _prepare_graph_execution(execution::ThreadedGraphExecution, nodes::Tuple,
         delayed_links::Tuple, delayed_values::Tuple, context, preparation)
-    if execution.scheduling === :ready
+    if execution.scheduling !== :levels
         return _prepare_ready_execution(execution, nodes, preparation.links)
     end
     batches = _graph_batches(nodes, preparation.links, execution.workers)

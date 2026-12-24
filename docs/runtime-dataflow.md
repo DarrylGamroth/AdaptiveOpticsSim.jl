@@ -157,8 +157,32 @@ when preparing the graph.
   bounded FIFO queue. For example, with A → C and independent B, C can
   run while B is still active. A consumer of both B and C waits for both.
   Concurrent completions can change the order of independent jobs.
+- Use `scheduling=:ranked` when more nodes are ready than workers and
+  starting the longer path late can hold up the frame. The scheduler
+  prioritizes the largest sum of measured node costs along a remaining
+  direct path. Ties use prepared order. Running nodes finish uninterrupted.
 
-Neither schedule estimates costs. A delayed input reads the prior frame
+Only `:ranked` requires profiling. In this example `make_definition()`
+builds a fresh equivalent graph with independent owners on every call.
+
+```julia
+definition = make_definition()
+profile = AlgorithmGraphs.profile_graph_costs(make_definition, definition; workers=2)
+execution = ThreadedGraphExecution(2; scheduling=:ranked, profile)
+graph = prepare_algorithm_graph(definition; execution)
+step_graph!(graph)
+```
+
+Inspect `profile.node_ns` for the warmed medians in nanoseconds. Pass
+`cached=profile` to `profile_graph_costs` on the next preparation to reuse
+matching costs or profile again on a miss. A stale profile passed directly
+to graph preparation is rejected. Discard profiles when representative
+data, hidden strategies or library settings change. An adapter whose
+configuration contains mutable state must implement
+`AlgorithmGraphs.graph_node_cost_key(Node, config)` with an immutable
+description of the scientific configuration and strategy.
+
+A delayed input reads the prior frame
 and adds no same-frame dependency. All workers join during submission,
 including for `step_graph_async!`, before delayed writes are committed.
 

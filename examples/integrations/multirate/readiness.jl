@@ -48,7 +48,8 @@ function ready_trial!(sim, expected)
     return trial!(sim, expected, true)
 end
 
-function measure_schedules(io, name, n, runs, reference; block_size=1)
+function measure_schedules(io, name, n, runs, reference; block_size=1,
+        schedules=(:levels, :ready))
     for run in runs
         for _ in 1:5
             ready_trial!(run, reference)
@@ -56,7 +57,7 @@ function measure_schedules(io, name, n, runs, reference; block_size=1)
     end
     for (block, rounds) in enumerate(Iterators.partition(1:200, block_size))
         for (order, i) in enumerate(isodd(block) ? (1, 2) : (2, 1))
-            schedule = i == 1 ? :levels : :ready
+            schedule = schedules[i]
             for round in rounds
                 data = ready_trial!(runs[i], reference)
                 println(io, join((name, n, round, order, schedule, data...), ','))
@@ -101,4 +102,5 @@ function benchmark_readiness(io; blocks=false)
     end
 end
 
-benchmark_readiness(stdout; blocks="--blocks" in ARGS)
+abspath(PROGRAM_FILE) == (@__FILE__) &&
+    benchmark_readiness(stdout; blocks="--blocks" in ARGS)

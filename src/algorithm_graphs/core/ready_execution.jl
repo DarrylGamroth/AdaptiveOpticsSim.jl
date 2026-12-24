@@ -38,10 +38,37 @@ function _graph_dependencies(nodes, links)
     return dependencies, n - maximum(depth) + 1
 end
 
-mutable struct _GraphReadyQueue
+# CPU links bind existing buffers and have no separate transfer cost.
+# Each child rank is final when its parent is visited in reverse order.
+function _graph_ranks(deps, costs)
+    ranks = zeros(UInt64, length(costs))
+    for i in reverse(eachindex(ranks))
+        rest = zero(UInt64)
+        for k in deps.offsets[i]:(deps.offsets[i + 1] - 1)
+            rest = max(rest, ranks[deps.successors[k]])
+        end
+        ranks[i] = Base.Checked.checked_add(costs[i], rest)
+    end
+    return FixedSizeVectorDefault(ranks)
+end
+
+@inline _higher_rank(ranks, i, j) =
+    ranks[i] > ranks[j] || (ranks[i] == ranks[j] && i < j)
+
+_rank_graph_roots!(deps, nodes, ::Nothing) = nothing
+function _rank_graph_roots!(deps, nodes, profile::_GraphCostProfile)
+    keys(profile.node_ns) == map(_node_name, nodes) ||
+        throw(ArgumentError("cost profile has different prepared nodes"))
+    ranks = _graph_ranks(deps, values(profile.node_ns))
+    sort!(deps.roots; lt=(i, j) -> _higher_rank(ranks, i, j))
+    return ranks
+end
+
+mutable struct _GraphReadyQueue{R}
     const changed::Threads.Condition
     const pending::FixedSizeVectorDefault{Int}
     const ready::FixedSizeVectorDefault{Int}
+    const ranks::R
     head::Int
     tail::Int
     stopped::Bool
@@ -49,10 +76,10 @@ mutable struct _GraphReadyQueue
     failure::Union{Nothing,ThreadedNodeError}
 end
 
-struct _ReadyGraphSchedule{J<:Tuple}
+struct _ReadyGraphSchedule{J<:Tuple,Q<:_GraphReadyQueue}
     jobs::J
     dependencies::_GraphDependencies
-    queue::_GraphReadyQueue
+    queue::Q
 end
 
 # A lane stays on the same task for the whole submission. Its assignment
@@ -64,15 +91,28 @@ end
 
 function _prepare_ready_execution(policy, nodes, links)
     deps, limit = _graph_dependencies(nodes, links)
+    ranks = _rank_graph_roots!(deps, nodes, policy.profile)
     width = min(policy.workers, limit)
     queue = _GraphReadyQueue(Threads.Condition(), FixedSizeVectorDefault(zeros(Int, length(nodes))),
-        FixedSizeVectorDefault(zeros(Int, length(nodes))), 1, 0, false, 0, nothing)
+        FixedSizeVectorDefault(zeros(Int, length(nodes))), ranks, 1, 0, false, 0, nothing)
     schedule = _ReadyGraphSchedule(map(_GraphJob, nodes), deps, queue)
     lanes = ntuple(width) do i
         _ReadyGraphLane(schedule, i <= length(deps.roots) ? deps.roots[i] : 0)
     end
     helpers = ntuple(_ -> _graph_helper(typeof(first(lanes))), width - 1)
     return _PreparedThreadedGraphExecution(policy, lanes, helpers)
+end
+
+# Only the unclaimed suffix participates. The common FIFO case appends in
+# constant time. Insertion into a short ranked frontier needs no extra storage.
+@inline _ready_slot!(queue, j, ::Nothing) = queue.tail
+@inline function _ready_slot!(queue, j, ranks)
+    i = queue.tail
+    while i > queue.head && _higher_rank(ranks, j, queue.ready[i - 1])
+        queue.ready[i] = queue.ready[i - 1]
+        i -= 1
+    end
+    return i
 end
 
 function _cancel_graph_job!(lane::_ReadyGraphLane)
@@ -102,12 +142,13 @@ function _next_graph_job!(queue, deps, completed, failure)
                 queue.pending[j] -= 1
                 if iszero(queue.pending[j])
                     queue.tail += 1
-                    queue.ready[queue.tail] = j
+                    slot = _ready_slot!(queue, j, queue.ranks)
+                    queue.ready[slot] = j
                 end
             end
             queue.tail > before && notify(queue.changed)
         end
-        # Every index enters this FIFO exactly once. Once all jobs have been
+        # Every index enters the queue exactly once. Once all jobs have been
         # claimed, idle lanes can retire without waiting for the final writes.
         while !queue.stopped && queue.head <= length(queue.ready)
             if queue.head <= queue.tail

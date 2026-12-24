@@ -1,6 +1,6 @@
 # Multi-rate simulation with prepared AOS graphs
 
-**Design, CPU integration and AMDGPU validation · 2026-12-23 · AdaptiveOpticsSim.jl**
+**Design, CPU integration and AMDGPU validation · 2026-12-24 · AdaptiveOpticsSim.jl**
 
 The [serial CPU fixture](examples/integrations/multirate/README.md) now uses
 [`AdaptiveOpticsSim.Simulations`](docs/runtime-dataflow.md#serial-multi-rate-simulations).
@@ -11,8 +11,9 @@ covers synchronous device recovery, measured validation costs and
 threaded CPU batches. [Phase 5.2](#phase-52-parallel-cpu-branches) adds
 opt-in parallel branches within a single CPU trajectory.
 [Phase 5.3](#phase-53-dependency-driven-cpu-execution) releases nodes when
-their own direct inputs are ready. CUDA qualification remains open until rtc
-is available.
+their own direct inputs are ready. [Phase 5.4](#phase-54-cost-aware-cpu-scheduling)
+adds opt-in ordering by measured remaining work. CUDA qualification
+remains open until rtc is available.
 
 Give one Julia coordinator authority over model time for a single trajectory.
 It schedules whole prepared graphs, exposure intervals and command adoption.
@@ -348,7 +349,7 @@ pending result arrives at 10,050 µs without repeating or losing the boundary.
 | 5. Accelerator qualification | Compare each admitted policy on CUDA and AMDGPU with the same CPU inputs. Native accelerator optical trains require capture. Use a host wait between graphs first, then test explicit asynchronous dependencies. Preserve one writer per evolving state. Prove transfer order, failure drains and deterministic reset before enabling overlap. |
 | 5.2. Parallel CPU branches | Derive independent batches during preparation, keep one trajectory writer, join failures and compare against serial, threaded FFTW and threaded BLAS on equal CPU budgets. |
 | 5.3. Dependency-driven CPU execution | Release individual successors, bound the ready queue and drain on failure. Compare equivalent graphs with uneven branches and the closed-loop fixture against phase 5.2. |
-| 5.4. Cost-aware ordering | Profile nodes and edges, cache validated costs and test longest remaining path first among ready jobs. |
+| 5.4. Cost-aware ordering | Profile nodes, confirm CPU edges share buffers, cache validated costs and compare longest remaining path first against FIFO. |
 | 5.5. CPU resource allocation | Measure whole-graph performance across explicit branch, FFTW and BLAS budgets. Admit combined policies only with evidence and bounded core and scratch use. |
 | 6. Heterogeneous placement | Evaluate device memory, transfer costs, host work and synchronization against pinned single-device references. Qualify CUDA on rtc separately. |
 
@@ -811,13 +812,14 @@ so neither has a downstream node that could start early.
 | --- | --- |
 | AOS phase 5.2 (`:levels`) | Compile one bounded order of batches from direct links. Julia schedules the persistent tasks. No work stealing between graph lanes or per-node runtime scoring. |
 | AOS phase 5.3 (`:ready`) | Release a node on its last direct input. Workers take jobs from a shared FIFO within the frame. No per-node runtime scoring. |
+| AOS phase 5.4 (`:ranked`) | Use the same dependency counts. Prioritize the longest remaining direct path using a frozen cost profile. |
 | [Dagger.jl](https://juliaparallel.org/Dagger.jl/stable/scheduler-internals/) | Its dynamic scheduler considers eligible processors, estimated data movement and wait costs. Compatible workers can steal queued tasks. This is relevant to variable-duration or distributed workloads. |
 | [PipeWire](https://docs.pipewire.org/page_scheduling.html) | A driver initiates the cycle. Nodes signal their targets as they finish. A target becomes runnable when its own pending dependencies reach zero. A separate unrelated branch need not delay it. |
 
 These are design comparisons. No cross-runtime timing comparison was made.
 The [paired CPU runs](#paired-cpu-schedules) measure the effect of
-removing barriers on uneven branches. Prioritizing long remaining
-dependency paths by measured replay costs remains a separate experiment.
+removing barriers on uneven branches. The [ranked measurements](#ranked-cpu-measurements)
+evaluate ordering separately.
 
 ### Budget and failure rules
 
@@ -1215,4 +1217,263 @@ The original two-argument
 execution preparation constructor was also checked separately. No
 dependencies changed. The project excludes Julia 1.10.14 LTS. This
 phase validates CPU execution only. CUDA remains deferred until rtc
+is available.
+
+## Phase 5.4 cost-aware CPU scheduling
+
+On 2026-12-24 the working checkout on main in
+`~/workspaces/codex/AdaptiveOpticsSim.jl` advanced from `771b910f` to
+`52be2222` (AOS 0.4.22 with additional Pyramid changes). Commit `97269410`
+preserves the local work through phase 5.3. The earlier FFT and propagation
+results remain unrelated. After timing, the second pull merged `d757bbd4`
+at `90aadd50`. It changed only the project version to 0.4.23 and the
+release runbook. Both scheduler policies used the same optical code.
+
+**Hypothesis.** With two physical cores and more than two ready branches,
+giving the longest remaining path the first available worker should shorten
+the median frame when FIFO would start that path late. A graph with two
+roots and a mandatory join is a control. Keep the calendar, signal order,
+delayed commits and worker limits identical. Compare exact serial outputs
+before timing and after every measured step. No paced deadline is assumed.
+
+**Approach.** Profile a separate equivalent graph after warmup. Carry a
+caller-owned process-local profile, check it against each new preparation
+and rebuild stale costs explicitly. Freeze the median per-node times and
+compute the upward ranks in reverse topological order. Direct CPU links
+bind the same buffers, so transfer time is zero. Delays cross a frame
+boundary and contribute no rank. Break ties by prepared node index.
+Use the same readiness counters, cancellation and join as phase 5.3.
+Measure setup separately and retain the FIFO default for `:ready`.
+
+**Tail investigation.** Repeat the 128² closed loop on CPU cores 2 and 4.
+Instrument individual optical branches and model boundaries, separate
+wall and thread CPU time, and collect Linux runnable wait counters for
+both Julia threads. Compare an uninstrumented control. Report outliers
+alongside medians and preserve uncertainty about the original untraced
+events.
+
+### Profile and queue contract
+
+Use the [graph API](docs/runtime-dataflow.md#complete-frame-algorithm-graphs)
+to profile and prepare a host graph or set `branch_workers=2` and
+`branch_scheduling=:ranked` in the multi-rate fixture. The
+[profiler](src/algorithm_graphs/core/graph_costs.jl) constructs a
+disposable graph from a caller-supplied factory. The factory must provide
+separate mutable state, even inside an adapter. It may share immutable
+inputs. The fixture builds new optics with a flat pupil. The sensor
+benchmark supplies the same nonzero input slopes as the measured graph.
+
+After three warmup frames, take the median of eleven consecutive serial
+measurements for each materialized node, in nanoseconds. Each sample
+includes the synchronous adapter call. Commit delayed buffers between
+frames, outside individual node timings. No production frame runs a
+timer or updates a cost. The returned `node_ns` is a named tuple in
+prepared order.
+
+The profile is a caller-owned cache entry. Pass it back as `cached` to
+refresh on a miss. Passing an incompatible profile to graph preparation
+directly fails before the numerical owners are built. The key includes
+typed topology, configuration and props, precision and array dimensions,
+CPU model, process, Linux affinity when available, Julia version and
+pool size, worker budget, FFT provider, FFTW.jl version, planning mode,
+library thread counts and BLAS configuration. Keep profiles in the same
+process and discard them when changing data-dependent workloads, library
+implementations, FFTW wisdom or other hidden tuning. Contents of supplied
+inputs and sparse parameters are outside the key. Mutable adapter
+configurations require an explicit immutable `graph_node_cost_key`.
+
+The [ranked queue](src/algorithm_graphs/core/ready_execution.jl) uses
+checked unsigned nanosecond sums. Reverse traversal costs O(nodes + links).
+Order the roots once during preparation. When the last direct input
+arrives, insert the newly ready job into the unclaimed suffix in priority
+order. This costs up to O(runnable nodes) per release under the existing
+lock. It adds one fixed rank per node and keeps the same capacity, worker
+and cancellation bounds. There is no preemption, dynamic placement or
+wall-clock pacing. Current-frame failure attribution still follows
+prepared order among failed jobs that ran.
+
+### Ranked CPU measurements
+
+The [paired replay](examples/integrations/multirate/ranked.jl) compares
+phase 5.3 FIFO and phase 5.4 ranked execution within each process. Four
+independent 128² Pyramid sensors compete with a fifth that needs a pupil
+OPD sum. Each of the four receives a distinct tilt. The fifth receives
+a combination of perpendicular tilts. In the uneven cases the fifth
+sensor uses a 256² grid. Declare composition last among the roots and
+then first. The second ordering tests whether a newly released expensive
+node can overtake waiting work. Repeat with five 128² sensors and the
+existing 10 ms closed loop to check cases with little scheduling benefit.
+
+Use the [reproduction commands](examples/integrations/multirate/README.md#cpu-thread-budgets)
+on the [same host](#integrated-cpu-benchmark), running one benchmark at
+a time on allowed CPUs 2 and 4. The two cores are shared with the OS.
+Runtime checks confirmed the local AOS 0.4.22 source, AOC 0.18.9,
+FilterGraphs 0.12.1, FGA 0.14.1, Proper 0.4.9, FFTW.jl 1.10.0,
+FFTW 3.3.11 and ILP64 OpenBLAS. Use Julia 1.13.5 with two default
+threads, one GC thread, one FFTW thread and one OpenBLAS thread.
+Alternate order for 200 pairs after five
+warmups per policy. Measure unpaced elapsed time from submission until
+the full synchronous graph return or inclusive loop stop. Exclude
+preparation, reset, validation and compilation warmup. Verify the OPD
+sum independently. Save finite serial products, poison the live outputs
+before each sensor frame and check exact equality and step count after
+each. For the loop, validate the full serial trace first and all final
+products and counts after each run.
+
+The [first run](benchmarks/results/platform/2026-12-24-ranked-graph/paired.csv)
+and [fresh-process repeat](benchmarks/results/platform/2026-12-24-ranked-graph/repeat.csv)
+give the following results. Timing cells show FIFO / ranked in milliseconds.
+Medians use midpoint interpolation. p95 and p99 use nearest ranks 190 and
+198. Ratios divide medians. Wins count faster ranked trials in 200 pairs.
+
+| Case | Median ms | p95 ms | p99 ms | Max ms | Ratio | Wins |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 256² composition last | 3.684 / 2.424 | 3.921 / 3.138 | 4.204 / 3.340 | 4.390 / 4.504 | 1.520× | 199 |
+| 256² composition first | 3.720 / 2.469 | 4.027 / 3.117 | 4.300 / 3.290 | 5.161 / 3.357 | 1.507× | 200 |
+| 128² composition last | 1.757 / 1.777 | 1.881 / 1.874 | 1.954 / 1.900 | 2.435 / 2.026 | 0.988× | 102 |
+| 128² closed loop | 34.779 / 34.891 | 35.997 / 36.074 | 36.563 / 36.413 | 43.234 / 37.396 | 0.997× | 100 |
+| Repeat 256² last | 3.671 / 2.470 | 3.910 / 3.132 | 4.098 / 3.202 | 4.416 / 3.293 | 1.486× | 200 |
+| Repeat 256² first | 3.593 / 2.458 | 3.785 / 3.093 | 3.983 / 3.185 | 5.199 / 3.260 | 1.462× | 200 |
+| Repeat 128² last | 1.769 / 1.685 | 1.878 / 1.779 | 2.055 / 1.799 | 2.481 / 1.887 | 1.050× | 142 |
+| Repeat closed loop | 34.973 / 34.986 | 35.895 / 36.060 | 36.347 / 36.528 | 39.143 / 38.261 | 1.000× | 88 |
+
+In a [third process](benchmarks/results/platform/2026-12-24-ranked-graph/blocks.csv)
+alternating blocks of ten consecutive sensor frames, the median ratios
+were 1.496×, 1.553× and 1.030× in the same sensor order. The ranked
+schedule won all 40 uneven block pairs by median time. The other runs
+showed inconsistent gains on equal grids. All 4,400 timed samples across
+the three comparisons reported zero Julia heap bytes and zero GC time.
+The sample count gives limited information beyond p99.
+
+**Setup and reuse.** In the first uneven case the profiler measured
+0.014 ms for composition, 2.276 ms for its consumer and 0.552–0.562 ms
+per independent sensor. The 2.289 ms remaining path gives composition
+priority over every independent sensor. The calculation uses unrounded
+nanoseconds. The [first setup](benchmarks/results/platform/2026-12-24-ranked-graph/preparation.csv),
+[repeat setup](benchmarks/results/platform/2026-12-24-ranked-graph/repeat-preparation.csv)
+and [block setup](benchmarks/results/platform/2026-12-24-ranked-graph/blocks-preparation.csv)
+record the individual costs and five warmed preparations for each case.
+
+Across both alternating runs, median fresh profiling of an uneven graph
+took 73.126–82.612 ms and allocated about 15.3 MB of Julia storage,
+including construction of the disposable graph. A profile hit took
+0.277–0.282 ms and allocated 334,160 bytes. Ordinary preparation took
+10.707–12.055 ms for FIFO and 10.790–12.068 ms for ranked execution.
+Dividing fresh profile time plus the difference in preparation times by
+the observed per-frame median saving gives **59–67 frames** rounded up.
+This estimate excludes first compilation and applies to these graph and
+host configurations. Neither control supports a general break-even rule.
+
+### Closed-loop latency investigation
+
+**MR-22 remains open for the two historical spikes.** The original
+62.602 ms and 73.224 ms trajectories have no event or OS trace. They
+did not recur in these measurements on the updated upstream optics.
+The [Linux diagnostic](examples/integrations/multirate/latency.jl)
+found delayed starts and CPU contention during smaller spikes.
+
+The diagnostic repeats the original fixed levels and FIFO comparison,
+200 alternating pairs per process, at the original 128² resolution and
+CPU affinity. Both processes read the two Julia threads' Linux
+`schedstat` counters just outside each timed trajectory. The runnable
+wait in the files is summed over both OS threads. The waits can overlap
+one another and other useful work. They include unrelated tasks on
+those threads and cannot be subtracted from wall time.
+
+The [control](benchmarks/results/platform/2026-12-24-ranked-graph/control.csv)
+times the full `run_until!` call. The [instrumented run](benchmarks/results/platform/2026-12-24-ranked-graph/trace.csv)
+times each model boundary and records wall and thread CPU times for both
+optical nodes during all 59 refreshes. The full trajectory is timed
+around the event loop. Retain totals and the slowest refresh per
+trajectory. The start gap is science entry minus Pyramid entry, so it
+includes dispatch and potentially OS scheduling delay. Both runs check
+final serial-equivalent products, timings and counts on every trajectory.
+
+| Probe and schedule | Median ms | p95 ms | p99 ms | Maximum ms |
+| --- | ---: | ---: | ---: | ---: |
+| Control levels | 34.604 | 35.880 | 36.306 | 40.354 |
+| Control FIFO | 34.625 | 35.909 | 37.675 | 42.611 |
+| Trace levels | 35.523 | 36.453 | 36.698 | 37.187 |
+| Trace FIFO | 35.532 | 36.586 | 36.992 | 41.025 |
+
+The instrumented medians were about 0.91 ms higher, including clock
+reads, event recording and process-to-process variation. The trace
+reported 320 Julia bytes in levels round 2. All other control and trace
+trials reported zero bytes. None reported a GC pause.
+
+- In FIFO trace round 121, the third refresh took 4.206 ms. The science
+  node entered 3.710 ms after Pyramid entry. The median gap at the
+  slowest refresh of each FIFO trajectory was 0.037 ms. Pyramid used
+  0.591 ms wall and 0.590 ms CPU, science 0.166 ms wall and 0.165 ms CPU.
+  The workers accumulated 4.637 ms of runnable wait over that trajectory.
+  The delay was visible before the second kernel started. This observation
+  does not locate the delay within the worker wakeup sequence.
+- The three control trials above 40 ms accumulated 5.316–8.687 ms of
+  runnable wait. This occurred with both scheduling policies. In the
+  [initial pilot](benchmarks/results/platform/2026-12-24-ranked-graph/pilot.csv),
+  a 42.895 ms FIFO run had zero recorded wait and its longest optical
+  refresh was only 0.841 ms. The pilot lacked totals over all events and
+  boxed the timed result, reporting 16 bytes per run. It motivated the
+  added totals and typed measurement function.
+
+These observations support CPU scheduling delay as one contributor.
+They cannot establish a single cause or a latency bound. Separating
+OS wakeup from Julia task dispatch would require matching each worker's
+runnable transitions to its recorded start time on reserved cores.
+Keep the existing worker policy and avoid a spin loop or automatic
+thread pinning on this evidence.
+
+### Phase 5.4 implementation review
+
+**Decision.** Keep the CPU host default serial and the threaded default
+at `:levels`. Offer `:ranked` for repeated uneven graphs where starting
+the critical path late costs more than profiling and ordering. Use FIFO
+when those costs are unknown or there is no useful choice among ready
+jobs. The five-sensor results support investigating phase 5.5 budgets.
+They give no basis for enabling nested FFTW or BLAS workers.
+
+- **MR-23 · resolved · high severity, high confidence.** The first ranked
+  optical preparation called `size` on graph input bindings. Independent
+  review identified the same mistake. The [plant](examples/integrations/multirate/plant.jl)
+  now reads the bound arrays through `graph_input`. The optical selector
+  reproduced the method error and passed after the fix. Both science
+  paths verify exact serial replay, untouched live state before stepping,
+  both child failures and profile reuse across reset.
+- **MR-24 · resolved · medium severity, high confidence.** Independent
+  review found the scoped CPU FFT planning mode missing from the cache
+  key. The same environment comparison failed before the change and
+  passed after adding the effective mode. The
+  [regression tests](test/testsets/threaded_graphs.jl) check direct stale
+  admission and remeasurement inside `Backends.with_measured_ffts` on
+  native FFTW. Sparse data values and imported wisdom still require
+  explicit invalidation by the caller.
+- **MR-25 · verified · high consequence, high confidence.** A later
+  release may outrank earlier roots but must never move an already
+  claimed job. A gated test fixes costs independently of the machine
+  clock, checks initial assignments, then holds a high-priority root
+  open while a newly eligible successor overtakes an unclaimed root.
+  Tests also cover ties, overflow, repeated edges, fan-in, simultaneous
+  failures, delayed state, reset and warmed allocation. A separate
+  delayed recurrence records 3, 6, 12, 24 and 48 across two warmups and
+  three measurements. The live copy still starts at 3. Independent
+  review confirmed the existing lock and join protect publication.
+
+**Validation.** The [phase 5.2 CPU commands](#phase-52-implementation-review)
+on Julia 1.13.5 with one GC thread passed 5,851 checks across the
+following selectors, counting repeated runs once.
+
+| Selector | Passing checks |
+| --- | ---: |
+| Quality and algorithm graphs, including 669 threaded checks | 4,112 |
+| Supported API and local test impact | 572 |
+| Serial multi-rate integration | 772 |
+| CPU trajectory and library budgets | 144 |
+| Native and Proper optical branches | 251 |
+
+The broad selectors started on the 0.4.22 source. After the metadata
+merge, offline resolution in the temporary test project confirmed
+`Base.pkgversion(AdaptiveOpticsSim) == v"0.4.23"`. The 669 threaded and
+572 API and impact checks passed again. Julia 1.10.14 LTS is outside
+the project's compatibility range. No runtime dependency changed. This
+phase tested host execution only. CUDA remains deferred until rtc
 is available.

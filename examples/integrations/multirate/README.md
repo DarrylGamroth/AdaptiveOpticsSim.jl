@@ -9,7 +9,8 @@ nanoseconds. One caller owns each run.
 
 ## Run from the AOS repository root
 
-Use this checkout for the local `Simulations` source. Its base is AOS 0.4.20.
+Use this checkout for the local `Simulations` source. The phase 5.4
+measurements on AOS 0.4.22 also apply to the 0.4.23 release metadata update.
 Use Julia 1.13 with DarrylGamrothRegistry configured, as in the
 [RTC fixture](../filter_graph_algorithms/README.md#running-the-fixture).
 
@@ -124,6 +125,39 @@ p=examples/integrations/multirate
 taskset -c 2,4 julia --startup-file=no --project="$p" --threads=2,0 --gcthreads=1 "$p/readiness.jl"
 taskset -c 2,4 julia --startup-file=no --project="$p" --threads=2,0 --gcthreads=1 "$p/readiness.jl" --blocks
 ```
+
+Use `branch_scheduling=:ranked` with two workers to profile a separate
+pair of optical graphs and rank ready work by the longest remaining
+path. The fixture profiles a flat pupil at the requested resolution
+and preserves the profile on reset when its configuration still matches.
+For a graph with more runnable branches than workers, see
+[the five-sensor example](ranked.jl) and
+[the paired results](../../../MULTIRATE_SIMULATION_DESIGN.md#ranked-cpu-measurements).
+The benchmark writes trials to standard output and preparation samples
+and individual costs to standard error. In the preparation file, round
+zero gives the node median in milliseconds and its rank in nanoseconds.
+
+```sh
+p=examples/integrations/multirate
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+run_graph_comparison() {
+    taskset --cpu-list 2,4 julia --startup-file=no --project="$p" \
+        --threads=2,0 --gcthreads=1 "$@"
+}
+run_graph_comparison "$p/ranked.jl" > paired.csv 2> preparation.csv
+run_graph_comparison "$p/ranked.jl" > repeat.csv 2> repeat-preparation.csv
+run_graph_comparison "$p/ranked.jl" --blocks > blocks.csv 2> blocks-preparation.csv
+run_graph_comparison "$p/latency.jl" --control > control.csv
+run_graph_comparison "$p/latency.jl" > trace.csv
+```
+
+Choose two allowed physical cores. Run one command at a time. The last
+two commands use Linux thread clocks and `/proc` scheduler accounting.
+Both sample aggregate runnable wait outside the timed trajectory.
+The control leaves per-event fields zero. The trace records the slowest
+refresh and duration totals across model events and both optical branches.
+See the [latency investigation](../../../MULTIRATE_SIMULATION_DESIGN.md#closed-loop-latency-investigation)
+for the instrumented scope and its limits.
 
 Run the branch checks and collect interleaved trials on two physical cores.
 The benchmark writes one CSV row per trajectory. Select different allowed

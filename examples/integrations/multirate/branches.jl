@@ -48,9 +48,13 @@ function check_branches(path, branch_scheduling)
     ref = prepare_simulation(; path, resolution=128)
     expected = trace!(ref)
     sim = prepare_simulation(; path, resolution=128, branch_workers=2, branch_scheduling)
+    profile = graph_execution_policy(sim.owner.plant.rates).profile
+    @test isnothing(profile) == (branch_scheduling !== :ranked)
+    @test iszero(graph_step_sequence(sim.owner.plant.pyramid))
     @test trace!(sim) == expected
     reset_simulation!(sim)
     @test graph_execution_policy(sim.owner.plant.rates).scheduling === branch_scheduling
+    @test graph_execution_policy(sim.owner.plant.rates).profile === profile
     run_until!(sim, ModelTimestamp(650_000))
     @test step_event!(sim) == ModelTimestamp(700_000)
     run_until!(sim, STOP)
@@ -212,7 +216,7 @@ function main()
         else
             @testset "CPU optical branches" begin
                 check_budgets()
-                for schedule in (:levels, :ready)
+                for schedule in (:levels, :ready, :ranked)
                     check_branches(:native, schedule)
                     check_branches(:proper, schedule)
                 end

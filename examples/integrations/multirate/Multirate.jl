@@ -82,8 +82,9 @@ Use `path=:proper` for the optional science prescription. A positive
 `missing_sequence` drops that WFS delivery to exercise the controller deadline.
 On CPU, `branch_workers=2` runs the two rate graphs concurrently. Use one
 FFTW and BLAS thread before preparation and throughout the run and reset.
-Choose `branch_scheduling=:ready` to run the dependency queue in place of
-the default fixed batches. Here both branches meet at one required join.
+Choose `branch_scheduling=:ready` for FIFO or `:ranked` for measured path
+priority. The latter profiles a disposable pair of optical graphs and
+reuses its profile on reset. Here both branches meet at one required join.
 """
 function prepare_simulation(timing=Timing(); horizon=ModelTimestamp(10_000_000),
         limits=Limits(), seed::Integer=17, path=:native, missing_sequence::Int=0,
@@ -117,9 +118,11 @@ function Simulations.reset_simulation_state!(owner::Loop)
     for graph in graphs
         graph_failed(graph) && reset_graph!(graph)
     end
-    scheduling = isnothing(old.rates) ? :levels : graph_execution_policy(old.rates).scheduling
+    policy = isnothing(old.rates) ? nothing : graph_execution_policy(old.rates)
+    scheduling = isnothing(policy) ? :levels : policy.scheduling
+    cached = isnothing(policy) ? nothing : policy.profile
     plant = prepare_plant(owner.timing, owner.seed, owner.path, old.target, old.resolution,
-        Simulations.simulation_workers(owner), scheduling)
+        Simulations.simulation_workers(owner), scheduling, cached)
     rtc = prepare_controller(owner.calibration)
     owner.plant = plant
     owner.rtc = rtc

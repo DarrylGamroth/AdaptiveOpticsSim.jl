@@ -100,7 +100,8 @@ configuration are therefore sufficient to identify the intended streams.
 
 The default host graph runtime is serial. With `ThreadedGraphExecution`,
 each node retains its own writer and random stream. Record the worker budget
-and schedule (`:levels` or `:ready`). Keep shared inputs read-only until the
+and schedule (`:levels`, `:ready` or `:ranked`). For ranked runs also
+record `profile.node_ns`. Keep shared inputs read-only until the
 whole frame completes. Combine inputs in a fixed order even when independent
 branches finish in a different order.
 

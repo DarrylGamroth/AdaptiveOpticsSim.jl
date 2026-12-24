@@ -982,6 +982,7 @@ function prepare_algorithm_graph(
             throw(AlgorithmGraphError("graph reuse requires an idle, healthy graph"))
     end
     policy = _resolve_graph_execution(definition, target, execution)
+    _validate_graph_profile(definition, policy)
     context = _prepare_device_execution_context(target)
     return _with_prepared_device_execution_context(context) do
         try

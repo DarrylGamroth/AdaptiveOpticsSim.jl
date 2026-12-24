@@ -262,8 +262,8 @@ general output conversions retain a host mirror. Counting detectors have
 their own output policy. See the [detector transfer traces](../benchmarks/results/platform/2026-12-17-detector-residency/README.md).
 
 The opt-in host policy `ThreadedGraphExecution` supports fixed batches
-by dependency depth and a bounded `scheduling=:ready` queue for uneven
-paths. It requires single-threaded FFTW and BLAS,
+by dependency depth and a bounded queue with FIFO (`:ready`) or measured
+remaining-path priority (`:ranked`). It requires single-threaded FFTW and BLAS,
 read-only shared inputs and private synchronous node owners. The
 [multi-rate fixture](../examples/integrations/multirate/README.md#cpu-thread-budgets)
 checks Pyramid and science branches on the same composed pupil.

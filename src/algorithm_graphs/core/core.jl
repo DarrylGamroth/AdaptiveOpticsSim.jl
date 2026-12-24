@@ -2,12 +2,16 @@
 module GraphCore
 
 using FixedSizeArrays: FixedSizeVector, FixedSizeVectorDefault
+import FFTW
+using LinearAlgebra: BLAS
 import ...AdaptiveOpticsSim: AbstractAdaptiveOpticsSimError
 import ...Backends:
     AbstractComputeDevice,
     HostComputeDevice,
     _check_cpu_workers,
     _check_serial_libraries,
+    _measured_ffts_enabled,
+    fftw_threading,
     _prepare_device_execution_context,
     _prepare_device_execution_event,
     _capture_prepared_device_graph,
@@ -31,5 +35,6 @@ include("threaded_execution.jl")
 include("ready_execution.jl")
 include("captured_execution.jl")
 include("execution.jl")
+include("graph_costs.jl")
 
 end # module GraphCore

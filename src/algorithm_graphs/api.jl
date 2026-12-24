@@ -5,6 +5,7 @@ export GraphInputDefinition, GraphOutputDefinition
 export PreparedAlgorithmGraph, GraphStepTicket
 export StreamGraphExecution, GroupedStreamGraphExecution, ThreadedGraphExecution
 public ThreadedNodeError
+public profile_graph_costs, graph_node_cost_key
 export CapturedGraphExecution
 export PreparedGraphHILBoundary, PreparedGraphCalibrationBoundary
 public AbstractPreparedBorrowedFrameHILBoundary, hil_frame_exposure_nanoseconds

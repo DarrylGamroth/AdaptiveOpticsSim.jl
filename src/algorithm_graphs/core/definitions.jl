@@ -11,14 +11,23 @@ stream. This is the default unless a node requires graph capture.
 """
 struct StreamGraphExecution end
 
+struct _GraphCostProfile{K<:NamedTuple,T<:NamedTuple}
+    key::K
+    node_ns::T
+    warmup::Int
+    samples::Int
+end
+
 """
-    ThreadedGraphExecution(workers=2; scheduling=:levels)
+    ThreadedGraphExecution(workers=2; scheduling=:levels, profile=nothing)
 
 Run independent nodes concurrently on the host with at most `workers`
 including the caller. The default `:levels` schedule groups nodes by direct
 dependency depth and joins each bounded batch. With `:ready`, a worker
 can start a node as soon as its direct predecessors finish and it reaches
-the front of the ready queue. Independent completion order may vary.
+the front of the ready queue. With `:ranked`, supply a matching profile
+from [`profile_graph_costs`](@ref). Ready jobs with a longer estimated
+remaining path go first. Independent completion order may vary.
 All workers join before delayed-link commit or error reporting. Reset is
 serial. After a failure, reset before using any products or state.
 
@@ -28,15 +37,19 @@ read-only, and supply synchronous adapters with private state, scratch, RNGs
 and outputs. Declare every ordering constraint as a link. Hidden aliases,
 side effects and nested worker teams are outside this contract.
 """
-struct ThreadedGraphExecution
+struct ThreadedGraphExecution{P<:Union{Nothing,_GraphCostProfile}}
     workers::Int
     scheduling::Symbol
+    profile::P
 
-    function ThreadedGraphExecution(workers::Int=2; scheduling::Symbol=:levels)
+    function ThreadedGraphExecution(workers::Int=2; scheduling::Symbol=:levels,
+            profile::Union{Nothing,_GraphCostProfile}=nothing)
         workers >= 2 || throw(ArgumentError("threaded execution needs at least two workers"))
-        scheduling in (:levels, :ready) ||
-            throw(ArgumentError("threaded scheduling must be :levels or :ready"))
-        return new(workers, scheduling)
+        scheduling in (:levels, :ready, :ranked) ||
+            throw(ArgumentError("threaded scheduling must be :levels, :ready or :ranked"))
+        (scheduling === :ranked) == !isnothing(profile) ||
+            throw(ArgumentError("supply a profile exactly when scheduling=:ranked"))
+        return new{typeof(profile)}(workers, scheduling, profile)
     end
 end
 

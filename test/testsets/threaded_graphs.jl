@@ -113,7 +113,7 @@ function check_release(scheduling, reverse_order)
     @test graph_output(graph, :result) == [15]
 end
 
-function check_fanout(workers)
+function check_fanout(workers; scheduling=:ready)
     # A single root releases three consumers. Two direct links from a to
     # double must be counted consistently. The join reads both branches.
     nodes = map(name -> algorithm_node(name, Probe, nothing), (:root, :a, :b, :c))
@@ -125,9 +125,20 @@ function check_fanout(workers)
             link(:a => :y, :double => :right), link(:double => :y, :sum => :left),
             link(:b => :y, :sum => :right)),
         outputs=(graph_output(:sum, :sum => :y), graph_output(:other, :c => :y)))
-    policy = ThreadedGraphExecution(workers; scheduling=:ready)
+    profile = if scheduling === :ranked
+        # Only the read-only input array is shared. All owners are constructed
+        # from scratch and the graph has no hidden state.
+        AlgorithmGraphs.profile_graph_costs(() -> definition, definition; workers)
+    end
+    policy = ThreadedGraphExecution(workers; scheduling, profile)
     graph = prepare_algorithm_graph(definition; execution=policy)
     @test graph_execution_policy(graph) === policy
+    if scheduling === :ranked
+        cost = profile.node_ns
+        ranks = first(graph.execution.schedule).schedule.queue.ranks
+        @test ranks[1] == cost.root + max(cost.a + cost.double + cost.sum,
+            cost.b + cost.sum, cost.c)
+    end
     @test length(graph.execution.helpers) == min(workers, 3) - 1
     @test @inferred(step_graph!(graph)) === graph
     @test graph.outputs == (sum=[18], other=[6])
@@ -147,6 +158,54 @@ function check_fanout(workers)
     graph_input(graph, :input)[1] = 1
     step_graph!(graph)
     @test graph.outputs == (sum=[9], other=[3])
+end
+
+function check_ranked_dispatch(profile)
+    core = AlgorithmGraphs.GraphCore
+    # Prepared order is a, c, b, d, previous. The delayed edge d → previous
+    # must not raise d's rank. b and a occupy the initial lanes. c then
+    # outranks the two unclaimed roots, even though it was released later.
+    costs = (a=UInt64(1), c=UInt64(10), b=UInt64(20), d=UInt64(9), previous=UInt64(8))
+    controlled = core._GraphCostProfile(profile.key, costs, 1, 1)
+    policy = ThreadedGraphExecution(2; scheduling=:ranked, profile=controlled)
+    graph = prepare_algorithm_graph(fixture(); execution=policy)
+    lanes = graph.execution.schedule
+    @test map(lane -> lane.first_job, lanes) == (3, 1)
+    @test first(lanes).schedule.queue.ranks == [11, 10, 20, 9, 8]
+    a, b, c, d = map(name -> prepared_graph_node(graph, name), (:a, :b, :c, :d))
+    for owner in (b, c, d)
+        owner.entered = Channel{Nothing}(1)
+        owner.gate = Base.Event()
+    end
+    task = Threads.@spawn :default step_graph!(graph)
+    try
+        @test timedwait(() -> isready(b.entered) && isready(c.entered), 10) == :ok
+        @test !isready(d.entered)
+    finally
+        for owner in (b, c, d)
+            notify(owner.gate)
+        end
+    end
+    @test fetch(task) === graph
+    @test graph.outputs == (sum=[12], prior=[4])
+    @test a.invocations == b.invocations == c.invocations == d.invocations == 1
+    reset_graph!(graph)
+    a.fail = b.fail = true
+    err = try
+        step_graph!(graph)
+        nothing
+    catch cause
+        cause
+    end
+    @test err isa AlgorithmGraphs.ThreadedNodeError
+    @test err.node == :a
+    @test graph_failed(graph) && !graph_step_pending(graph)
+    @test graph.state.delayed_values[1] == [3]
+    @test iszero(c.invocations) && iszero(d.invocations)
+    reset_graph!(graph)
+    @test @inferred(step_graph!(graph)) === graph
+    @test (@allocated step_graph!(graph)) == 0
+    @test graph.outputs == (sum=[12], prior=[12])
 end
 
 function check_interrupted_wait(hold_caller)
@@ -348,6 +407,95 @@ end
                 @test graph.outputs == serial.outputs
             end
         end
+    end
+end
+
+# Observe every disposable frame and its one-frame feedback without relying
+# on clock resolution or asserting which actual kernel is slower.
+struct Recorder end
+AlgorithmGraphs.graph_node_ports(::Type{Recorder}, config) =
+    AlgorithmGraphs.graph_node_ports(Probe, nothing)
+AlgorithmGraphs.graph_node_cost_key(::Type{Recorder}, config) = config.gain
+struct RecorderOwner
+    input::Vector{Int}
+    output::Vector{Int}
+    seen::Vector{Int}
+    gain::Int
+end
+function AlgorithmGraphs.prepare_graph_node(::Type{Recorder}, config, props,
+        inputs::NamedTuple, outputs::NamedTuple, parameters::NamedTuple, target)
+    return RecorderOwner(inputs.x, outputs.y, config.seen, config.gain)
+end
+function AlgorithmGraphs.step_graph_node!(owner::RecorderOwner)
+    push!(owner.seen, only(owner.input))
+    owner.output[1] = only(owner.input) * owner.gain
+    return nothing
+end
+AlgorithmGraphs.reset_graph_node!(owner::RecorderOwner) = empty!(owner.seen)
+function recording_graph(seen)
+    return algorithm_graph((algorithm_node(:count, Recorder, (; gain=2, seen)),);
+        delayed_links=(delayed_link(:count => :y, :count => :x, [3]),),
+        outputs=(graph_output(:result, :count => :y),))
+end
+
+@testset "CPU profile identity and ranked readiness" begin
+    costs = AlgorithmGraphs.profile_graph_costs
+    core = AlgorithmGraphs.GraphCore
+    @test_throws ArgumentError ThreadedGraphExecution(2; scheduling=:ranked)
+    @test_throws ArgumentError costs(fixture, fixture(); warmup=0)
+    @test_throws ArgumentError costs(fixture, fixture(); samples=2)
+    if Backends._cpu_worker_limit(2) == 2
+        live, scratch = Int[], Int[]
+        recorded = recording_graph(live)
+        recorded_profile = costs(() -> recording_graph(scratch), recorded;
+            warmup=2, samples=3)
+        @test isempty(live)
+        @test scratch == [3, 6, 12, 24, 48]
+        replay = prepare_algorithm_graph(recorded;
+            execution=ThreadedGraphExecution(2; scheduling=:ranked, profile=recorded_profile))
+        step_graph!(replay)
+        @test live == [3] && graph_output(replay, :result) == [6]
+        d = fixture()
+        profile = costs(fixture, d)
+        @test keys(profile.node_ns) == (:a, :c, :b, :d, :previous)
+        @test costs(() -> error("cache miss"), d; cached=profile) === profile
+        @test_throws ArgumentError ThreadedGraphExecution(2; scheduling=:ready, profile)
+        @test_throws ArgumentError ThreadedGraphExecution(2; profile)
+        policy = ThreadedGraphExecution(2; scheduling=:ranked, profile)
+        if Backends._native_fftw()
+            Backends.with_measured_ffts() do
+                @test_throws ArgumentError prepare_algorithm_graph(d; execution=policy)
+                @test costs(fixture, d; cached=profile).key != profile.key
+            end
+        end
+        other(x) = algorithm_graph((algorithm_node(:a, Probe, x),);
+            inputs=(graph_input(:input, :a => :x, [4]),))
+        @test_throws ArgumentError costs(() -> other(2), other(1))
+        @test_throws ArgumentError costs(() -> other([1]), other([1]))
+        @test_throws ArgumentError prepare_algorithm_graph(other(1); execution=policy)
+        calls = Ref(0)
+        fresh = costs(other(1); cached=profile) do
+            calls[] += 1
+            other(1)
+        end
+        @test calls[] == 1 && keys(fresh.node_ns) == (:a,)
+        @test_throws ArgumentError prepare_algorithm_graph(other(2);
+            execution=ThreadedGraphExecution(2; scheduling=:ranked, profile=fresh))
+        @test costs(() -> other(2), other(2); cached=fresh).key != fresh.key
+        @test costs(fixture, d; cached=profile, samples=3).samples == 3
+        if Backends._cpu_worker_limit(3) == 3
+            @test_throws ArgumentError prepare_algorithm_graph(d;
+                execution=ThreadedGraphExecution(3; scheduling=:ranked, profile))
+        end
+        deps, _ = core._graph_dependencies(d.nodes[[2, 1, 3, 4, 5]], d.links)
+        @test_throws OverflowError core._graph_ranks(deps, (typemax(UInt64),
+            UInt64(1), UInt64(0), UInt64(0), UInt64(0)))
+        tied = core._GraphCostProfile(profile.key, map(_ -> UInt64(0), profile.node_ns), 1, 1)
+        tie_graph = prepare_algorithm_graph(d;
+            execution=ThreadedGraphExecution(2; scheduling=:ranked, profile=tied))
+        @test map(lane -> lane.first_job, tie_graph.execution.schedule) == (1, 3)
+        check_ranked_dispatch(profile)
+        check_fanout(2; scheduling=:ranked)
     end
 end
 

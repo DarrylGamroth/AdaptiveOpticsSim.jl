@@ -133,8 +133,12 @@ explicit one-frame delayed links. During preparation the scheduler
 The [threaded CPU policy](../src/algorithm_graphs/core/threaded_execution.jl)
 prepares fixed batches by default. Its optional
 [ready queue](../src/algorithm_graphs/core/ready_execution.jl) uses pending
-direct-link counts. Workers publish completed writes and claim new jobs
-under one lock, then run numerical work outside it. All lanes join before
+direct-link counts. FIFO preserves release order. With `:ranked` the
+[cost profiler](../src/algorithm_graphs/core/graph_costs.jl) measures a
+disposable graph and preparation freezes the longest remaining path per
+node. Only unclaimed jobs can change position. Workers publish completed
+writes and claim new jobs under one lock, then run numerical work outside it.
+All lanes join before
 the caller commits delayed links or reports failure. Model time, reset and
 frame publication remain single-writer operations.
 

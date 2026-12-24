@@ -380,7 +380,7 @@ const REVIEWED_SUPPORTED_API = (
         public_advanced =
         (
             :AbstractPreparedBorrowedFrameHILBoundary, :hil_frame_exposure_nanoseconds,
-            :ThreadedNodeError,
+            :ThreadedNodeError, :profile_graph_costs, :graph_node_cost_key,
             :copyto_graph_input!,
             :graph_input_contract, :graph_output_contract,
             :CCDAcquisitionNode, :CCDAcquisitionNodeConfig,
