@@ -326,14 +326,19 @@ function prepare_ghost_paths(input::ElectricField, faces, gaps;
 end
 
 function _ghost_visit!(target, source, action, phasor)
-    weights = action.map
-    if isnothing(weights)
-        @. target = source * action.weight
+    if isnothing(action.map) && isone(action.weight)
+        if isnothing(phasor)
+            target === source || copyto!(target, source)
+        else
+            @. target = source * phasor
+        end
     else
-        @. target = source * weights
-    end
-    if !isnothing(phasor)
-        @. target *= phasor
+        weight = isnothing(action.map) ? action.weight : action.map
+        if isnothing(phasor)
+            @. target = source * weight
+        else
+            @. target = (source * weight) * phasor
+        end
     end
     return target
 end

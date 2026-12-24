@@ -69,28 +69,34 @@ function _ghost_add_surface!(t, combined, source, plan, x, action, cached)
     if !_ghost_same_surface(plan, action, cached)
         face = plan.paths.actions[action].face
         port = mod1(action, 4)
-        count = first_index = 0
+        # Stream two maps per pass over scratch, preserving mode order.
+        pending = 0
+        initialized = false
         for (j, mode) in enumerate(plan.directions)
             mode.face == face && !iszero(x[j]) || continue
-            count += 1
-            if count == 1
-                first_index = j
-            elseif count == 2
-                a = plan.directions[first_index].multipliers[port]
-                b = mode.multipliers[port]
-                @. combined = x[first_index] * a + x[j] * b
+            if iszero(pending)
+                pending = j
+                continue
+            end
+            a = plan.directions[pending].multipliers[port]
+            b = mode.multipliers[port]
+            if initialized
+                @. combined = (combined + x[pending] * a) + x[j] * b
             else
-                factor = mode.multipliers[port]
-                @. combined += x[j] * factor
+                @. combined = x[pending] * a + x[j] * b
+                initialized = true
+            end
+            pending = 0
+        end
+        if !iszero(pending)
+            factor = plan.directions[pending].multipliers[port]
+            if initialized
+                @. combined += x[pending] * factor
+            else
+                @. t += x[pending] * (source * factor)
             end
         end
-        # Avoid a scratch write for a single active direction.
-        iszero(count) && return cached
-        if count == 1
-            factor = plan.directions[first_index].multipliers[port]
-            @. t += x[first_index] * (source * factor)
-            return cached
-        end
+        initialized || return cached
     end
     @. t += source * combined
     return action
@@ -99,7 +105,7 @@ end
 function _ghost_pushforward!(y, A, x, checkpoints)
     plan, work = A.plan, A.workspace
     paths = plan.paths
-    (; tangents, fft, output) = work
+    (; tangents, fft) = work
     fill!(work.sum, 0)
     fill!(first(tangents), 0)
     for (j, mode) in enumerate(plan.directions)
@@ -124,32 +130,41 @@ function _ghost_pushforward!(y, A, x, checkpoints)
                 isempty(transfer) || _enqueue_fresnel!(t, transfer, fft)
             else
                 enqueue_fft_plan!(t, fft.forward)
-                isempty(transfer) || (t .*= transfer)
+                # Apply the nominal transfer exactly once. At zero distance
+                # only its derivative remains. The saved spectrum includes H.
+                pending = !isempty(transfer)
                 for (j, mode) in enumerate(plan.directions)
-                    mode.gap == step.gap || continue
-                    @. t += x[j] * (mode.transfer * spectrum)
+                    mode.gap == step.gap && !iszero(x[j]) || continue
+                    if pending
+                        @. t = t * transfer + x[j] * (mode.transfer * spectrum)
+                        pending = false
+                    else
+                        @. t += x[j] * (mode.transfer * spectrum)
+                    end
                 end
+                pending && (t .*= transfer)
                 enqueue_fft_plan!(t, fft.inverse)
             end
         else
-            if !isnothing(exit)
+            carrier = paths.carriers[step.output]
+            if isnothing(exit)
+                @. work.sum += carrier * t
+            else
                 rate = zero(eltype(x))
                 for (j, mode) in enumerate(plan.directions)
                     rate += x[j] * _ghost_piston(paths, step, mode)
                 end
-                @. t += (im * rate) * exit
+                @. work.sum += carrier * (t + (im * rate) * exit)
             end
-            carrier = paths.carriers[step.output]
-            @. work.sum += carrier * t
         end
     end
 
     kernel = paths.interpolation
-    if isnothing(kernel)
-        copyto!(output, work.sum)
+    output = if isnothing(kernel)
+        work.sum
     else
         mul!(work.intermediate, kernel, work.sum)
-        mul!(output, work.intermediate, transpose(kernel))
+        mul!(work.output, work.intermediate, transpose(kernel))
     end
     if plan.intensity
         @inbounds for i in eachindex(output)
