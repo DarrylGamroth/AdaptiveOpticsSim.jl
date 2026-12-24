@@ -236,6 +236,66 @@ See the [CPU budget measurements](../../../MULTIRATE_SIMULATION_DESIGN.md#cpu-bu
 for the selection rule, setup cost, paired results and interpretation
 of the mirror latency spikes.
 
+### Full closed-loop CPU comparison
+
+[closed_loop.jl](closed_loop.jl) runs the complete 256² trajectory with
+the calibrated Pyramid controller and either Proper or native science.
+Compare the fixed two-worker phase 5.4 ranked policy with phase 5.5
+using its public five-candidate search. The first process starts with
+ranked execution. The second starts with the search. Run them sequentially
+on four allowed physical cores. Use an empty output directory.
+
+```sh
+p=examples/integrations/multirate
+results=$(mktemp -d)
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+run_closed_loop() {
+    taskset --cpu-list 2,4,6,8 julia --startup-file=no --project="$p" \
+        --threads=4,0 --gcthreads=1 "$p/closed_loop.jl" "$@"
+}
+run_closed_loop > "$results/forward.csv" 2> "$results/forward-tuning.csv"
+run_closed_loop --reverse > "$results/reverse.csv" 2> "$results/reverse-tuning.csv"
+```
+
+Check stderr for diagnostics before using it as CSV. In the trajectory
+files, `first` includes first-use compilation after imports. Each `fresh`
+row creates a new calibrated simulation. Phase 5.5 repeats tuning for
+every such row. Each `reuse` row resets a completed simulation and uses
+the previous choice. `total_ms` includes scope entry and exit and all
+applicable setup. `run_ms` times only `run_until!`. The two tuning files
+give the individual rate-graph trials. The [results and review](../../../MULTIRATE_SIMULATION_DESIGN.md#phase-55-full-closed-loop-comparison)
+distinguish model duration from elapsed time.
+
+### Instrument controller checks
+
+The optional [instrument test](instruments/runtests.jl) reads the REVOLT
+Classic and Copper simulation and controller graphs from a separate
+`adaptive-optics-simulations` checkout. Use a dedicated environment so
+this example adds no runtime dependencies to AOS. It validates the
+instrument, simulation, mirror, graph, parameter table and ordered FITS
+hashes before testing. The [design review](../../../MULTIRATE_SIMULATION_DESIGN.md#instrument-controller-replay)
+identifies the tested revision. A changed calibration requires review
+before updating the pinned digest.
+
+```sh
+p=examples/integrations/multirate/instruments
+instruments=../adaptive-optics-simulations
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+julia --startup-file=no --project="$p" -e 'using Pkg; Pkg.instantiate()'
+julia --startup-file=no --project="$p" --threads=1,0 --gcthreads=1 \
+    "$instruments/test/command_migration.jl"
+julia --startup-file=no --project="$p" --threads=2,0 --gcthreads=1 \
+    "$p/runtests.jl" "$instruments"
+```
+
+Append `revolt-classic` or `revolt-copper` to select one case. Each
+controller consumes its own simulated detector pixels and prior constraint
+feedback. Each returned physical command affects the next exposure.
+The checks run on private CPU arrays without starting a PipeWire service
+or connecting to hardware.
+
+### Other CPU checks
+
 Run the branch checks and collect interleaved trials on two physical cores.
 The benchmark writes one CSV row per trajectory. Select different allowed
 CPU IDs if necessary. Each FFTW pool requires its own process.

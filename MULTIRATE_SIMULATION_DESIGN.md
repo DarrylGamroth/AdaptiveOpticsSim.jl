@@ -14,7 +14,9 @@ opt-in parallel branches within a single CPU trajectory.
 their own direct inputs are ready. [Phase 5.4](#phase-54-cost-aware-cpu-scheduling)
 adds opt-in ordering by measured remaining work.
 [Phase 5.5](#phase-55-cpu-resource-allocation) compares graph and
-numerical-library teams on a common CPU budget. CUDA qualification
+numerical-library teams on a common CPU budget. The
+[full closed-loop comparison](#phase-55-full-closed-loop-comparison)
+includes the cost of tuning, preparation and reset. CUDA qualification
 remains open until rtc is available.
 
 Give one Julia coordinator authority over model time for a single trajectory.
@@ -1708,8 +1710,8 @@ over four FFTW threads. Excluding the first frame in each block preserves
 the ordering. Against ranked two-worker preparation the estimated
 break-even points are 1,414 and 1,473 rate updates. This supports
 trying the combined team on long, similar optical runs. A 10 ms model
-trajectory has only 59 updates. The measurements exclude the rest of
-the simulation, so a full-loop speedup remains unverified.
+trajectory has only 59 updates. See the [full-loop measurements](#phase-55-full-closed-loop-comparison)
+for the effect of including the rest of the simulation.
 
 **Final confirmation.** After the layout fix, the [third replay](benchmarks/results/platform/2026-12-24-cpu-budgets/confirm.csv)
 of the original three cases passed all 1,890 product, sequence,
@@ -1789,3 +1791,240 @@ the API and impact checks and the optical branches. The
 exercised ordinary device paths with scalar indexing disabled. The CPU
 search does not schedule device work. CUDA remains deferred until rtc is
 available.
+
+## Phase 5.5 full closed-loop comparison
+
+**Question before measurement.** On four physical cores, does the
+two-worker, two-FFTW-thread result for the 256² Pyramid and Proper
+rate pair survive calibration, exposure integration, scheduled control,
+atmosphere and mirror updates? The 59 updates in 10 ms should be too
+few to recover the search. A continuous 400 ms trajectory has 2,399
+updates and should recover it if the earlier saving persists. Use the
+native science path as a control. Compare the actual selection, even
+if the tuner chooses a different budget.
+
+Use two independent processes with the order reversed, one trajectory at
+a time. Compare identical seeds, optical grids, clock and command timing.
+Measure fresh setup through the final science close and the cost of
+resetting and reusing a choice separately. Keep first use separate.
+Require agreement with serial frames, commands and acquisition counts.
+Look for at least 5% lower median total time in both processes at the
+long horizon before recommending the search for these runs. Check p95
+on the repeated short runs and report each long run. These are unpaced
+CPU simulations. No wall-clock deadline or hardware timing claim follows.
+
+### Method and timing boundaries
+
+The pull on 2026-12-24 merged upstream `b7884f60` with `79ebb8a7`
+on `main` at `930fe0b1` in
+`~/workspaces/codex/AdaptiveOpticsSim.jl`. The two older untracked
+FFT and propagation result directories were left alone. Upstream
+added a Pyramid experiment and documentation. Both policies ran on
+the same merged AOS 0.4.23 code.
+
+The [harness](examples/integrations/multirate/closed_loop.jl) and
+[commands](examples/integrations/multirate/README.md#full-closed-loop-cpu-comparison)
+use the [phase 5.5 CPU environment](#cpu-budget-measurements) with Linux
+6.12.117, Julia 1.13.5, one GC thread, four default threads and native
+FFTW. The Ryzen 7 6800H has one NUMA node and SMT enabled. Affinity
+was restricted to CPUs 2, 4, 6 and 8, one logical CPU per physical core.
+The governor was powersave. No dedicated CPU isolation or IRQ placement
+was applied. No other benchmark or test was run during either process.
+
+The timing starts with policy selection and stops after the last close
+and library restoration. It includes rate preparation, atmosphere,
+mirror and controller setup, the AOC push-pull calibration, both
+detectors, all optical refreshes, shutter integration, scheduled
+FilterGraphs calls, command delays, application and frame publication.
+The seed is 17, the source period 250 µs, the WFS period 500 µs and the
+science period 10 ms. One effective tilt follows each delivered
+measurement by the usual timing contract. At the horizon the final
+WFS close still awaits its readout.
+
+- **Phase 5.4** profiles the two optical branches and applies
+  `branch_workers=2, branch_scheduling=:ranked`. Both libraries have one
+  thread. The two-job graph cannot use additional graph workers.
+- **Phase 5.5** calls `Multirate.tune_rate_budget` with its default five
+  warmups and 21 timed steps per candidate. The comparison includes
+  serial, two ranked workers, two or four FFTW threads and a combined
+  two-worker, two-FFTW-thread team. BLAS stays at one. The 128 MiB limit
+  covers each rate graph. Tuning includes the reference products,
+  disposable graphs, profiling and product checks. The chosen counts
+  also apply to the rest of the simulation.
+- Each process starts with Proper and then runs native science. Process
+  A begins with phase 5.4 and B with 5.5. Keep the first call for each
+  policy and path separate, then reverse order between pairs. The
+  `fresh` rows include a new search for every 5.5 trajectory. The
+  `reuse` rows use the second short pair's owners and include reset
+  and reconstruction of the plant and controller with retained calibration
+  and policy. The execution column measures only `run_until!`.
+- Validate all timed final frames and commands against serial products
+  outside the timer. Independently compare event histories after reset
+  for the first-use pair, the second fresh short pair and the second
+  long pair in each process.
+  Check each WFS close, command time, image, count and terminal state,
+  with zero holds or late deliveries. Require exact replay at one FFTW
+  thread. Threaded FFTs use the fixture's relative image tolerance
+  8 × 10⁻⁴ and absolute command tolerance 2 × 10⁻¹¹ m.
+
+### Elapsed time including tuning
+
+**The search paid for itself in all four continuous 400 ms Proper
+runs.** Median total wall time fell from 12.00 to 9.80 s, a reduction of
+18.4%. For a single fresh 10 ms run the search cost more than it saved.
+The native path selected the same two-worker team as phase 5.4 in every
+search. Charging for that decision increased its median 400 ms total by
+8.4%.
+
+The [forward](benchmarks/results/platform/2026-12-24-closed-loop-budgets/forward.csv)
+and [reverse](benchmarks/results/platform/2026-12-24-closed-loop-budgets/reverse.csv)
+files contain 232 completed trajectories, 856 science frames, 17,120
+WFS closes and 16,888 effective commands. Every trajectory passed its
+serial checks. Model time is independent of CPU speed. A 400 ms run
+closes 40 science images and 800 WFS frames, incorporates 799 commands
+and computes 2,399 optical rate pairs without reset.
+
+Each cell below reports phase 5.4 / 5.5 in elapsed ms. Fresh medians
+use four observations per policy, two per process. Each column has
+its own median. Totals include scope transitions and any remaining
+compilation. The profile is part of preparation for phase 5.4 and
+part of tuning for phase 5.5.
+
+| Science and model duration | Tuning | Preparation | Execution | Total | 5.5 wins |
+|---|---:|---:|---:|---:|---:|
+| Proper 10 ms | 0 / 916 | 394 / 234 | 294 / 201 | 714 / 1,391 | 0 of 4 |
+| Proper 400 ms | 0 / 872 | 341 / 315 | 11,661 / 8,530 | 12,002 / 9,797 | 4 of 4 |
+| Native 10 ms | 0 / 610 | 310 / 311 | 143 / 142 | 453 / 1,143 | 0 of 4 |
+| Native 400 ms | 0 / 585 | 304 / 279 | 5,821 / 5,786 | 6,146 / 6,664 | 0 of 4 |
+
+The [A search](benchmarks/results/platform/2026-12-24-closed-loop-budgets/forward-tuning.csv)
+and [B search](benchmarks/results/platform/2026-12-24-closed-loop-budgets/reverse-tuning.csv)
+record every candidate. The long-run table retains all observations,
+including configuration changes. Counts give graph workers × FFTW
+threads. All cases use one BLAS thread.
+
+| Process and pair | Proper 5.4 / 5.5 total s | Proper choice | Native 5.4 / 5.5 total s | Native choice |
+|---|---:|---:|---:|---:|
+| A1 | 12.014 / 9.866 | 2 × 2 | 5.953 / 6.687 | 2 × 1 |
+| A2 | 12.566 / 8.879 | 2 × 2 | 6.187 / 6.641 | 2 × 1 |
+| B1 | 10.684 / 9.727 | 2 × 2 | 6.283 / 6.730 | 2 × 1 |
+| B2 | 11.990 / 11.498 | 1 × 4 | 6.104 / 6.596 | 2 × 1 |
+
+First-use costs are material. From the first call after imports through
+the 10 ms Proper close, the first policy in A took 23.92 s (5.4) and
+the first policy in B took 29.94 s (5.5, including 15.85 s inside
+tuning). The second policies shared compiled code. Native ran after
+Proper in both processes. These first observations do not support
+a stable cold-start ratio. Specialization for a new choice also cost
+586 ms in A's first fresh short 5.5 run and 510 ms in B2's long run.
+Both costs remain in the totals.
+
+### Repeated short simulations
+
+After validation and warmup, each process alternated 24 pairs with a
+single retained choice. Include the reset and fresh plant construction
+on each reuse. Medians, nearest-rank p95 and maxima below pool 48
+observations per policy, in elapsed ms. These tail samples are descriptive.
+
+| Path and policy | Reset median | Execution median / p95 | Total median / p95 / max |
+|---|---:|---:|---:|
+| Proper 5.4 | 118.82 | 287.87 / 301.04 | 410.09 / 529.68 / 544.01 |
+| Proper 5.5 | 106.38 | 204.65 / 219.70 | 312.36 / 454.30 / 461.62 |
+| Native 5.4 | 119.03 | 142.78 / 145.95 | 262.15 / 400.61 / 405.93 |
+| Native 5.5 | 117.81 | 143.23 / 145.54 | 261.40 / 301.95 / 404.82 |
+
+With Proper the selected 2 × 2 team won all 48 execution pairs and 41
+of 48 including reset. Charge the actual second fresh pair once, then
+add the 24 measured reuses in order. The cumulative saving first
+covered the setup difference at run 8 in A and 12 in B. Total elapsed
+costs for 25 trajectories fell from 11.15 to 9.04 s in A and from
+10.58 to 9.54 s in B. These sums omit diagnostic replays, warmups
+and the explicit collection before the series. They estimate the cost of
+repeating the same seed with reset. They do not measure a 250 ms
+continuous simulation or an independent parameter sweep.
+
+The execution interval allocated 791,392 Julia bytes per Proper run
+after first use on both horizons and both policies. Native allocated
+zero. Only one execution recorded GC, 1.29 ms on a ranked short
+Proper run. Reset and calibration can still allocate and collect.
+Each fresh search allocated about 95 MB cumulatively for Proper or
+91 MB for native, including the disposable owners. These numbers
+do not measure peak process memory.
+
+### Results review
+
+- **MR-30 · supported for this fixture.** The long Proper median total
+  fell 23.7% in A and 6.4% in B, passing the predeclared 5% criterion
+  in both. The smallest individual reduction was 4.1%. Four long
+  pairs are insufficient to establish a latency bound or an exact
+  continuous break-even duration.
+- **MR-31 · selection varies.** In B2 the combined median was 3.556 ms
+  against 3.565 ms for four FFTW threads alone. Combined p95 rose from
+  3.698 to 3.981 ms. The 5% and p95 gates correctly chose FFTW alone.
+  The search samples one fixed optical input. It cannot predict the
+  full trajectory or guarantee the best choice for a particular run.
+- **MR-32 · retain the fixed policy for known native work.** Native
+  execution medians were within 1% on long and reused runs. Its 25-run
+  totals differed by less than 1.5% in opposite directions. Proper
+  reuse p95 including reset improved in A but rose from 450 to 457 ms
+  in B. Keep the single-writer defaults. Prefer phase 5.4 for one short
+  trajectory and phase 5.5 for a long or frequently repeated Proper
+  workload like this one. CUDA remains deferred until rtc is available.
+
+### Instrument controller replay
+
+The [optional instrument tests](examples/integrations/multirate/instruments/runtests.jl)
+use the adjacent `adaptive-optics-simulations` checkout at `83c846f2`
+on `main`. That repository had staged and unstaged work, including
+project changes. It remained read-only. A SHA-256 digest per instrument
+covers the instrument and mirror descriptions, simulation declaration,
+production graph, RTC graph, parameter bindings and FITS bytes in
+declared port order.
+Use the [separate test environment](examples/integrations/multirate/README.md#instrument-controller-checks)
+to avoid adding instrument packages to AOS.
+
+**MR-33 · dependency mismatch in the instrument environment.** Running
+its unmodified `test/command_migration.jl` with the working tree's
+`test/optical/Project.toml` resolved FilterGraphs 0.11.9,
+FilterGraphAlgorithms 0.13.14 and PipeWireAORTC 0.9.1. Admission failed
+at Classic's Shack–Hartmann slopes → ordered reconstruction input.
+The sensor supplies 188 × 2 values and the older dense vector port
+expects a one-dimensional array. FilterGraphAlgorithms 0.14.1 selects
+the input shape and coordinate order from the measurement and
+reconstructor schemas. With FilterGraphs 0.12.1 and PipeWireAORTC
+0.10.1 the same test passed 20 checks, including rejection of nonfinite
+feedback, withheld publication, recovery and reset. Only the validation
+environment changed. The instrument repository still needs its own
+dependency review.
+
+With that environment, `PipeWireAORTC.InstrumentConfiguration` prepared
+each production optical model with its seeded detector noise. The test
+loaded the corresponding `rtc/graph.conf` and FITS bindings and enabled
+closed feedback on private graph instances with the supplied gains.
+For 12 consecutive 2 ms exposures, it rounded the simulated detector
+pixels to UInt16 on the declared axes and passed the previous constraint
+feedback to the controller. Each 277-element command had to be finite
+and within ±0.8 µm OPD. The mirror received the command in metres for
+the next exposure.
+
+The serial reference used direct `FilterGraphs.process!`. Both ranked
+phase 5.4 and tuned phase 5.5 used scheduled inputs. Feedback alone at
+exposure start produced no decision. At close the detector completed the
+pair and the controller published a measurement with the expected
+identity and model time. The first frame matched the zero-command
+trajectory and subsequent frames diverged from it. For each policy all
+12 detector arrays, pupil OPDs, commands and feedback arrays matched
+the serial reference exactly.
+
+| REVOLT controller | Pupil grid | Detector | FITS bindings | Peak absolute command (nm OPD) | Checks passed |
+|---|---:|---:|---:|---:|---:|
+| Classic, Shack–Hartmann | 240² | 352² | 19 | 327.52 | 7 / 7 |
+| Copper, Pyramid | 480² | 64² | 12 | 55.50 | 7 / 7 |
+
+The replay used Julia 1.13.5 on CPUs 2 and 4 with one FFTW thread and
+one BLAS thread. Both searches selected two graph workers over serial
+execution. Each candidate used a disposable plant with a 1 GiB limit
+and checked 26 moving open-loop frames. These fixed-period tests
+exercise controller integration separately from the multi-rate benchmark.
+They establish neither controller convergence nor a performance ranking.
+They exclude transport, hardware and real-time deadline validation.
