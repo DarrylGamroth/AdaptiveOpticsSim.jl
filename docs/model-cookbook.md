@@ -71,6 +71,124 @@ basis, complex path coefficients, per-channel coherence, and normalized
 photon-number weights. This combines calibrated fields and intensities; it does
 not propagate, resample, or infer photometry.
 
+### Calculate a plate round trip
+
+For a 2 mm substrate with an entrance film and a bare rear face, the first
+internal echo crosses the substrate three times. Compute its amplitude
+relative to the direct beam and its excess optical length separately.
+
+```julia
+using AdaptiveOpticsSim
+
+λ = 550e-9
+plate = Optics.OpticalLayer(1.5, 0.002)
+films = (Optics.OpticalLayer(1.38, λ / (4 * 1.38)),)
+front = Optics.coating_coefficients(1, plate.medium, films, λ; reverse=true)
+rear = Optics.coating_coefficients(plate.medium, 1, (), λ)
+delay = Optics.optical_path_delays((plate,), λ; passes=(3,), reference_passes=(1,))
+@assert delay.phase_m ≈ 0.006
+echo_ratio = rear.r * front.r * cispi(2 * delay.phase_m / λ)
+```
+
+When supplying envelopes to a spectral cube, omit the `cispi` factor and
+pass the corresponding phase and group lengths in the delay matrices.
+
+### Trace internal reflections
+
+With a source checkout, propagate a monochromatic field through a 2 mm
+glass plate. Split the substrate at an ideal phase screen to count repeated
+visits. The first echo sees that screen three times. Use the same technique
+for an unfolded mirror with a calibrated OPD map.
+
+```julia
+using AdaptiveOpticsSim
+using AdaptiveOpticsSim.Optics
+
+λ = 1.55e-6
+u = ones(ComplexF64, 64, 64)
+meta = OpticalPlaneMetadata(PupilPlane(), u; coordinate_domain=MetricCoordinates(),
+    sampling=(25e-6, 25e-6), spectral=MonochromaticChannel(λ))
+opd = zeros(size(u))
+faces = (Optics.OpticalInterface(), Optics.OpticalInterface(ideal=true, opd_m=opd),
+    Optics.OpticalInterface())
+half_plate = Optics.OpticalLayer(1.5, 1e-3)
+model = Optics.prepare_ghost_paths(ElectricField(meta, u), faces,
+    (half_plate, half_plate); max_bounces=4)
+opd[30:35, 30:35] .= 1e-8
+image = Optics.propagate_ghost_paths!(model)
+
+paths = model.plan.ledger
+@assert paths[2].bounces == [3, 1]
+@assert paths[2].phase_m ≈ 0.006
+@assert paths[2].passes == [3, 3]
+delay = reshape([path.phase_m for path in paths], 1, :)
+cube = Optics.prepare_spectral_cube(model.envelopes, [λ], [λ], delay)
+@assert Optics.synthesize_spectral_cube!(cube)[:, :, 1] ≈ image
+```
+
+Change `u` or `opd` in place and propagate again. Copy any product you need
+to keep. To model a wedge, set `tilt_rad=(α, 0)` on one face. For a tilted
+parallel plate give both faces the same slope and place the screen at its
+physical location. Add a gap and a final ideal surface for a detector at
+finite distance. Check the [sampling and search limits](api-reference.md#internal-reflections)
+before drawing conclusions about contrast.
+
+### Resolve interference by wavelength
+
+Run this example with the source checkout. The second path carries half
+the field amplitude and an extra 1 µm of nondispersive optical path. Its
+phase changes from a full turn to a half turn across the two channels.
+A single anchor models constant envelopes.
+
+```julia
+using AdaptiveOpticsSim
+
+fields = [ones(ComplexF64, 3, 4), fill(0.5 + 0im, 3, 4)]
+anchors = [1.5e-6]
+wavelengths = [1e-6, 2e-6]
+delay = [0.0 1e-6; 0.0 1e-6]
+coherent = Optics.prepare_spectral_cube(fields, anchors, wavelengths, delay)
+cube = Optics.synthesize_spectral_cube!(coherent)
+@assert cube[1, 1, :] ≈ [2.25, 0.25]
+
+scan = Optics.prepare_spectral_cube(fields, anchors, wavelengths, delay;
+    group_opd_m=delay, line_shape=Optics.FiniteOPDScan(0.75e-6))
+@assert all(==(1.25), Optics.synthesize_spectral_cube!(scan))
+```
+
+The finite scan excludes the cross term because the delay exceeds the scan
+limit. With multiple paths a truncated interferogram can yield negative
+spectral estimates. Preserve these for analysis. For a photon-counting
+detector, supply a physical channel coherence matrix to
+[`prepare_spectral_synthesis`](api-reference.md#spectral-synthesis) and
+apply the appropriate radiometric calibration.
+
+### Measure delays in a spectral cube
+
+A cosine with phase π/3 and 0.2 amplitude has a positive-delay coefficient
+of 0.1 exp(iπ/3). This example puts it exactly in bin 5.
+
+```julia
+using AdaptiveOpticsSim
+
+σ = 640010.0 .+ 125 .* (0:63)
+d = 5 / (64 * 125)
+cube = reshape(1 .+ 0.2 .* cospi.(2 .* σ .* d .+ 1/3), 1, 1, :)
+cal = Optics.prepare_opd_transform(σ; bins=[0, 5])
+planes = zeros(ComplexF64, 1, 1, 2)
+Optics.transform_opd!(planes, cal, cube)
+@assert cal.plan.opd_m[2] ≈ d
+@assert planes[1, 1, 2] ≈ 0.1cispi(1/3)
+signed = Optics.reconstruct_spectrum!(similar(cube), cal, planes)
+@assert signed ≈ cube
+```
+
+For a large optical model prepare `Optics.prepare_spectral_cube` at
+`inv.(σ)` with `output=:channel`. Read one channel at a time with
+`Optics.synthesize_spectral_channel!(model, index)`, or pass `model`
+directly to `Optics.transform_opd!(planes, cal, model)`. Copy a returned
+plane before reusing its storage. See [sampling limits](api-reference.md#opd-transform).
+
 ## Recipe 2: Atmosphere Plus Shack–Hartmann Sensing
 
 ```julia

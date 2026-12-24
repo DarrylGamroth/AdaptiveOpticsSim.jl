@@ -162,6 +162,137 @@ The additional packed scratch contains `length(output) * n_path *
 (n_anchor + length(channels))` complex elements. CPU execution retains its
 independent per-path arithmetic and zero-allocation warmed execution.
 
+### Optical materials and path lengths
+
+Use `Optics.SellmeierGlass(record; temperature_c)` with a formula 2 catalog
+record or supply a positive constant index. `Optics.material_indices(medium, λ)`
+returns phase and group indices. Use vacuum wavelengths and physical lengths
+in metres throughout the API. The catalog retains its original micrometre
+units. The caller chooses a consistent air or vacuum index convention and
+accounts for thermal expansion in the supplied lengths.
+
+`Optics.optical_path_delays(layers, λ; passes, reference_passes)` returns
+bulk phase length ΣnL, group length Σ(n − λ dn/dλ)L and reduced distance
+ΣL/n for the difference in traversals. Use `Optics.OpticalLayer` for gaps
+and films. Pass films separately to `Optics.coating_coefficients` and multiply
+the appropriate complex amplitude into each envelope once. Keep film phase
+out of the bulk lengths. The bulk group length alone approximates channel
+visibility only when the coating response varies slowly within a channel.
+Resolve narrow film features with direct wavelength samples.
+
+The [coated plate example](model-cookbook.md#calculate-a-plate-round-trip)
+assumes normal incidence and transparent isotropic media. Polarization,
+absorption, oblique incidence and surface scatter require other models.
+
+### Internal reflections
+
+`Optics.prepare_ghost_paths(input, faces, gaps; max_bounces=2, min_power=0,
+max_visits=100_000, max_paths=4096, output_size)` binds a monochromatic CPU
+`ElectricField` and live OPD matrices. `Optics.propagate_ghost_paths!(model)`
+overwrites `model.envelopes` and returns `model.image`, the coherent intensity
+at the final interface. See [the plate example](model-cookbook.md#trace-internal-reflections).
+
+- Supply one `Optics.OpticalLayer` between successive `Optics.OpticalInterface`
+  entries. Exterior indices are unity. A cemented glass pair shares one
+  interface. Include a separate cement layer when its thickness matters.
+- List films in physical entrance-to-exit order. Supply `aperture` and
+  `pattern` as amplitude maps in [0,1]. A fraction p of a patterned sample
+  sees the coating and the rest sees `blocked_reflection`. The amplitudes
+  add coherently. The aperture multiplies both ports on every visit.
+  Preparation freezes geometry, materials, coatings and these maps.
+  A live `opd_m` supplies the realized OPD once per encounter in either
+  direction, with the same real precision as the field.
+- Positive surface height points downstream. With height h, transmission
+  adds (n_left − n_right)h in either direction and reflection adds ±2n_in h
+  for forward and reverse incidence respectively. The surface model uses
+  paraxial sag and small tilts with normal-incidence coating coefficients.
+- Use a centered square metric grid with equal pitches. Every traversal uses
+  positive reduced distance in unfolded coordinates. Pad for propagation
+  and displacement, resolve phase gradients and check convergence against
+  a wider and finer grid. The periodic kernel permits wraparound. Larger
+  `output_size` uses Fourier interpolation, conserves summed cell power and
+  keeps the physical width. `model.plan.output_pitch_m` gives the final pitch.
+- `model.plan.ledger` contains bounce indices, per-gap passes, power bounds
+  and excess phase and group lengths in metres. The envelopes include complex
+  coating gains. Supply their bulk delays separately to spectral synthesis.
+  Match paths by bounce list across wavelengths and check identical sampling.
+  Pruning or exact reflection zeros can change the set of retained paths.
+- `model.plan.search` reports visited candidates and discarded prefixes.
+  The direct beam is always present. The power test uses products of peak
+  squared amplitudes relative to incident power. The limits on visits and
+  retained paths stop preparation with an error. Increase the even bounce
+  order and lower the power cutoff until the observable converges. A small
+  path power can produce a much larger coherent intensity change.
+  Each path retains one output field. Shared prefixes reuse both FFTs and
+  storage, with one working field per active reflection depth.
+
+This diagnostic uses the Julia API. It needs an explicit sequential model
+and does not infer coatings, stops, folds or reflections from a Zemax file
+or change compiled model execution.
+
+### Wavelength-resolved spectra
+
+Use `Optics.prepare_spectral_cube(envelopes, anchors_m, wavelengths_m,
+phase_opd_m; line_shape, group_opd_m, output)` to prepare a CPU diagnostic.
+`Optics.synthesize_spectral_cube!(prepared)` overwrites and returns the same
+real array on each call. The last dimension follows the supplied wavelength
+order. The first two dimensions match the common detector grid.
+
+For each path supply one complex envelope per anchor, in anchor order.
+The envelopes remain live. Preparation copies the calibration and builds
+a polynomial interpolant in inverse wavelength. Choose enough anchors to
+resolve changes in field amplitude and phase across the band. Check the
+interpolated fields against direct propagation, especially near the band edges.
+
+Phase OPD sets the piston relative to the first path. Group OPD sets the
+fringe visibility. Both matrices are indexed by channel then path, in metres.
+Use the same matrix for both only for nondispersive delays.
+
+| Line shape | Effect on a pair of paths separated by group OPD Δ |
+| --- | --- |
+| `nothing` (default) | Coherent field sum. Omit `group_opd_m`. |
+| `Optics.RectangularWavenumberChannel(width)` | Multiply the interference term by `sinc(width * Δ)` for full width in inverse metres. |
+| `Optics.HannOPDScan(limit)` | Multiply by cos²(πΔ/(2 limit)) inside the scan and zero outside. |
+| `Optics.FiniteOPDScan(limit)` | Include the term only when `abs(Δ) < limit`, with limit in metres. |
+
+Use `output=:channel` and `Optics.synthesize_spectral_channel!(prepared, index)`
+for a single reusable plane. Direct OPD synthesis also accepts this owner.
+
+The [spectral cube example](model-cookbook.md#resolve-interference-by-wavelength)
+illustrates the distinction between reconstructed spectra and integrated intensity.
+
+### OPD transform
+
+`Optics.prepare_opd_transform(σ; bins, window, gain, mask, normalization,
+tile_pixels)` accepts N uniformly spaced positive wavenumbers in m⁻¹ in
+either order. Use Float64 for the axis. `Optics.transform_opd!(planes,
+transform, cube)` fills the last dimension with selected zero-based Fourier
+bins in the requested order, defaulting to 0 through floor(N/2).
+`transform.plan.opd_m` contains the delays d = k/(N |Δσ|) in metres.
+
+The coefficient is Σ wⱼ gⱼ Iⱼ exp(−2πi σⱼ d) divided by Σ wⱼ for
+`normalization=:mean` or by 1 for `:sum`. The mask sets excluded weights
+to zero. Gains multiply signed intensities. The band window w controls
+spectral leakage and broadens OPD peaks. A full-band sinusoid places half
+its amplitude in each conjugate bin away from DC and Nyquist. A transform
+referenced to the lowest channel needs the additional factor
+exp(−2πi min(σ) d) for this convention. Delays alias with period 1/|Δσ|.
+Only even lengths sample Nyquist, where quadrature is ambiguous.
+
+`Optics.reconstruct_spectrum!(output, transform, planes; scan=nothing)`
+returns signed calibrated channels in input order. Missing bins are zero.
+Apply a rectangular or Hann scan here to model the sampled instrument
+line shape, or during field synthesis for a locally linear phase model.
+Applying both weights twice changes the response. The inverse preserves
+gain and the band window and cannot recover masked information.
+Use a calibrated reader for the original measurement units and quality flags.
+No magnitude, square root, photon conversion or positivity clipping is implicit.
+
+FFT buffers scale with channel count times `tile_pixels` (default 32).
+For selected bins, retained planes scale with pixel count times selected
+bin count. Direct evaluation from a prepared spectral cube avoids storing
+the full detector cube. [Example](model-cookbook.md#measure-delays-in-a-spectral-cube).
+
 ## Atmospheres
 
 ~~~julia

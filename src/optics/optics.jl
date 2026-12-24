@@ -114,6 +114,7 @@ _compiled_paths_edge_cache_enabled(target, field) = false
 _prepare_compiled_paths_mul_coefficients(field, coefficients) = coefficients
 
 import Adapt
+import FFTW
 using FixedSizeArrays: FixedSizeVector, FixedSizeVectorDefault, FixedSizeMatrixDefault
 using KernelAbstractions
 using LinearAlgebra
@@ -148,6 +149,7 @@ import ..Backends:
     _enqueue_mul!,
     _prepare_mul_coefficients,
     _prepare_inplace_fft,
+    _bind_fftw_threading!,
     _throw_compute_device_error,
     _with_compute_device,
     _resolve_array_backend,
@@ -195,11 +197,15 @@ include("telescope.jl")
 include("source.jl")
 include("spectrum.jl")
 include("spectral_synthesis.jl")
+include("materials.jl")
+include("spectral_cube.jl")
+include("opd_transform.jl")
 include("planes.jl")
 include("electric_field.jl")
 include("propagation.jl")
 include("fraunhofer.jl")
 include("fresnel.jl")
+include("ghost_paths.jl")
 include("optical_train.jl")
 include("polarization.jl")
 include("fibers.jl")
