@@ -70,7 +70,8 @@ const TEST_SUITE_SPECS = (
     TestSuiteSpec("hgcdte-avalanche-detector-node", "testsets/hgcdte_avalanche_detector_node.jl"),
     TestSuiteSpec("spectral-synthesis", "testsets/spectral_synthesis.jl",
         "testsets/spectral_cube.jl", "testsets/optical_materials.jl",
-        "testsets/ghost_paths.jl", "testsets/opd_transform.jl";
+        "testsets/ghost_paths.jl", "testsets/opd_transform.jl",
+        "testsets/ghost_response.jl";
         fixtures=("spectral_synthesis_range.jl",)),
     TestSuiteSpec("output-snapshot", "testsets/output_snapshot.jl"),
     TestSuiteSpec("prepared-optics-ownership",

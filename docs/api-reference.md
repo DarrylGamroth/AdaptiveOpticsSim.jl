@@ -230,6 +230,43 @@ This diagnostic uses the Julia API. It needs an explicit sequential model
 and does not infer coatings, stops, folds or reflections from a Zemax file
 or change compiled model execution.
 
+### Ghost response
+
+`Optics.prepare_ghost_response(input, faces, gaps, modes; intensity=true,
+kwargs...)` prepares a real linear operator at a frozen operating point.
+It accepts the same search and sampling options as `prepare_ghost_paths`.
+`J.plan.reference` gives the complex field relative to the direct carrier.
+`mul!(y, J, x)` predicts the change for real coefficient increments x.
+`mul!(x, J', y)` computes its real adjoint. The intensity derivative is
+2 Re(conj(E) δE) plus the per-pixel detector gain term. For `intensity=false`
+stack the real field samples before the imaginary samples, each in Julia
+column-major order.
+
+Each `Optics.GhostPerturbation` defines one coefficient. Combine terms to
+describe a shared motion. Use `face` for uniform or sampled `opd_m`,
+`tilt_rad`, `mask_shift_m` and fractional complex `reflection_gain` at every
+visit. Changing reflection gain alone is a local empirical correction and
+does not imply a lossless coating change. `gap` selects the physical layer
+for `thickness_m`. This changes diffraction on all traversals and bulk phase
+on excess traversals. Use `input_shift_m` for entrance registration and
+`detector_gain` for scalar or sampled intensity gain at unit response.
+
+Translations differentiate periodic Fourier interpolation in physical (x,y)
+coordinates. Resolve mask edges and pad the grid. A hard pixel crossing,
+a change in path selection, or a change in sampling requires a new model.
+After updating parameters, prepare a fresh response. Evaluate each wavelength
+at the same physical parameters and check retained path IDs. Recompute
+derivatives of any parameter-dependent spectral visibility separately.
+
+The operator replays active columns, retaining one field and tangent per
+active reflection depth. Its adjoint contracts each column immediately.
+Time scales with mode count and calibration includes sampled direction maps.
+Use one operator per concurrent caller. Pass it to
+`Calibration.prepare_projected_reconstruction` with a trial basis and
+`block_size=1` for fitting with AdaptiveOpticsCalibration. Supply variances,
+valid samples and nuisance templates from the experiment. Inspect observable
+rank before interpreting an estimate. See [the plate example](model-cookbook.md#differentiate-a-plate-model).
+
 ### Wavelength-resolved spectra
 
 Use `Optics.prepare_spectral_cube(envelopes, anchors_m, wavelengths_m,

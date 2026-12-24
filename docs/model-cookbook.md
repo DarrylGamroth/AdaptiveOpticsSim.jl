@@ -133,6 +133,37 @@ physical location. Add a gap and a final ideal surface for a detector at
 finite distance. Check the [sampling and search limits](api-reference.md#internal-reflections)
 before drawing conclusions about contrast.
 
+### Differentiate a plate model
+
+The first coefficient below varies glass thickness in steps of 100 nm. The
+second changes the entrance surface slope in steps of 0.1 mrad. The two
+derivatives have different physical units. Use the adjoint to accumulate
+the gradient of a scalar measurement with respect to both coefficients.
+
+```julia
+using AdaptiveOpticsSim
+using AdaptiveOpticsSim.Optics
+using LinearAlgebra
+
+u = ones(ComplexF64, 32, 32)
+meta = OpticalPlaneMetadata(PupilPlane(), u; coordinate_domain=MetricCoordinates(),
+    sampling=(25e-6, 25e-6), spectral=MonochromaticChannel(1.55e-6))
+faces = (Optics.OpticalInterface(), Optics.OpticalInterface())
+gaps = (Optics.OpticalLayer(1.5, 0.002),)
+modes = (Optics.GhostPerturbation(gap=1, thickness_m=100e-9),
+    Optics.GhostPerturbation(face=1, tilt_rad=(1e-4, 0)))
+J = Optics.prepare_ghost_response(ElectricField(meta, u), faces, gaps, modes)
+step = [0.01, -0.03]
+change = J * step
+weights = cos.(1:length(change))
+gradient = J' * weights
+@assert dot(change, weights) ≈ dot(step, gradient)
+```
+
+Use `mul!` with independent output storage in repeated calculations.
+[Response conventions](api-reference.md#ghost-response) describe the
+supported perturbations and when to recompute the linearization.
+
 ### Resolve interference by wavelength
 
 Run this example with the source checkout. The second path carries half

@@ -104,6 +104,13 @@ function _ghost_map(values, dims)
     all(x -> 0 <= x <= 1, values) || throw(ArgumentError("invalid amplitude fraction"))
 end
 
+_ghost_slope(left, right, backward, reflection) =
+    reflection ? (backward ? -2right : 2left) : left - right
+
+function _ghost_height(face, x, y)
+    return face.tilt_rad[1] * x + face.tilt_rad[2] * y + face.curvature_per_m * (x^2 + y^2) / 2
+end
+
 function _ghost_action(::Type{T}, meta, λ, face, i, left, right, backward, reflection) where {T}
     r, t = face.ideal ? (0.0im, 1.0 + 0.0im) :
         coating_coefficients(left, right, face.films, λ; reverse=backward)
@@ -117,12 +124,12 @@ function _ghost_action(::Type{T}, meta, λ, face, i, left, right, backward, refl
     # A shifted interface replaces exit material by incident material. In
     # reverse both the index step and the sign of the height change. Reflection
     # instead traverses the extra incident thickness twice.
-    slope = reflection ? (backward ? -2right : 2left) : left - right
+    slope = _ghost_slope(left, right, backward, reflection)
     weights = Matrix{Complex{T}}(undef, meta.dimensions)
     power = 0.0
     for col in axes(weights, 2), row in axes(weights, 1)
         x, y = _optical_xy(meta, row, col)
-        h = ax * x + ay * y + c * (x^2 + y^2) / 2
+        h = _ghost_height(face, x, y)
         stop = isnothing(face.aperture) ? 1.0 : Float64(face.aperture[row, col])
         fraction = isnothing(face.pattern) ? 1.0 : Float64(face.pattern[row, col])
         gain = coefficient * fraction + (reflection ? face.blocked_reflection * (1 - fraction) : 0)
