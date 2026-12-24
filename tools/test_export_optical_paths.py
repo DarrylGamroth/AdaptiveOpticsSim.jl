@@ -1,16 +1,17 @@
 # Adapted from SPIDERSSim b479871 cold compiler tests.
 """Cheap exporter checks: synthetic inputs only, no JAX or propagation imports."""
 
-import ast
 import contextlib
 import dataclasses
 import io
 import pathlib
+import tempfile
 import types
 import unittest
 
 import numpy as np
 
+import check_external_optics as external
 import export_optical_paths as compiler
 
 
@@ -30,6 +31,36 @@ def synthetic_manifest():
                           lowphase=np.arange(25).reshape(5, 5)))
 
 
+class ExternalComparison(unittest.TestCase):
+    def setUp(self):
+        self.presets = {
+            name: dict(grid=options["grid"], band=options["band"], ghosts=options["ghosts"],
+                       detector=types.SimpleNamespace(mtf=True) if options["mtf"] else None)
+            for name, options in compiler.PRESET_OPTIONS.items()
+        }
+
+    def test_exact_names(self):
+        external.check_presets(self.presets)
+        with self.assertRaisesRegex(ValueError, "extra.*other"):
+            external.check_presets(dict(self.presets, other=self.presets["medium"]))
+        del self.presets["fast"]
+        with self.assertRaisesRegex(ValueError, "missing.*fast"):
+            external.check_presets(self.presets)
+
+    def test_exact_values_and_keys(self):
+        for change in (dict(grid=42), dict(ghosts=False), dict(band=None), dict(extra=True),
+                       dict(detector=types.SimpleNamespace(mtf=False))):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "medium"):
+                external.check_presets(dict(self.presets, medium=dict(self.presets["medium"], **change)))
+        del self.presets["medium"]["detector"]
+        with self.assertRaisesRegex(ValueError, "medium"):
+            external.check_presets(self.presets)
+
+    def test_missing_checkout_is_an_error(self):
+        with tempfile.TemporaryDirectory() as root, self.assertRaisesRegex(ValueError, "spectre"):
+            external.check_checkout(pathlib.Path(root), "spectre", external.SPECTRE, False)
+
+
 class Arguments(unittest.TestCase):
     def test_defaults_and_presets(self):
         for preset, expected in compiler.PRESET_OPTIONS.items():
@@ -40,23 +71,6 @@ class Arguments(unittest.TestCase):
             self.assertEqual(args.configuration, "reference")
             self.assertEqual(args.mode, "sky")
             self.assertEqual(args.resolved["fixed_ghost"], "fitted")
-
-    def test_checked_out_source_preset_parity(self):
-        source = compiler.argument_parser().get_default("spiders_sim") / "src/spiders_sim/sim.py"
-        if not source.exists():
-            self.skipTest("No sibling spiders-sim checkout")
-        tree = ast.parse(source.read_text())
-        assignment = next(node for node in tree.body if isinstance(node, ast.Assign)
-                          and any(isinstance(target, ast.Name) and target.id == "PRESETS"
-                                  for target in node.targets))
-        # Evaluate only the literal preset assignment with a detector sentinel.
-        detector = object()
-        actual = eval(compile(ast.Expression(assignment.value), str(source), "eval"),
-                      {"dict": dict, "Detector": lambda: detector, "__builtins__": {}})
-        for name, settings in actual.items():
-            self.assertEqual(compiler.PRESET_OPTIONS[name],
-                             dict(grid=settings["grid"], band=settings["band"],
-                                  ghosts=settings["ghosts"], mtf=settings["detector"] is not None))
 
     def test_independent_knobs(self):
         args = options("--preset", "medium", "--monochromatic", "--no-ghosts", "--mtf")

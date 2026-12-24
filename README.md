@@ -41,6 +41,8 @@ no file parser. See the [YAML graph guide](docs/user-guide.md#yaml-graphs).
 - Follow the [user guide](docs/user-guide.md) for Julia and YAML workflows.
 - Choose a [model recipe](docs/model-cookbook.md) or explore the
   [tutorials](examples/tutorials/).
+- [Differentiate complex fields and OPD maps with ChainRulesCore](docs/model-cookbook.md#differentiate-live-optical-screens)
+- [Differentiate a multipath field](docs/model-cookbook.md#differentiate-a-plate-model)
 - [Trace internal reflections through an optical train](docs/model-cookbook.md#trace-internal-reflections)
 - [Measure optical delays in a signed spectral cube](docs/model-cookbook.md#measure-delays-in-a-spectral-cube)
 - [Resolve interference by wavelength](docs/model-cookbook.md#resolve-interference-by-wavelength)

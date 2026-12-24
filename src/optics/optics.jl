@@ -150,6 +150,7 @@ import ..Backends:
     _prepare_mul_coefficients,
     _prepare_inplace_fft,
     _bind_fftw_threading!,
+    _with_fft_threads,
     _throw_compute_device_error,
     _with_compute_device,
     _resolve_array_backend,
@@ -206,6 +207,9 @@ include("propagation.jl")
 include("fraunhofer.jl")
 include("fresnel.jl")
 include("ghost_paths.jl")
+include("ghost_response.jl")
+include("ghost_adjoint.jl")
+include("ghost_field.jl")
 include("optical_train.jl")
 include("polarization.jl")
 include("fibers.jl")

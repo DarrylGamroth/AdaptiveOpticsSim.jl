@@ -187,11 +187,18 @@ absorption, oblique incidence and surface scatter require other models.
 ### Internal reflections
 
 `Optics.prepare_ghost_paths(input, faces, gaps; max_bounces=2, min_power=0,
-max_visits=100_000, max_paths=4096, output_size)` binds a monochromatic CPU
+max_visits=100_000, max_paths=4096, output_size, fft_threads=nothing)` binds a monochromatic CPU
 `ElectricField` and live OPD matrices. `Optics.propagate_ghost_paths!(model)`
 overwrites `model.envelopes` and returns `model.image`, the coherent intensity
 at the final interface. See [the plate example](model-cookbook.md#trace-internal-reflections).
 
+- Omit `fft_threads` to inherit the provider thread count. On non-Apple
+  native FFTW, a positive integer scopes the thread count to the model's FFT
+  plans. The previous planner setting is restored after preparation, even
+  on failure. The same plans serve `ghost_field` and its pullback. For a
+  response operator, supply `fft_threads` to `prepare_ghost_response`.
+  Worker policy, measured planning and BLAS threads are separate controls.
+  See [CPU FFTW workers](extension-guide.md#cpu-fftw-workers).
 - Supply one `Optics.OpticalLayer` between successive `Optics.OpticalInterface`
   entries. Exterior indices are unity. A cemented glass pair shares one
   interface. Include a separate cement layer when its thickness matters.
@@ -229,6 +236,84 @@ at the final interface. See [the plate example](model-cookbook.md#trace-internal
 This diagnostic uses the Julia API. It needs an explicit sequential model
 and does not infer coatings, stops, folds or reflections from a Zemax file
 or change compiled model execution.
+
+### Ghost response
+
+`Optics.prepare_ghost_response(input, faces, gaps, modes; intensity=true,
+max_checkpoint_bytes=64 * 1024^2, kwargs...)` prepares a real linear operator at a frozen operating point.
+It accepts the same search, sampling and `fft_threads` options as `prepare_ghost_paths`.
+`J.plan.reference` gives the complex field relative to the direct carrier.
+`mul!(y, J, x)` predicts the change for real coefficient increments x.
+`mul!(x, J', y)` computes its real adjoint. The intensity derivative is
+2 Re(conj(E) δE) plus the per-pixel detector gain term. For `intensity=false`
+stack the real field samples before the imaginary samples, each in Julia
+column-major order.
+
+Each `Optics.GhostPerturbation` defines one coefficient. Combine terms to
+describe a shared motion. Use `face` for uniform or sampled `opd_m`,
+`tilt_rad`, `mask_shift_m` and fractional complex `reflection_gain` at every
+visit. Changing reflection gain alone is a local empirical correction and
+does not imply a lossless coating change. `gap` selects the physical layer
+for `thickness_m`. This changes diffraction on all traversals and bulk phase
+on excess traversals. Use `input_shift_m` for entrance registration and
+`detector_gain` for scalar or sampled intensity gain at unit response.
+
+Translations differentiate periodic Fourier interpolation in physical (x,y)
+coordinates. Resolve mask edges and pad the grid. A hard pixel crossing,
+a change in path selection, or a change in sampling requires a new model.
+After updating parameters, prepare a fresh response. Evaluate each wavelength
+at the same physical parameters and check retained path IDs. Recompute
+derivatives of any parameter-dependent spectral visibility separately.
+
+By default the operator saves the native fields needed at active surface
+visits, the spectrum after each varied gap and the exit field on paths with
+variable excess delay. One tangent or reverse traversal then serves all
+coefficients. The number of FFTs per traversal is independent of mode count.
+Projection onto sampled direction maps still scales with the number of modes.
+
+`max_checkpoint_bytes` limits the combined payload of these saved planes
+(default 64 MiB per response). It excludes direction maps, the reference,
+metadata, plans and workspace. If the planes exceed the limit, the operator
+recomputes one response column at a time with one field and tangent per
+active reflection depth. Set the limit to zero to force recomputation.
+Both strategies use the same fixed path selection and real inner product.
+Use one operator per concurrent caller. Pass it to
+`Calibration.prepare_projected_reconstruction` with a trial basis and
+`block_size=1` for fitting with AdaptiveOpticsCalibration. Supply variances,
+valid samples and nuisance templates from the experiment. Inspect observable
+rank before interpreting an estimate. See [the plate example](model-cookbook.md#differentiate-a-plate-model).
+
+### Differentiable optical fields
+
+`Optics.ghost_field(model, input, screens)` evaluates the nonlinear coherent
+field at one wavelength relative to the direct carrier. Use the model from
+`Optics.prepare_ghost_paths` for geometry, sampling, path selection and FFT
+plans. Supply a new complex host matrix on the entrance grid and a tuple with
+one entry per face. Use a real OPD matrix in metres wherever the original
+face had a live screen and `nothing` elsewhere. Match Float32 or Float64
+precision across inputs. The function reads the explicit inputs and returns an
+owned complex matrix. It leaves the bound model inputs and products untouched.
+
+Load `ChainRulesCore` in the application environment to activate two reverse
+rules. The core package has no required dependency on ChainRulesCore.
+
+- `rrule(*, J, x)` treats the prepared `GhostResponse` as fixed and maps
+  a real output seed to `J' * seed` for real coefficients `x`. This includes
+  the detector response when `J` was prepared in intensity mode.
+- `rrule(Optics.ghost_field, model, input, screens)` treats `model` as
+  fixed. Its pullback returns a complex entrance gradient and a tuple tangent
+  with one real gradient per live OPD map. Repeated encounters accumulate at
+  the same face. The seed for a weighted intensity sum is `2 .* weights .* E`.
+  Complex gradients use `real(dot(gradient, perturbation))`. Each OPD gradient
+  is per metre. Combine contributions from different slots when one physical
+  parameter controls multiple faces.
+
+Each nonlinear pullback saves a native complex plane per active screen visit,
+plus screen phasors and propagation scratch. The coefficient checkpoint budget
+applies only to `prepare_ghost_response`. Each pullback call returns independent
+gradient arrays, even if caller inputs or the returned field have since changed.
+Reuse a pullback serially. For preallocated coefficient gradients use
+`mul!(g, J', seed)`. See [the live screen example](model-cookbook.md#differentiate-live-optical-screens).
 
 ### Wavelength-resolved spectra
 

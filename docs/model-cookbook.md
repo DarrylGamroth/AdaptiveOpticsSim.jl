@@ -133,6 +133,119 @@ physical location. Add a gap and a final ideal surface for a detector at
 finite distance. Check the [sampling and search limits](api-reference.md#internal-reflections)
 before drawing conclusions about contrast.
 
+### Differentiate a plate model
+
+The first coefficient below varies glass thickness in steps of 100 nm. The
+second changes the entrance surface slope in steps of 0.1 mrad. The two
+derivatives have different physical units. Use the adjoint to accumulate
+the gradient of a scalar measurement with respect to both coefficients.
+
+```julia
+using AdaptiveOpticsSim
+using AdaptiveOpticsSim.Optics
+using LinearAlgebra
+
+u = ones(ComplexF64, 32, 32)
+meta = OpticalPlaneMetadata(PupilPlane(), u; coordinate_domain=MetricCoordinates(),
+    sampling=(25e-6, 25e-6), spectral=MonochromaticChannel(1.55e-6))
+faces = (Optics.OpticalInterface(), Optics.OpticalInterface())
+gaps = (Optics.OpticalLayer(1.5, 0.002),)
+modes = (Optics.GhostPerturbation(gap=1, thickness_m=100e-9),
+    Optics.GhostPerturbation(face=1, tilt_rad=(1e-4, 0)))
+J = Optics.prepare_ghost_response(ElectricField(meta, u), faces, gaps, modes)
+step = [0.01, -0.03]
+change = J * step
+weights = cos.(1:length(change))
+gradient = J' * weights
+@assert dot(change, weights) ≈ dot(step, gradient)
+```
+
+Use `mul!` with independent output storage in repeated calculations.
+To limit memory on deep trees, pass `max_checkpoint_bytes=8 * 1024^2` to
+`prepare_ghost_response` for an 8 MiB budget on saved intermediate fields.
+Use zero to recompute each column. The same `J' * weights` call works for both.
+[Response conventions](api-reference.md#ghost-response) describe the
+supported perturbations and when to recompute the linearization.
+
+### Prepare threaded optical adjoints
+
+For repeated CPU derivatives on native FFTW, set affinity before startup.
+In a dedicated Julia process, select the optional native worker pool before
+creating any FFT plans. This is a process-wide choice for all FFTW clients.
+See [CPU FFTW workers](extension-guide.md#cpu-fftw-workers) for restrictions.
+
+```julia
+using AdaptiveOpticsSim
+Backends.configure_fftw_threading!(:native)
+```
+
+Using the inputs from [the plate model](#differentiate-a-plate-model),
+prepare both operators with the same FFT thread budget. Four is an example.
+Use a count within the available CPU budget and avoid nested parallelism.
+
+```julia
+J, model = Backends.with_measured_ffts() do
+    input = ElectricField(meta, u)
+    response = Optics.prepare_ghost_response(input, faces, gaps, modes; fft_threads=4)
+    paths = Optics.prepare_ghost_paths(input, faces, gaps; fft_threads=4)
+    response, paths
+end
+mul!(gradient, J', weights)
+```
+
+Measured planning costs more at startup. Supply a trusted `wisdom_path`
+to `Backends.with_measured_ffts` to reuse plans' tuning information across
+runs. Compare complete warmed actions at several counts, including one.
+Small transforms can slow down when extra workers synchronize. For a local
+sweep, run `benchmarks/ghost_threading.jl` with this checkout and ChainRulesCore
+in the project, passing the maximum thread count as its argument.
+
+### Differentiate live optical screens
+
+Add `ChainRulesCore` to your Julia application environment. The following CPU
+example computes a scalar intensity loss and its gradient on a thin phase screen
+inside a plate. Multiple reflections pass through the same screen. The
+pullback returns the sum of all those sensitivities in one matrix.
+
+```julia
+using AdaptiveOpticsSim
+using AdaptiveOpticsSim.Optics
+using ChainRulesCore: rrule
+using LinearAlgebra
+
+u = ones(ComplexF64, 16, 16)
+meta = OpticalPlaneMetadata(PupilPlane(), u; coordinate_domain=MetricCoordinates(),
+    sampling=(25e-6, 25e-6), spectral=MonochromaticChannel(1.55e-6))
+opd = [50e-9cospi((i + 2j) / 8) for i in 1:16, j in 1:16]
+face = Optics.OpticalInterface()
+faces = (face, Optics.OpticalInterface(ideal=true, opd_m=opd), face)
+gap = Optics.OpticalLayer(1.5, 0.001)
+model = Optics.prepare_ghost_paths(ElectricField(meta, u), faces, (gap, gap))
+
+E, back = rrule(Optics.ghost_field, model, u, (nothing, opd, nothing))
+weights = [i <= 8 ? 1.0 : 0.0 for i in 1:16, j in 1:16]
+loss = dot(weights, abs2.(E))
+_, _, entrance_gradient, screen_gradients = back(2 .* weights .* E)
+opd_gradient = screen_gradients[2]
+```
+
+With Zygote installed, the same rule works inside a differentiable loss.
+Use the variables from the preceding example.
+
+```julia
+using Zygote
+function weighted_power(s)
+    field = Optics.ghost_field(model, u, (nothing, s, nothing))
+    return sum(weights .* abs2.(field))
+end
+g = only(Zygote.gradient(weighted_power, opd))
+@assert g ≈ opd_gradient
+```
+
+The geometry and path list stay fixed. For thickness, tilt or gain directions
+use [the prepared response](#differentiate-a-plate-model). See the
+[API guide](api-reference.md#differentiable-optical-fields) for storage costs.
+
 ### Resolve interference by wavelength
 
 Run this example with the source checkout. The second path carries half

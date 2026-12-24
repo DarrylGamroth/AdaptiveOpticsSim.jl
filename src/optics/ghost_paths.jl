@@ -104,6 +104,13 @@ function _ghost_map(values, dims)
     all(x -> 0 <= x <= 1, values) || throw(ArgumentError("invalid amplitude fraction"))
 end
 
+_ghost_slope(left, right, backward, reflection) =
+    reflection ? (backward ? -2right : 2left) : left - right
+
+function _ghost_height(face, x, y)
+    return face.tilt_rad[1] * x + face.tilt_rad[2] * y + face.curvature_per_m * (x^2 + y^2) / 2
+end
+
 function _ghost_action(::Type{T}, meta, λ, face, i, left, right, backward, reflection) where {T}
     r, t = face.ideal ? (0.0im, 1.0 + 0.0im) :
         coating_coefficients(left, right, face.films, λ; reverse=backward)
@@ -117,12 +124,12 @@ function _ghost_action(::Type{T}, meta, λ, face, i, left, right, backward, refl
     # A shifted interface replaces exit material by incident material. In
     # reverse both the index step and the sign of the height change. Reflection
     # instead traverses the extra incident thickness twice.
-    slope = reflection ? (backward ? -2right : 2left) : left - right
+    slope = _ghost_slope(left, right, backward, reflection)
     weights = Matrix{Complex{T}}(undef, meta.dimensions)
     power = 0.0
     for col in axes(weights, 2), row in axes(weights, 1)
         x, y = _optical_xy(meta, row, col)
-        h = ax * x + ay * y + c * (x^2 + y^2) / 2
+        h = _ghost_height(face, x, y)
         stop = isnothing(face.aperture) ? 1.0 : Float64(face.aperture[row, col])
         fraction = isnothing(face.pattern) ? 1.0 : Float64(face.pattern[row, col])
         gain = coefficient * fraction + (reflection ? face.blocked_reflection * (1 - fraction) : 0)
@@ -230,7 +237,8 @@ end
 
 """
     prepare_ghost_paths(input, faces, gaps; max_bounces=2, min_power=0,
-        max_visits=100000, max_paths=4096, output_size=size(input.values, 1))
+        max_visits=100000, max_paths=4096, output_size=size(input.values, 1),
+        fft_threads=nothing)
 
 Prepare scalar transmission through ordered `OpticalInterface` surfaces with
 one `OpticalLayer` between each pair and unit exterior indices. Add ideal end
@@ -238,6 +246,11 @@ planes for entrance and exit propagation. Supply a square metric host
 `ElectricField` with ComplexF32 or ComplexF64 samples. The same-size output
 keeps the input grid. Larger sizes interpolate onto a centered grid over the
 same physical period with cell-integrated power normalization.
+
+Omit `fft_threads` to inherit the current FFT planner setting. With non-Apple
+native FFTW, supply a positive thread count to bind only these plans. Combine
+with `Backends.with_measured_ffts` for repeated execution. The caller selects
+the FFTW worker policy separately before preparing any models.
 
 The direct beam always survives. Internal paths have even order up to
 `max_bounces` and a positive power bound of at least `min_power`. Hard limits
@@ -247,7 +260,8 @@ attempted visits, power-pruned branches, order stops and retained propagations.
 """
 function prepare_ghost_paths(input::ElectricField, faces, gaps;
         max_bounces::Int=2, min_power::Real=0, max_visits::Int=100_000,
-        max_paths::Int=4096, output_size::Int=size(input.values, 1))
+        max_paths::Int=4096, output_size::Int=size(input.values, 1),
+        fft_threads::Union{Nothing,Int}=nothing)
     meta = input.metadata
     _require_propagation_grid(meta, "ghost paths")
     _require_cartesian_axes(meta)
@@ -300,7 +314,9 @@ function prepare_ghost_paths(input::ElectricField, faces, gaps;
         FixedSizeVectorDefault{_GhostAction{T}}(actions), FixedSizeVectorDefault{Matrix{Complex{T}}}(transfers),
         FixedSizeVectorDefault{Complex{T}}(carriers), interpolation)
     slots = [similar(input.values) for _ in 1:maximum(step -> step.target, schedule)]
-    fft = _native_fresnel_fft(first(slots))
+    fft = _with_fft_threads(fft_threads) do
+        _native_fresnel_fft(first(slots))
+    end
     intermediate = isnothing(interpolation) ? nothing : Matrix{Complex{T}}(undef, m, n)
     workspace = _GhostWorkspace{T,typeof(fft)}(fft, FixedSizeVectorDefault{eltype(slots)}(slots),
         FixedSizeVectorDefault{eltype(phasors)}(phasors), intermediate, zeros(Complex{T}, m, m))
@@ -329,7 +345,20 @@ Read the bound field and live screens, overwrite all path envelopes, and
 return the retained coherent intensity image. Inputs remain unchanged.
 """
 function propagate_ghost_paths!(prepared::PreparedGhostPaths)
+    return _propagate_ghost_paths!(prepared, nothing)
+end
+
+function _propagate_ghost_paths!(prepared, checkpoints)
     (; plan, input, screens, workspace, envelopes, image) = prepared
+    total = _ghost_coherent!(plan, input, screens, workspace, envelopes, checkpoints)
+    @. image = abs2(total)
+    return image
+end
+
+_ghost_envelope(envelopes, i) = envelopes[i]
+_ghost_envelope(scratch::Matrix, i) = scratch
+
+function _ghost_coherent!(plan, input, screens, workspace, envelopes, checkpoints)
     (; slots, phasors, total, fft) = workspace
     for i in eachindex(screens)
         screen = screens[i]
@@ -341,14 +370,35 @@ function propagate_ghost_paths!(prepared::PreparedGhostPaths)
     end
     copyto!(first(slots), input)
     fill!(total, 0)
-    for step in plan.steps
+    for (i, step) in enumerate(plan.steps)
+        checkpoint = isnothing(checkpoints) ? nothing : checkpoints[i]
+        if !isnothing(checkpoint) && !isnothing(checkpoint.source)
+            copyto!(checkpoint.source, slots[step.source])
+        end
         action = plan.actions[step.action]
         field = _ghost_visit!(slots[step.target], slots[step.source], action, phasors[action.face])
         if step.gap != 0
             transfer = plan.transfers[step.gap]
-            isempty(transfer) || _enqueue_fresnel!(field, transfer, fft)
+            if !isnothing(checkpoint) && !isnothing(checkpoint.spectrum)
+                if isempty(transfer)
+                    # A zero gap is exactly the identity, even while recording
+                    # its nonzero thickness derivative.
+                    copyto!(checkpoint.spectrum, field)
+                    enqueue_fft_plan!(checkpoint.spectrum, fft.forward)
+                else
+                    enqueue_fft_plan!(field, fft.forward)
+                    field .*= transfer
+                    copyto!(checkpoint.spectrum, field)
+                    enqueue_fft_plan!(field, fft.inverse)
+                end
+            else
+                isempty(transfer) || _enqueue_fresnel!(field, transfer, fft)
+            end
         else
-            out = envelopes[step.output]
+            if !isnothing(checkpoint) && !isnothing(checkpoint.exit)
+                copyto!(checkpoint.exit, field)
+            end
+            out = _ghost_envelope(envelopes, step.output)
             kernel = plan.interpolation
             if isnothing(kernel)
                 copyto!(out, field)
@@ -360,6 +410,5 @@ function propagate_ghost_paths!(prepared::PreparedGhostPaths)
             @. total += carrier * out
         end
     end
-    @. image = abs2(total)
-    return image
+    return total
 end

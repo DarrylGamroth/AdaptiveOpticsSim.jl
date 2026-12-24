@@ -102,3 +102,13 @@ function _bind_fftw_threading!()
     end
     return nothing
 end
+
+# FFTW records the requested thread count at planning time. Scope the
+# process-wide planner setting to creation of this owner's plans only.
+_with_fft_threads(f, ::Nothing) = f()
+function _with_fft_threads(f, threads::Int)
+    1 <= threads <= typemax(Cint) ||
+        throw(ArgumentError("fft_threads must be a positive FFTW thread count"))
+    _native_fftw() || throw(ArgumentError("fft_threads requires non-Apple native FFTW"))
+    return FFTW.set_num_threads(f, threads)
+end

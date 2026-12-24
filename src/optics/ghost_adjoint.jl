@@ -1,0 +1,237 @@
+# Only visits with local parameter dependence need a primal value. Count
+# native planes before allocating any payload, even on a large path tree.
+function _ghost_checkpoints(model, modes, limit)
+    limit >= 0 || throw(ArgumentError("negative checkpoint budget"))
+    iszero(limit) && return nothing
+    surfaces = [any(m -> m.face == i, modes) for i in eachindex(model.screens)]
+    gaps = [any(m -> m.gap == i && !iszero(m.thickness_m), modes)
+        for i in eachindex(model.plan.transfers)]
+    return _ghost_checkpoints(model, surfaces, gaps, limit)
+end
+
+function _ghost_checkpoints(model::PreparedGhostPaths{T}, surfaces, gaps, limit) where {T}
+    plan = model.plan
+    function required(step)
+        source = surfaces[plan.actions[step.action].face]
+        spectrum = step.gap != 0 && gaps[step.gap]
+        piston = step.output != 0 && any(i -> gaps[i] &&
+            plan.ledger[step.output].passes[i] > 1, eachindex(gaps))
+        return source, spectrum, piston
+    end
+    count = sum(step -> sum(required(step)), plan.steps)
+    count <= limit ÷ sizeof(model.input) || return nothing
+    plane(active) = active ? similar(model.input) : nothing
+    snapshots = _GhostCheckpoint{T}[]
+    for step in plan.steps
+        source, spectrum, piston = required(step)
+        push!(snapshots, _GhostCheckpoint{T}(plane(source), plane(spectrum), plane(piston)))
+    end
+    return FixedSizeVectorDefault{_GhostCheckpoint{T}}(snapshots)
+end
+
+# Terminal phasors use only the extra thickness relative to the direct beam.
+@inline function _ghost_piston(paths, step, mode)
+    return mode.gap == 0 ? zero(mode.carrier_rate) :
+        mode.carrier_rate * (paths.ledger[step.output].passes[mode.gap] - 1)
+end
+
+function _ghost_pushforward!(y, A, x, checkpoints)
+    plan, work = A.plan, A.workspace
+    paths = plan.paths
+    (; tangents, fft, output) = work
+    fill!(work.sum, 0)
+    fill!(first(tangents), 0)
+    for (j, mode) in enumerate(plan.directions)
+        input = mode.incident
+        isnothing(input) || (@. tangents[1] += x[j] * input)
+    end
+    for (i, step) in enumerate(paths.steps)
+        action = paths.actions[step.action]
+        t = _ghost_visit!(tangents[step.target], tangents[step.source], action,
+            plan.phasors[action.face])
+        (; source, spectrum, exit) = checkpoints[i]
+        if !isnothing(source)
+            for (j, mode) in enumerate(plan.directions)
+                mode.face == action.face && !iszero(x[j]) || continue
+                factor = mode.multipliers[mod1(step.action, 4)]
+                @. t += x[j] * (source * factor)
+            end
+        end
+        if step.gap != 0
+            transfer = paths.transfers[step.gap]
+            if isnothing(spectrum)
+                isempty(transfer) || _enqueue_fresnel!(t, transfer, fft)
+            else
+                enqueue_fft_plan!(t, fft.forward)
+                isempty(transfer) || (t .*= transfer)
+                for (j, mode) in enumerate(plan.directions)
+                    mode.gap == step.gap || continue
+                    @. t += x[j] * (mode.transfer * spectrum)
+                end
+                enqueue_fft_plan!(t, fft.inverse)
+            end
+        else
+            if !isnothing(exit)
+                rate = zero(eltype(x))
+                for (j, mode) in enumerate(plan.directions)
+                    rate += x[j] * _ghost_piston(paths, step, mode)
+                end
+                @. t += (im * rate) * exit
+            end
+            carrier = paths.carriers[step.output]
+            @. work.sum += carrier * t
+        end
+    end
+
+    kernel = paths.interpolation
+    if isnothing(kernel)
+        copyto!(output, work.sum)
+    else
+        mul!(work.intermediate, kernel, work.sum)
+        mul!(output, work.intermediate, transpose(kernel))
+    end
+    if plan.intensity
+        @inbounds for i in eachindex(output)
+            y[i] = 2 * real(conj(plan.reference[i]) * output[i])
+        end
+        for (j, mode) in enumerate(plan.directions)
+            gain = mode.detector_gain
+            _ghost_inactive_gain(gain) && continue
+            @inbounds for i in eachindex(output)
+                y[i] += x[j] * _ghost_gain(gain, i) * abs2(plan.reference[i])
+            end
+        end
+    else
+        @inbounds for i in eachindex(output)
+            y[i] = real(output[i])
+            y[i + length(output)] = imag(output[i])
+        end
+    end
+    return y
+end
+
+struct _GhostProjection{T,V}
+    coefficients::V
+    directions::FixedSizeVectorDefault{_GhostDirection{T}}
+end
+
+# Real pairing of complex perturbations. In the Fourier plane Parseval
+# contributes 1 / length(field) because the forward FFT is unnormalised.
+function _ghost_contract(seed, source, factor)
+    value = zero(real(eltype(seed)))
+    @inbounds for i in eachindex(seed)
+        value += real(conj(seed[i]) * (factor[i] * source[i]))
+    end
+    return value
+end
+
+function _ghost_surface_pullback!(projection::_GhostProjection, step, action, seed, source)
+    for (j, mode) in enumerate(projection.directions)
+        mode.face == action.face || continue
+        factor = mode.multipliers[mod1(step.action, 4)]
+        projection.coefficients[j] += _ghost_contract(seed, source, factor)
+    end
+end
+
+function _ghost_gap_pullback!(projection::_GhostProjection, step, seed, spectrum)
+    for (j, mode) in enumerate(projection.directions)
+        mode.gap == step.gap || continue
+        projection.coefficients[j] += _ghost_contract(seed, spectrum, mode.transfer) / length(seed)
+    end
+end
+
+function _ghost_exit_pullback!(projection::_GhostProjection, paths, step, seed, exit)
+    value = -imag(dot(seed, exit))
+    for (j, mode) in enumerate(projection.directions)
+        projection.coefficients[j] += _ghost_piston(paths, step, mode) * value
+    end
+end
+
+function _ghost_reverse_visit!(parent, seed, action)
+    weights = action.map
+    if action.reflection
+        # The reflected child used a new slot. Its sibling may already have
+        # contributed to the parent. Retire the child before reusing its slot.
+        if isnothing(weights)
+            @. parent += conj(action.weight) * seed
+        else
+            @. parent += conj(weights) * seed
+        end
+        fill!(seed, 0)
+    elseif isnothing(weights)
+        @. parent = conj(action.weight) * seed
+    else
+        @. parent = conj(weights) * seed
+    end
+end
+
+# Reverse the depth-first schedule. Transmission overwrites a slot, reflection
+# forks it. A slot with no surviving transmitted child starts with zero seed.
+function _ghost_reverse!(projection, paths, phasors, checkpoints, work)
+    (; tangents, fft) = work
+    kernel = paths.interpolation
+    if !isnothing(kernel)
+        # Adjoint of K * field * transpose(K) without allocating conj(K).
+        conj!(work.output)
+        mul!(work.intermediate, work.output, kernel)
+        conj!(work.intermediate)
+        mul!(work.sum, adjoint(kernel), work.intermediate)
+    end
+    for slot in tangents
+        fill!(slot, 0)
+    end
+    for i in reverse(eachindex(paths.steps))
+        step = paths.steps[i]
+        action = paths.actions[step.action]
+        seed = tangents[step.target]
+        (; source, spectrum, exit) = checkpoints[i]
+        if step.output != 0
+            carrier = conj(paths.carriers[step.output])
+            @. seed = carrier * work.sum
+            isnothing(exit) || _ghost_exit_pullback!(projection, paths, step, seed, exit)
+        else
+            transfer = paths.transfers[step.gap]
+            if !isempty(transfer) || !isnothing(spectrum)
+                enqueue_fft_plan!(seed, fft.forward)
+                isnothing(spectrum) || _ghost_gap_pullback!(projection, step, seed, spectrum)
+                isempty(transfer) || (@. seed *= conj(transfer))
+                enqueue_fft_plan!(seed, fft.inverse)
+            end
+        end
+        isnothing(source) || _ghost_surface_pullback!(projection, step, action, seed, source)
+        phasor = phasors[action.face]
+        isnothing(phasor) || (@. seed *= conj(phasor))
+        _ghost_reverse_visit!(tangents[step.source], seed, action)
+    end
+    return first(tangents)
+end
+
+function _ghost_pullback!(x, A, y, checkpoints)
+    plan, work = A.plan, A.workspace
+    seed = isnothing(plan.paths.interpolation) ? work.sum : work.output
+    fill!(x, 0)
+    if plan.intensity
+        @inbounds for i in eachindex(seed)
+            seed[i] = 2 * y[i] * plan.reference[i]
+        end
+        for (j, mode) in enumerate(plan.directions)
+            gain = mode.detector_gain
+            _ghost_inactive_gain(gain) && continue
+            value = zero(eltype(x))
+            @inbounds for i in eachindex(seed)
+                value += y[i] * _ghost_gain(gain, i) * abs2(plan.reference[i])
+            end
+            x[j] = value
+        end
+    else
+        @inbounds for i in eachindex(seed)
+            seed[i] = complex(y[i], y[i + length(seed)])
+        end
+    end
+    projection = _GhostProjection(x, plan.directions)
+    input = _ghost_reverse!(projection, plan.paths, plan.phasors, checkpoints, work)
+    for (j, mode) in enumerate(plan.directions)
+        isnothing(mode.incident) || (x[j] += real(dot(input, mode.incident)))
+    end
+    return x
+end
