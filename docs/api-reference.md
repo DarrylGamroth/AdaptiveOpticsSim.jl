@@ -162,6 +162,33 @@ The additional packed scratch contains `length(output) * n_path *
 (n_anchor + length(channels))` complex elements. CPU execution retains its
 independent per-path arithmetic and zero-allocation warmed execution.
 
+### Wavelength-resolved spectra
+
+Use `Optics.prepare_spectral_cube(envelopes, anchors_m, wavelengths_m,
+phase_opd_m; line_shape, group_opd_m, output)` to prepare a CPU diagnostic.
+`Optics.synthesize_spectral_cube!(prepared)` overwrites and returns the same
+real array on each call. The last dimension follows the supplied wavelength
+order. The first two dimensions match the common detector grid.
+
+For each path supply one complex envelope per anchor, in anchor order.
+The envelopes remain live. Preparation copies the calibration and builds
+a polynomial interpolant in inverse wavelength. Choose enough anchors to
+resolve changes in field amplitude and phase across the band. Check the
+interpolated fields against direct propagation, especially near the band edges.
+
+Phase OPD sets the piston relative to the first path. Group OPD sets the
+fringe visibility. Both matrices are indexed by channel then path, in metres.
+Use the same matrix for both only for nondispersive delays.
+
+| Line shape | Effect on a pair of paths separated by group OPD Δ |
+| --- | --- |
+| `nothing` (default) | Coherent field sum. Omit `group_opd_m`. |
+| `Optics.RectangularWavenumberChannel(width)` | Multiply the interference term by `sinc(width * Δ)` for full width in inverse metres. |
+| `Optics.FiniteOPDScan(limit)` | Include the term only when `abs(Δ) < limit`, with limit in metres. |
+
+The [spectral cube example](model-cookbook.md#resolve-interference-by-wavelength)
+illustrates the distinction between reconstructed spectra and integrated intensity.
+
 ## Atmospheres
 
 ~~~julia

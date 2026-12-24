@@ -68,7 +68,8 @@ const TEST_SUITE_SPECS = (
     TestSuiteSpec("dm-capture-admission", "testsets/dm_capture_admission.jl"),
     TestSuiteSpec("ingaas-detector-node", "testsets/ingaas_detector_node.jl"),
     TestSuiteSpec("hgcdte-avalanche-detector-node", "testsets/hgcdte_avalanche_detector_node.jl"),
-    TestSuiteSpec("spectral-synthesis", "testsets/spectral_synthesis.jl";
+    TestSuiteSpec("spectral-synthesis", "testsets/spectral_synthesis.jl",
+        "testsets/spectral_cube.jl";
         fixtures=("spectral_synthesis_range.jl",)),
     TestSuiteSpec("output-snapshot", "testsets/output_snapshot.jl"),
     TestSuiteSpec("prepared-optics-ownership",
