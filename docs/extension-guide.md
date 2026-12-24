@@ -396,10 +396,12 @@ budget can admit fewer workers with wider tiles.
 
 The tiled CPU path transforms active pupil columns first. Each worker
 then gathers a block of frequencies into its private tile, transforms the
-second axis, applies the sampled mask and reverses that axis. The return
-transpose writes eight adjacent x frequencies at a time. It processes
-[48 rows per strip for tiles of at least 1 MiB](../benchmarks/results/platform/2026-12-23-masked-axis/README.md)
-and eight rows for smaller tiles. Once all blocks are back in the field,
+second axis, applies the sampled mask and reverses that axis. The gather
+reads adjacent frequencies in pairs and handles short pupil edges.
+The [return transpose](../benchmarks/results/platform/2026-12-24-pyramid-simd/README.md)
+moves 8 × 8 blocks through SIMD registers. Each 64-bit lane holds one
+ComplexF32 sample, preserving both components without conjugation.
+Once all blocks are back in the field,
 the final inverse writes into the same tile. The fixed path uses its
 full width. The tuner can use a narrower view for this axis alone.
 Detection reads the result immediately.
