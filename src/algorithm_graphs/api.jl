@@ -3,7 +3,8 @@ export AlgorithmNodeDefinition, AlgorithmGraphDefinition
 export AlgorithmLink, DelayedAlgorithmLink
 export GraphInputDefinition, GraphOutputDefinition
 export PreparedAlgorithmGraph, GraphStepTicket
-export StreamGraphExecution, GroupedStreamGraphExecution
+export StreamGraphExecution, GroupedStreamGraphExecution, ThreadedGraphExecution
+public ThreadedNodeError
 export CapturedGraphExecution
 export PreparedGraphHILBoundary, PreparedGraphCalibrationBoundary
 public AbstractPreparedBorrowedFrameHILBoundary, hil_frame_exposure_nanoseconds

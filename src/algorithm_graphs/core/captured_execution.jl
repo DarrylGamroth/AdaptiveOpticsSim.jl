@@ -204,7 +204,8 @@ end
 # On success all grouped lanes join the primary stream before publication.
 # After failure the grouped drain below must still visit every lane.
 @inline function _synchronize_graph!(
-        ::Union{_PreparedStreamGraphExecution,_PreparedGroupedStreamGraphExecution}, context)
+        ::Union{_PreparedStreamGraphExecution,_PreparedGroupedStreamGraphExecution,
+            _PreparedThreadedGraphExecution}, context)
     _synchronize_context!(context)
     return nothing
 end
@@ -215,7 +216,8 @@ end
 end
 
 @inline function _drain_graph_contexts!(
-        execution::Union{_PreparedStreamGraphExecution,_PreparedCapturedGraphExecution}, context)
+        execution::Union{_PreparedStreamGraphExecution,_PreparedCapturedGraphExecution,
+            _PreparedThreadedGraphExecution}, context)
     return _synchronize_graph!(execution, context)
 end
 
@@ -401,7 +403,7 @@ end
 end
 
 @inline function _complete_prepared_graph_execution!(
-    ::_PreparedStreamGraphExecution,
+    ::Union{_PreparedStreamGraphExecution,_PreparedThreadedGraphExecution},
     nodes::NamedTuple,
 )
     return nothing
@@ -462,7 +464,8 @@ end
 end
 
 @inline function _reset_prepared_graph_execution!(
-    ::Union{_PreparedStreamGraphExecution,_PreparedCapturedGraphExecution},
+    ::Union{_PreparedStreamGraphExecution,_PreparedCapturedGraphExecution,
+            _PreparedThreadedGraphExecution},
     nodes::NamedTuple,
     delayed_links::Tuple,
     delayed_values::Tuple,

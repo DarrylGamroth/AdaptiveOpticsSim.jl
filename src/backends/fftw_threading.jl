@@ -2,6 +2,41 @@
 # existing plans. Only select it during startup, before AOS plans anything.
 const _fftw_workers = Base.OncePerProcess(() -> Ref(:unset))
 
+# Check the inherited CPU set on Linux without widening it or selecting CPUs.
+# Elsewhere the caller supplies the physical limit through the Julia pool.
+function _cpu_worker_limit(request)
+    limit = min(request, Threads.nthreads(:default))
+    Sys.islinux() && limit > 1 || return limit
+    status = "/proc/thread-self/status"
+    topology = "/sys/devices/system/cpu"
+    isfile(status) && isdir(topology) || return limit
+    allowed = match(r"Cpus_allowed_list:\s*([0-9,-]+)", read(status, String))
+    isnothing(allowed) && return limit
+    cores = Set{String}()
+    for part in split(allowed[1], ',')
+        bounds = parse.(Int, split(part, '-'))
+        for cpu in first(bounds):last(bounds)
+            siblings = joinpath(topology, "cpu$cpu", "topology", "thread_siblings_list")
+            isfile(siblings) || return limit
+            push!(cores, readchomp(siblings))
+            length(cores) >= limit && return limit
+        end
+    end
+    return length(cores)
+end
+
+function _check_cpu_workers(workers)
+    workers <= _cpu_worker_limit(workers) ||
+        throw(ArgumentError("worker count exceeds the Julia pool or available physical cores"))
+    return nothing
+end
+
+function _check_serial_libraries()
+    FFTW.get_num_threads() == 1 && BLAS.get_num_threads() == 1 ||
+        throw(ArgumentError("use one FFTW and BLAS thread for parallel CPU workers"))
+    return nothing
+end
+
 """
     Backends.fftw_threading()
 

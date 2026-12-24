@@ -876,6 +876,25 @@ Backends._wait_prepared_device_execution_event!(event::Int, lane::GraphTestStrea
         (:add_a, :add_b),
         (:sum,),
     )
+    if Backends._cpu_worker_limit(2) == 2
+        for scheduling in (:levels, :ready)
+            policy = ThreadedGraphExecution(2; scheduling)
+            parallel = prepare_algorithm_graph(definition; execution=policy)
+            @test graph_execution_policy(parallel) === policy
+            @test captured_graph_node_count(parallel) == 0
+            @test length(parallel.execution.helpers) == 1
+            if scheduling === :levels
+                @test map(length, parallel.execution.schedule) == (2, 2, 1)
+            end
+            @test @inferred(step_graph!(parallel)) === parallel
+            @test graph_output(parallel, Val(:result)) == fill(11.0f0, 3)
+            @test warmed_async_graph_step_allocation_bytes(parallel) == 0
+            @test reset_graph!(parallel) === parallel
+            fill!(graph_output(parallel, Val(:result)), NaN32)
+            @test step_graph!(parallel) === parallel
+            @test graph_output(parallel, Val(:result)) == fill(11.0f0, 3)
+        end
+    end
     graph = prepare_algorithm_graph(definition; execution)
 
     @test graph_execution_policy(graph) === execution

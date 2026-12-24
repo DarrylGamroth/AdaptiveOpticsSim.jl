@@ -194,7 +194,7 @@ function add_source_impacts!(plan::ValidationPlan, path::String)
         add_selectors!(plan, ("calibration",))
     elseif startswith(path, "src/tomography/")
         add_selectors!(plan, ("tomography",))
-    elseif startswith(path, "src/algorithm_graphs/")
+    elseif startswith(path, "src/algorithm_graphs/") || startswith(path, "src/simulations/")
         add_selectors!(plan, ("algorithm-graphs",))
     else
         all_validation!(plan)

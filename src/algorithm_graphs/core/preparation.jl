@@ -270,7 +270,7 @@ end
 function _prepared_node_outputs(nodes::NamedTuple, target, definition, execution)
     groups = map(values(nodes)) do node
         # Preserve explicit lane assignments and synchronization boundaries.
-        if !(execution isa GroupedStreamGraphExecution)
+        if !(execution isa Union{GroupedStreamGraphExecution,ThreadedGraphExecution})
             deferred = _deferred_outputs(_node_type(node), _node_name(node), definition)
             isnothing(deferred) || return deferred
         end
@@ -693,9 +693,7 @@ function _prepare_graph_execution_preparation(
     return _GraphExecutionPreparation(contexts, node_contexts)
 end
 
-function _synchronize_graph_execution_preparation!(
-    preparation::_GraphExecutionPreparation,
-)
+function _synchronize_graph_execution_preparation!(preparation)
     first_error = nothing
     for context in preparation.contexts
         try
@@ -828,7 +826,16 @@ function _resolve_graph_execution(definition, target, execution)
             "this graph requires CapturedGraphExecution() on the selected device"))
         return CapturedGraphExecution()
     end
-    return something(execution, StreamGraphExecution())
+    return _admit_graph_execution(target, something(execution, StreamGraphExecution()))
+end
+
+_admit_graph_execution(target, execution) = execution
+function _admit_graph_execution(target, execution::ThreadedGraphExecution)
+    target == HostComputeDevice() ||
+        throw(AlgorithmGraphError("threaded graph execution requires a host target"))
+    _check_cpu_workers(execution.workers)
+    _check_serial_libraries()
+    return execution
 end
 
 function _prepare_algorithm_graph(
@@ -949,6 +956,8 @@ as one native device graph. Every node owner must explicitly satisfy the
 device-command-graph capture contract. `GroupedStreamGraphExecution` retains
 one context lane per node in the widest explicit group and inserts reusable
 same-device event dependencies between groups.
+On the host, [`ThreadedGraphExecution`](@ref) derives batches or a readiness
+queue from direct links and runs independent nodes on a bounded Julia team.
 
 Pass an idle prepared graph as `reuse` to share fixed resources on the same
 device when a node supports it. The device defaults to that graph's target.
@@ -962,6 +971,7 @@ function prepare_algorithm_graph(
     execution::Union{
         Nothing,
         StreamGraphExecution,
+        ThreadedGraphExecution,
         GroupedStreamGraphExecution,
         CapturedGraphExecution,
     }=nothing,

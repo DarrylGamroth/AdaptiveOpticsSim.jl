@@ -11,6 +11,47 @@ stream. This is the default unless a node requires graph capture.
 """
 struct StreamGraphExecution end
 
+"""
+    ThreadedGraphExecution(workers=2; scheduling=:levels)
+
+Run independent nodes concurrently on the host with at most `workers`
+including the caller. The default `:levels` schedule groups nodes by direct
+dependency depth and joins each bounded batch. With `:ready`, a worker
+can start a node as soon as its direct predecessors finish and it reaches
+the front of the ready queue. Independent completion order may vary.
+All workers join before delayed-link commit or error reporting. Reset is
+serial. After a failure, reset before using any products or state.
+
+Use single-threaded FFTW and BLAS throughout preparation and execution. The
+caller must reserve the physical cores, keep all shared inputs and parameters
+read-only, and supply synchronous adapters with private state, scratch, RNGs
+and outputs. Declare every ordering constraint as a link. Hidden aliases,
+side effects and nested worker teams are outside this contract.
+"""
+struct ThreadedGraphExecution
+    workers::Int
+    scheduling::Symbol
+
+    function ThreadedGraphExecution(workers::Int=2; scheduling::Symbol=:levels)
+        workers >= 2 || throw(ArgumentError("threaded execution needs at least two workers"))
+        scheduling in (:levels, :ready) ||
+            throw(ArgumentError("threaded scheduling must be :levels or :ready"))
+        return new(workers, scheduling)
+    end
+end
+
+"""First failed node in prepared order among the jobs that ran, with its captured exception."""
+struct ThreadedNodeError <: AbstractAdaptiveOpticsSimError
+    node::Symbol
+    cause::Base.CapturedException
+end
+
+function Base.showerror(io::IO, err::ThreadedNodeError)
+    print(io, "threaded graph node ", err.node, " failed (")
+    showerror(io, err.cause)
+    print(io, ')')
+end
+
 """One explicitly admitted group of same-step graph-node names."""
 struct _GraphExecutionGroup{Names} end
 

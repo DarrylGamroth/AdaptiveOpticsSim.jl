@@ -14,6 +14,7 @@ import .GraphCore:
     AlgorithmLink, DelayedAlgorithmLink, GraphInputDefinition, GraphOutputDefinition,
     PreparedAlgorithmGraph, GraphStepTicket,
     StreamGraphExecution, GroupedStreamGraphExecution, CapturedGraphExecution,
+    ThreadedGraphExecution, ThreadedNodeError,
     algorithm_node, algorithm_graph, graph_input, graph_output, link, delayed_link,
     sparse_parameter, graph_input_contract, graph_output_contract,
     prepare_algorithm_graph, prepared_graph_node, copyto_graph_input!,

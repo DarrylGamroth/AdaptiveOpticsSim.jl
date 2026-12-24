@@ -1,0 +1,376 @@
+# Multi-rate AO simulation
+
+This fixture uses the [serial CPU coordinator](../../../docs/runtime-dataflow.md#serial-multi-rate-simulations)
+in `AdaptiveOpticsSim.Simulations` for the
+[multi-rate design](../../../MULTIRATE_SIMULATION_DESIGN.md). A 4 kHz
+atmosphere drives a 2 kHz Pyramid loop and a 100 Hz science camera. All three
+observe the same pupil and one physical tilt command. Times are simulated
+nanoseconds. One caller owns each run.
+
+## Run from the AOS repository root
+
+Use this checkout for the local `Simulations` source. Its base is AOS 0.4.20.
+Use Julia 1.13 with DarrylGamrothRegistry configured, as in the
+[RTC fixture](../filter_graph_algorithms/README.md#running-the-fixture).
+
+```sh
+julia --startup-file=no --project=examples/integrations/multirate -e 'using Pkg; Pkg.instantiate()'
+JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+  julia --startup-file=no --project=examples/integrations/multirate \
+  examples/integrations/multirate/runtests.jl
+```
+
+In a Julia session with that project active, inspect the first feedback
+transition and the final science image.
+
+```julia
+using AdaptiveOpticsSim.AlgorithmGraphs
+using LinearAlgebra, FFTW
+BLAS.set_num_threads(1)
+FFTW.set_num_threads(1)
+include("examples/integrations/multirate/Multirate.jl")
+using .Multirate
+
+sim = prepare_simulation()
+run_until!(sim, ModelTimestamp(650_000))
+@show statistics(sim) schedule_summary(sim)
+@show next_event_time(sim)
+step_event!(sim)
+@show simulation_time(sim) sim.owner.state.applied
+
+run_until!(sim, ModelTimestamp(10_000_000))
+@show statistics(sim)
+image = copy(science_frame(sim))
+reset_simulation!(sim)
+```
+
+The first shutter closes at 500 µs. Its frame reaches the controller at
+550 µs, the command is available at 650 µs and the mirror changes at 700 µs.
+At 10 ms expect 40 source samples, 20 WFS frames, 19 deliveries, 19 updates,
+one science frame and WFS sequence 20 awaiting readout. Sequence zero
+indicates an empty slot. `science_frame` returns `nothing` before the first
+complete read. Copy its borrowed electron counts before another read or reset.
+
+## Experiments
+
+- Set `resolution=128` or `resolution=256` for larger pupil and science
+  grids. Each size gets its own tilt calibration. The Pyramid still produces
+  a 4 × 4 controller input so the loop and command dimensions stay fixed.
+- Compare `Timing(adoption=:exact)` with `Timing(adoption=:next_source)`.
+  Exact adoption recomputes both paths at 700 µs using the held atmospheric
+  midpoint for [500, 750) µs. Source-boundary adoption waits until 750 µs.
+- Use `Timing(science=PeriodicSchedule(period_ns=1_000_000, phase_ns=100_000),
+  science_exposure=ModelDuration(800_000))` for a camera with dead time.
+- Use `prepare_simulation(missing_sequence=1)` to miss a delivery, or set
+  `Timing(readout=ModelDuration(100_000))` to arrive at the exclusive deadline.
+  Either expires the affected window and holds the prior command.
+- Select `prepare_simulation(path=:proper)` for the lens and propagation
+  prescription. The default uses native Fraunhofer propagation. The example
+  environment includes Proper so the tests can compare both paths.
+
+`step_event!` processes all actions at one time. `run_until!` includes
+events at its stop, leaves later events pending and reports the last completed
+boundary. Set `horizon` during preparation. At that final boundary the
+coordinator closes due shutters and retains partial coverage without opening
+another exposure. `simulation_failure(sim)` identifies the failed time, phase,
+operation, index and occurrence. The thrown `SimulationError` retains the
+underlying exception. Integration errors identify the shutter and exposure,
+and optical errors identify the graph action and invocation. Both `statistics`
+and `science_frame` reject reads after failure. Reset reconstructs the graph
+and RTC owners to restore initial inputs, seeds and time fences. Retire any
+pending ticket before reset. Reset checks the failed graphs on their own
+streams before replacing them. A failed reset retains the old plant and
+blocks further steps and publication. Discard previous storage references
+after a successful reset.
+
+## CPU thread budgets
+
+Use one parallel layer. Choose threaded FFTW or BLAS, independent simulations,
+or two optical branches of one CPU simulation.
+Choose counts within the physical cores available to the process. The
+scheduler leaves the library settings alone. Configure FFTW **before**
+preparing the graphs because the plans retain their thread count.
+
+With Julia started with `--threads=2,0`, the following uses a single
+calendar and two workers including the caller.
+
+```julia
+BLAS.set_num_threads(1)
+FFTW.set_num_threads(1)
+sim = prepare_simulation(resolution=128, branch_workers=2)
+run_until!(sim, ModelTimestamp(10_000_000))
+image = copy(science_frame(sim))
+```
+
+Pyramid and science read the same completed OPD. The two branches join
+before the next boundary. Both native and Proper science are supported.
+The default `branch_workers=1` keeps the serial path. Prepare a fresh
+simulation to change FFTW settings. The Pyramid can select a different
+workspace layout at a different thread count.
+
+For dependency-driven dispatch, use
+`prepare_simulation(resolution=128, branch_workers=2, branch_scheduling=:ready)`.
+Reset preserves the schedule. The closed loop has no downstream work before
+the required join. The [readiness benchmark](readiness.jl) also exercises
+two Pyramid sensors. Only one needs the result of pupil composition, so its
+propagation can overlap the other sensor as soon as composition finishes.
+Run both schedules in one process on two distinct physical cores. The first
+command alternates pairs. The second repeats the two-sensor cases with ten
+consecutive frames per schedule to check sensitivity to switching. See the
+[paired results and interpretation](../../../MULTIRATE_SIMULATION_DESIGN.md#paired-cpu-schedules).
+
+```sh
+p=examples/integrations/multirate
+taskset -c 2,4 julia --startup-file=no --project="$p" --threads=2,0 --gcthreads=1 "$p/readiness.jl"
+taskset -c 2,4 julia --startup-file=no --project="$p" --threads=2,0 --gcthreads=1 "$p/readiness.jl" --blocks
+```
+
+Run the branch checks and collect interleaved trials on two physical cores.
+The benchmark writes one CSV row per trajectory. Select different allowed
+CPU IDs if necessary. Each FFTW pool requires its own process.
+The `--paired` run alternates serial and two-branch execution 200 times at
+128 × 128. It reports preparation and process memory separately on stderr.
+See the [CPU comparison and its limits](../../../MULTIRATE_SIMULATION_DESIGN.md#integrated-cpu-benchmark).
+
+```sh
+p=examples/integrations/multirate
+julia --startup-file=no --project="$p" --threads=2,0 "$p/branches.jl"
+taskset -c 2,4 julia --startup-file=no --project="$p" --threads=2,0 --gcthreads=1 "$p/branches.jl" --benchmark
+taskset -c 2,4 julia --startup-file=no --project="$p" --threads=2,0 --gcthreads=1 "$p/branches.jl" --benchmark --native
+taskset -c 2,4 julia --startup-file=no --project="$p" --threads=2,0 --gcthreads=1 "$p/branches.jl" --paired
+```
+
+With the imports above and Julia started with `--threads=2`, run four
+independently seeded cases on two workers.
+
+```julia
+BLAS.set_num_threads(1)
+FFTW.set_num_threads(1)
+runs = [prepare_simulation(; seed, resolution=128) for seed in 17:20]
+times = run_until!(runs, ModelTimestamp(10_000_000); workers=2)
+images = [copy(science_frame(run)) for run in runs]
+```
+
+Each trajectory has one writer. Give each case separate mutable storage.
+The batch call checks for duplicate owners and invalid stops before launch.
+It returns completed timestamps in input order and waits for all workers on
+failure. Inspect each run before resuming. To use library threads instead,
+set the desired counts and prepare fresh simulations with `workers=1` at
+execution.
+
+```sh
+p=examples/integrations/multirate
+julia --startup-file=no --project="$p" --threads=2 "$p/threaded.jl" --benchmark
+julia --startup-file=no --project="$p" "$p/benchmark.jl"
+```
+
+The first command checks both strategies on native and Proper optics.
+Omit `--benchmark` to skip the timed batch comparison. The second measures
+the scheduled and direct CPU loops. Its default library thread counts are
+one each. Override them with `AOS_FFT_THREADS` and `AOS_BLAS_THREADS`.
+
+## Synchronous AMDGPU plant
+
+The default plant runs on the CPU. Use the separate [AMDGPU project](amdgpu/Project.toml)
+on a host with a working ROCm device. From the repository root run
+
+```sh
+envdir=examples/integrations/multirate/amdgpu
+julia --startup-file=no --project="$envdir" -e 'using Pkg; Pkg.instantiate()'
+JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+  julia --startup-file=no --project="$envdir" "$envdir/runtests.jl"
+JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+  julia --startup-file=no --project="$envdir" "$envdir/recovery.jl"
+JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+  julia --startup-file=no --project="$envdir" "$envdir/benchmark.jl"
+```
+
+For interactive use, load `AMDGPU` before the example, disable scalar indexing
+with `AMDGPU.allowscalar(false)`, then select the current device.
+
+```julia
+using AdaptiveOpticsSim.Backends
+target = compute_device(AMDGPU.ROCArray(zeros(Float32, 1)))
+sim = prepare_simulation(; target, path=:native)
+run_until!(sim, ModelTimestamp(10_000_000))
+image = Array(science_frame(sim))
+```
+
+Keep that device current throughout preparation, execution and reset. The
+clock, calibration and FilterGraphs controller stay on the host. Both optical
+paths, the atmosphere, mirror, pupil, accumulated exposures and detector
+frames reside on the device. Native propagation uses HIP graph capture.
+Each graph completes before the next owner consumes its output. Writes
+outside a graph complete on the caller's stream before publication. Each
+WFS close copies a 4 × 4 frame to reusable host storage before transposition.
+Only copy the borrowed science image to the host when needed.
+
+The [shared device tests](accelerator_tests.jl) check independent exposure
+counts, both adoption policies, physical IDs across cycle wrap, complete
+reset traces and pending tickets. The [Radeon selector](amdgpu/runtests.jl)
+also interrupts a captured consumer after submission and reuses the same
+input. Always run [the fault injection](amdgpu/recovery.jl) in a fresh Julia
+process. It specializes an internal completion method to simulate a persistent
+error after real HIP synchronization. The loop stays synchronous.
+
+Device accumulation checks every contributing cell while updating the
+Float64 sum. A reusable flag reports invalid rates to the host before the
+cursor advances. A bad interval can have partially changed the private sum.
+Reset the stopped run before reuse.
+
+See the [phase 5.1 measurements](../../../MULTIRATE_SIMULATION_DESIGN.md#phase-51-local-qualification)
+for numerical errors, costs and remaining qualification work.
+
+### Capture a warmed HIP trace
+
+Use the same ROCm installation as AMDGPU. With the artifact runtime and
+`envdir` set as above, run the following from the repository root.
+
+```sh
+rocm=$(julia --startup-file=no --project="$envdir" -e 'using AMDGPU; print(AMDGPU.ROCm_Runtime.artifact_dir)')
+trace=$(mktemp -d)
+JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+  LD_PRELOAD="$rocm/lib/librocprofiler-sdk-roctx.so" \
+  "$rocm/bin/rocprofv3" --hip-runtime-trace --marker-trace --memory-copy-trace \
+    --kernel-trace -f csv -d "$trace" -o loop -- \
+    julia --startup-file=no --project="$envdir" "$envdir/trace.jl"
+```
+
+Filter the HIP and kernel CSVs by start time inside the `multirate` marker in
+`loop_marker_api_trace.csv`. Count `hipMemcpyWithStream`, `hipStreamSynchronize`,
+`hipMallocFromPoolAsync` and `hipGraphLaunch` calls. The marker excludes
+compilation, reconstruction and result comparisons. Use the unprofiled
+benchmark above for elapsed time.
+
+## Captured clocks and a second topology
+
+The [replay test](runtests.jl) records WFS close and mirror adoption times
+inside a separate 50 µs reference loop. It replaces only those two clocks
+with captured records and checks all 20 WFS frames, 19 adopted demands and
+the integrated science image. The recorded provenance is a named tuple with
+`port` (1 for WFS close, 2 for an effective command) and `sequence` (the
+physical WFS acquisition). Only those two operations accept recorded clocks.
+A missed first update makes acquisition 2 the first command record. The
+scheduler still reports occurrence 1 for that event. The adapter checks the
+port and physical identity before acting. Duplicate or stale commands stop
+the run. At WFS close the detector publication and physical acquisition metadata
+stay with the copied frame. At delivery the coordinator checks the physical
+identity and shutter time against the scheduled window before staging it.
+
+[Two cameras](two_cameras.jl) replaces the RTC and telescope with irregular
+light steps and two independent global shutters. Each simultaneous close
+runs both detector owners once. With the project active, run this after the
+first example.
+
+```julia
+include("examples/integrations/multirate/two_cameras.jl")
+pair = TwoCameras.prepare()
+run_until!(pair, ModelTimestamp(1_000_000))
+@show graph_step_sequence(pair.owner.fast.detector)  # 2
+@show graph_step_sequence(pair.owner.slow.detector)  # 1
+```
+
+## Scope and checks
+
+- The fixed topology uses an 8 × 8, 1 m pupil, 750 nm light, two seeded
+  atmosphere layers and a linear tilt coordinate in metres of OPD at the
+  positive pupil edge. The two noiseless unit-QE detectors integrate
+  cell photon rates over half-open intervals. The WFS CCD's illustrative
+  plate scale supplies metadata only.
+- AOC computes a single-coordinate inverse from ±10 nm push-pull frames.
+  FilterGraphs stages the transposed 4 × 4 image by acquisition identity.
+  FGA forms I4Q, reconstructs the tilt and applies the example integral gain
+  −0.4. This gain follows the existing S1 fixture. The example exercises
+  timing and feedback with synthetic optics. Recheck stability and calibrate
+  for actual instruments or different delays.
+- The WFS integrates for its full period. Readout must be shorter than the
+  period. The deadline after close must be positive and at most one period.
+  The coordinator reserves two scheduled windows, one readout slot and one
+  pending demand. Processing plus application delay, including worst-case
+  source rounding, must fit within one period.
+- `Limits` bounds the number and payload bytes of retained calendar entries
+  and the available RTC windows. When the repeating cycle exceeds capacity,
+  preparation tries the finite horizon. The byte limit covers operation,
+  occurrence, entry, capture and finite boundary payload. Optical storage is
+  fixed by the fixture.
+- Tests compare both timing policies against a direct 50 µs loop with the same
+  atmosphere and Pyramid operators, explicit mirror arithmetic, the S4 I4Q
+  oracle and a direct Fourier sum. They also cover deadline ties, slot reuse,
+  clock wrap across cycles, failures, replay and warmed allocations.
+
+## Pre-integration CPU baseline, 2026-12-23
+
+The prototype was developed on AOS main `8a6a9a53` in
+`~/workspaces/codex/AdaptiveOpticsSim.jl`. Its source tree matches release
+0.4.19. The design and the two benchmark directories recorded in its
+[source baseline](../../../MULTIRATE_SIMULATION_DESIGN.md#source-baseline)
+were present at entry.
+
+All 511 fixture checks passed on Julia 1.13.5 for both AOS 0.4.19 with
+Proper 0.4.8 and isolated upstream AOS `b7220692` with Proper `0f783e6d`.
+Both used FilterGraphs 0.12.1, FGA 0.14.1, AdaptiveOpticsCalibration 0.18.9,
+FixedSizeArrays 1.5.2 and KernelAbstractions 0.10.10. The release environment
+also passed the AOS `algorithm-graphs` selector and the existing
+`filter_graph_algorithms/runtests.jl` integration. Julia 1.10.14 LTS falls
+outside the Julia 1.13 compatibility bounds.
+
+On the local Ryzen 7 6800H with one Julia, BLAS and FFTW thread, each of
+50 measured native trajectories allocated zero Julia heap bytes. After
+compilation and one discarded repetition, time only `run_until!(sim, stop)`
+with `@timed`, resetting before each 10 ms trajectory. The median was
+201.5 µs, nearest-rank p95 207.1 µs and maximum 209.5 µs. The default calendar
+held 162 entries. `Base.summarysize(sim)` reported 80,177 bytes, excluding
+external resources such as FFT plan storage. One warmed preparation took
+2.62 ms and cumulatively allocated 689,224 bytes. These are unpaced software
+measurements on a shared host with synthetic 8 × 8 optics.
+
+## Phase 4 CPU verification, 2026-12-23
+
+The integration was first checked on AOS 0.4.19 with Proper 0.4.8. The
+checkout then advanced to AOS main `9a0ef96a` (0.4.20) with the local
+phase 4 changes and registered Proper 0.4.9. This combination passed
+738 fixture assertions, including the two-camera case, both command policies,
+failure and reset, captured replay and the Proper comparison. The separate
+scheduler tests passed 252 assertions. The existing RTC fixture passed 482
+assertions in the multi-rate project. The optional `test/proper/runtests.jl`
+suite passed 6,509 assertions in an isolated copy of its test project with
+local AOS, Proper 0.4.9, FFTW 1.10.0, FITSIO 0.17.5 and YAML 0.4.18.
+The multi-rate project used Julia 1.13.5, the local AOS source,
+FilterGraphs 0.12.1, FGA 0.14.1, Proper 0.4.9 and AOC 0.18.9. Run the tests
+above, then substitute `examples/integrations/filter_graph_algorithms/runtests.jl`
+or `examples/integrations/multirate/benchmark.jl` as the script.
+
+[The benchmark](benchmark.jl) compares the native scheduler with a hand-written
+loop calling the same handlers at the same instants. Both run the nominal
+10 ms trajectory with seed 17, 8 × 8 optics, 40 atmosphere samples, 20 WFS
+closes, 19 delivered and adopted updates, one pending readout and one science
+read. Each trial alternates order for 1,000 pairs after warmup. Every pair
+checks the final applied tilt, retained WFS frame and science image for exact
+equality and checks the delivery and update counts. Timing includes synchronous
+CPU completion and excludes reset, compilation and comparisons. There are no
+device transfers or asynchronous submissions.
+
+The shared Ryzen 7 6800H ran Linux 6.12.117 with inherited affinity to CPUs
+0–15 and one Julia, BLAS and FFTW thread. No other test from this task ran
+during measurement. Values below are nearest-rank microseconds per trajectory.
+They describe unpaced single-caller execution with synthetic inputs.
+
+| Trial | Path | Median | p95 | p99 | Maximum |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | Scheduled | 206.346 | 217.787 | 241.041 | 281.557 |
+| 1 | Direct | 199.113 | 208.941 | 225.161 | 321.481 |
+| 2 | Scheduled | 206.175 | 214.451 | 225.692 | 256.650 |
+| 2 | Direct | 198.952 | 206.717 | 216.084 | 228.587 |
+| 3 | Scheduled | 206.196 | 213.599 | 223.268 | 234.880 |
+| 3 | Direct | 198.862 | 206.386 | 216.655 | 246.802 |
+
+Median overhead was 3.63–3.69%. Both warmed allocation checks returned zero
+Julia heap bytes per run. The calendar held 222 entries for 11 operations
+in a 10 ms cycle with 3,904 payload bytes. `Base.summarysize` reported 80,457
+bytes for the scheduled simulation and 76,361 for the direct owner, excluding
+external resources such as FFT plans. Three warmed preparations took
+1.74–2.84 ms and allocated 726,872 bytes each for the scheduled run, versus
+1.56–1.98 ms and 651,336 bytes for the direct owner. `Sys.maxrss()` reached
+1,061,367,808 bytes for the combined Julia process, including compilation,
+both owners and resets. This process peak cannot be attributed to either
+trajectory individually.

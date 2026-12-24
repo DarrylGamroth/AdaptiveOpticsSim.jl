@@ -32,6 +32,11 @@ The Julia 1.13 CPU baseline includes
 - static `AlgorithmGraphs` definitions in Julia and YAML
 - direct and explicit one-frame delayed graph links
 - exact model-time values and deterministic drivers
+- [CPU scheduling](runtime-dataflow.md#serial-multi-rate-simulations)
+  of synchronous Julia operations on bounded periodic and captured timelines,
+  including threaded batches of independently owned CPU runs.
+  The reference loop exercises two global shutters and a static mirror.
+  Controller stability and physical instrument timing require separate validation
 - prepared coherent wavelength synthesis with explicit photon weights,
   per-channel path coherence, and response
 - explicitly calibrated pixel MTF filtering before detector acquisition
@@ -256,6 +261,13 @@ codes run on device. Non-null readout corrections, cropped output and
 general output conversions retain a host mirror. Counting detectors have
 their own output policy. See the [detector transfer traces](../benchmarks/results/platform/2026-12-17-detector-residency/README.md).
 
+The opt-in host policy `ThreadedGraphExecution` supports fixed batches
+by dependency depth and a bounded `scheduling=:ready` queue for uneven
+paths. It requires single-threaded FFTW and BLAS,
+read-only shared inputs and private synchronous node owners. The
+[multi-rate fixture](../examples/integrations/multirate/README.md#cpu-thread-budgets)
+checks Pyramid and science branches on the same composed pupil.
+
 `GroupedStreamGraphExecution` is supported on the host, CUDA, and AMDGPU for an
 explicit sequence of complete dependency groups. Hardware fixtures compare a
 two-branch modal-OPD graph with the single-stream result and
@@ -356,7 +368,7 @@ and one outstanding frame.
 ## Explicitly Not Production-Supported
 
 - the retired `AdaptiveOpticsSim.Plant` event runtime
-- a general multi-rate or mid-frame event scheduler
+- dynamic insertion into a running schedule or asynchronous multi-rate execution
 - wall-clock pacing, networking, PipeWire transport, or asynchronous RTC
   protocol handling
 - automatic graph partitioning or hidden host/device transfers

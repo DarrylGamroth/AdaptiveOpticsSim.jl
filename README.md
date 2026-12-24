@@ -168,6 +168,8 @@ The main modeling objects are:
 - `DeformableMirror` for the physical response to a complete PDM command
 - `AdaptiveOpticsSim.AlgorithmGraphs` for static, single-rate, complete-frame
   composition on CPU, CUDA, or AMDGPU arrays
+- [`AdaptiveOpticsSim.Simulations`](docs/runtime-dataflow.md#serial-multi-rate-simulations)
+  for bounded schedules, captured clock replay and threaded batches of independent CPU runs
 - direct Julia composition for generated topology, multiple rates, conditional
   execution, or sub-frame optical sampling
 

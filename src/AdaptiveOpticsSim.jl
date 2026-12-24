@@ -46,6 +46,8 @@ include("calibration/calibration.jl")
 include("tomography/tomography.jl")
 include("algorithm_graphs/algorithm_graphs.jl")
 
+include("simulations/simulations.jl")
+
 include("exports.jl")
 
 end # module AdaptiveOpticsSim

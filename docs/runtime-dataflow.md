@@ -134,6 +134,48 @@ on that stream observes every lane. A failed partial submission drains
 all lanes before storage can be reset. The host executes the same grouping
 serially and creates no Julia worker tasks.
 
+For parallel CPU execution, give the graph a worker budget at preparation.
+Set both libraries to one thread **before** constructing optical plans.
+
+```julia
+using AdaptiveOpticsSim.AlgorithmGraphs
+using FFTW, LinearAlgebra
+FFTW.set_num_threads(1)
+BLAS.set_num_threads(1)
+graph = prepare_algorithm_graph(definition; execution=ThreadedGraphExecution(2))
+step_graph!(graph)
+```
+
+The caller and persistent helpers share the worker budget. Select scheduling
+when preparing the graph.
+
+- The default `scheduling=:levels` groups nodes by dependency depth.
+  Preparation splits wide levels in stable topological order. The caller
+  runs the first node in each batch. Every batch joins before the next starts.
+- Use `ThreadedGraphExecution(2; scheduling=:ready)` for uneven paths.
+  Each node runs once. Completing its last direct input puts it on a
+  bounded FIFO queue. For example, with A → C and independent B, C can
+  run while B is still active. A consumer of both B and C waits for both.
+  Concurrent completions can change the order of independent jobs.
+
+Neither schedule estimates costs. A delayed input reads the prior frame
+and adds no same-frame dependency. All workers join during submission,
+including for `step_graph_async!`, before delayed writes are committed.
+
+Choose this policy only for synchronous nodes with all dependencies declared.
+Share read-only parameters and inputs. Give each node private outputs, scratch,
+mutable state and RNG. Avoid nested parallel operators, externally threaded
+plans and concurrent calls on the same graph. The policy checks current FFTW
+and BLAS settings but cannot inspect prebuilt plans or hidden aliases.
+It checks the default Julia pool and, where Linux exposes CPU topology, the
+preparing thread's affinity. Reserve physical cores for the run yourself.
+
+On node failure, all claimed jobs finish. The ready queue stops issuing work
+when it records a failure. The earliest failed node in prepared order among
+the jobs that ran is reported as `AlgorithmGraphs.ThreadedNodeError` with
+its name and captured cause. Earlier mutations can survive. Reset the failed
+graph before reuse.
+
 An accelerator application may separately select `CapturedGraphExecution()`.
 That policy records each complete graph step as one native CUDA Graph or HIP
 Graph executable. Every node owner must qualify, and the recorded operation
@@ -815,6 +857,125 @@ row or row-group times needed to model moving turbulence. The detector state,
 its RNG, and the row integration are one stateful owner; no partial frame is
 published.
 
+## Serial multi-rate simulations
+
+Use `AdaptiveOpticsSim.Simulations` to schedule whole synchronous Julia
+operations on one trajectory. A single caller owns the prepared run. The
+application binds the optical products, validates units and storage, and
+implements the physical actions. Each graph still advances on its own local
+sequence. Keep shutter identities and delayed commands in the owner.
+
+~~~julia
+using AdaptiveOpticsSim.AlgorithmGraphs
+using AdaptiveOpticsSim.Simulations
+
+mutable struct CameraCounts
+    fast::Int
+    slow::Int
+end
+
+function Simulations.execute_event!(counts::CameraCounts, event)
+    if event.operation === :fast
+        counts.fast += 1
+    else
+        counts.slow += 1
+    end
+    return nothing
+end
+
+function Simulations.reset_simulation_state!(counts::CameraCounts)
+    counts.fast = counts.slow = 0
+    return nothing
+end
+
+fast = PeriodicSchedule(period_ns=500_000, phase_ns=500_000)
+slow = [CapturedModelTimestamp(ModelTimestamp(t), ModelDuration(20), i)
+    for (i, t) in enumerate((1_000_000, 1_999_900))]
+ops = (SimulationOperation(:fast, :finish, fast),
+    SimulationOperation(:slow, :finish, slow; after=(:fast,)))
+sim = prepare_simulation(CameraCounts(0, 0), ops; horizon=ModelTimestamp(2_000_000))
+run_until!(sim, ModelTimestamp(1_000_000))
+@assert (sim.owner.fast, sim.owner.slow) == (2, 1)
+@assert next_event_time(sim) == ModelTimestamp(1_500_000)
+reset_simulation!(sim)
+~~~
+
+Each `SimulationEvent` supplies `timestamp`, `phase`, `operation`, declaration
+`index`, one-based `occurrence` and `capture`. Periodic events have
+`capture === nothing`. Each recorded source gets a private
+`PreparedCapturedModelTimeDriver`. Read its original provenance and optional
+uncertainty through `model_time_provenance(event.capture)` and
+`model_time_uncertainty(event.capture)`. Align clocks before preparation.
+
+Preparation validates all declared dependencies. At each timestamp, run the
+earliest declared eligible operation in each phase. Only predecessors due
+at that timestamp can block it. If A, B, C are declared in that order and
+A follows C, a tie between A and B alone runs A then B. When all three
+coincide the order is B, C, A. Use `after` to name predecessors and `writes` to declare
+exclusive resources. Unknown predecessors, backward dependencies, cycles and
+multiple declared writers are rejected. The application must check aliasing,
+shutter overlap and capacity for delayed products. The coordinator cannot
+infer these from callbacks.
+
+| Phase | Typical owner action |
+| --- | --- |
+| `:finish` | Close shutters using the preceding interval. |
+| `:deliver` | Stage frames ready for the controller. |
+| `:decide` | Retire due acquisitions or expire missing inputs. |
+| `:apply` | Release and adopt effective commands. |
+| `:start` | Open new shutters and advance due source samples. |
+
+The optional `Simulations.finish_boundary!(owner, timestamp, final)` hook
+runs once after all actions, including at the origin and horizon. Use it to
+flush held rates before recomputing optical products. At the horizon `final`
+is true and `:start` is skipped. `step_event!` publishes one complete
+timestamp. `run_until!` includes its stop and leaves the next event pending.
+`simulation_time` starts at `nothing` and `next_event_time` returns `nothing`
+at exhaustion.
+
+Use `ScheduleLimits(entries=..., bytes=...)` to bound the retained schedule.
+`schedule_summary(sim)` reports entry count, cycle length in nanoseconds
+(zero for finite expansion), horizon, operation count and payload bytes.
+Payload includes operation records, occurrence counters, entries, captures,
+dependency pairs, due flags and finite boundary timestamps. Budget application
+products, temporary builders, object headers and private numerical storage separately. A cycle
+that overflows or exceeds capacity falls back to finite expansion. An
+oversized finite schedule fails preparation.
+
+On error, `SimulationError` carries the original `cause` and a `failure` record.
+Inspect `simulation_failure(sim)` for the timestamp, phase, operation, index
+and occurrence. A boundary hook can throw a `SimulationError` carrying
+the current timestamp, phase `:boundary`, index zero, and its own scientific
+operation and exposure or graph ordinal. Generic hook failures use occurrence
+zero. The last completed time remains valid. Owner state may be
+partially mutated. Discard borrowed products and call `reset_simulation!`
+before reuse. A failed reset keeps the run stopped.
+
+### Independent CPU trajectories
+
+For a parameter sweep, prepare a vector of runs with the same owner type.
+Call `run_until!(runs, stop; workers=2)` with at least two Julia threads
+in the default pool. One task handles each lane of the batch. The returned
+timestamps follow input order. All workers join before a failure is reported.
+Check individual failures and completed times before resuming a partial batch.
+
+Give each case its own scientific state, buffers and FFT workspaces. Seed by
+case identity. The scheduler checks owner identity and stop ranges up front.
+It cannot detect shared buffers inside different owners. Preparation and
+batch dispatch can allocate. Each trajectory retains its serial hot path.
+
+Use one level of parallelism at a time. Choose independent cases, concurrent
+graph branches within a case, or threaded numerical libraries. Owners using
+branch teams must implement `Simulations.simulation_workers(owner)` to report
+their worker count including the caller. The default is one. A parallel
+batch rejects nested teams and multithreaded FFTW or BLAS before dispatch.
+Set FFTW threads before preparation. Scheduling never changes library counts.
+
+See the [closed loop and two-camera examples](../examples/integrations/multirate/)
+for physical shutter integration and replay. The [AMDGPU example](../examples/integrations/multirate/README.md#synchronous-amdgpu-plant)
+keeps scheduling and feedback on the host. The owner waits for each graph
+and any external device writes before another owner uses the product.
+
 ## Backend And Parallel Execution
 
 A prepared graph has one exact compute target. Core does not insert transfers or
@@ -822,10 +983,9 @@ fall back to the CPU. CUDA and AMDGPU arrays are supported by graph nodes whose
 underlying algorithms support those backends. Host/device exchange belongs at
 an explicit boundary such as `PreparedGraphHILBoundary`.
 
-The graph executor is deliberately serial and single-writer. Parallelism should
-be coarse grained across independent sources, time steps, or parameter sweeps.
-Avoid nesting graph parallelism inside backend or BLAS parallelism. Deterministic
-runs should keep thread counts at one.
+Each prepared graph has one submitting caller. The default host path is
+serial. Use coarse independent branches or separate trajectories to share
+CPU work. Keep all thread counts at one for strict deterministic replay.
 
 ## Validation And Performance Evidence
 
