@@ -374,6 +374,27 @@ prove zero thermal change; other solves are rejected. System operands remain
 metadata and do not turn automatic surface footprints into apertures. Inspection
 does not run a ray trace. Configuration numbers belong to the authored recipe.
 
+To inventory possible internal reflections, use the active surface IDs from
+the branch recipe. Set the propagation sign immediately before the first
+selected surface. Each mirror in the range reverses it.
+
+```julia
+branch = only(Optics.Zemax.inspect(path; configurations=[1])["configurations"])
+rows = Optics.Zemax.ghost_candidates(branch; first_surface=1, last_surface=12,
+    initial_direction=1)
+plates = filter(r -> r.status == :plate, rows)
+```
+
+Each `Optics.Zemax.GhostCandidate` records the front and back IDs, glass,
+direction-corrected thickness in metres and raw coating records. Only
+`:plate` identifies planar standard faces bounding one isolated glass interval
+in local coordinates. Check incidence, clear apertures and surface treatments
+yourself. Empty coating records mean unknown response. Keep repeated passes
+separate and identify shared physical components before combining fields.
+Review `:coordinate_break`, `:surface_type`, `:curved`, `:compound`, `:mirror`,
+`:separation`, `:placeholder` and `:truncated` rows separately. The inventory
+does not trace rays or find ghosts between separate elements.
+
 For a subsystem inside a larger simulation, use
 `Optics.Zemax.prepare_component(root, recipe, branch; settings, diameter_m, frozen=false)`.
 It returns native PROPER `config`, reduced-angle `diagnostics` matrices at the

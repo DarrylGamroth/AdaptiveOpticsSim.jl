@@ -768,3 +768,76 @@ end
         @test read(output, String) == "preserve aliased outputs"
     end
 end
+
+@testset "Local ghost candidates in a folded prescription" begin
+    mktempdir() do dir
+        path = utf16_fixture(joinpath(dir, "plates.ZMX"), """
+            UNIT MM
+            SURF 0
+              TYPE STANDARD
+            SURF 1
+              GLAS MIRROR
+            SURF 2
+              GLAS SLAB
+              COAT A
+              DISZ 2
+            SURF 3
+              GLAS IGNORED
+            SURF 4
+              GLAS VACUUM
+              COAT B
+            SURF 5
+              GLAS SECOND
+              DISZ -1
+            SURF 6
+              TYPE COORDBRK
+            SURF 7
+              TYPE STANDARD
+            SURF 8
+              GLAS LENS
+              DISZ -1
+              CURV 0.01
+            SURF 9
+              TYPE STANDARD
+            SURF 10
+              GLAS FLINT
+              DISZ -2
+            SURF 11
+              GLAS CROWN
+              DISZ -1
+            SURF 12
+              TYPE STANDARD
+            MNUM 1 1
+            IGNM 3 1 1 0 3
+            THIC 2 1 -4 0 0
+            """)
+        branch = only(Z.inspect(path)["configurations"])
+        scan(a, b; sign=1) = Z.ghost_candidates(branch; first_surface=a,
+            last_surface=b, initial_direction=sign)
+        rows = scan(0, 12)
+        @test getfield.(rows, :front) == [2, 5, 8, 10, 11]
+        @test getfield.(rows, :status) ==
+            [:plate, :coordinate_break, :curved, :compound, :compound]
+        @test rows[1].back == 4
+        @test rows[1].glass == "SLAB"
+        @test rows[1].thickness_m == 0.004
+        @test rows[1].coatings == ("COAT A", "COAT B")
+        @test rows[2].back == 7
+        @test only(scan(2, 4; sign=-1)) == first(rows)
+        @test only(scan(2, 4)).status == :separation
+        @test only(scan(11, 12; sign=-1)).status == :compound
+        cut = only(scan(1, 2))
+        @test cut.status == :truncated && isnothing(cut.back)
+        @test_throws ArgumentError scan(3, 12)
+        @test_throws ArgumentError scan(4, 2)
+        @test_throws ArgumentError scan(1, 12; sign=0)
+        for (record, status) in (("TYPE TILTSURF", :surface_type), ("GLAS MIRROR", :mirror))
+            other = deepcopy(branch)
+            face = only(filter(s -> s["id"] == 4, other["active_surfaces"]))
+            key, value = split(record)
+            face[key == "TYPE" ? "type" : "glass_after"] = String(value)
+            candidate = only(Z.ghost_candidates(other; first_surface=1, last_surface=4))
+            @test candidate.status == status
+        end
+    end
+end
