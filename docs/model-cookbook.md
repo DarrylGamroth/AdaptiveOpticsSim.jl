@@ -93,6 +93,46 @@ echo_ratio = rear.r * front.r * cispi(2 * delay.phase_m / λ)
 When supplying envelopes to a spectral cube, omit the `cispi` factor and
 pass the corresponding phase and group lengths in the delay matrices.
 
+### Trace internal reflections
+
+With a source checkout, propagate a monochromatic field through a 2 mm
+glass plate. Split the substrate at an ideal phase screen to count repeated
+visits. The first echo sees that screen three times. Use the same technique
+for an unfolded mirror with a calibrated OPD map.
+
+```julia
+using AdaptiveOpticsSim
+using AdaptiveOpticsSim.Optics
+
+λ = 1.55e-6
+u = ones(ComplexF64, 64, 64)
+meta = OpticalPlaneMetadata(PupilPlane(), u; coordinate_domain=MetricCoordinates(),
+    sampling=(25e-6, 25e-6), spectral=MonochromaticChannel(λ))
+opd = zeros(size(u))
+faces = (Optics.OpticalInterface(), Optics.OpticalInterface(ideal=true, opd_m=opd),
+    Optics.OpticalInterface())
+half_plate = Optics.OpticalLayer(1.5, 1e-3)
+model = Optics.prepare_ghost_paths(ElectricField(meta, u), faces,
+    (half_plate, half_plate); max_bounces=4)
+opd[30:35, 30:35] .= 1e-8
+image = Optics.propagate_ghost_paths!(model)
+
+paths = model.plan.ledger
+@assert paths[2].bounces == [3, 1]
+@assert paths[2].phase_m ≈ 0.006
+@assert paths[2].passes == [3, 3]
+delay = reshape([path.phase_m for path in paths], 1, :)
+cube = Optics.prepare_spectral_cube(model.envelopes, [λ], [λ], delay)
+@assert Optics.synthesize_spectral_cube!(cube)[:, :, 1] ≈ image
+```
+
+Change `u` or `opd` in place and propagate again. Copy any product you need
+to keep. To model a wedge, set `tilt_rad=(α, 0)` on one face. For a tilted
+parallel plate give both faces the same slope and place the screen at its
+physical location. Add a gap and a final ideal surface for a detector at
+finite distance. Check the [sampling and search limits](api-reference.md#internal-reflections)
+before drawing conclusions about contrast.
+
 ### Resolve interference by wavelength
 
 Run this example with the source checkout. The second path carries half

@@ -184,6 +184,52 @@ The [coated plate example](model-cookbook.md#calculate-a-plate-round-trip)
 assumes normal incidence and transparent isotropic media. Polarization,
 absorption, oblique incidence and surface scatter require other models.
 
+### Internal reflections
+
+`Optics.prepare_ghost_paths(input, faces, gaps; max_bounces=2, min_power=0,
+max_visits=100_000, max_paths=4096, output_size)` binds a monochromatic CPU
+`ElectricField` and live OPD matrices. `Optics.propagate_ghost_paths!(model)`
+overwrites `model.envelopes` and returns `model.image`, the coherent intensity
+at the final interface. See [the plate example](model-cookbook.md#trace-internal-reflections).
+
+- Supply one `Optics.OpticalLayer` between successive `Optics.OpticalInterface`
+  entries. Exterior indices are unity. A cemented glass pair shares one
+  interface. Include a separate cement layer when its thickness matters.
+- List films in physical entrance-to-exit order. Supply `aperture` and
+  `pattern` as amplitude maps in [0,1]. A fraction p of a patterned sample
+  sees the coating and the rest sees `blocked_reflection`. The amplitudes
+  add coherently. The aperture multiplies both ports on every visit.
+  Preparation freezes geometry, materials, coatings and these maps.
+  A live `opd_m` supplies the realized OPD once per encounter in either
+  direction, with the same real precision as the field.
+- Positive surface height points downstream. With height h, transmission
+  adds (n_left − n_right)h in either direction and reflection adds ±2n_in h
+  for forward and reverse incidence respectively. The surface model uses
+  paraxial sag and small tilts with normal-incidence coating coefficients.
+- Use a centered square metric grid with equal pitches. Every traversal uses
+  positive reduced distance in unfolded coordinates. Pad for propagation
+  and displacement, resolve phase gradients and check convergence against
+  a wider and finer grid. The periodic kernel permits wraparound. Larger
+  `output_size` uses Fourier interpolation, conserves summed cell power and
+  keeps the physical width. `model.plan.output_pitch_m` gives the final pitch.
+- `model.plan.ledger` contains bounce indices, per-gap passes, power bounds
+  and excess phase and group lengths in metres. The envelopes include complex
+  coating gains. Supply their bulk delays separately to spectral synthesis.
+  Match paths by bounce list across wavelengths and check identical sampling.
+  Pruning or exact reflection zeros can change the set of retained paths.
+- `model.plan.search` reports visited candidates and discarded prefixes.
+  The direct beam is always present. The power test uses products of peak
+  squared amplitudes relative to incident power. The limits on visits and
+  retained paths stop preparation with an error. Increase the even bounce
+  order and lower the power cutoff until the observable converges. A small
+  path power can produce a much larger coherent intensity change.
+  Each path retains one output field. Shared prefixes reuse both FFTs and
+  storage, with one working field per active reflection depth.
+
+This diagnostic uses the Julia API. It needs an explicit sequential model
+and does not infer coatings, stops, folds or reflections from a Zemax file
+or change compiled model execution.
+
 ### Wavelength-resolved spectra
 
 Use `Optics.prepare_spectral_cube(envelopes, anchors_m, wavelengths_m,

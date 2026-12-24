@@ -1038,6 +1038,11 @@ propagation, coronagraph masks, or a model already written in PROPER style.
 
 ## Compiled Multi-Path Models
 
+For a new sequential prescription, the core [internal reflection
+example](model-cookbook.md#trace-internal-reflections) enumerates ghost paths
+and exposes their fields and delays on the CPU. A compiled model already
+specifies its paths, gains and phases. Do not add them again.
+
 The optional `compiled_optical_paths_f32` and `compiled_optical_paths_f64`
 factories execute a frozen multi-path Fresnel model. Load `Proper`, `YAML` and
 `FITSIO`; FITSIO remains a weak dependency. Model YAML binds every real or complex
