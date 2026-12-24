@@ -133,6 +133,47 @@ physical location. Add a gap and a final ideal surface for a detector at
 finite distance. Check the [sampling and search limits](api-reference.md#internal-reflections)
 before drawing conclusions about contrast.
 
+### Screen a plate for ghosts
+
+Start with [the active branch inventory](proper-integration-guide.md#sequential-zemax-preparation).
+Supply an incident `ElectricField` at the plate, catalog records keyed by
+glass name and a temperature in °C. This example deliberately asks what
+would happen with bare parallel faces at normal incidence. Review any named
+coatings separately. A missing coating record leaves the real response unknown.
+
+```julia
+using AdaptiveOpticsSim
+using AdaptiveOpticsSim.Optics
+
+function bare_plate_report(input, row, glasses, temperature_c)
+    row.status == :plate || throw(ArgumentError("review this geometry first"))
+    all(isempty, row.coatings) || throw(ArgumentError("review the named coatings"))
+    medium = Optics.SellmeierGlass(glasses[row.glass]; temperature_c)
+    gap = Optics.OpticalLayer(medium, row.thickness_m)
+    faces = (Optics.OpticalInterface(), Optics.OpticalInterface())
+    model = Optics.prepare_ghost_paths(input, faces, (gap,); max_bounces=2)
+    return Optics.ghost_path_metrics!(model)
+end
+```
+
+With unit exterior index and no stops, the first round trip has
+`relative_power` equal to R², where R = ((n − 1)/(n + 1))² is the power
+reflectance of one face. For n = 1.5 this gives 0.16% of the direct power.
+The coherent cross term can reach ±8% for perfectly overlapping fields.
+Read `report.paths` for each return and `report.fractional_change` for the
+total at the specified wavelength. Repeat with increasing bounce order.
+To estimate detector contamination, supply the actual coatings, beam,
+apertures, downstream optics and passband. A separate local calculation
+for each plate misses reflections between elements.
+
+For a bulk delay that dominates the coating phase, estimate the local
+wavelength interval between fringes as `λ^2 / abs(path.group_m)` for
+each nonzero excess group length. Use wavelengths and lengths in metres.
+Check the shortest fringe period, including path pairs with different
+delays. Resolve it with several samples per cycle and repeat with finer
+sampling until the band-integrated intensity converges. A grid that resolves
+a smooth filter curve can still miss interference fringes.
+
 ### Differentiate a plate model
 
 The first coefficient below varies glass thickness in steps of 100 nm. The

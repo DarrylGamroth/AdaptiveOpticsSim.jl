@@ -232,6 +232,18 @@ at the final interface. See [the plate example](model-cookbook.md#trace-internal
   path power can produce a much larger coherent intensity change.
   Each path retains one output field. Shared prefixes reuse both FFTs and
   storage, with one working field per active reflection depth.
+- `report = Optics.ghost_path_metrics!(model)` refreshes the envelopes and
+  image and allocates a snapshot with double-precision sums. `direct_power`
+  is the sum of squared direct amplitudes. Zero or nonfinite direct power
+  raises an error. Each row of `report.paths` has a ledger `index`, `phase_m`
+  and `group_m`. Divide the latter by the vacuum speed of light for the
+  excess bulk group delay in seconds. For direct field D and secondary G
+  including the bulk carrier, `relative_power` is ‖G‖²/‖D‖² and
+  `direct_interference` is 2 Re⟨D,G⟩/‖D‖². `max_direct_interference` replaces
+  the real part by the magnitude to allow an arbitrary constant phase.
+  `fractional_change` gives (‖D + ΣG‖² − ‖D‖²)/‖D‖² for the retained
+  monochromatic paths, including interference between secondaries. It can
+  be negative. Spectral or spatial averaging requires its own physical model.
 
 [Screen a resolved prescription](proper-integration-guide.md#sequential-zemax-preparation)
 for local plate candidates before building a physical model.
