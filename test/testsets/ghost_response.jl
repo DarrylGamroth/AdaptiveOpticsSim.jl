@@ -113,7 +113,7 @@ end
     for T in (Float32, Float64)
         u = Complex{T}[cispi((i + j) / n) for i in 1:n, j in 1:n]
         field = ghost_test_field(u, λ, 25e-6)
-        shapes = ntuple(3) do k
+        shapes = ntuple(5) do k
             T[6e-8 * cospi(2 * (i + k * j) / n) for i in 1:n, j in 1:n]
         end
         opd = T.(0.4 .* shapes[1] .+ λ / 9)
@@ -134,12 +134,14 @@ end
             w = T.(sin.(0.31 .* axes(reference, 1)))
             @test J' * w ≈ reference' * w rtol=tol
             y = similar(w)
-            for x in (T[1, -0.4, 0.7], T[0, 0.1, 0], zeros(T, 3), T[0, 0.2, -0.6])
+            # Check even and odd active counts, including nonadjacent pairs.
+            for x in (T[1, -0.4, 0.7, 0.2, 0.3], T[0, 0.1, 0, 0, 0], zeros(T, 5),
+                    T[0, 0.2, 0, 0, -0.6], T[1, -0.4, 0, 0.2, 0.3])
                 fill!(y, NaN)
                 fill!(first(J.workspace.fields), NaN)
                 @test mul!(y, J, x) ≈ reference * x rtol=tol
             end
-            @test ghost_response_heap(J, ones(T, 3), y, zeros(T, 3)) == 0
+            @test ghost_response_heap(J, ones(T, 5), y, zeros(T, 5)) == 0
         end
     end
 end
@@ -262,6 +264,25 @@ end
         seed = T.(column)
         @test J * T[1] ≈ column rtol=50eps(T)
         @test only(J' * seed) ≈ dot(column, Float64.(seed)) rtol=50eps(T)
+
+        # An upstream piston makes the incoming tangent nonzero. Apply
+        # the nominal transfer once even with zero or two thickness terms.
+        mixed = (Optics.GhostPerturbation(face=1, opd_m=λ / 8),
+            Optics.GhostPerturbation(gap=1, thickness_m=dz),
+            Optics.GhostPerturbation(gap=1, thickness_m=-dz / 4))
+        M = Optics.prepare_ghost_response(field, faces, gaps, mixed; intensity=false)
+        phase = vec(im .* expected)
+        wave = vcat(real.(phase), imag.(phase))
+        rates = [π / 4, rate * dz, -rate * dz / 4]
+        y = similar(seed)
+        for x in (T[1, 0, 0], T[1, 0, 1], T[1, -1, 0.5])
+            fill!(M.workspace.output, NaN)
+            fill!(M.workspace.sum, NaN)
+            fill!(y, NaN)
+            @test mul!(y, M, x) ≈ dot(rates, x) .* wave rtol=50eps(T)
+        end
+        @test M' * seed ≈ dot(wave, seed) .* rates rtol=50eps(T)
+        @test ghost_response_heap(M, ones(T, 3), y, zeros(T, 3)) == 0
 
         # Detector gain alone has an empty optical traversal.
         gain = (Optics.GhostPerturbation(detector_gain=0.5),)
