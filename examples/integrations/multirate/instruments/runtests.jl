@@ -91,26 +91,36 @@ function control!(rtc, scheduled, i)
     @assert all(values(decision.availability))
 end
 
-function trajectory!(plant, spec, port, scheduled; frames=12)
+function prepare_loop(plant, spec, port, scheduled)
     rtc = prepare_rtc(spec)
     owner = scheduled ? FG.prepare_scheduled_inputs(rtc.graph; buffer_depth=2) : nothing
     command = graph_input(plant, :pdm_command)
     @assert size(command) == size(rtc.outputs.demanded) == (277,)
     fill!(command, 0)
+    return (; plant, spec, port, rtc, owner, command)
+end
+
+function exposure!(loop, i)
+    (; plant, spec, port, rtc, owner, command) = loop
+    step_graph!(plant)
+    @assert graph_step_sequence(plant) == i
+    pixels = graph_output(plant, port)
+    @assert size(pixels) == spec.detector
+    # The instrument arrays and controller share the row and column axes.
+    rtc.inputs.raw .= round.(UInt16, pixels)
+    control!(rtc, owner, i)
+    @assert all(isfinite, rtc.outputs.demanded)
+    @assert maximum(abs, rtc.outputs.demanded) <= 0.8f0
+    copyto!(rtc.inputs[FEEDBACK], rtc.outputs[RETURNED])
+    command .= spec.scale .* rtc.outputs.demanded
+    return (; raw=rtc.inputs.raw, command, feedback=rtc.inputs[FEEDBACK],
+        pupil=graph_output(plant, :pupil_opd))
+end
+
+function trajectory!(plant, spec, port, scheduled; frames=12)
+    loop = prepare_loop(plant, spec, port, scheduled)
     return map(1:frames) do i
-        step_graph!(plant)
-        @assert graph_step_sequence(plant) == i
-        pixels = graph_output(plant, port)
-        @assert size(pixels) == spec.detector
-        # The instrument arrays and controller share the row and column axes.
-        rtc.inputs.raw .= round.(UInt16, pixels)
-        control!(rtc, owner, i)
-        @assert all(isfinite, rtc.outputs.demanded)
-        @assert maximum(abs, rtc.outputs.demanded) <= 0.8f0
-        copyto!(rtc.inputs[FEEDBACK], rtc.outputs[RETURNED])
-        command .= spec.scale .* rtc.outputs.demanded
-        return (; raw=copy(rtc.inputs.raw), command=copy(command),
-            feedback=copy(rtc.inputs[FEEDBACK]), pupil=copy(graph_output(plant, :pupil_opd)))
+        map(copy, exposure!(loop, i))
     end
 end
 

@@ -1,0 +1,16 @@
+peak command in nm 124.6605307869686
+fresh 1
+peak command in nm 124.6605307869686
+rate first difference frame 1 changed 2078 max 0.015625 relative 7.455868017921959e-8
+all products equal false
+fresh 2
+peak command in nm 135.78969060290547
+mirror first difference frame 141 changed 180854 max 4.589395530274487e-11 relative 7.570875108041789e-5
+pupil first difference frame 141 changed 180745 max 4.590106073010247e-11 relative 2.4965136998874307e-5
+rate first difference frame 1 changed 1985 max 0.015625 relative 7.3083953640604e-8
+raw first difference frame 140 changed 13 max 16.0 relative 0.011570767874810803
+command first difference frame 140 changed 277 max 1.7116441597408993e-10 relative 0.0009731942238491491
+all products equal false
+restored
+peak command in nm 124.6605307869686
+all products equal true

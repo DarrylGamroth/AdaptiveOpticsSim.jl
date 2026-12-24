@@ -294,6 +294,68 @@ feedback. Each returned physical command affects the next exposure.
 The checks run on private CPU arrays without starting a PipeWire service
 or connecting to hardware.
 
+### REVOLT closed-loop CPU benchmark
+
+Use the instrument checkout and environment above. Run the
+[benchmark](instruments/benchmark.jl) twice in separate processes on
+the same four available physical cores. Each command creates its own
+output directory. Run these commands sequentially from the AOS root.
+
+```sh
+p=examples/integrations/multirate/instruments
+instruments=../adaptive-optics-simulations
+results=$(mktemp -d)
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+run_revolt() {
+    taskset --cpu-list 2,4,6,8 julia --startup-file=no --project="$p" \
+        --threads=4,0 --gcthreads=1 "$p/benchmark.jl" "$instruments" "$@"
+}
+run_revolt "$results/forward"
+run_revolt "$results/reverse" --reverse
+```
+
+Each process runs Classic, then Copper. Trial 0 exercises each policy for
+12 frames after a direct serial reference. Trials 1 and 2 alternate policy
+order over 200 frames each. Every trial starts a fresh plant and controller.
+The harness writes a row only after all four products match the reference
+at every exposure. Use `instrument,trial,position,policy` to join the files.
+
+- `runs.csv` records elapsed time through library restoration. The
+  `select_ms` column covers the phase 5.4 profile or the complete phase 5.5
+  search. The `bind_ms` column includes the chosen plant, RTC graph,
+  FITS calibration bindings and scheduled input buffers.
+- `frames.csv` records consecutive exposure times including controller
+  processing, command staging and copying the four products.
+- `search.csv` records open-loop plant timings for each phase 5.5
+  candidate. Compare full closed-loop costs with `runs.csv`.
+
+The full search can change Copper's noisy closed-loop trajectory. A
+mismatch stops the process and leaves only validated rows in the CSVs.
+Keep the failing frame and order when reporting partial results.
+To compare graph workers alone on Copper, keep FFTW and BLAS at one
+thread and reuse the forward process's FFTW planning data in reverse.
+Use the function above with a fresh local path for the planning data.
+Check that both serial reference digests printed to stdout agree.
+
+```sh
+run_revolt "$results/forward-fixed" --copper-fixed-fft "$results/copper.fftw"
+run_revolt "$results/reverse-fixed" --copper-fixed-fft "$results/copper.fftw" --reverse
+```
+
+To investigate plan sensitivity separately, run the serial control in
+its own process. It compares up to two fresh plans with the first plan,
+then restores the first plan's FFTW wisdom. Fresh planning can choose
+the same decomposition. A difference is not guaranteed.
+
+```sh
+control=benchmarks/results/platform/2026-12-24-revolt-closed-loop/planning.jl
+taskset --cpu-list 2,4,6,8 julia --startup-file=no --project="$p" \
+    --threads=4,0 --gcthreads=1 "$control" "$instruments"
+```
+
+See the [results and review](../../../MULTIRATE_SIMULATION_DESIGN.md#phase-55-revolt-closed-loop-comparison)
+for the measurement boundaries and limitations.
+
 ### Other CPU checks
 
 Run the branch checks and collect interleaved trials on two physical cores.

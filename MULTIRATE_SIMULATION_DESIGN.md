@@ -16,7 +16,9 @@ adds opt-in ordering by measured remaining work.
 [Phase 5.5](#phase-55-cpu-resource-allocation) compares graph and
 numerical-library teams on a common CPU budget. The
 [full closed-loop comparison](#phase-55-full-closed-loop-comparison)
-includes the cost of tuning, preparation and reset. CUDA qualification
+includes the cost of tuning, preparation and reset. The
+[REVOLT comparison](#phase-55-revolt-closed-loop-comparison) measures
+the two calibrated instrument loops with fresh setup. CUDA qualification
 remains open until rtc is available.
 
 Give one Julia coordinator authority over model time for a single trajectory.
@@ -2028,3 +2030,246 @@ and checked 26 moving open-loop frames. These fixed-period tests
 exercise controller integration separately from the multi-rate benchmark.
 They establish neither controller convergence nor a performance ranking.
 They exclude transport, hardware and real-time deadline validation.
+
+## Phase 5.5 REVOLT closed-loop comparison
+
+**Question before measurement.** Does the phase 5.5 search recover its
+cost in 200 consecutive 2 ms exposures on four physical CPU cores?
+Only the atmosphere and mirror can run concurrently before the pupil
+sum. The sensor and detector follow in series. A wider FFTW team may
+shorten the 32-point Copper Pyramid step, but the search also repeats
+that expensive step on several disposable plants. Do not assume the
+Proper result transfers to either instrument.
+
+Compare phase 5.4 ranked execution with the five phase 5.5 candidates
+used for the preceding full-loop comparison. Charge all setup, including
+profiling or tuning, to each new trajectory. Inspect the first 12
+exposures separately. Require every scheduled acquisition to return a
+complete measurement at the model close, with exact agreement against
+direct serial execution for every detector word, pupil OPD, command
+and constraint return. Use two independent processes with the starting
+policy reversed and two alternating pairs per instrument after warmup.
+Recommend tuning at this duration only if median total time falls by at
+least 5% in each process. Report all pairs and review frame tails
+separately. This is an unpaced CPU simulation with sequential feedback.
+
+### REVOLT workload and timing boundaries
+
+The 2026-12-24 pull merged upstream `13f127ad` into `86764a70`, producing
+`7aeff683` on `main` in `~/workspaces/codex/AdaptiveOpticsSim.jl`.
+Upstream changed the Pyramid inverse transform strategy. Both policies
+used this same AOS 0.4.23 checkout. The two pre-existing untracked FFT
+and propagation result directories were unchanged. The adjacent instrument
+repository remained read-only at `83c846f2` on `main` with uncommitted
+work. The instrument and calibration digests from the
+[controller replay](#instrument-controller-replay) matched.
+
+The [benchmark](examples/integrations/multirate/instruments/benchmark.jl)
+uses the same exposure loop and calibrated feedback as the replay. Both
+instruments use the declared five-layer atmosphere with seed 1 and
+detector seed 0. Each frame steps atmosphere and mirror, composes pupil
+OPD, simulates the WFS and detector, converts the pixels to UInt16 and
+processes both scheduled controller inputs. It saves the returned
+constraint feedback and stages the 277 actuator commands in metres for
+the next exposure. The last command is available at the horizon. It
+would first affect exposure 201.
+
+The [run instructions](examples/integrations/multirate/README.md#revolt-closed-loop-cpu-benchmark)
+use CPUs 2, 4, 6 and 8 of the same Ryzen 7 6800H, within inherited
+affinity 0–15. Linux 6.12.117, one NUMA node, SMT enabled, powersave
+governor, no CPU isolation or IRQ pinning. Each dedicated Julia 1.13.5
+process had four default threads, no interactive threads, one GC thread,
+native FFTW workers and one OpenBLAS thread. No concurrent test or
+benchmark from this task ran during timing. Julia 1.10.14 LTS is outside
+the project's compatibility bounds. The optional project used the
+controller versions in MR-33 with FFTW.jl 1.10.0, FFTW_jll 3.3.12+0
+(FFTW library 3.3.11), OpenBLAS_jll 0.3.30+1, AOC 0.18.9,
+FITSIO 0.17.5 and YAML 0.4.18.
+
+Each process runs Classic then Copper. First compute an untimed 200-frame
+serial reference for the instrument. Trial 0 records 12 exposures per
+policy separately to capture first use and compilation. A starts
+with ranked execution, B with tuning. Reverse the order in trial 1 and
+restore it in trial 2. Each of these measured trials runs 200 uninterrupted
+exposures per policy with a new choice and new controller.
+
+1. Start the total timer before loading the production simulation with
+   `InstrumentConfiguration.prepare_system`. Include the serial plant
+   built by that API and copying its definition for independent owners.
+2. Phase 5.4 profiles the five plant nodes on a disposable graph for
+   three warmups and eleven samples and ranks two workers. Phase 5.5
+   advances the serial plant for 26 open-loop reference frames, then
+   calls `tune_graph_cpu` with graph worker × FFTW thread counts of
+   1 × 1, 2 × 1, 1 × 2, 1 × 4 and 2 × 2. The 1 GiB limit applies to
+   each prepared candidate's Julia storage. Include graph preparation,
+   profiling for the two ranked candidates, five warmups and 21 timed
+   steps per candidate with exact detector checks. Selection measures
+   plant steps only. The controller participates in the full comparison.
+3. Bind the chosen plant, load the RTC graph and its FITS calibrations,
+   enable closed feedback and prepare scheduled inputs. Run the loop
+   and restore library settings before stopping the total timer.
+   Frame intervals include validity checks, a clock read and four
+   product copies to preallocated history. They exclude the final
+   comparisons. Include any GC and specialization inside the interval.
+4. Outside timing, verify the source digests, allocate and pre-touch
+   history, collect before each run, compare every saved product with
+   the reference and write the CSVs. The reference and history are
+   separate from the graph storage limit. No service, device I/O,
+   transport, pacing, science camera or independent acquisition rate
+   is involved.
+
+The extra work is substantial even before the first closed exposure.
+Ranked profiling prepares one disposable plant and evaluates its nodes
+for 14 frames. Tuning prepares seven disposable plants, five for trials
+and two for profiling. It evaluates 26 serial reference frames, 130
+candidate frames and 28 frames of node profiling. Those 184 frames use
+the evolving atmosphere and detector with zero mirror command. The
+timings include preparation and validation costs, so multiplying the
+candidate median by the frame count cannot reproduce the selection cost.
+
+### REVOLT measurements with five candidates
+
+**The full search did not pay for itself on either instrument over
+400 ms. Copper also failed exact replay in process B.** The
+[A records](benchmarks/results/platform/2026-12-24-revolt-closed-loop/forward)
+and [partial B records](benchmarks/results/platform/2026-12-24-revolt-closed-loop/reverse)
+include only trajectories that passed the comparison. In B the first
+200-frame phase 5.5 Copper trajectory [failed at frame 140](benchmarks/results/platform/2026-12-24-revolt-closed-loop/reverse/failure.txt).
+The harness stopped before writing that row and did not run the
+second Copper pair. Paired statistics exclude the unpaired B ranked
+result. The original instrument tests also passed all 14 assertions
+in a separate regression run after the pull.
+
+Times below are elapsed seconds per fresh 400 ms trajectory after the
+12-frame trial. Each column has its own median of four observations for
+Classic and two for Copper.
+Selection includes the ranked profile in 5.4 and the whole search in
+5.5. Binding includes live plant preparation and calibrated controller
+setup. Total also includes scope transitions and remaining compilation.
+
+| Instrument | Phase | Load | Selection | Binding | 200 exposures | Total |
+|---|---|---:|---:|---:|---:|---:|
+| Classic | 5.4 | 0.834 | 0.978 | 0.993 | 2.120 | 4.931 |
+| Classic | 5.5 | 0.837 | 7.991 | 0.915 | 2.089 | 11.837 |
+| Copper A | 5.4 | 0.819 | 3.184 | 0.837 | 31.587 | 36.427 |
+| Copper A | 5.5 | 0.820 | 34.514 | 1.013 | 24.258 | 60.604 |
+
+Each total gives elapsed seconds for 5.4 / 5.5. The team columns show the
+5.5 graph workers × FFTW threads. Phase 5.4 always uses 2 × 1.
+
+| Pair | Classic total | Team | Copper total | Team |
+|---|---:|---:|---:|---:|
+| A1 | 4.895 / 11.843 | 1 × 4 | 35.980 / 60.513 | 1 × 4 |
+| A2 | 4.909 / 11.682 | 1 × 4 | 36.874 / 60.696 | 1 × 4 |
+| B1 | 4.953 / 12.271 | 1 × 4 | 38.639 / mismatch | Unrecorded |
+| B2 | 4.964 / 11.831 | 2 × 1 | Stopped | — |
+
+Trial 0 is first use of each policy after the serial reference and
+imports. For Classic the first policy took 14.20 s in A (5.4) and
+25.29 s in B (5.5). For Copper the first policy took 13.15 and
+51.95 s respectively after Classic. These include specialization,
+share code with preceding tests and do not measure process startup.
+
+### Copper replay investigation
+
+The 12-frame pilot matched serial execution with one, two and four
+FFTW threads. Over 200 frames the two original Copper serial references had
+different peak absolute commands, 135.790 nm OPD in A and 124.661 nm
+in B. Within B, ranked execution matched the serial reference. The
+selected run passed the 26 open-loop checks and diverged in closed
+loop. The original failure did not retain the chosen team or individual
+product differences. The harness now reports both on mismatch.
+
+A separate [serial control](benchmarks/results/platform/2026-12-24-revolt-closed-loop/planning.jl)
+kept the same inputs, one FFTW and one BLAS thread and direct controller
+processing throughout. It cleared process-local FFTW wisdom before each
+fresh preparation. Repeated Pyramid transforms use measured planning.
+The [trace](benchmarks/results/platform/2026-12-24-revolt-closed-loop/planning.txt) shows the following.
+
+- The first replan changed the first photon-rate image by 7.46 × 10⁻⁸
+  in relative L² norm. All raw detector words and commands still agreed.
+- The second replan changed the first photon-rate image by 7.31 × 10⁻⁸.
+  At frame 140, 13 detector words changed by up to 16 counts and all 277
+  command values changed by up to 0.1712 nm OPD. The first mirror and
+  pupil differences followed at frame 141. Atmosphere OPD and constraint
+  returns agreed throughout. The two peak commands matched those of B
+  and A respectively.
+- Restoring the initial FFTW wisdom recovered all seven products at
+  every frame. Replanning alone can reproduce the discrepancy. This
+  isolates a numerical sensitivity in the serial loop. The original
+  failed run's FFT plans were not saved, so its exact decomposition
+  remains unknown.
+
+### Copper with fixed FFT planning
+
+For a separate comparison, keep the same 200-frame exposure contract,
+affinity and four Julia threads. Hold FFTW and BLAS at one thread as
+in the original instrument replay. Compare ranked phase 5.4 with
+`tune_graph_cpu` over serial and two ranked workers. Phase 5.5 still
+pays for its serial reference, profile and both candidates (92 frames
+of work). The [forward process](benchmarks/results/platform/2026-12-24-revolt-closed-loop/forward-fixed)
+exports FFTW wisdom after the untimed serial reference. The
+[reverse process](benchmarks/results/platform/2026-12-24-revolt-closed-loop/reverse-fixed)
+imports it before preparing its own reference. The two serial histories
+of raw pixels, commands, constraint returns and pupil OPDs had identical
+SHA-256 digests (`942fb82b82aa5f2231705755891851b38171d215706a93cf4d3891772750bce0`).
+These results are separate from the original search.
+
+Both policies matched every product for all 200 exposures in all four
+pairs. Median elapsed time rose from 36.706 to 51.881 s (+41.3%).
+Profiling took 3.034 s against 17.424 s for the restricted search.
+Execution alone took 32.034 and 32.371 s respectively.
+
+| Fixed FFT pair | Total seconds 5.4 / 5.5 | 5.5 graph workers |
+|---|---:|---:|
+| A1 | 36.846 / 51.902 | 2 |
+| A2 | 36.566 / 51.860 | 1 |
+| B1 | 36.397 / 51.222 | 2 |
+| B2 | 37.025 / 52.942 | 1 |
+
+### REVOLT results review
+
+Elapsed milliseconds per frame below include the full feedback path
+and telemetry copies. Pool only complete 200-frame pairs. Each cell
+gives median / nearest-rank p95 / maximum. The last column gives
+the median sum of the first 12 frame intervals per trajectory, 5.4 /
+5.5. Those sums exclude setup. The frame samples share plant state and
+provide descriptive tails only.
+
+| Instrument and search | Frames per policy | Phase 5.4 | Phase 5.5 | First 12 (ms) |
+|---|---:|---:|---:|---:|
+| Classic, five candidates | 800 | 10.57 / 11.02 / 11.78 | 10.38 / 11.06 / 11.89 | 126 / 125 |
+| Copper A, five candidates | 400 | 158.31 / 161.25 / 173.92 | 120.60 / 126.71 / 143.44 | 1,903 / 1,453 |
+| Copper, fixed FFT | 800 | 160.16 / 162.30 / 173.05 | 161.38 / 167.45 / 182.09 | 1,918 / 1,940 |
+
+Median cumulative Julia allocations during selection rose from 0.410
+to 2.883 GB for Classic and from 0.421 to 2.946 GB for Copper A.
+The restricted Copper search allocated 1.265 GB. The largest candidate
+retained 415.2 MB. Peak process RSS reached 3.42 GB across all owners,
+compilation and reference histories. These measures have different
+scopes. Every paired 200-frame execution logged zero GC time. Execution
+allocated 44,800 bytes per trajectory except for three phase 5.5 runs
+with further compilation (about 6.76 MB each). Total timers include
+setup GC. The frame clock starts inside the execution call, so dispatch
+and compilation before frame 1 can make execution longer than the
+sum of the frame intervals.
+
+- **MR-34 · keep ranked execution for fresh Classic runs.** Phase 5.5
+  cost 2.40 times as much overall. Its execution median fell 2.0% in A
+  and rose 0.3% in B. It chose four FFTW threads three times and the
+  ranked two-worker team once. No consistent execution gain offsets
+  the extra preparation.
+- **MR-35 · Copper needs a replay check after tuning.** The two valid
+  five-candidate pairs both chose four FFTW threads. Execution fell
+  23.2% but total time rose 66.4%. A 26-frame detector check missed the
+  longer feedback divergence. Keep the one-thread FFT plan fixed for
+  strict replay. Validate the complete seeded feedback history before
+  reusing any alternative plan. The restricted search also missed the
+  5% gate in both processes.
+- **MR-36 · no general break-even claim.** At the observed Copper A
+  rates, an extra 31.5 s of setup divided by a 36.6 ms saving per
+  exposure suggests about 860 exposures (1.72 s of model time). That
+  extrapolation assumes constant costs and successful replay. Neither
+  was verified over that horizon. Retain current defaults and use phase
+  5.4 for these 400 ms runs. These measurements establish no hardware
+  deadline, convergence or transport result. CUDA remains deferred to rtc.
