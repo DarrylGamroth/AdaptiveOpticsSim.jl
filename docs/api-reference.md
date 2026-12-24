@@ -233,7 +233,7 @@ or change compiled model execution.
 ### Ghost response
 
 `Optics.prepare_ghost_response(input, faces, gaps, modes; intensity=true,
-kwargs...)` prepares a real linear operator at a frozen operating point.
+max_checkpoint_bytes=64 * 1024^2, kwargs...)` prepares a real linear operator at a frozen operating point.
 It accepts the same search and sampling options as `prepare_ghost_paths`.
 `J.plan.reference` gives the complex field relative to the direct carrier.
 `mul!(y, J, x)` predicts the change for real coefficient increments x.
@@ -258,9 +258,18 @@ After updating parameters, prepare a fresh response. Evaluate each wavelength
 at the same physical parameters and check retained path IDs. Recompute
 derivatives of any parameter-dependent spectral visibility separately.
 
-The operator replays active columns, retaining one field and tangent per
-active reflection depth. Its adjoint contracts each column immediately.
-Time scales with mode count and calibration includes sampled direction maps.
+By default the operator saves the native fields needed at active surface
+visits, the spectrum after each varied gap and the exit field on paths with
+variable excess delay. One tangent or reverse traversal then serves all
+coefficients. The number of FFTs per traversal is independent of mode count.
+Projection onto sampled direction maps still scales with the number of modes.
+
+`max_checkpoint_bytes` limits the combined payload of these saved planes
+(default 64 MiB per response). It excludes direction maps, the reference,
+metadata, plans and workspace. If the planes exceed the limit, the operator
+recomputes one response column at a time with one field and tangent per
+active reflection depth. Set the limit to zero to force recomputation.
+Both strategies use the same fixed path selection and real inner product.
 Use one operator per concurrent caller. Pass it to
 `Calibration.prepare_projected_reconstruction` with a trial basis and
 `block_size=1` for fitting with AdaptiveOpticsCalibration. Supply variances,

@@ -161,6 +161,9 @@ gradient = J' * weights
 ```
 
 Use `mul!` with independent output storage in repeated calculations.
+To limit memory on deep trees, pass `max_checkpoint_bytes=8 * 1024^2` to
+`prepare_ghost_response` for an 8 MiB budget on saved intermediate fields.
+Use zero to recompute each column. The same `J' * weights` call works for both.
 [Response conventions](api-reference.md#ghost-response) describe the
 supported perturbations and when to recompute the linearization.
 

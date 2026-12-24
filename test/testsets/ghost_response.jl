@@ -174,3 +174,50 @@ end
     @test iszero(dark * ones(2))
     @test iszero(dark' * ones(n^2))
 end
+
+@testset "Reverse traversal of multiple branching surfaces" begin
+    # Lossy surfaces and a zero gap rule out reconstructing primal fields
+    # by dividing by a mask. Even-grid interpolation has a complex kernel.
+    n = 10
+    for T in (Float32, Float64), intensity in (true, false)
+        u = Complex{T}[cispi(0.04i * j) for i in 1:n, j in 1:n]
+        field = ghost_test_field(u, 1.13e-6, 42e-6)
+        screen = T[7e-8cospi(0.4i - 0.2j) for i in 1:n, j in 1:n]
+        mask = T[i > 2 && j > 1 ? 0.8 : 0 for i in 1:n, j in 1:n]
+        face = Optics.OpticalInterface()
+        faces = (face, Optics.OpticalInterface(opd_m=screen, aperture=mask), face, face)
+        gaps = (Optics.OpticalLayer(1.5, 0.001), Optics.OpticalLayer(1, 0),
+            Optics.OpticalLayer(1.45, 0.002))
+        modes = (Optics.GhostPerturbation(face=2, opd_m=screen, gap=3, thickness_m=4e-8,
+                input_shift_m=(5e-6, -2e-6), detector_gain=intensity ? 0.2 : 0),
+            Optics.GhostPerturbation(face=2, reflection_gain=0.3im, tilt_rad=(0, 2e-5)),
+            Optics.GhostPerturbation(gap=2, thickness_m=2e-7),
+            Optics.GhostPerturbation(face=4, opd_m=3e-8, gap=3, thickness_m=-1e-7))
+        build(limit) = Optics.prepare_ghost_response(field, faces, gaps, modes;
+            intensity, output_size=13, max_bounces=4, max_checkpoint_bytes=limit)
+        J = build(64 * 1024^2)
+        @test length(J.plan.paths.ledger) == 38
+        @test !isnothing(J.plan.checkpoints)
+        bytes = sum(c -> count(!isnothing, (c.source, c.spectrum, c.exit)),
+            J.plan.checkpoints) * sizeof(u)
+        @test !isnothing(build(bytes).plan.checkpoints)
+        @test isnothing(build(bytes - 1).plan.checkpoints)
+        @test_throws ArgumentError build(-1)
+        columns = build(0)
+        @test isnothing(columns.plan.checkpoints)
+        @test columns.plan.reference == J.plan.reference
+        x = T[0.5, 0.1, -0.3, 0.7]
+        w = T.(sin.((1:size(J, 1)) .* 0.37))
+        tol = T === Float32 ? 8e-5 : 2e-12
+        expected = columns' * w
+        gradient = fill(T(NaN), length(x))
+        for slot in J.workspace.tangents
+            fill!(slot, NaN)
+        end
+        @test mul!(gradient, J', w) ≈ expected rtol=tol
+        @test J * x ≈ columns * x rtol=tol
+        @test iszero(mul!(gradient, J', zero(w)))
+        @test mul!(gradient, J', w) ≈ expected rtol=tol
+        @test ghost_response_heap(J, x, similar(w), gradient) == 0
+    end
+end
