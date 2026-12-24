@@ -91,6 +91,7 @@ The sensor generates two defocused propagated photon-rate maps and exports them
 as a configurable detector-facing readout. Signal estimation belongs to the RTC.
 """
 abstract type AbstractCurvatureReadoutModel end
+"""Read the two defocused Curvature images as a single packed frame."""
 struct CurvatureFrameReadout <: AbstractCurvatureReadoutModel end
 
 """

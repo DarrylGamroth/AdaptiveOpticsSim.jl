@@ -140,6 +140,7 @@ struct PreparedMicrolensPropagation{
     workspace::W
 end
 
+"""Return the existing propagation plan for a prepared microlens array."""
 @inline microlens_propagation_plan(
     prepared::PreparedMicrolensPropagation) = prepared.plan
 @inline microlens_propagation_workspace(

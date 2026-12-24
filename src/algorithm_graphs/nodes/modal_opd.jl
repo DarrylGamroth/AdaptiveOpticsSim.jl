@@ -1,5 +1,6 @@
 import ..Calibration: _combine_basis_async!
 
+"""Expand modal coefficients into a sampled optical path difference map."""
 struct ModalOPDExpansionNode{T<:AbstractFloat} end
 
 """Construction and graph-rebuild values for one modal OPD expansion node."""

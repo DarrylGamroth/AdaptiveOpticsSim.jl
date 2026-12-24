@@ -1,13 +1,21 @@
 # Array-backend, compute-device, FFT, and kernel-execution implementation.
 abstract type AbstractExecutionStyle end
 
+"""
+Base type for array backend selectors. A selector describes a family of arrays, not a
+particular device.
+"""
 abstract type AbstractArrayBackend end
 abstract type AbstractGPUBackendTag end
 abstract type AbstractGPUPrecisionPolicy end
 
+"""Select host arrays and CPU execution."""
 struct CPUBackend <: AbstractArrayBackend end
+"""Select CUDA array operations. Load CUDA.jl to activate the extension."""
 struct CUDABackend <: AbstractArrayBackend end
+"""Select Metal array operations for supported kernels through Metal.jl."""
 struct MetalBackend <: AbstractArrayBackend end
+"""Select AMDGPU array operations. Load AMDGPU.jl to activate the extension."""
 struct AMDGPUBackend <: AbstractArrayBackend end
 
 struct CUDABackendTag <: AbstractGPUBackendTag end
@@ -120,6 +128,10 @@ _resolve_backend_selector(backend::Type{<:AbstractArray}) = array_backend_select
 _resolve_array_backend(backend::AbstractArrayBackend) = array_backend_type(backend)
 _resolve_array_backend(backend::Type{<:AbstractArray}) = backend
 
+"""
+Return the array backend selector of a supported array or simulation object. Use
+`compute_device` when device identity also matters.
+"""
 backend(backend::AbstractArrayBackend) = backend
 backend(A::AbstractArray) = array_backend_selector(typeof(A))
 backend(::_HostFixedSizeArray) = CPUBackend()
@@ -199,6 +211,10 @@ struct AcceleratorComputeDevice{
     end
 end
 
+"""
+Return the execution device associated with storage or a prepared graph. This query
+does not copy data.
+"""
 @inline compute_device(storage::AbstractArray) =
     compute_device(execution_style(storage), storage)
 @inline compute_device(::_HostFixedSizeArray) = HostComputeDevice()
@@ -214,6 +230,7 @@ end
     compute_device(parent(storage))
 @inline compute_device(storage::Adjoint) =
     compute_device(parent(storage))
+"""Return the backend-specific device identifier, or `nothing` for host storage."""
 @inline compute_device_identifier(::AbstractArray) = nothing
 @inline compute_device_identifier(::_HostFixedSizeArray) = nothing
 @inline compute_device_identifier(storage::SubArray) =
@@ -232,6 +249,7 @@ end
 @inline compute_device(::AcceleratorStyle, storage::AbstractArray) =
     AcceleratorComputeDevice(backend(storage),
         compute_device_identifier(storage))
+"""Return the array backend selector associated with a compute device."""
 @inline compute_device_backend(::HostComputeDevice) = CPUBackend()
 @inline compute_device_backend(device::AcceleratorComputeDevice) =
     device.backend
@@ -239,6 +257,10 @@ end
 @inline compute_device_identifier(device::AcceleratorComputeDevice) =
     device.identifier
 
+"""
+Query whether a compute device is available and return a status for
+`compute_device_is_available` and `compute_device_unavailable_reason`.
+"""
 @inline compute_device_availability(::HostComputeDevice) =
     ComputeDeviceAvailable()
 @inline compute_device_availability(::AcceleratorComputeDevice) =
@@ -263,6 +285,10 @@ end
 _accelerator_availability(functional, device, id, first_id) =
     ComputeDeviceUnavailable(:invalid_device_identifier)
 
+"""
+Return whether the result of `compute_device_availability` indicates an available
+device.
+"""
 function compute_device_is_available(::ComputeDeviceAvailable)
     return true
 end
@@ -270,6 +296,7 @@ end
 function compute_device_is_available(::ComputeDeviceUnavailable)
     return false
 end
+"""Return the reason recorded by a device availability check, or `nothing` on success."""
 @inline compute_device_unavailable_reason(::ComputeDeviceAvailable) = nothing
 @inline compute_device_unavailable_reason(
     availability::ComputeDeviceUnavailable,

@@ -53,6 +53,7 @@ ModelDuration(nanoseconds::Integer) = ModelDuration(
     _MODEL_TIME_TOKEN,
 )
 
+"""Return the integer nanosecond value of a model timestamp or duration."""
 @inline model_nanoseconds(value::Union{ModelTimestamp,ModelDuration}) =
     value.nanoseconds
 
@@ -196,6 +197,10 @@ end
 
 Base.:*(factor::Integer, duration::ModelDuration) = duration * factor
 
+"""
+Convert a model timestamp from integer nanoseconds to seconds, using `Float64` by
+default.
+"""
 @inline function model_time_seconds(
     value::ModelTimestamp,
     ::Type{T}=Float64,
@@ -203,6 +208,10 @@ Base.:*(factor::Integer, duration::ModelDuration) = duration * factor
     return T(value.nanoseconds) / T(_MODEL_NANOSECONDS_PER_SECOND)
 end
 
+"""
+Convert a model duration from integer nanoseconds to seconds, using `Float64` by
+default.
+"""
 @inline function model_duration_seconds(
     value::ModelDuration,
     ::Type{T}=Float64,
@@ -244,7 +253,9 @@ PeriodicSchedule(; period_ns::Integer, phase_ns::Integer=0) =
         phase=ModelDuration(phase_ns),
     )
 
+"""Return the duration between occurrences of a periodic model-time schedule."""
 @inline schedule_period(schedule::PeriodicSchedule) = schedule.period
+"""Return the phase of a periodic model-time schedule."""
 @inline schedule_phase(schedule::PeriodicSchedule) = schedule.phase
 
 @inline function _checked_schedule_sequence(sequence::Integer)

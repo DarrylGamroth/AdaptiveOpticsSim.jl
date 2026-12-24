@@ -11,6 +11,7 @@ used for execution.
 struct _DetectorAcquisitionPlanToken end
 const _DETECTOR_ACQUISITION_PLAN_TOKEN = _DetectorAcquisitionPlanToken()
 
+"""Fixed numerical and physical settings for a prepared detector acquisition."""
 struct DetectorAcquisitionPlan{
     P<:DetectorParams,
     M<:OpticalPlaneMetadata,
@@ -85,16 +86,22 @@ struct PreparedDetectorAcquisition{
     end
 end
 
+"""Return the detector bound to the prepared acquisition."""
 @inline acquisition_detector(prepared::PreparedDetectorAcquisition) =
     prepared.detector
+"""Return the existing optical input bound to the prepared acquisition."""
 @inline acquisition_input(prepared::PreparedDetectorAcquisition) =
     prepared.input
+"""Return the fixed plan used by the prepared detector acquisition."""
 @inline acquisition_plan(prepared::PreparedDetectorAcquisition) =
     prepared.plan
+"""Return the persistent state of the prepared detector acquisition."""
 @inline acquisition_state(prepared::PreparedDetectorAcquisition) =
     prepared.state
+"""Return the reusable scratch storage of the prepared detector acquisition."""
 @inline acquisition_workspace(
     prepared::PreparedDetectorAcquisition) = prepared.workspace
+"""Return the output products bound to the detector acquisition."""
 @inline acquisition_products(prepared::PreparedDetectorAcquisition) =
     prepared.products
 

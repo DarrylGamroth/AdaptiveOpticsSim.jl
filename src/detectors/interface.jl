@@ -1,3 +1,4 @@
+"""Policy for selecting photon and readout noise in a detector."""
 abstract type AbstractNoiseModel end
 
 """
@@ -13,6 +14,7 @@ abstract type AbstractCountingSensor <: AbstractSensor end
 
 abstract type AbstractFrameDetector <: AbstractDetector end
 abstract type AbstractCountingDetector <: AbstractDetector end
+"""Policy describing the effect of detector recovery time on the counting response."""
 abstract type AbstractCountingDeadTimeModel end
 abstract type AbstractCountingGateModel end
 abstract type AbstractCountingMeanResponseModel end
@@ -37,11 +39,14 @@ abstract type AbstractBackgroundModel end
 abstract type AbstractDetectorDefectModel end
 abstract type AbstractFrameSamplingMode end
 abstract type AbstractFrameTimingModel end
+"""Policy for correcting a frame using information available at readout."""
 abstract type AbstractFrameReadoutCorrectionModel end
+"""Storage contract for auxiliary products retained by a frame sampling scheme."""
 abstract type AbstractFrameReadoutProducts end
 abstract type AbstractFrameReadoutWorkspace end
 abstract type AbstractFrameNonlinearityModel end
 abstract type AbstractPersistenceModel end
+"""Model of the detector temperature and its effect on detector parameters."""
 abstract type AbstractDetectorThermalModel end
 abstract type AbstractDetectorThermalState end
 abstract type AbstractTemperatureLaw end
@@ -90,14 +95,18 @@ supports_detector_response(::AbstractSensor, ::AbstractDetectorResponse) = false
 supports_detector_response(::AbstractFrameSensor, ::AbstractFrameResponse) = true
 supports_multi_read_readout_products(::AbstractFrameSensor) = false
 
+"""Take one signal read for a frame."""
 struct SingleRead <: AbstractFrameSamplingMode end
 
+"""Average repeated nondestructive reads of accumulated signal."""
 struct AveragedNonDestructiveReads <: AbstractFrameSamplingMode
     n_reads::Int
 end
 
+"""Subtract a reference read from a signal read."""
 struct CorrelatedDoubleSampling <: AbstractFrameSamplingMode end
 
+"""Difference the means of the initial and final groups of nondestructive reads."""
 struct FowlerSampling <: AbstractFrameSamplingMode
     n_pairs::Int
 end
@@ -222,8 +231,10 @@ function validate_frame_sampling_mode(mode::SkipperSampling)
     return mode
 end
 
+"""Pass frame readout through without a correction."""
 struct NullFrameReadoutCorrection <: AbstractFrameReadoutCorrectionModel end
 
+"""Use selected reference pixels to estimate the common-mode readout correction."""
 struct ReferencePixelCommonModeCorrection <: AbstractFrameReadoutCorrectionModel
     edge_rows::Int
     edge_cols::Int
@@ -236,6 +247,7 @@ struct ReferencePixelCommonModeCorrection <: AbstractFrameReadoutCorrectionModel
     end
 end
 
+"""Estimate and remove common-mode readout error using reference rows."""
 struct ReferenceRowCommonModeCorrection <: AbstractFrameReadoutCorrectionModel
     edge_cols::Int
     function ReferenceRowCommonModeCorrection(edge_cols::Integer=4)
@@ -244,6 +256,7 @@ struct ReferenceRowCommonModeCorrection <: AbstractFrameReadoutCorrectionModel
     end
 end
 
+"""Estimate and remove common-mode readout error using reference columns."""
 struct ReferenceColumnCommonModeCorrection <: AbstractFrameReadoutCorrectionModel
     edge_rows::Int
     function ReferenceColumnCommonModeCorrection(edge_rows::Integer=4)
@@ -252,6 +265,7 @@ struct ReferenceColumnCommonModeCorrection <: AbstractFrameReadoutCorrectionMode
     end
 end
 
+"""Use reference output samples to correct common-mode readout error."""
 struct ReferenceOutputCommonModeCorrection <: AbstractFrameReadoutCorrectionModel
     output_cols::Int
     edge_rows::Int
@@ -266,6 +280,7 @@ struct ReferenceOutputCommonModeCorrection <: AbstractFrameReadoutCorrectionMode
     end
 end
 
+"""Apply several readout corrections in the specified order."""
 struct CompositeFrameReadoutCorrection{M<:Tuple} <: AbstractFrameReadoutCorrectionModel
     stages::M
     function CompositeFrameReadoutCorrection(stages::Tuple{Vararg{AbstractFrameReadoutCorrectionModel}})
@@ -313,9 +328,11 @@ supports_batched_readout_correction(::ReferenceOutputCommonModeCorrection) = tru
 supports_batched_readout_correction(model::CompositeFrameReadoutCorrection) =
     all(supports_batched_readout_correction, model.stages)
 
+"""Indicate that no auxiliary frame readout products are retained."""
 struct NoFrameReadoutProducts <: AbstractFrameReadoutProducts end
 struct NoFrameReadoutWorkspace <: AbstractFrameReadoutWorkspace end
 
+"""Storage for repeated Skipper samples and their combined readout."""
 struct SkipperReadoutProducts{A<:AbstractMatrix} <: AbstractFrameReadoutProducts
     mean_frame::A
     sample_count::Int
@@ -335,6 +352,7 @@ const OWNED_DETECTOR_PARAMETER = OwnedDetectorParameterToken()
 
 struct NullDetectorDefectModel <: AbstractDetectorDefectModel end
 
+"""Represent multiplicative variation in sensitivity across the detector pixels."""
 struct PixelResponseNonuniformity{T<:AbstractFloat,A<:AbstractMatrix{T}} <: AbstractDetectorDefectModel
     gain_map::A
     function PixelResponseNonuniformity{T,A}(
@@ -352,6 +370,7 @@ struct PixelResponseNonuniformity{T<:AbstractFloat,A<:AbstractMatrix{T}} <: Abst
     end
 end
 
+"""Represent spatial variation in dark signal with a detector-sized map."""
 struct DarkSignalNonuniformity{T<:AbstractFloat,A<:AbstractMatrix{T}} <: AbstractDetectorDefectModel
     dark_map::A
     function DarkSignalNonuniformity{T,A}(
@@ -369,6 +388,7 @@ struct DarkSignalNonuniformity{T<:AbstractFloat,A<:AbstractMatrix{T}} <: Abstrac
     end
 end
 
+"""Describe defective pixels by a mask on the detector grid."""
 struct BadPixelMask{T<:AbstractFloat,A<:AbstractMatrix{Bool}} <: AbstractDetectorDefectModel
     mask::A
     throughput::T
@@ -386,6 +406,7 @@ struct BadPixelMask{T<:AbstractFloat,A<:AbstractMatrix{Bool}} <: AbstractDetecto
     end
 end
 
+"""Apply the constituent detector defect models in the configured sequence."""
 struct CompositeDetectorDefectModel{M<:Tuple} <: AbstractDetectorDefectModel
     stages::M
     function CompositeDetectorDefectModel(::OwnedDetectorParameterToken,
@@ -427,11 +448,15 @@ detector_defect_symbol(::BadPixelMask) = :bad_pixel_mask
 detector_defect_symbol(::CompositeDetectorDefectModel) = :composite
 default_detector_defect_model(::AbstractFrameSensor; T::Type{<:AbstractFloat}=Float64, backend::AbstractArrayBackend=CPUBackend()) = NullDetectorDefectModel()
 
+"""Use a common exposure interval across the detector."""
 struct GlobalShutter <: AbstractFrameTimingModel end
 
+"""Offset the exposure interval from row to row in a rolling shutter."""
 struct RollingExposure <: AbstractRollingShutterExposureMode end
+"""Start all rows together and end their exposures at row-dependent read times."""
 struct GlobalResetExposure <: AbstractRollingShutterExposureMode end
 
+"""Read out rows at staggered times according to the selected exposure mode."""
 struct RollingShutter{T<:AbstractFloat,M<:AbstractRollingShutterExposureMode} <: AbstractFrameTimingModel
     line_duration::T
     row_group_size::Int
@@ -451,19 +476,32 @@ is_global_shutter(::AbstractFrameTimingModel) = false
 is_global_shutter(::GlobalShutter) = true
 default_frame_timing_model(::AbstractFrameSensor; T::Type{<:AbstractFloat}=Float64) = GlobalShutter()
 
+"""Wrap a callback `f(sample_offset_s)` returning the frame at an offset in seconds."""
 struct FunctionFrameSource{F} <: AbstractTemporalFrameSource
     f::F
 end
 
+"""
+Wrap a callback `f(dest, sample_offset_s)` that writes the frame at a requested offset
+in seconds.
+"""
 struct InPlaceFrameSource{F} <: AbstractTemporalFrameSource
     f::F
     frame_size::Tuple{Int,Int}
 end
 
+"""
+Wrap a callback `f(start_offset_s, exposure_duration)` returning a frame for an
+exposure interval in seconds.
+"""
 struct FunctionExposureFrameSource{F} <: AbstractTemporalFrameSource
     f::F
 end
 
+"""
+Wrap a callback `f(dest, start_offset_s, exposure_duration)` that writes a frame for
+the specified exposure interval.
+"""
 struct InPlaceExposureFrameSource{F} <: AbstractTemporalFrameSource
     f::F
     frame_size::Tuple{Int,Int}
@@ -503,6 +541,7 @@ end
 
 struct NullFrameNonlinearity <: AbstractFrameNonlinearityModel end
 
+"""Model the nonlinear response of a frame approaching saturation."""
 struct SaturatingFrameNonlinearity{T<:AbstractFloat} <: AbstractFrameNonlinearityModel
     coefficient::T
 end
@@ -517,6 +556,7 @@ default_frame_nonlinearity_model(::AbstractFrameSensor; T::Type{<:AbstractFloat}
 
 struct NullPersistence <: AbstractPersistenceModel end
 
+"""Leave the detector parameters unchanged by temperature."""
 struct NullDetectorThermalModel <: AbstractDetectorThermalModel end
 
 struct NoThermalState <: AbstractDetectorThermalState end
@@ -527,6 +567,10 @@ end
 
 struct NullTemperatureLaw <: AbstractTemperatureLaw end
 
+"""
+Scale a rate relative to a reference temperature with an Arrhenius temperature
+dependence.
+"""
 struct ArrheniusRateLaw{T<:AbstractFloat} <: AbstractTemperatureLaw
     reference_temperature_K::T
     activation_temperature_K::T
@@ -535,6 +579,7 @@ end
 ArrheniusRateLaw(reference_temperature_K::Real, activation_temperature_K::Real) =
     ArrheniusRateLaw{Float64}(float(reference_temperature_K), float(activation_temperature_K))
 
+"""Vary a detector parameter linearly about its reference temperature in kelvin."""
 struct LinearTemperatureLaw{T<:AbstractFloat} <: AbstractTemperatureLaw
     reference_temperature_K::T
     slope_per_K::T
@@ -543,6 +588,10 @@ end
 LinearTemperatureLaw(reference_temperature_K::Real, slope_per_K::Real) =
     LinearTemperatureLaw{Float64}(float(reference_temperature_K), float(slope_per_K))
 
+"""
+Scale a detector parameter exponentially with temperature relative to a reference in
+kelvin.
+"""
 struct ExponentialTemperatureLaw{T<:AbstractFloat} <: AbstractTemperatureLaw
     reference_temperature_K::T
     exponent_per_K::T
@@ -551,6 +600,7 @@ end
 ExponentialTemperatureLaw(reference_temperature_K::Real, exponent_per_K::Real) =
     ExponentialTemperatureLaw{Float64}(float(reference_temperature_K), float(exponent_per_K))
 
+"""Hold the detector at a specified temperature in kelvin."""
 struct FixedTemperature{
     T<:AbstractFloat,
     DC<:AbstractTemperatureLaw,
@@ -587,6 +637,10 @@ function FixedTemperature(; temperature_K::Real,
     )
 end
 
+"""
+Evolve detector temperature with a first-order thermal response and evaluate the
+selected parameter laws.
+"""
 struct FirstOrderThermalModel{
     T<:AbstractFloat,
     DC<:AbstractTemperatureLaw,
@@ -848,6 +902,7 @@ thermal_state_from_model(model::FirstOrderThermalModel, ::Type{T}) where {T<:Abs
 
 struct NullCountingGate <: AbstractCountingGateModel end
 
+"""Scale counting exposure by the fraction of time the gate is open."""
 struct DutyCycleGate{T<:AbstractFloat} <: AbstractCountingGateModel
     duty_cycle::T
 end
@@ -890,6 +945,7 @@ function NearestNeighborCountRedistribution(redistribution_fraction::Real)
         float(redistribution_fraction))
 end
 
+"""Combine response models that operate on the expected count before sampling."""
 struct CompositeCountingMeanResponse{M<:Tuple} <: AbstractCountingMeanResponseModel
     stages::M
     function CompositeCountingMeanResponse(stages::Tuple{Vararg{AbstractCountingMeanResponseModel}})
@@ -953,6 +1009,7 @@ struct SampledFrameReadoutProducts{A<:AbstractMatrix,C} <: AbstractFrameReadoutP
     read_cube::Union{Nothing,C}
 end
 
+"""Auxiliary readout storage for frame acquisition using multiple reads."""
 mutable struct MultiReadFrameReadoutProducts{A<:AbstractMatrix,C,V} <:
     AbstractFrameReadoutProducts
     const reference_frame::Union{Nothing,A}
@@ -998,6 +1055,10 @@ to `UpTheRampReadoutWorkspace`.
     ScheduledEvolvingChargeRamp
 end
 
+"""
+Retain the ramp samples, read offsets and fitted slope and intercept for up-the-ramp
+readout.
+"""
 mutable struct UpTheRampReadoutProducts{
     A<:AbstractMatrix,
     C<:AbstractArray,
@@ -1053,13 +1114,23 @@ function SampledFrameReadoutProducts(reference_frame::Union{Nothing,A}, signal_f
     return SampledFrameReadoutProducts{A,C}(reference_frame, signal_frame, read_cube)
 end
 
+"""Disable photon and readout noise draws for the selected detector response."""
 struct NoiseNone <: AbstractNoiseModel end
+"""Enable photon shot noise without added readout noise."""
 struct NoisePhoton <: AbstractNoiseModel end
 
+"""
+Enable Gaussian readout noise with the supplied standard deviation and omit photon shot
+noise.
+"""
 struct NoiseReadout{T<:AbstractFloat} <: AbstractNoiseModel
     sigma::T
 end
 
+"""
+Enable photon shot noise and Gaussian readout noise with the supplied standard
+deviation.
+"""
 struct NoisePhotonReadout{T<:AbstractFloat} <: AbstractNoiseModel
     sigma::T
 end
@@ -1069,8 +1140,10 @@ detector_noise_symbol(::NoisePhoton) = :photon
 detector_noise_symbol(::NoiseReadout) = :readout
 detector_noise_symbol(::NoisePhotonReadout) = :photon_readout
 
+"""Leave the sampled image unchanged by the spatial response stage."""
 struct NullFrameResponse <: AbstractFrameResponse end
 
+"""Apply a sampled Gaussian pixel response with width specified in pixels."""
 struct GaussianPixelResponse{T<:AbstractFloat,V<:AbstractVector{T}} <: AbstractFrameResponse
     response_width_px::T
     kernel::V
@@ -1138,6 +1211,10 @@ struct InterpixelCapacitance{R<:SampledFrameResponse} <: AbstractChargeCouplingM
     response::R
 end
 
+"""
+Describe the rectangular photosensitive region of each pixel for spatial response
+calculations.
+"""
 struct RectangularPixelAperture{T<:AbstractFloat,VX<:AbstractVector{T},VY<:AbstractVector{T}} <: AbstractFrameResponse
     pitch_x_px::T
     pitch_y_px::T
@@ -1813,6 +1890,13 @@ mutable struct DetectorProducts{
     readout::P
 end
 
+"""
+    Detector(; exposure_duration=1.0, qe=1.0, noise, ...)
+
+Construct a frame detector. Exposure duration is in seconds. Quantum efficiency
+converts incident photons to expected photoelectrons. For digitized output configure
+`full_well`, `bits` and the destination `output_type`.
+"""
 mutable struct Detector{
     N<:AbstractNoiseModel,
     P<:DetectorParams,

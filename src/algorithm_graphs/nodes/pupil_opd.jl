@@ -1,3 +1,4 @@
+"""Compose uncompensated pupil optical path difference with the mirror contribution."""
 struct PupilOPDCompositionNode{T<:AbstractFloat} end
 
 """Construction values for one additive pupil-OPD composition node."""

@@ -137,3 +137,11 @@ export prepare_vortex_fiber_nulling
 public LPMode, lp_modes
 
 public prepare_zernike_map
+
+@doc "Perturb the incident complex field by adding the supplied field mode directly." AdditiveField
+@doc "Perturb the field by a fractional change in amplitude, before computing intensity." FractionalAmplitude
+@doc "Place the plane centre between adjacent samples." InterSampleCentered
+@doc "Treat mode coefficients as optical path differences in metres, with phase sensitivity 2π/λ." OPDPerturbation
+@doc "Treat the mode as an optical phase perturbation in radians." PhasePerturbation
+@doc "Register the origin on a sample centre." SampleCentered
+@doc "Treat a mode as normal-incidence reflecting surface displacement in metres, with phase sensitivity 4π/λ." SurfaceDisplacement

@@ -33,6 +33,7 @@ function _validated_spectral_weight_sum(
     return total_weight
 end
 
+"""Group wavelength samples and their weights for use with `with_spectrum`."""
 struct SpectralBundle{T<:AbstractFloat,V<:AbstractVector{SpectralSample{T}}}
     samples::V
 
@@ -90,6 +91,10 @@ end
 struct _SpectralSourceToken end
 const _SPECTRAL_SOURCE_TOKEN = _SpectralSourceToken()
 
+"""
+A source with a frozen spectral sampling description. Construct it with
+`with_spectrum`.
+"""
 struct SpectralSource{
     S<:Union{Source,LGSSource},B<:SpectralBundle,
 } <: AbstractSource
@@ -102,6 +107,10 @@ struct SpectralSource{
     end
 end
 
+"""
+Attach a spectral bundle to a supported source. For extended sources prepare the
+spatial and wavelength components explicitly.
+"""
 function with_spectrum(src::AbstractSource, bundle::SpectralBundle)
     return _with_spectrum(source_composition_style(src), src, bundle)
 end

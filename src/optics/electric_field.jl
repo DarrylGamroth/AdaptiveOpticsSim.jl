@@ -68,6 +68,10 @@ end
     end
 end
 
+"""
+Reusable mapping from pupil amplitude and optical path difference to a complex field at
+the configured wavelength.
+"""
 struct PupilFieldFormationPlan{
     T<:AbstractFloat,
     I<:OpticalPlaneMetadata,
@@ -405,6 +409,10 @@ function prepare_pupil_field(pupil::PupilFunction, src::AbstractSource,
     return PreparedPupilSamples(samples, pupil, coefficients.amplitude_scale, coefficients.opd_to_cycles)
 end
 
+"""
+Submit prepared pupil-field formation. Keep the bound input and output storage valid
+until execution completes.
+"""
 function fill_electric_field_async!(prepared::PreparedPupilSamples)
     out, pupil = prepared.destination, prepared.pupil
     offsets = field_embedding_offsets(size(pupil.opd, 1), size(out, 1))
@@ -413,6 +421,10 @@ function fill_electric_field_async!(prepared::PreparedPupilSamples)
     return out
 end
 
+"""
+Write complex field samples from the prepared pupil data into the destination electric
+field.
+"""
 function fill_electric_field!(field::ElectricField,
     wavefront::PupilFunction, plan::PupilFieldFormationPlan)
     return _fill_electric_field!(execution_style(field.values), field, wavefront, plan)

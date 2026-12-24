@@ -1,3 +1,7 @@
+"""
+Graph adapter for a multilayer atmosphere producing a pupil optical path difference
+map.
+"""
 struct MultiLayerAtmosphereOPDNode{T<:AbstractFloat} end
 
 """Construction values for one finite multilayer atmosphere OPD node."""
@@ -400,6 +404,7 @@ function reset_graph_node!(owner::_MultiLayerAtmosphereOPDOwner)
     return nothing
 end
 
+"""Apply the spatial adaptive-optics residual model to a sampled wavefront."""
 struct SpatialAOResidualNode{T<:AbstractFloat} end
 
 """Cold finite-atmosphere definition and explicit idealized spatial rejection."""

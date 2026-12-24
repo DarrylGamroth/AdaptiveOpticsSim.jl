@@ -1,11 +1,30 @@
+"""Base type for a sampled optical quantity carrying plane metadata."""
 abstract type AbstractOpticalProduct end
 
+"""
+Identify the optical location of a sampled product independently of the quantity stored
+there.
+"""
 abstract type AbstractOpticalPlaneKind end
+"""Identify a plane conjugate to the pupil."""
 struct PupilPlane <: AbstractOpticalPlaneKind end
+"""Identify samples in a focal plane. The coordinate domain specifies their units."""
 struct FocalPlane <: AbstractOpticalPlaneKind end
+"""
+Identify an intermediate propagation plane distinct from the entrance pupil and
+detector.
+"""
 struct IntermediatePlane <: AbstractOpticalPlaneKind end
+"""
+Identify a sampled plane at the detector. This tag does not perform detector
+acquisition.
+"""
 struct DetectorPlane <: AbstractOpticalPlaneKind end
 
+"""
+Describe how a plane's sampling coordinates are interpreted, for example in metres or
+angles.
+"""
 abstract type AbstractPlaneCoordinateDomain end
 
 """Metric plane coordinates whose sampling and origin are expressed in metres."""
@@ -20,11 +39,13 @@ diameter. These are neither focal-plane angles nor physical detector metres.
 """
 struct NormalizedPupilCoordinates <: AbstractPlaneCoordinateDomain end
 
+"""Specify the registration of the plane origin relative to sample centres."""
 @enum PlaneCentering begin
     SampleCentered
     InterSampleCentered
 end
 
+"""Describe how stored array axes map to oriented optical coordinates."""
 struct PlaneAxisOrientation
     axes::NTuple{2,Symbol}
     signs::NTuple{2,Int8}
@@ -41,11 +62,13 @@ struct PlaneAxisOrientation
 end
 
 abstract type AbstractSpectralCoordinate end
+"""Indicate that the product does not declare a spectral coordinate."""
 struct UnspecifiedSpectralCoordinate <: AbstractSpectralCoordinate end
 
 """The product is explicitly independent of wavelength."""
 struct AchromaticSpectralCoordinate <: AbstractSpectralCoordinate end
 
+"""Identify a single wavelength in the spectral metadata of a plane."""
 struct MonochromaticChannel{T<:AbstractFloat} <: AbstractSpectralCoordinate
     wavelength_m::T
 
@@ -78,6 +101,10 @@ struct IntegratedSpectralChannel <: AbstractSpectralCoordinate
     end
 end
 
+"""
+Describe the scale of an optical product, such as physical photon rate or a
+dimensionless quantity.
+"""
 abstract type AbstractOpticalNormalization end
 
 """Radiometry has not been declared and cannot enter physical acquisition."""
@@ -89,6 +116,7 @@ struct PhotonRateNormalization <: AbstractOpticalNormalization end
 """Values carry explicitly dimensionless relative optical power."""
 struct DimensionlessNormalization <: AbstractOpticalNormalization end
 
+"""Describe whether a sample is a point value, a density or an integral over a cell."""
 abstract type AbstractSpatialMeasure end
 
 """The spatial interpretation of each sample has not been declared."""
@@ -103,6 +131,10 @@ struct SpatialDensityMeasure <: AbstractSpatialMeasure end
 """Each value is integrated over its represented spatial cell."""
 struct CellIntegratedMeasure <: AbstractSpatialMeasure end
 
+"""
+Describe whether optical samples may be combined coherently, added as intensities or
+kept separate.
+"""
 abstract type AbstractCombinationPolicy end
 
 """The product's coherent or incoherent combination policy is undeclared."""
@@ -117,6 +149,10 @@ struct IncoherentIntensityAddition <: AbstractCombinationPolicy end
 """The product must remain separate unless an explicit mapping is prepared."""
 struct NonCombinableProduct <: AbstractCombinationPolicy end
 
+"""
+Describe the grid, coordinates, spectral interpretation, normalization and combination
+policy of a sampled optical product.
+"""
 struct OpticalPlaneMetadata{
     T<:AbstractFloat,
     E,
@@ -254,6 +290,10 @@ function _plane_metadata(kind::AbstractOpticalPlaneKind, dimensions::NTuple{2,In
     )
 end
 
+"""
+Return the existing metadata describing a product's sampled plane and physical
+interpretation.
+"""
 @inline plane_metadata(product::AbstractOpticalProduct) = product.metadata
 
 function validate_plane_storage(metadata::OpticalPlaneMetadata,
@@ -377,8 +417,14 @@ struct PupilFunction{
 end
 
 @inline backend(::PupilFunction{<:Any,<:Any,<:Any,<:Any,B}) where {B} = B()
+"""Return the support of the pupil function on its sampled grid."""
 @inline pupil_support(pupil::PupilFunction) = pupil.support
+"""Return the pupil's field amplitude array, before applying the optical path phase."""
 @inline pupil_amplitude(pupil::PupilFunction) = pupil.amplitude
+"""
+Return the pupil optical path difference array in metres. Mutating it changes the live
+pupil.
+"""
 @inline opd_map(pupil::PupilFunction) = pupil.opd
 @inline aperture_revision(pupil::PupilFunction) = pupil.aperture_revision
 
@@ -493,11 +539,18 @@ function PupilFunction(pupil::PupilFunction)
     }(pupil.metadata, support, amplitude, opd, pupil.aperture_revision)
 end
 
+"""Set the pupil optical path difference to zero in place."""
 function reset_opd!(pupil::PupilFunction)
     fill!(pupil.opd, zero(eltype(pupil.opd)))
     return pupil
 end
 
+"""
+    apply_opd!(pupil, opd)
+
+Replace the pupil optical path difference in metres by copying a matching array on the
+same backend.
+"""
 function apply_opd!(pupil::PupilFunction, opd::AbstractMatrix)
     size(opd) == size(pupil.opd) || throw(DimensionMismatchError(
         "OPD size does not match pupil-function dimensions"))
@@ -548,6 +601,7 @@ struct ElectricField{
 end
 
 @inline backend(::ElectricField{<:Any,<:Any,B}) where {B} = B()
+"""Return the underlying complex sample array of an electric field without copying."""
 @inline field_values(field::ElectricField) = field.values
 
 function ElectricField(metadata::OpticalPlaneMetadata,
@@ -578,6 +632,10 @@ struct IntensityMap{
 end
 
 @inline backend(::IntensityMap{<:Any,<:Any,B}) where {B} = B()
+"""
+Return the underlying real sample array of an intensity map. Consult its metadata for
+units and spatial measure.
+"""
 @inline intensity_values(map::IntensityMap) = map.values
 
 function IntensityMap(metadata::OpticalPlaneMetadata,
@@ -673,6 +731,10 @@ struct PreparedIncoherentInputs{
     values::V
 end
 
+"""
+Reusable validation and combination data for summing compatible intensity maps with
+`accumulate_intensity!`.
+"""
 struct PreparedIncoherentSum{O<:OpticalPlaneMetadata,I}
     output_metadata::O
     inputs::I
@@ -685,6 +747,10 @@ struct PreparedIncoherentSum{O<:OpticalPlaneMetadata,I}
     end
 end
 
+"""
+Validate the contributing intensity maps against the output and prepare their
+incoherent combination.
+"""
 function prepare_incoherent_sum(output::IntensityMap,
     inputs::Vararg{IntensityMap,N}) where {N}
     N > 0 || throw(InvalidConfiguration(
@@ -772,6 +838,10 @@ function _require_declared_intensity_spectral(::AbstractSpectralCoordinate,
         "$label requires an explicit achromatic, monochromatic, or integrated spectral coordinate"))
 end
 
+"""
+Combine the prepared input intensities into the destination map without adding coherent
+field amplitudes.
+"""
 function accumulate_intensity!(output::IntensityMap,
     inputs::Tuple, plan::PreparedIncoherentSum)
     output.metadata === plan.output_metadata || throw(InvalidConfiguration(

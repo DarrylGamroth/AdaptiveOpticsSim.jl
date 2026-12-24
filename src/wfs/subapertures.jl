@@ -4,6 +4,7 @@ struct GeometryValidSubapertures{T<:AbstractFloat} <: AbstractValidSubaperturePo
     threshold::T
 end
 
+"""Select valid subapertures using a threshold on relative illumination."""
 struct RelativeIlluminationValidSubapertures{T<:AbstractFloat} <: AbstractValidSubaperturePolicy
     peak_fraction::T
 end
@@ -261,7 +262,9 @@ function update_subaperture_layout_from_amplitude!(
     return layout
 end
 
+"""Return the valid subaperture indices in the layout's host ordering."""
 @inline valid_subaperture_indices(layout::SubapertureLayout) = layout.valid_indices_host
+"""Count the selected subapertures in a layout or sensor configuration."""
 @inline n_valid_subapertures(layout::SubapertureLayout) = length(layout.valid_indices_host)
 
 function subaperture_layout end
