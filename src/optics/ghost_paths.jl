@@ -341,6 +341,15 @@ end
 
 function _propagate_ghost_paths!(prepared, checkpoints)
     (; plan, input, screens, workspace, envelopes, image) = prepared
+    total = _ghost_coherent!(plan, input, screens, workspace, envelopes, checkpoints)
+    @. image = abs2(total)
+    return image
+end
+
+_ghost_envelope(envelopes, i) = envelopes[i]
+_ghost_envelope(scratch::Matrix, i) = scratch
+
+function _ghost_coherent!(plan, input, screens, workspace, envelopes, checkpoints)
     (; slots, phasors, total, fft) = workspace
     for i in eachindex(screens)
         screen = screens[i]
@@ -380,7 +389,7 @@ function _propagate_ghost_paths!(prepared, checkpoints)
             if !isnothing(checkpoint) && !isnothing(checkpoint.exit)
                 copyto!(checkpoint.exit, field)
             end
-            out = envelopes[step.output]
+            out = _ghost_envelope(envelopes, step.output)
             kernel = plan.interpolation
             if isnothing(kernel)
                 copyto!(out, field)
@@ -392,6 +401,5 @@ function _propagate_ghost_paths!(prepared, checkpoints)
             @. total += carrier * out
         end
     end
-    @. image = abs2(total)
-    return image
+    return total
 end

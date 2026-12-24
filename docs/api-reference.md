@@ -276,6 +276,38 @@ Use one operator per concurrent caller. Pass it to
 valid samples and nuisance templates from the experiment. Inspect observable
 rank before interpreting an estimate. See [the plate example](model-cookbook.md#differentiate-a-plate-model).
 
+### Differentiable optical fields
+
+`Optics.ghost_field(model, input, screens)` evaluates the nonlinear coherent
+field at one wavelength relative to the direct carrier. Use the model from
+`Optics.prepare_ghost_paths` for geometry, sampling, path selection and FFT
+plans. Supply a new complex host matrix on the entrance grid and a tuple with
+one entry per face. Use a real OPD matrix in metres wherever the original
+face had a live screen and `nothing` elsewhere. Match Float32 or Float64
+precision across inputs. The function reads the explicit inputs and returns an
+owned complex matrix. It leaves the bound model inputs and products untouched.
+
+Load `ChainRulesCore` in the application environment to activate two reverse
+rules. The core package has no required dependency on ChainRulesCore.
+
+- `rrule(*, J, x)` treats the prepared `GhostResponse` as fixed and maps
+  a real output seed to `J' * seed` for real coefficients `x`. This includes
+  the detector response when `J` was prepared in intensity mode.
+- `rrule(Optics.ghost_field, model, input, screens)` treats `model` as
+  fixed. Its pullback returns a complex entrance gradient and a tuple tangent
+  with one real gradient per live OPD map. Repeated encounters accumulate at
+  the same face. The seed for a weighted intensity sum is `2 .* weights .* E`.
+  Complex gradients use `real(dot(gradient, perturbation))`. Each OPD gradient
+  is per metre. Combine contributions from different slots when one physical
+  parameter controls multiple faces.
+
+Each nonlinear pullback saves a native complex plane per active screen visit,
+plus screen phasors and propagation scratch. The coefficient checkpoint budget
+applies only to `prepare_ghost_response`. Each pullback call returns independent
+gradient arrays, even if caller inputs or the returned field have since changed.
+Reuse a pullback serially. For preallocated coefficient gradients use
+`mul!(g, J', seed)`. See [the live screen example](model-cookbook.md#differentiate-live-optical-screens).
+
 ### Wavelength-resolved spectra
 
 Use `Optics.prepare_spectral_cube(envelopes, anchors_m, wavelengths_m,
