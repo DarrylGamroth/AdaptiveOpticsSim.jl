@@ -237,7 +237,8 @@ end
 
 """
     prepare_ghost_paths(input, faces, gaps; max_bounces=2, min_power=0,
-        max_visits=100000, max_paths=4096, output_size=size(input.values, 1))
+        max_visits=100000, max_paths=4096, output_size=size(input.values, 1),
+        fft_threads=nothing)
 
 Prepare scalar transmission through ordered `OpticalInterface` surfaces with
 one `OpticalLayer` between each pair and unit exterior indices. Add ideal end
@@ -245,6 +246,11 @@ planes for entrance and exit propagation. Supply a square metric host
 `ElectricField` with ComplexF32 or ComplexF64 samples. The same-size output
 keeps the input grid. Larger sizes interpolate onto a centered grid over the
 same physical period with cell-integrated power normalization.
+
+Omit `fft_threads` to inherit the current FFT planner setting. With non-Apple
+native FFTW, supply a positive thread count to bind only these plans. Combine
+with `Backends.with_measured_ffts` for repeated execution. The caller selects
+the FFTW worker policy separately before preparing any models.
 
 The direct beam always survives. Internal paths have even order up to
 `max_bounces` and a positive power bound of at least `min_power`. Hard limits
@@ -254,7 +260,8 @@ attempted visits, power-pruned branches, order stops and retained propagations.
 """
 function prepare_ghost_paths(input::ElectricField, faces, gaps;
         max_bounces::Int=2, min_power::Real=0, max_visits::Int=100_000,
-        max_paths::Int=4096, output_size::Int=size(input.values, 1))
+        max_paths::Int=4096, output_size::Int=size(input.values, 1),
+        fft_threads::Union{Nothing,Int}=nothing)
     meta = input.metadata
     _require_propagation_grid(meta, "ghost paths")
     _require_cartesian_axes(meta)
@@ -307,7 +314,9 @@ function prepare_ghost_paths(input::ElectricField, faces, gaps;
         FixedSizeVectorDefault{_GhostAction{T}}(actions), FixedSizeVectorDefault{Matrix{Complex{T}}}(transfers),
         FixedSizeVectorDefault{Complex{T}}(carriers), interpolation)
     slots = [similar(input.values) for _ in 1:maximum(step -> step.target, schedule)]
-    fft = _native_fresnel_fft(first(slots))
+    fft = _with_fft_threads(fft_threads) do
+        _native_fresnel_fft(first(slots))
+    end
     intermediate = isnothing(interpolation) ? nothing : Matrix{Complex{T}}(undef, m, n)
     workspace = _GhostWorkspace{T,typeof(fft)}(fft, FixedSizeVectorDefault{eltype(slots)}(slots),
         FixedSizeVectorDefault{eltype(phasors)}(phasors), intermediate, zeros(Complex{T}, m, m))
