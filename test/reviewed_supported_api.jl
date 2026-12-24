@@ -515,3 +515,10 @@ end
     )
     @test isempty(filter(name -> isdefined(AdaptiveOpticsSim, name), retired))
 end
+
+@testset "Qualified Zemax ghost inspection" begin
+    for name in (:GhostCandidate, :ghost_candidates)
+        @test Base.ispublic(Optics.Zemax, name)
+        @test !Base.isexported(Optics.Zemax, name)
+    end
+end

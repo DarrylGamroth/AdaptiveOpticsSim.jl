@@ -233,6 +233,8 @@ at the final interface. See [the plate example](model-cookbook.md#trace-internal
   Each path retains one output field. Shared prefixes reuse both FFTs and
   storage, with one working field per active reflection depth.
 
+[Screen a resolved prescription](proper-integration-guide.md#sequential-zemax-preparation)
+for local plate candidates before building a physical model.
 This diagnostic uses the Julia API. It needs an explicit sequential model
 and does not infer coatings, stops, folds or reflections from a Zemax file
 or change compiled model execution.

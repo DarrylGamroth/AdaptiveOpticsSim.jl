@@ -6,6 +6,7 @@ using LinearAlgebra
 
 export inspect, write_inspection, load_model, prepare, execution_graphs, refractive_index, train, validate_provenance
 export prepare_component
+public GhostCandidate, ghost_candidates
 
 # These cold document builders retain the string-key mapping API without erasing
 # stored values. Each document has a finite set of scalar and child shapes.
@@ -314,6 +315,8 @@ function inspect(path; configurations=nothing)
     end
     return result
 end
+
+include("zemax_ghosts.jl")
 
 """
     refractive_index(glass, wavelength_um, temperature_c)
