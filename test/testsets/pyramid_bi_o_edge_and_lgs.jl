@@ -552,6 +552,25 @@ check_sodium_layer_profile_wfs(CPUBackend(), Float64)
     end
 end
 
+@testset "Pyramid final inverse reuses the tile without replacing its input" begin
+    if Backends._native_fftw()
+        field = randn(Xoshiro(941), ComplexF32, 512, 512)
+        saved = copy(field)
+        tiles = WavefrontSensors._pyramid_axis_tiles(field, transpose(similar(field)))
+        # A full 2-D inverse would transform y twice. The y pass is complete.
+        expected = Backends.ifft(ComplexF64.(saved), (1,)) ./ size(field, 2)
+        out = fill(NaN32, size(field))
+        fill!(tiles.tile, ComplexF32(NaN))
+        WavefrontSensors._pyramid_detect_tiles!(out, field, tiles, true, true)
+        @test out ≈ abs2.(expected) rtol=3e-6
+        @test field == saved
+        fill!(tiles.tile, ComplexF32(NaN))
+        WavefrontSensors._pyramid_detect_tiles!(out, field, tiles, false, false)
+        @test field ≈ expected rtol=3e-6
+        @test out ≈ 2 .* abs2.(expected) rtol=3e-6
+    end
+end
+
 @testset "Pyramid inverse preserves phase and accumulates intensity" begin
     for T in (Float32, Float64), n in (17, 48)
         field = zeros(Complex{T}, n, n)
