@@ -131,17 +131,44 @@ function _pyramid_active_input!(field, incident, phasor, active)
     return columns
 end
 
-# Write eight adjacent frequencies at a time. On large FFT tiles a longer
-# run down each source column improved the complete CPU replay. The last
-# strip can be short even when the FFT blocks divide the grid exactly.
-@inline function _pyramid_scatter!(dest, tile, offset, ::Val{Rows}) where {Rows}
-    n, width = size(tile)
-    @inbounds for y in 1:Rows:n
-        # Tiled grids are multiples of 32. Keep the short loop fixed length.
-        stop = Rows == 8 ? y + 7 : min(y + Rows - 1, n)
-        for k in 1:8:width, j in y:stop
-            Base.Cartesian.@nexprs 8 i -> dest[offset + k + i - 1, j] = tile[j, k + i - 1]
-        end
+# Keep each ComplexF32 sample intact as one 64-bit lane. Each stage swaps
+# one bit of the column index with the corresponding bit of the lane index.
+# LLVM requires constant shuffle indices. The same six masks work on any ISA.
+const _PyramidLanes = NTuple{8,VecElement{UInt64}}
+
+@generated function _pyramid_shuffle(a::_PyramidLanes, b::_PyramidLanes,
+        ::Val{Bit}, ::Val{Half}) where {Bit,Half}
+    indices = [(i & ~Bit) + Half + (iszero(i & Bit) ? 0 : 8) for i in 0:7]
+    mask = join(("i32 $i" for i in indices), ", ")
+    ir = """
+        %r = shufflevector <8 x i64> %0, <8 x i64> %1, <8 x i32> <$mask>
+        ret <8 x i64> %r
+        """
+    return :(Base.llvmcall($ir, _PyramidLanes, Tuple{_PyramidLanes,_PyramidLanes}, a, b))
+end
+
+@inline function _pyramid_exchange(lines, ::Val{Bit}) where {Bit}
+    return ntuple(Val(8)) do i
+        @inline
+        lo = ((i - 1) & ~Bit) + 1
+        @inbounds _pyramid_shuffle(lines[lo], lines[lo + Bit], Val(Bit), Val((i - 1) & Bit))
+    end
+end
+
+# Both dimensions and offset are multiples of eight on the tiled CPU path.
+# Read eight adjacent samples from each tile column before writing complete
+# destination vectors. No alignment assumption or temporary array is needed.
+function _pyramid_scatter!(dest::Matrix{ComplexF32}, tile::Matrix{ComplexF32}, offset)
+    source = reinterpret(_PyramidLanes, tile)
+    target = reinterpret(_PyramidLanes, dest)
+    @inbounds for row in axes(source, 1), k in 1:8:size(tile, 2)
+        lines = ntuple(i -> source[row, k + i - 1], Val(8))
+        pairs = _pyramid_exchange(lines, Val(1))
+        groups = _pyramid_exchange(pairs, Val(2))
+        columns = _pyramid_exchange(groups, Val(4))
+        x = (offset + k - 1) ÷ 8 + 1
+        y = (row - 1) * 8
+        Base.Cartesian.@nexprs 8 i -> target[x, y + i] = columns[i]
     end
     return dest
 end
@@ -166,11 +193,7 @@ function _pyramid_masked_axis!(dest, src, mask, columns)
         end
         execute_fft_plan!(tile, backward)
         # This batch has consumed every input it overwrites when dest === src.
-        if sizeof(tile) >= 1024^2
-            _pyramid_scatter!(dest, tile, offset, Val(48))
-        else
-            _pyramid_scatter!(dest, tile, offset, Val(8))
-        end
+        _pyramid_scatter!(dest, tile, offset)
     end
     return dest
 end
