@@ -396,10 +396,13 @@ budget can admit fewer workers with wider tiles.
 
 The tiled CPU path transforms active pupil columns first. Each worker
 then gathers a block of frequencies into its private tile, transforms the
-second axis, applies the sampled mask and reverses that axis. Once all
-blocks are back in the field, the final inverse writes into the same
-tile. Detection reads it immediately. Only the full diagnostic path also
-writes normalized complex samples back into the field. This adds one
+second axis, applies the sampled mask and reverses that axis. The return
+transpose writes eight adjacent x frequencies at a time. It processes
+[48 rows per strip for tiles of at least 1 MiB](../benchmarks/results/platform/2026-12-23-masked-axis/README.md)
+and eight rows for smaller tiles. Once all blocks are back in the field,
+the final inverse writes into the same tile. Detection reads it immediately.
+Only the full diagnostic path also writes normalized complex samples
+back into the field. This adds one
 measured FFTW plan per workspace without increasing the array budget.
 FFTW may choose a different factorization for a separate destination,
 so allow floating-point rounding when comparing to an in-place inverse.

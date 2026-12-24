@@ -131,6 +131,21 @@ function _pyramid_active_input!(field, incident, phasor, active)
     return columns
 end
 
+# Write eight adjacent frequencies at a time. On large FFT tiles a longer
+# run down each source column improved the complete CPU replay. The last
+# strip can be short even when the FFT blocks divide the grid exactly.
+@inline function _pyramid_scatter!(dest, tile, offset, ::Val{Rows}) where {Rows}
+    n, width = size(tile)
+    @inbounds for y in 1:Rows:n
+        # Tiled grids are multiples of 32. Keep the short loop fixed length.
+        stop = Rows == 8 ? y + 7 : min(y + Rows - 1, n)
+        for k in 1:8:width, j in y:stop
+            Base.Cartesian.@nexprs 8 i -> dest[offset + k + i - 1, j] = tile[j, k + i - 1]
+        end
+    end
+    return dest
+end
+
 # Pair adjacent x frequencies while gathering the active columns. Keep y
 # contiguous for both transforms and apply every sampled mask value once.
 function _pyramid_masked_axis!(dest, src, mask, columns)
@@ -151,9 +166,10 @@ function _pyramid_masked_axis!(dest, src, mask, columns)
         end
         execute_fft_plan!(tile, backward)
         # This batch has consumed every input it overwrites when dest === src.
-        # Write eight consecutive x frequencies per row of the 8 × 8 block.
-        for y in 1:8:n, k in 1:8:width, j in y:(y + 7)
-            Base.Cartesian.@nexprs 8 i -> dest[offset + k + i - 1, j] = tile[j, k + i - 1]
+        if sizeof(tile) >= 1024^2
+            _pyramid_scatter!(dest, tile, offset, Val(48))
+        else
+            _pyramid_scatter!(dest, tile, offset, Val(8))
         end
     end
     return dest
