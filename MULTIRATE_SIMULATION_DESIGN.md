@@ -22,8 +22,10 @@ the two calibrated instrument loops with fresh setup.
 [Phase 5.6](#phase-56-validated-cpu-replay) reuses a measured decision
 and checks the complete trajectory. [Phase 5.7](#phase-57-staged-search-and-reference-reuse)
 screens CPU budgets and saves the serial checks across restarts.
-CUDA qualification remains open
-until rtc is available.
+The [graph processing review](#graph-processing-review)
+compares these capabilities with native PipeWire and SPECULA/ITERAS and informs the
+[phase 5.8 proposal](#phase-58-proposal). CUDA qualification remains
+open until rtc is available.
 
 Give one Julia coordinator authority over model time for a single trajectory.
 It schedules whole prepared graphs, exposure intervals and command adoption.
@@ -361,6 +363,9 @@ pending result arrives at 10,050 µs without repeating or losing the boundary.
 | 5.3. Dependency-driven CPU execution | Release individual successors, bound the ready queue and drain on failure. Compare equivalent graphs with uneven branches and the closed-loop fixture against phase 5.2. |
 | 5.4. Cost-aware ordering | Profile nodes, confirm CPU edges share buffers, cache validated costs and compare longest remaining path first against FIFO. |
 | 5.5. CPU resource allocation | Measure whole-graph performance across explicit branch, FFTW and BLAS budgets. Admit combined policies only with evidence and bounded core and scratch use. |
+| 5.6. Validated replay | Persist a CPU decision after a full private replay. Revalidate every trajectory, including hits and any serial retry. |
+| 5.7. Staged search and reference reuse | Screen CPU candidates using the expected horizon. Persist independent serial fingerprints and verified FFTW planning records in the REVOLT application. |
+| 5.8. Proposed startup and reuse work | Measure precompilation on actual cold hits. Compare repeated runs directly with a private, bounded reference while preserving byte-level verification. |
 | 6. Heterogeneous placement | Evaluate device memory, transfer costs, host work and synchronization against pinned single-device references. Qualify CUDA on rtc separately. |
 
 For each phase poison reused destinations, save independent references and
@@ -823,10 +828,14 @@ so neither has a downstream node that could start early.
 | AOS phase 5.2 (`:levels`) | Compile one bounded order of batches from direct links. Julia schedules the persistent tasks. No work stealing between graph lanes or per-node runtime scoring. |
 | AOS phase 5.3 (`:ready`) | Release a node on its last direct input. Workers take jobs from a shared FIFO within the frame. No per-node runtime scoring. |
 | AOS phase 5.4 (`:ranked`) | Use the same dependency counts. Prioritize the longest remaining direct path using a frozen cost profile. |
+| AOS phases 5.5–5.7 | Select a CPU budget for the whole graph before execution. A one-worker winner uses direct execution. A multi-worker winner uses ranked readiness. |
 | [Dagger.jl](https://juliaparallel.org/Dagger.jl/stable/scheduler-internals/) | Its dynamic scheduler considers eligible processors, estimated data movement and wait costs. Compatible workers can steal queued tasks. This is relevant to variable-duration or distributed workloads. |
 | [PipeWire](https://docs.pipewire.org/page_scheduling.html) | A driver initiates the cycle. Nodes signal their targets as they finish. A target becomes runnable when its own pending dependencies reach zero. A separate unrelated branch need not delay it. |
+| [SPECULA/ITERAS][it-loop] | Each process walks the trigger levels. Input generation times can suppress work. An optional allocator decides where objects run before the loop. |
 
 These are design comparisons. No cross-runtime timing comparison was made.
+The [expanded three-way review](#graph-processing-review) covers model
+time, placement, feedback, observability and replay through phase 5.7.
 The [paired CPU runs](#paired-cpu-schedules) measure the effect of
 removing barriers on uneven branches. The [ranked measurements](#ranked-cpu-measurements)
 evaluate ordering separately.
@@ -1083,8 +1092,9 @@ equivalent graph after warmup. Key cached costs by topology, scientific
 configuration, array sizes, precision, execution strategy, hardware,
 library versions and thread budgets. Rebuild stale entries. Test whether
 using rank to select among ready jobs pays for the additional work.
-Phase 5.3 uses no measured costs. Placement across devices, distributed
-execution and hybrid numerical teams remain later experiments.
+Phase 5.3 uses no measured costs. Phase 5.4 implements the CPU rank and
+phase 5.5 admits selected hybrid teams. The [three-way review](#graph-processing-review)
+distinguishes these from the ITERAS placement objective.
 
 ### Acceptance before timing
 
@@ -2776,3 +2786,292 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 taskset --cpu-list 2,4,6,8 \
         include("test/reviewed_supported_api.jl")
         include("test/ci/test_impact_planner.jl")'
 ```
+
+## Graph processing review
+
+This expands the [scheduler comparison](#scheduling-decision) and
+[readiness analysis](#why-separate-readiness-from-cost) through 5.7.
+Review date 2026-12-24. The question is which capabilities to build in
+AOS, which to use from other systems and which require more evidence.
+
+**Source scope.** AOS `main` at `f576f6b7` in
+`~/workspaces/codex/AdaptiveOpticsSim.jl` had only the two previously
+recorded untracked benchmark directories. Reviewed the clean sibling
+SPECULA 1.2.0 checkout at `de9e632b` and the local upstream PipeWire
+`origin/master` object `7a6955a2` in `../pipewire/pipewire`. Read the
+latter with `git show` to exclude AO fork changes and working edits.
+The comparison concerns native PipeWire scheduling. A FilterGraphs
+controller in the Julia process and an AO filter chain inside a PipeWire
+node have their own internal dependencies. Neither makes each internal
+operation a native PipeWire node. The REVOLT measurements use private
+Julia arrays. No cross-runtime speed or real-time claim follows.
+
+| Question | AOS and its Julia composition | Native PipeWire | SPECULA on ITERAS |
+|---|---|---|---|
+| What starts work? | A caller steps a complete graph. [Simulations](src/simulations/calendar.jl) can order periodic and captured nanosecond boundaries with finish, delivery, decision, application and start phases. | A [driver][pw-driver] starts a cycle, typically from a timer or device interrupt. The scheduler assigns followers, rate and quantum. | [LoopControl][it-loop] advances a base time step. Objects can publish more slowly. By default [input generation times][it-ready] determine whether a connected object triggers. |
+| Who releases a successor? | Stream execution follows prepared order. Threaded levels join batches. The [ready queue](src/algorithm_graphs/core/ready_execution.jl) releases a successor on its final direct dependency, using FIFO or frozen remaining-path ranks. | For ordinary synchronous links, peers [decrement pending signals][pw-target] and signal a target at zero. A wakeup makes work eligible. Actual start depends on the assigned data loop. | [Simul][it-order] computes trigger levels separately from setup order. Per process each level checks inputs, triggers eligible objects, then runs post-processing and sends. Device work may still be in flight. |
+| What crosses an iteration? | [Delayed links](src/algorithm_graphs/core/execution.jl) expose initialized prior-step state and commit after success. The application models shutter integration, command adoption and held values separately. | [Feedback links][pw-links] affect scheduling direction. [Async links][pw-schedule] use alternating slots, generally adding a cycle with a driver-output exception. Neither defines optical exposure semantics. | [Connections][it-links] admit direct inputs or a one-step delay via trigger order. Objects such as [DelayLine][it-delay] implement physical delays and fractional-step averaging. |
+| What is optimized? | [Rank](src/algorithm_graphs/core/graph_costs.jl) orders ready CPU work. [Budget trials](src/algorithm_graphs/core/cpu_budgets.jl) measure *one team allocation per graph* under core and graph storage limits. | [Graph recalculation][pw-recalc] resolves runnable components and driver constraints. The dependency countdown itself has no measured critical-path priority. | The optional [allocator][it-allocator] estimates time per step for placements. [Memory-aware HEFT and local search][it-solver] group constrained objects, try placements and eligible splits, then move or swap groups. The trigger order remains fixed. |
+| Who owns movement and parallelism? | One target per graph. The caller owns explicit transfer boundaries. Independent CPU trajectories, branch workers, FFTW and BLAS have explicit budgets. [Grouped streams and whole-graph capture](src/algorithm_graphs/core/captured_execution.jl) are backend and adapter dependent. | Negotiated ports and buffers, shared activation state and data-loop scheduling support clients in separate processes. Link readiness alone does not guarantee parallel execution. | [Input acquisition][it-links] can use local references, device copies or MPI. The [accelerator][it-accel] captures eligible objects individually as CUDA graphs. Host readiness still runs, and objects can skip a trigger. |
+| What can users inspect? | Schedule payload, costs, confirmed CPU trials, selected team, failure site, attempt logs and [one-slot observations](src/algorithm_graphs/boundaries/output_snapshot.jl). A busy snapshot slot can drop a sample. | [Signal, wake and finish times][pw-stamps] separate scheduling delay from processing. [Driver diagnostics][pw-xrun] expose incomplete cycles and xruns. | [Phase traces][it-trace], graph diagrams and [allocation reports][it-report] expose object work, placement and resource estimates. [Profiles][it-profile] include activity, device work and data sizes. |
+| What does replay mean? | Captured times reproduce event order. [Validated CPU replay](src/algorithm_graphs/core/cpu_replay.jl) reruns fresh state and verifies results. A fingerprint cannot supply a missing intermediate array. | Cycles, buffers and timestamps support transport. Reconstructing a seeded scientific trajectory requires an application recording contract. | [Targeted replay][it-replay] can replace stored outputs with data sources, retain needed producers, restore recorded seeds and [pre-roll][it-preroll] stateful dependencies. |
+
+**Concrete distinction.** Suppose A feeds C while B is independent.
+AOS readiness allows C to start while B runs. PipeWire can signal C at
+the corresponding dependency transition if these are separate synchronous
+nodes, although a shared loop may still be occupied by B. In a single
+ITERAS process with A and B at one level and C at the next, the host
+visits that first level before C. Placing B on another rank changes
+where that host work occurs. The same longest-path calculation therefore
+serves different purposes in AOS and ITERAS. AOS decides who goes next
+on fixed workers. ITERAS uses [upward rank][it-rank] to seed a placement
+search. Its rank includes communication cost as well as node work.
+
+The closest comparison to AOS model time is a fixed ITERAS loop with
+objects at several rates. For example, [windowed integration][it-window]
+can publish on multiples of the base step. AOS can visit only the
+declared boundaries, including irregular captured timestamps. Freshness
+alone cannot decide whether a camera should integrate a held photon
+rate over an interval. Keep the exposure clock and the rule for when
+its output becomes available explicit in both designs.
+
+### Findings and roadmap decisions
+
+- **GR-01 · high priority, measured.** Cold startup and warm verification
+  are separate costs. The current [restart driver](examples/integrations/multirate/instruments/restart.jl)
+  passes fingerprints on every repetition. Address these costs in
+  [phase 5.8](#phase-58-proposal). Neither requires a different ready queue.
+- **GR-02 · high priority, observed.** The tuner exposes completed trials
+  but omits pilot estimates and reasons for dropping candidates. A cached
+  decision contains a team index and optional ranks. The current cost
+  profile measures isolated node work, not time eligible but waiting.
+  Adopt PipeWire's distinction between readiness, start and completion
+  and ITERAS's breakdown of work. Start with a cold, inspectable report
+  of direct and delayed edges, ranks, candidate decisions, resource
+  limits, cache misses and unsupported capture paths. Add bounded opt-in
+  tracing separately. Check A → C with slow B, failure drains, and a
+  two-rate exposure schedule. Measure observer overhead with tracing off
+  and on. No logging or per-event allocation in the default executor.
+- **GR-03 · phase 6 prerequisite, observed gap.** Two REVOLT loops
+  selected a single graph worker and four FFTW threads. These cases
+  do not test distributed placement. Before a solver, collect activation
+  counts across a complete multi-rate cycle or finite horizon, link
+  sizes and rates, host preparation, device work, wait times, memory
+  high-water marks, pinned state and legal transfer points. Use these
+  to [estimate placement cost][it-cost] for a few explicit splits of a
+  branched workload. Compare predictions with synchronized runs, a
+  single-device baseline and identical scientific outputs. Reject plans
+  exceeding memory or changing command visibility. Keep automatic
+  partitioning deferred until the ordering of alternatives is predictive.
+- **GR-04 · instrument driven.** Targeted replay could help diagnose
+  a divergence such as Copper exposure 140. Recording only the detector
+  can replay the RTC given correct initial controller and feedback
+  state. It cannot reproduce the closed-loop optical response to changed
+  commands. Require complete, ordered records or deterministic pre-roll
+  for the affected state, including RNG and delayed products. Keep this
+  separate from performance caching and lossy monitoring.
+- **GR-05 · preserve scope.** Keep version 1 YAML static, the prepared
+  graph single-rate, multi-rate orchestration in Julia and pacing and
+  IPC in the HIL application. Retain the explicit one-outstanding-frame
+  contract. Test the cost of distributed workers first on independent
+  cases. A general dynamic event runtime, automatic device partitioning
+  and a new scheduler dependency have no demonstrated need in 5.8.
+
+[it-loop]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/loop_control.py#L217-L284
+[it-ready]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/base_processing_obj.py#L71-L100
+[it-order]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/simul.py#L170-L252
+[it-links]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/connections.py
+[it-delay]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/processing_objects/delay_line.py
+[it-allocator]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/allocator/__init__.py
+[it-solver]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/allocator/solver.py
+[it-rank]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/allocator/model.py#L160-L170
+[it-window]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/processing_objects/windowed_integration.py
+[it-cost]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/allocator/cost.py
+[it-profile]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/allocator/profiler.py
+[it-accel]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/accelerator.py
+[it-trace]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/tracing.py
+[it-report]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/allocator/report.py
+[it-replay]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/simul.py#L851-L1018
+[it-preroll]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/simul.py#L773-L822
+[pw-driver]: https://gitlab.freedesktop.org/pipewire/pipewire/-/blob/7a6955a25a458a842dc763470931b86af5b325c2/doc/dox/internals/driver.dox
+[pw-target]: https://gitlab.freedesktop.org/pipewire/pipewire/-/blob/7a6955a25a458a842dc763470931b86af5b325c2/src/pipewire/private.h#L642-669
+[pw-links]: https://gitlab.freedesktop.org/pipewire/pipewire/-/blob/7a6955a25a458a842dc763470931b86af5b325c2/src/pipewire/impl-link.c#L1549-1642
+[pw-schedule]: https://gitlab.freedesktop.org/pipewire/pipewire/-/blob/7a6955a25a458a842dc763470931b86af5b325c2/doc/dox/internals/scheduling.dox
+[pw-recalc]: https://gitlab.freedesktop.org/pipewire/pipewire/-/blob/7a6955a25a458a842dc763470931b86af5b325c2/src/modules/module-scheduler-v1.c#L568-968
+[pw-stamps]: https://gitlab.freedesktop.org/pipewire/pipewire/-/blob/7a6955a25a458a842dc763470931b86af5b325c2/src/pipewire/private.h#L579-597
+[pw-xrun]: https://gitlab.freedesktop.org/pipewire/pipewire/-/blob/7a6955a25a458a842dc763470931b86af5b325c2/src/pipewire/impl-node.c#L1387-1462
+
+## Phase 5.8 proposal
+
+**Recommendation.** Deliver two independent opt-in improvements. First
+remove repeated hashing in a long-lived process. Then reduce compilation
+on a cold cache hit. Use both with the existing 5.7 scheduler. A budget
+cache saves search, a scientific reference saves regeneration and a
+Julia package image can save compilation. Each needs its own lifetime
+and validity checks. No graph or controller policy change is proposed.
+
+### Evidence from a fresh process
+
+The [5.7 restart data](benchmarks/results/platform/2026-12-24-staged-replay/runs.csv)
+charge 49.61 s of compilation to the first Classic policy invocation and
+46.77 s to Copper, followed by zero reported compilation on the warm hits.
+Allow another 2.6 s of compilation during reference loading in each
+process. The [cold wall times](benchmarks/results/platform/2026-12-24-staged-replay/cold.csv)
+were 62.30 and 80.72 s. Using only the policy compilation time gives
+roughly 80% and 58% of wall time. These ratios indicate opportunity.
+They do not predict how much code a package image can retain.
+
+A fresh diagnostic on the same CPU, affinity, Julia 1.13.5, default depot
+and instrument environment as 5.7 used separate processes for import
+timing, cache population and compilation tracing. Start with the
+[restart commands](examples/integrations/multirate/README.md#cold-revolt-restarts).
+For import attribution use `using InteractiveUtils` followed by
+`@time_imports include("examples/integrations/multirate/instruments/restart.jl")`.
+For the trace, populate the Classic staged slot 0 and add
+`--trace-compile=classic.trace --trace-compile-timing` before the reader
+script. Both traced 200-frame runs hit the decision, read the same
+reference, generated zero serial frames and passed. Use the uninstrumented
+5.7 data for elapsed comparisons.
+
+The AOS import line reported 35 ms and PipeWireAORTC 410 ms. Those are
+individual entries, excluding separate dependency and extension lines.
+The reader reported 49.34 s compilation in its first policy invocation,
+zero on reuse. Of 1,566 trace entries, 31 were marked as recompilations.
+Individual compilation requests included the following. They can cover
+callees and are not additive or equivalent to warmed execution times.
+
+| Classic trace entry | Reported seconds |
+|---|---:|
+| `Main.run_frames!` | 5.62 |
+| `FilterGraphAlgorithms.process!` | 4.06 |
+| `replay_graph_cpu!` keyword wrapper with the application callback | 2.79 |
+| `Main.baseline!` | 2.59 |
+| `FilterGraphs.prepare_scheduled_inputs` keyword call | 1.72 |
+| `FilterGraphs.replace_properties!` | 1.31 |
+| `YAML.parse_stream_start` marked as recompiled | 0.93 |
+
+**GR-06 · observed compilation crosses packages.** The script defines
+specializations in `Main` and calls into concrete optical and controller
+types. AOS already enables package precompilation and uses bounded
+workloads in the [YAML](ext/AdaptiveOpticsSimYAMLExt.jl) and
+[Proper](ext/AdaptiveOpticsSimProperExt.jl) extensions. An AOS-only
+workload cannot exercise the application callbacks and full RTC graph
+without adding inappropriate dependencies. There is no evidence here
+that invalidations explain most of the first-call cost. Trace Copper
+independently before selecting its workload.
+
+### Same-process verification experiment
+
+A local diagnostic used [direct serial histories](examples/integrations/multirate/instruments/benchmark.jl)
+for both 200-frame instruments with native FFTW and one FFTW and BLAS
+thread. Make an independent deep copy of each product. Warm both checks,
+collect garbage once, then alternate order over six pairs. Time the
+[5.7 fingerprint comparison](examples/integrations/multirate/instruments/reference_cache.jl)
+and a direct comparison of the copies. For the latter check frame count,
+product keys, element types and axes, then compare
+`reinterpret(UInt8, vec(a)) == reinterpret(UInt8, vec(b))` on the dense
+host arrays. No plant steps, copies, digest construction for the
+reference, startup or disk access are inside these timings.
+
+| History | Retained reference by `Base.summarysize` | Fingerprints, median (range) | Direct bytes, median (range) |
+|---|---:|---:|---:|
+| Classic | 96,074,440 B | 525.05 ms (524.73–526.36) | 30.96 ms (30.89–31.00) |
+| Copper | 186,424,040 B | 1,020.67 ms (1,019.47–1,021.98) | 60.14 ms (60.09–60.27) |
+
+The comparison alone cost about 94% less on both histories. Julia
+reported 633,600 versus 102,400 allocated bytes per check and no GC.
+This was a validation experiment, not a 17-fold simulation speedup.
+Both checks rejected a change to each of the four products in turn
+at exposure 140. The direct check also distinguished signed zero,
+type and shape. The old array equality check in the 5.6 controls
+does not distinguish signed zero. Keep exact storage comparisons for
+these finite dense products. Preserve the application-specific oracle
+for other numerical contracts.
+
+The fresh Classic comparison history had digest prefix `97852797`,
+whereas the trace writer produced `b7a7d815`. In a separate fresh
+process, importing that writer's serial wisdom before direct generation
+reproduced its full digest and all 800 product hashes. Copper's fresh
+history matched the 5.7 digest. These observations support retaining the
+plan identity and checks. They do not identify which FFT operation
+caused the Classic difference.
+
+### Proposed implementation and acceptance
+
+**5.8a · retain one verified reference.** Let the application own a
+private session with an explicit retained-byte limit and one active
+scientific identity. On an empty cache keep the newly generated direct
+history if it fits. On a cold hit restore trusted plans and check the
+first complete trajectory against the file. Only after all checks pass,
+take exclusive ownership of that private history as the in-memory
+reference for the same key. If the caller also needs the products,
+make a distinct copy and account for it. Never use a borrowed graph
+output, a mutable result exposed to a caller or a rejected attempt as
+the reference. Keep a fresh destination for subsequent attempts.
+
+On warm reuse compare every recorded product with those reference bytes
+and check acquisition IDs, timestamps, availability and control decisions
+as before. Reuse the verified identity instead of hashing the history
+again. Retain the disk record for restarts. With insufficient memory
+fall back to 5.7 checks. Evict the session on a scientific key change,
+plan change, integrity failure or explicit close. Changing a performance
+knob alone still requires budget admission and full validation. Keep
+fresh state, RNGs, failed-sibling drains and serial retry semantics.
+Never let a failed attempt replace the known-good reference.
+
+**5.8b · precompile the application path.** Move the repeatable parts
+of the instrument example into a small, optional Julia package with
+stable named entry points. Leave argument parsing, tests, CSV output
+and measurement wrappers in scripts. Keep generic graph code in AOS
+and the actual instrument configuration downstream. Establish a
+package-only baseline before adding compile workloads.
+
+1. Use the existing PrecompileTools approach in the owning package.
+   Exercise a short, deterministic, offline CPU path through graph
+   preparation, RTC parameter binding, scheduled input preparation,
+   at least two feedback exposures, accepted decision reconstruction
+   and byte comparison. Match the concrete topology, port types,
+   precision and policies that reached the trace. Confirm coverage by
+   tracing a real restart again. A small graph with different concrete
+   types may leave most of the original compilation in place.
+2. Keep live controllers, FFT handles, Julia tasks, RNG state and
+   mutable buffers out of persisted package state. Avoid writing user
+   caches, measuring budgets or depending on a sibling checkout during
+   package precompilation. Use disposable fixtures. If a call requires
+   restricted instrument files or unsafe process initialization, cover
+   its decoded signature or use an explicit application build step.
+3. Only if substantial costs remain, trial a separately built application
+   sysimage with the exact Julia version, dependencies, source revisions
+   and CPU target. Measure build duration, size, rebuild frequency and
+   the first and subsequent launches. Keep normal Julia startup available.
+   Break-even launches equal incremental build time divided by measured
+   positive savings per launch, rounded up. A long-lived Julia worker
+   can amortize compilation for a batch but does not improve a true
+   cold restart.
+
+**Proposed gates.** Keep 5.7 as the paired control. Measure memory
+reuse alone, precompilation alone and both together. For both instruments
+alternate at least five fresh reader processes per condition under the
+same affinity and prebuilt package caches. Separately time an empty
+scientific cache, package build and an already-running process. Report
+launch to first verified result, import, compilation, reference work,
+selection, per-frame median and p95, total, retained memory, cumulative
+allocation and peak RSS. Do not add trace times to uninstrumented totals.
+
+- Require zero regenerated serial exposures on valid cold hits and no
+  product hashing on valid memory hits. Require exact agreement on all
+  200 exposures, unchanged frame-loop allocations and no more than a 5%
+  increase in warmed median and p95 frame time against paired controls.
+- Target at least 90% lower warm verification time and warm totals
+  within 5% of the in-memory 5.6 controls. Target at least 30% lower
+  median cold reader wall time on each instrument. These are proposed
+  engineering gates. The comparison experiment measures one component.
+  A precompiled application and complete 5.8 runs remain future work.
+- Exercise failure before promotion, signed zero, changed type, shape,
+  seed, calibration, planner and horizon, late corruption, budget
+  exhaustion, aliasing, eviction and replay after rejection. Check
+  that a repeated invocation cannot mutate the reference. Verify
+  allocation and memory limits at the same time as numerical agreement.
+
+Keep CUDA qualification on rtc separate. The [graph priorities](docs/roadmap.md#graph-processing-priorities)
+carry the scheduling diagnostics and phase 6 placement evaluation forward.

@@ -22,9 +22,10 @@ supports bounded periodic and captured timelines in direct Julia. It can
 run independent CPU trajectories on multiple threads. Within one trajectory,
 `ThreadedGraphExecution` can overlap independent optical branches using
 fixed batches, FIFO readiness or measured remaining-path priority.
-[Phase 5.5](../MULTIRATE_SIMULATION_DESIGN.md#phase-55-cpu-resource-allocation)
-adds explicit whole-graph CPU budget trials. Heterogeneous placement
-remains open. The
+[Phases 5.5–5.7](../MULTIRATE_SIMULATION_DESIGN.md#phase-57-staged-search-and-reference-reuse)
+add explicit graph, FFTW and BLAS budget trials, validated decision
+reuse and optional staged search. The REVOLT example also caches
+scientific reference fingerprints across processes. The
 [multi-rate example](../examples/integrations/multirate/) combines independent
 detector and source clocks with a scheduled RTC. Dynamic insertion, accelerator
 overlap and transport remain outside this interface.
@@ -87,6 +88,37 @@ and the fitted SCC and LLOWFS optical paths. For the camera, qualify seeded
 replay, exposure metadata, rotating CPU loans and native accelerator capture.
 For SCC and LLOWFS, compare each optical output at its own completed
 exposure while AOS controls the shared DM command and model clock.
+
+### Graph processing priorities
+
+The [comparison with native PipeWire and SPECULA/ITERAS](../MULTIRATE_SIMULATION_DESIGN.md#graph-processing-review)
+separates three decisions. A simulation clock determines when work is due.
+The graph executor determines which ready node runs next. Placement
+determines where each computation and its data live. AOS can make the
+first two decisions from explicit contracts. Users still supply device
+boundaries and transfers. Use PipeWire's activation timing to guide
+diagnostics and the ITERAS cost model to guide placement experiments.
+
+1. **Reduce repeated start and verification costs.** The proposed
+   [phase 5.8](../MULTIRATE_SIMULATION_DESIGN.md#phase-58-proposal)
+   targets compilation on a fresh Julia launch and an optional private
+   reference in a running process. Verify every exposure in both cases.
+   Keep the instrument workload and reference policy downstream.
+2. **Explain scheduling decisions.** Give users a way to inspect the
+   prepared order, delays, critical path, resource limits, screened
+   candidates and reasons for cache misses. Pair a preparation report
+   with opt-in timing of actual event rates, waits and transfers. Test
+   it on uneven branches and on the multi-rate camera and RTC fixture.
+3. **Evaluate placement before automating it.** Phase 6 should compare
+   explicit placements against a measured single-device baseline.
+   Account for memory, synchronization, transfers, command deadlines
+   in model time and one writer per state. Start with a report only.
+   Qualify CUDA separately on rtc. Keep transport, distributed workers
+   and changes to the version 1 file format separate decisions.
+
+If an instrument needs replay starting partway through a trajectory,
+first specify which recorded inputs, delayed values and scientific state
+reproduce the starting boundary. Output fingerprints alone cannot do this.
 
 ## Graph Scope
 
