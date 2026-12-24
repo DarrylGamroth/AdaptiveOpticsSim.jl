@@ -1,3 +1,4 @@
+"""Response model for avalanche multiplication in a HgCdTe detector."""
 abstract type AbstractHgCdTeAvalancheMultiplication end
 
 """

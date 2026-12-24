@@ -1,3 +1,9 @@
+"""
+Model adaptive-optics plants with explicit physical products and prepared execution.
+Use `Optics`, `Atmospheres`, `WavefrontSensors` and `Detectors` directly or compose
+complete frames with `AlgorithmGraphs`. The simulator leaves transport, wall-clock
+pacing and operational control to the application.
+"""
 module AdaptiveOpticsSim
 
 __precompile__(true)

@@ -115,6 +115,7 @@ abstract type AbstractDMTopology end
 abstract type AbstractDMInfluenceModel end
 abstract type AbstractDMActuatorModel end
 
+"""Regular deformable-mirror actuator grid with physical ordering and selection masks."""
 struct ActuatorGridTopology{
     T<:AbstractFloat,
     M1<:AbstractMatrix{T},
@@ -131,6 +132,10 @@ struct ActuatorGridTopology{
     metadata::MD
 end
 
+"""
+Deformable-mirror topology with explicitly sampled actuator positions and command
+ordering.
+"""
 struct SampledActuatorTopology{
     T<:AbstractFloat,
     M1<:AbstractMatrix{T},
@@ -146,18 +151,31 @@ struct SampledActuatorTopology{
     metadata::MD
 end
 
+"""Specify the Gaussian actuator influence by its width in the mirror coordinate system."""
 struct GaussianInfluenceWidth{T<:AbstractFloat} <: AbstractDMInfluenceModel
     width::T
 end
 
+"""
+Specify a Gaussian influence by its relative response at the neighbouring actuator
+pitch.
+"""
 struct GaussianMechanicalCoupling{T<:AbstractFloat} <: AbstractDMInfluenceModel
     coupling::T
 end
 
+"""
+Represent mirror influence functions explicitly, with one column per actuator and one
+row per flattened pupil sample.
+"""
 struct DenseInfluenceMatrix{T<:AbstractFloat,M<:AbstractMatrix{T}} <: AbstractDMInfluenceModel
     modes::M
 end
 
+"""
+Represent measured actuator influence columns together with their sampling and
+calibration metadata.
+"""
 struct MeasuredInfluenceFunctions{T<:AbstractFloat,M<:AbstractMatrix{T},MD} <: AbstractDMInfluenceModel
     modes::M
     metadata::MD
@@ -235,15 +253,24 @@ Base.similar(operator::GaussianInfluenceOperator) =
 
 struct LinearStaticActuators <: AbstractDMActuatorModel end
 
+"""Limit actuator values to the specified lower and upper bounds."""
 struct ClippedActuators{T<:AbstractFloat} <: AbstractDMActuatorModel
     lo::T
     hi::T
 end
 
+"""
+Scale realized actuator commands by per-actuator gains in command order. A zero gain
+suppresses the corresponding actuator.
+"""
 struct ActuatorHealthMap{T<:AbstractFloat,V<:AbstractVector{T}} <: AbstractDMActuatorModel
     gains::V
 end
 
+"""
+Compose actuator-response models in the declared order before evaluating the mirror
+surface.
+"""
 struct CompositeDMActuatorModel{A<:Tuple} <: AbstractDMActuatorModel
     stages::A
 end
@@ -359,9 +386,11 @@ end
 
 @inline command_storage(dm::DeformableMirror) = dm.state.coefs
 @inline surface_opd(dm::DeformableMirror) = dm.state.opd
+"""Return the mirror's configured actuator influence model."""
 @inline influence_model(dm::DeformableMirror) = dm.params.influence_model
 @inline topology(dm::DeformableMirror) = dm.params.topology
 @inline actuator_model(dm::DeformableMirror) = dm.params.actuator_model
+"""Return the length of the deformable mirror's command vector."""
 @inline n_actuators(dm::DeformableMirror) = length(dm.state.coefs)
 
 @inline topology_axis_count(::AbstractDMTopology) = 0
@@ -390,6 +419,10 @@ end
     return abs(topology.coords[1, 2] - topology.coords[1, 1])
 end
 
+"""
+Return the relative Gaussian influence at an adjacent actuator centre for the specified
+spacing and width.
+"""
 function mechanical_coupling(n_act::Integer, influence_width::Real)
     n_act > 1 || throw(InvalidConfiguration("mechanical coupling requires n_act > 1"))
     influence_width > 0 || throw(InvalidConfiguration("influence_width must be positive"))
@@ -405,6 +438,7 @@ function influence_width_from_mechanical_coupling(n_act::Integer, coupling::Real
     return pitch / sqrt(-2 * log(float(coupling)))
 end
 
+"""Return the Gaussian influence width for the given model and actuator geometry."""
 @inline influence_width(model::GaussianInfluenceWidth, ::AbstractDMTopology) = model.width
 @inline influence_width(model::GaussianInfluenceWidth, ::Integer) = model.width
 @inline function influence_width(model::GaussianMechanicalCoupling, topology::ActuatorGridTopology)

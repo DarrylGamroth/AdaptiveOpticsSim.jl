@@ -2,8 +2,15 @@ command_storage(::AbstractControllableOptic) =
     throw(InvalidConfiguration("command_storage is not implemented for this controllable optic"))
 
 @inline n_control_dofs(optic::AbstractControllableOptic) = length(command_storage(optic))
+"""Return the current optical path difference of a controllable optic in metres."""
 @inline surface_opd(optic::AbstractControllableOptic) = optic.state.opd
 
+"""
+    set_command!(optic, command)
+
+Copy a complete command into the controllable optic. Call `update_surface!` to evaluate
+its optical response.
+"""
 @inline function set_command!(optic::AbstractControllableOptic, command::AbstractVector)
     length(command_storage(optic)) == length(command) ||
         throw(DimensionMismatchError("command length must match controllable optic command length"))
@@ -85,6 +92,7 @@ end
 
 abstract type AbstractModalOpticBasis end
 
+"""Construct a modal optic basis from a caller-supplied mode function."""
 struct FunctionModalBasis{D} <: AbstractModalOpticBasis
     definitions::D
     normalize_modes::Bool
@@ -93,6 +101,7 @@ end
 FunctionModalBasis(definitions::Tuple; normalize_modes::Bool=false) =
     FunctionModalBasis{typeof(definitions)}(definitions, normalize_modes)
 
+"""Use the columns of a supplied matrix as sampled modes of a controllable optic."""
 struct MatrixModalBasis{M<:AbstractMatrix} <: AbstractModalOpticBasis
     matrix::M
     normalize_modes::Bool
@@ -126,6 +135,10 @@ function ZernikeOpticBasis(mode_ids::AbstractVector{<:Integer};
     return ZernikeOpticBasis{typeof(ids),typeof(scale)}(ids, scale, normalize_modes)
 end
 
+"""
+Construct horizontal and vertical tilt modes with the requested scale for a modal
+optic.
+"""
 struct CartesianTiltBasis{S<:Real} <: AbstractModalOpticBasis
     scale::S
 end

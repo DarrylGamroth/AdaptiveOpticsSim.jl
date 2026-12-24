@@ -1,9 +1,12 @@
+"""Model counting with no losses due to detector recovery."""
 struct NoDeadTime <: AbstractCountingDeadTimeModel end
 
+"""Model a recovery interval that incident events during recovery do not extend."""
 struct NonParalyzableDeadTime{T<:AbstractFloat} <: AbstractCountingDeadTimeModel
     dead_time::T
 end
 
+"""Model a recovery interval that restarts on each incident event."""
 struct ParalyzableDeadTime{T<:AbstractFloat} <: AbstractCountingDeadTimeModel
     dead_time::T
 end
@@ -87,6 +90,7 @@ detector_temperature(det::AbstractCountingDetector, ::Type{T}=eltype(counting_ar
 advance_thermal!(det::AbstractCountingDetector, dt) =
     (advance_thermal!(thermal_model(det), thermal_state(det), dt); det)
 
+"""Return the counting detector's channel data in the configured order."""
 channel_output(det::AbstractCountingDetector) =
     counting_output_buffer(det) === nothing ? counting_array(det) : counting_output_buffer(det)
 output_frame(det::AbstractCountingDetector) = channel_output(det)

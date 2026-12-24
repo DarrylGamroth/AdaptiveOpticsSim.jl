@@ -100,7 +100,7 @@ AOS core.
 ## Running the fixture
 
 This optional project uses the local AOS checkout with registered
-AdaptiveOpticsCalibration 0.18.1 or later in 0.18.x, FilterGraphAlgorithms
+AdaptiveOpticsCalibration 0.18.9 or later in 0.18.x, FilterGraphAlgorithms
 0.14.x and FilterGraphs 0.12.x. Add DarrylGamrothRegistry before resolving
 the project. The S1 graph uses interleaved Shack–Hartmann slopes. The S4
 pyramid calibration has four X columns followed by four Y columns.

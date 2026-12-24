@@ -4,6 +4,7 @@ abstract type AbstractCMOSReadNoiseModel end
 struct NullCMOSOutputModel <: AbstractCMOSOutputModel end
 struct NullCMOSReadNoise <: AbstractCMOSReadNoiseModel end
 
+"""Specify read noise separately for each CMOS pixel."""
 struct CMOSReadNoiseMap{T<:AbstractFloat,A<:AbstractMatrix{T}} <:
     AbstractCMOSReadNoiseModel
     sigma::A
@@ -37,6 +38,7 @@ function CMOSReadNoiseMap(sigma::AbstractMatrix;
             OWNED_DETECTOR_PARAMETER, converted))
 end
 
+"""Specify a fixed pattern of CMOS output response parameters."""
 struct StaticCMOSOutputPattern{T<:AbstractFloat,V1<:AbstractVector{T},V2<:AbstractVector{T}} <: AbstractCMOSOutputModel
     output_cols::Int
     gains::V1
@@ -87,6 +89,7 @@ end
     end
 end
 
+"""Model a CMOS detector with configurable shutter, readout noise and output response."""
 struct CMOSSensor{T<:AbstractFloat,RN<:AbstractCMOSReadNoiseModel,
     O<:AbstractCMOSOutputModel,M<:AbstractFrameTimingModel} <: AbstractFrameSensor
     column_readout_sigma::T

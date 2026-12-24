@@ -1,3 +1,4 @@
+"""Describe a pupil registration error using offsets, rotation and anamorphic scaling."""
 struct Misregistration{T<:AbstractFloat}
     shift_x::T
     shift_y::T
@@ -61,6 +62,7 @@ end
     throw(InvalidConfiguration("unsupported misregistration field $(field)"))
 end
 
+"""Transform an input coordinate pair using the supplied misregistration parameters."""
 @inline function apply_misregistration(mis::Misregistration, x::Real, y::Real)
     m11, m12, m21, m22 = mis.transform
     xr = muladd(m12, y, m11 * x)

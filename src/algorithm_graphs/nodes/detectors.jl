@@ -1,3 +1,4 @@
+"""Graph adapter for a complete CCD exposure and frame readout."""
 struct CCDAcquisitionNode{T<:AbstractFloat} end
 
 """Construction values for one complete-frame single-read CCD acquisition."""
@@ -322,6 +323,7 @@ function reset_graph_node!(owner::_FrameDetectorAcquisitionOwner)
     return nothing
 end
 
+"""Graph adapter for a complete CMOS acquisition with the configured shutter model."""
 struct CMOSAcquisitionNode{T<:AbstractFloat} end
 
 @inline function _graph_adc_output_type(bits::Union{Nothing,Int})
@@ -618,6 +620,7 @@ function prepare_graph_node(
     )
 end
 
+"""Graph adapter for a complete EMCCD acquisition including multiplication and readout."""
 struct EMCCDAcquisitionNode{T<:AbstractFloat} end
 
 """Construction values for one complete-frame linear-mode EMCCD acquisition."""

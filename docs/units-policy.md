@@ -19,8 +19,8 @@ AdaptiveOpticsSim.jl. Scientific term definitions follow the
   entrance-pupil-diameter units; it does not declare detector pixel pitch.
 - Source `photon_irradiance` is in photons·s⁻¹·m⁻².
 - Atmosphere model time, `atmosphere_step`, and detector exposure durations are
-  in seconds; they are independent quantities owned by their respective model,
-  runtime, and acquisition contracts.
+  in seconds. The graph clock represents absolute `ModelTimestamp` values
+  and relative `ModelDuration` values in integer nanoseconds.
 - `PhotonRateNormalization()` with `SpatialDensityMeasure()` is a photon rate
   per unit area of the declared coordinate domain. With metric coordinates it
   is photons·s⁻¹·m⁻².
@@ -33,13 +33,11 @@ AdaptiveOpticsSim.jl. Scientific term definitions follow the
 - `DimensionlessNormalization()` and `NormalizedTestSource()` do not claim a
   physical photon rate without an explicit prepared conversion.
 - Pure internal angles and rotations are in radians.
-- A plant-command schema carries an explicit `CommandUnit` identity and a
-  separate `CommandSignConvention`; neither is inferred from the target optic,
-  numeric type, or basis. Core intentionally does not add a units-package
-  dependency. Integrations should use stable unambiguous symbols such as
-  `:metre`, `:radian`, `:volt`, or `:dimensionless`, validate any external-unit
-  conversion before presentation, and advance the schema version when the
-  interpretation changes.
+- Document command units, scale and sign at the integration boundary. For
+  example, specify whether a mirror command represents surface displacement
+  or optical path difference, and which direction is positive. Validate
+  external conversions before applying the commands. Version the schema when
+  the interpretation changes.
 - Human-facing angular API inputs may remain in convenient units such as:
   - degrees for orientation-like quantities,
   - arcseconds for sky offsets and field-of-view quantities.

@@ -1,3 +1,7 @@
+"""
+Store sampled Zernike modes for a telescope pupil. Populate the basis with
+`compute_zernike!`.
+"""
 struct ZernikeBasis{T<:AbstractFloat,A<:AbstractArray{T,3}}
     n_modes::Int
     modes::A
@@ -41,6 +45,10 @@ function zernike_radial(n::Int, m::Int, r::Real)
     return _radial_jacobi(float(r), n, m)
 end
 
+"""
+Evaluate the Zernike basis on the supplied telescope pupil and store the sampled modes
+in the basis.
+"""
 function compute_zernike!(zb::ZernikeBasis, tel::Telescope)
     Base.require_one_based_indexing(zb.modes, pupil_mask(tel))
     n = tel.params.resolution

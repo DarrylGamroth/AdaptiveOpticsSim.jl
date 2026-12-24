@@ -795,9 +795,12 @@ mutable struct AlgorithmGraphState{DelayedValues}
     failed::Bool
 end
 
-"""Concrete prepared owner for one portable algorithm graph run."""
 # Give each prepared graph stable identity. Its bindings remain fixed; only
 # the already-owned state and workspaces change during execution.
+"""
+A prepared graph with fixed bindings, state and execution policy. Complete the pending
+step before mutating inputs or starting another step.
+"""
 mutable struct PreparedAlgorithmGraph{
     Target<:AbstractComputeDevice,
     Context,
@@ -1040,6 +1043,7 @@ function graph_output(graph::PreparedAlgorithmGraph, name::Symbol)
     return getproperty(graph.outputs, name)
 end
 
+"""Return the existing prepared node for a named graph entry."""
 @inline prepared_graph_node(
     graph::PreparedAlgorithmGraph,
     ::Val{Name},

@@ -185,6 +185,7 @@ Base.@nospecializeinfer function _capture_frame(
     return _capture_prepared_device_graph(enqueue_frame!, context)
 end
 
+"""Return the execution policy of a prepared graph."""
 @inline graph_execution_policy(graph::PreparedAlgorithmGraph) =
     _graph_execution_policy(graph.execution)
 @inline _graph_execution_policy(execution::_PreparedStreamGraphExecution) =
@@ -195,6 +196,9 @@ end
 @inline _graph_execution_policy(::_PreparedCapturedGraphExecution) =
     CapturedGraphExecution()
 
+"""
+Return the number of captured execution nodes, or zero for uncaptured stream execution.
+"""
 @inline captured_graph_node_count(graph::PreparedAlgorithmGraph) =
     _captured_graph_node_count(graph.execution)
 @inline _captured_graph_node_count(::_PreparedStreamGraphExecution) = 0

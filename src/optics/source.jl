@@ -24,6 +24,7 @@ abstract type AbstractSodiumLayerProfileStyle end
 struct NoSodiumLayerProfileStyle <: AbstractSodiumLayerProfileStyle end
 struct SampledSodiumLayerProfileStyle <: AbstractSodiumLayerProfileStyle end
 
+"""Distinguish a physical source irradiance from a normalized test stimulus."""
 abstract type AbstractSourceRadiometry end
 
 # Source expansions are deliberately flat alternatives. Concrete leaf source
@@ -292,6 +293,7 @@ function Source(; band::Symbol=:I, magnitude::Real=0.0,
     return Source(params)
 end
 
+"""Return the wavelength in metres for a source with a defined single wavelength."""
 wavelength(src::Source) = src.params.wavelength
 
 """
@@ -301,7 +303,12 @@ Return source photon irradiance at the telescope entrance pupil in
 photons·s⁻¹·m⁻².
 """
 @inline source_radiometry(src::Source) = src.params.radiometry
+"""Return the source strength in the convention selected by `source_radiometry`."""
 @inline source_radiometric_value(src::Source) = src.params.radiometric_value
+"""
+Return the physical photon arrival rate per square metre for a source with physical
+radiometry.
+"""
 @inline photon_irradiance(src::Source) = _photon_irradiance(
     src.params.radiometry, src.params.radiometric_value)
 @inline _photon_irradiance(::PhysicalPhotonIrradianceSource, value) = value
@@ -444,12 +451,14 @@ coordinates_xy_arcsec(src::LGSSource) = src.params.coordinates_xy_arcsec
 
 optical_tag(x) = lowercase(string(nameof(typeof(x))))
 
+"""Format a sequence of optical component tags as a readable path."""
 optical_path(parts...) = join(optical_tag.(parts), " -> ")
 print_optical_path(io::IO, parts...) = print(io, optical_path(parts...))
 print_optical_path(parts...) = print_optical_path(stdout, parts...)
 
 lgs_elongation_factor(src::LGSSource) = src.params.elongation_factor
 
+"""Return the sodium profile associated with a laser guide source."""
 sodium_layer_profile(src::LGSSource) = src.params.sodium_layer_profile
 
 sodium_layer_profile_style(

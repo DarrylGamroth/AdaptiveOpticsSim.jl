@@ -216,12 +216,20 @@ end
 @inline direct_imaging_workspace(prepared::PreparedDirectImaging) =
     prepared.workspace
 
+"""
+Return the existing intensity product of a prepared direct image. Call
+`form_direct_image!` to update it.
+"""
 @inline direct_imaging_output(prepared::PreparedDirectImaging) = prepared.output
 @inline direct_imaging_output(prepared::PreparedIncoherentDirectImaging) =
     prepared.output
 @inline direct_imaging_output(prepared::PreparedBundledDirectImaging) =
     prepared.output
 
+"""
+Return the prepared imaging components, including a single component for a
+monochromatic point source.
+"""
 @inline direct_imaging_components(prepared::PreparedDirectImaging) = (prepared,)
 @inline direct_imaging_components(prepared::PreparedIncoherentDirectImaging) =
     prepared.components
@@ -396,6 +404,13 @@ function _prepare_direct_imaging(pupil::PupilFunction,
     )
 end
 
+"""
+    prepare_direct_imaging(pupil, source; zero_padding=1)
+
+Bind an optical input and prepare propagation and storage for repeated direct images.
+`form_direct_image!` updates the output. For a physical source the result is a
+cell-integrated photon rate before detector exposure.
+"""
 function prepare_direct_imaging(pupil::PupilFunction,
     src::Union{Source,LGSSource}, field::ElectricField,
     output::IntensityMap)

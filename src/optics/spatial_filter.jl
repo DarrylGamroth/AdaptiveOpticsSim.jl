@@ -7,8 +7,11 @@
 # `PreparedSpatialFilter` binds exact caller-visible input and output products.
 #
 abstract type AbstractSpatialFilterShape end
+"""Select a circular spatial-filter aperture."""
 struct CircularFilter <: AbstractSpatialFilterShape end
+"""Select a square spatial-filter aperture."""
 struct SquareFilter <: AbstractSpatialFilterShape end
+"""Select a knife-edge spatial filter."""
 struct FoucaultFilter <: AbstractSpatialFilterShape end
 
 struct SpatialFilterParams{T<:AbstractFloat}
@@ -228,6 +231,10 @@ function finalize_spatial_filter_mask!(spatial_filter::SpatialFilter)
     return spatial_filter
 end
 
+"""
+Prepare the spatial-filter propagation and reusable storage for the specified telescope
+and filter.
+"""
 function prepare_spatial_filter(tel::Telescope,
     spatial_filter::SpatialFilter, input::ElectricField,
     output::PupilFunction)

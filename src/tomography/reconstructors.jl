@@ -22,14 +22,22 @@ abstract type AbstractTomographyNoiseModel end
 
 const DEFAULT_TOMOGRAPHY_CROSS_SAMPLING = 49
 
+"""Select tomographic reconstruction from the atmospheric and sensor model."""
 struct ModelBasedTomography <: AbstractTomographyMethod end
 
+"""Select tomographic reconstruction based on interaction matrices."""
 struct InteractionMatrixTomography <: AbstractTomographyMethod end
 
+"""
+Exchange the horizontal and vertical slope column blocks in each channel for simulation
+order.
+"""
 struct SimulationSlopes <: AbstractSlopeOrder end
 
+"""Swap the two slope blocks per channel and then interleave their columns."""
 struct InterleavedSlopes <: AbstractSlopeOrder end
 
+"""Keep the supplied reconstructor's slope columns in their original order."""
 struct InvertedSlopes <: AbstractSlopeOrder end
 
 struct RelativeSignalNoise{T<:AbstractFloat} <: AbstractTomographyNoiseModel

@@ -56,9 +56,7 @@ DM surfaces. Frozen-flow sampling subtracts `(v_x t / Δ_x, v_y t / Δ_y)` from
 the screen coordinates; source footprints add `(h θ_x / Δ_x, h θ_y / Δ_y)`.
 Consequently, 0° wind transports features toward increasing first index and
 90° toward increasing second index. Infinite-screen boundary injection and
-fractional interpolation use these same axes. Version 0.3.3 corrects the earlier
-swapped wind and footprint axes: seeded evolved traces change, while initial
-screen generation and the wind-component equations remain unchanged. Image
+fractional interpolation use these same axes. Image
 presentation must separately honor the product's declared coordinate system.
 
 ## Algorithm Graph Ownership

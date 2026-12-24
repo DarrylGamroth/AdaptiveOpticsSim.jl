@@ -339,11 +339,6 @@ The AMDGPU selector `test/amdgpu_proper_capture.jl` compares CPU, streamed
 AMDGPU and captured HIP replay in Float32/Float64, including changing pupil
 inputs, sampled masks, signed propagation, unequal spectral sampling,
 attenuation, clipped support, reset and retained FFT storage and plans.
-The portability checks passed with Julia 1.13.5, Proper 0.4.5,
-AMDGPU 2.9.2 and KernelAbstractions 0.10.1 on the local Radeon device
-with `HSA_OVERRIDE_GFX_VERSION=10.3.0`. Use normal Julia precompilation.
-With only existing caches enabled on a cold depot, AMDGPU could not
-resolve `KernelState` during its first array fill.
 The separate path also uses a kernel to copy the entrance arrays when the
 pupil fills the optical grid. This keeps the operation inside HIP capture.
 The runtime OPD selector for HIP capture is `test/amdgpu_proper_runtime_opd.jl`.
@@ -351,8 +346,7 @@ The runtime OPD selector for HIP capture is `test/amdgpu_proper_runtime_opd.jl`.
 The hardware selectors `test/cuda_proper_optical_train.jl` and
 `test/cuda_proper_spectrum.jl` compare CPU, streamed CUDA and captured replay on
 Float32/Float64 with changing inputs, masks, signed propagation, unequal spectral
-sampling, attenuation, clipped support and reset. They passed on Julia 1.13.5
-with Proper 0.4.5 and CUDA.jl 6.6.0 on an RTX 3080. They cover numerical
+sampling, attenuation, clipped support and reset. They cover numerical
 and capture behavior. RTC deadlines require separate measurements.
 
 The scalar selector includes `test/cuda_proper_runtime_opd.jl`, which checks
@@ -363,24 +357,6 @@ entrance and screen values, rectangular source grids, both axis permutations,
 fractional centers, sampled masks, reset and retained buffer identities. The
 qualified small-grid fixtures allocate no device memory during streamed steps
 or captured replay, and no Julia heap memory during warmed captured replay.
-
-An isolated CUDA capture of entrance formation on a 32 × 32 grid with
-a 5 × 5 pupil went from five graph nodes to one, for direct and bilinear
-entrances in both precisions. The comparison used AOS `f7f29fc8` and
-the 0.4.0 candidate with Proper 0.4.5. All 256 warmed launches of each
-captured entrance allocated zero Julia heap and device bytes. Calling
-the internal entrance operation outside capture allocated 784 host bytes
-per direct call and 1,136 per interpolated call. This is a separate
-measurement from replay of the complete instrument graphs.
-
-A focused allocation observation of public `step_graph!` on 32 × 32 grids with
-16 × 16 pupils found 0 Julia heap bytes for each of 20 warmed CUDA capture
-replays, for scalar and mapped two-channel trains in both precisions. The
-scalar case used a lens and 0.14 m propagation; the mapped case used 1.0/2.1 µm
-trains and 12 µm output cells. Measurement followed 32 warm steps and three
-measurement warmups, included the public method's completion, and excluded
-caller setup/synchronization. This result applies to those workloads and
-versions; it is not a general allocation guarantee.
 
 Run the optional CPU target with `julia --project=test/proper test/proper/runtests.jl`
 after instantiating that environment. It checks missing-dependency rejection,
@@ -483,7 +459,7 @@ prepared definition. The ordinary shared runtime loader consumes the prepared
 definition. Full source instrument validation belongs to the RTC tooling; AOS
 checks the preparation contract without requiring RTC as a dependency.
 
-From AOS 0.3.16, standalone definitions may select
+Standalone definitions may select
 `defaults.precision: Float32` or `Float64`.
 Omitting it retains Float64 and the existing generated graph bytes. Preparation
 selects `proper_optical_train_f32` or `proper_optical_train_f64`; declared
@@ -1006,9 +982,12 @@ For repeated HIL execution:
 4. Prepare the returned intensity-map and detector-acquisition contract once;
    retain incompatible wavelength grids as separate products unless an
    explicit mapping is prepared.
-5. Each frame, update the scenario command, run `sense!` or `step!`, call
-   `prop_run(science_model; payload=payload)`, update the caller-owned map, and
-   execute the prepared detector acquisition.
+5. Update the command and propagate each frame. In the
+   [coronagraph example](../examples/support/proper_hil_coronagraph_common.jl),
+   `hil_step!(ctx)` runs `ao_step!(ctx)` followed by `science_step!(ctx)`.
+   The latter calls `prop_run(ctx.science_model; payload=ctx.payload)`.
+   For detector output, update the caller-owned map and execute the prepared
+   detector acquisition.
 6. Benchmark the combined command-to-pixels path on each claimed backend.
 
 For a portable complete-frame graph, replace steps 2 and 5 with preparation of
@@ -1022,23 +1001,21 @@ backends.
 
 ## Installation For Examples
 
-`Proper.jl` is intentionally not a dependency of `AdaptiveOpticsSim.jl`.
-Install it from its maintained GitHub repository into the active example or
-benchmark environment before running the companion scripts:
+Proper.jl is an optional dependency. In an application environment with the
+[project registry](../README.md#installation), install both packages and load
+them to activate the extension.
 
 ```julia
 using Pkg
-Pkg.add(url="https://github.com/DarrylGamroth/Proper.jl.git")
+Pkg.add(["AdaptiveOpticsSim", "Proper"])
+using AdaptiveOpticsSim, Proper
 ```
 
-Validation and benchmark environments should pin an exact source revision and
-retain their manifest. For local package development, a sibling checkout may
-instead use development mode:
-
-```julia
-using Pkg
-Pkg.develop(path="../proper.jl")
-```
+For the companion scripts in an AOS checkout, use the
+[Proper test environment](release-validation-runbook.md#optional-properjl-check).
+To test local changes, use `Pkg.develop(path="../Proper.jl")` in a separate
+application environment with a sibling checkout. Preserve the resolved
+manifest with the experiment for reproducibility.
 
 ## Current Companion Files
 
@@ -1058,7 +1035,6 @@ is direct photon-arrival-rate image formation or detector simulation already
 covered by the package.
 Use `Proper.jl` when the science prescription needs PROPER-compatible
 propagation, coronagraph masks, or a model already written in PROPER style.
-
 
 ## Compiled Multi-Path Models
 
@@ -1224,26 +1200,5 @@ reset and invalid-input checks. The last selector reads an existing SPIDERS
 fitted program and its declared pupil reference, without copying or modifying
 the frozen artifacts. CPU results are
 numerical references; these tests never substitute a CPU simulator for a requested
-GPU target. The local Radeon 680M validation used `HSA_OVERRIDE_GFX_VERSION=10.3.0`,
-AMDGPU 2.9.2 and Proper 0.4.1. Initialization/JIT and native capture are cold work;
-repeated captured-step samples do not establish instrument cadence or deadline
-qualification.
-
-### 0.3.17 release validation (2026-11-01)
-
-The bounded source review covers `v0.3.16..dc48bad8` and CUDA admission
-`a2ea8b02`: hash/shape/axis contracts, physical pixel integration, calibrated
-sampling, shared-prefix refresh and alias/failure boundaries. It reuses the prior
-frozen-model and independent-prefix evidence; no numerical change was required.
-CPU pixel/Proper scalar, sampled-mask, shared-prefix and camera checks passed 995
-assertions. That run exposed AOS-R1: the compiled fixture imported FFTW without
-declaring it in `test/proper/Project.toml`. After adding the direct test dependency,
-the blocked `test/proper/compiled_paths.jl` subset passed 278 checks, including
-the final no-GPU-import assertion, with KernelAbstractions 0.10.4.
-Fresh Julia 1.13.3 CUDA fixtures passed 1,090 checks on an RTX 3080 with CUDA 6.4.2,
-KernelAbstractions 0.9.45 and Proper 0.4.1 (`test/cuda_compiled_paths.jl`).
-The Python exporter/importer tests passed 14 checks, and
-`tools/export-node-defaults.jl --check` matched the generated snapshot without
-loading AOS or GPU packages. A fresh process loaded package version 0.3.17.
-This gate starts no instrument simulator or GUI and adds no device, photometry,
-convergence or deadline qualification.
+GPU target. Measure initialization, compilation and capture separately
+from repeated steps. Check instrument cadence with the complete application.

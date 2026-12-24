@@ -1,8 +1,10 @@
+"""Model of stochastic electron multiplication in an EMCCD."""
 abstract type AbstractEMGainModel end
 abstract type AbstractEMCCDOperatingMode end
 abstract type AbstractEMCCDOutputPath end
 abstract type AbstractEMCCDAcquisitionMode end
 
+"""Approximate conditional EMCCD multiplication with a Gaussian draw clipped at zero."""
 struct ClippedGaussianMultiplicationApproximation{T<:AbstractFloat} <:
     AbstractEMGainModel
     minimum_conditional_noise_factor::T
@@ -18,6 +20,9 @@ function ClippedGaussianMultiplicationApproximation(;
     return ClippedGaussianMultiplicationApproximation{T}(factor)
 end
 
+"""
+Sample EMCCD multiplication using a gamma distribution conditional on the input charge.
+"""
 struct ConditionalGammaMultiplication{T<:AbstractFloat} <:
     AbstractEMGainModel
     minimum_conditional_noise_factor::T
@@ -33,9 +38,19 @@ function ConditionalGammaMultiplication(;
     return ConditionalGammaMultiplication{T}(factor)
 end
 
+"""Read the EMCCD's amplified signal in linear mode."""
 struct LinearEMMode <: AbstractEMCCDOperatingMode end
+"""Select the electron-multiplying output path of an EMCCD."""
 struct EMOutput <: AbstractEMCCDOutputPath end
+"""
+Select the conventional EMCCD output path, bypassing the electron multiplication
+register.
+"""
 struct ConventionalOutput <: AbstractEMCCDOutputPath end
+"""
+Complete EMCCD integration and readout sequentially without overlapping the next
+exposure.
+"""
 struct SequentialAcquisition <: AbstractEMCCDAcquisitionMode end
 
 """
@@ -58,6 +73,7 @@ FrameTransferAcquisition(; transfer_duration::Real=0.0,
     T::Type{<:AbstractFloat}=Float64) =
     validate_emccd_acquisition_mode(FrameTransferAcquisition{T}(T(transfer_duration)))
 
+"""Threshold EMCCD signal for photon-counting readout."""
 struct PhotonCountingEMMode{T<:AbstractFloat} <: AbstractEMCCDOperatingMode
     threshold::T
     detection_efficiency::T
@@ -76,6 +92,10 @@ function PhotonCountingEMMode(; threshold::Real, detection_efficiency::Real=1.0,
     return PhotonCountingEMMode{T}(threshold_t, efficiency)
 end
 
+"""
+Model electron-multiplying CCD acquisition with configurable gain, output and readout
+timing.
+"""
 struct EMCCDSensor{T<:AbstractFloat,M<:AbstractEMGainModel,
     O<:AbstractEMCCDOperatingMode,P<:AbstractEMCCDOutputPath,
     A<:AbstractEMCCDAcquisitionMode} <: AbstractAvalancheFrameSensor
@@ -513,6 +533,10 @@ end
 
 sensor_saturation_limit(::ConventionalOutput, sensor::EMCCDSensor, det::Detector) = det.params.full_well
 
+"""
+Calculate EMCCD signal-to-noise ratio for the specified signal and noise contributions
+in electrons.
+"""
 function emccd_snr(signal_electrons::Real; dark_electrons::Real=0, cic_electrons::Real=0,
     readout_noise::Real=0, gain::Real=1, excess_noise_factor::Real=sqrt(2),
     operating_mode::AbstractEMCCDOperatingMode=LinearEMMode(),

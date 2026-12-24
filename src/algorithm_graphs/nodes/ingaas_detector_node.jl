@@ -1,3 +1,4 @@
+"""Graph adapter for complete InGaAs frame acquisition on the detector grid."""
 struct InGaAsAcquisitionNode{T<:AbstractFloat} end
 
 """Immutable configuration for one complete-frame InGaAs acquisition."""

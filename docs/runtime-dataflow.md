@@ -35,9 +35,7 @@ The runtime distinguishes six roles:
 Preparation may construct all six run-owned roles, but construction time does
 not make every result a plan. Likewise, mutability alone does not distinguish
 state from workspace: discarding state can change the next result, while a
-workspace is replaceable without changing the trajectory. The package does
-not retain direct Julia `Memory` use in the target architecture; issue #225
-migrates the current representation. Prepared owners enforce final capacity
+workspace is replaceable without changing the trajectory. Prepared owners enforce final capacity
 and armed-state non-growth over FixedSizeArrays.jl fixed-size arrays with
 concrete element types, tuples, purpose-built owners, or backend arrays. A
 resizable vector is limited to cold construction before sealing. Preparation
@@ -1123,11 +1121,3 @@ validation uses the dedicated AMDGPU host and the local CUDA host described in
 The graph contract is bounded and allocation-free after preparation for the
 covered native nodes. That is a per-node and per-backend claim, not a blanket
 promise for arbitrary Julia callbacks.
-
-## Archived Event Runtime
-
-The former `AdaptiveOpticsSim.Plant` event runtime was removed from the main
-package after the complete-frame graph direction was adopted. Its last merged
-state is preserved in Git branch `archive/plant-runtime-2026-08-30`; the
-in-progress concrete RNG-owner experiment is preserved in
-`archive/plant-pe06b2-wip-2026-08-30`. New code must not depend on either branch.

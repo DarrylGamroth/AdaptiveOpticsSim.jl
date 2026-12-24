@@ -17,11 +17,6 @@ pacing, transport, PipeWire integration, or a general event calendar. The
 transport-neutral `PreparedGraphHILBoundary` exchanges one complete detector
 frame for one complete external-RTC command in lockstep.
 
-The removed `AdaptiveOpticsSim.Plant` event runtime is preserved on
-`archive/plant-runtime-2026-08-30`. Its unfinished concrete RNG-owner work is
-preserved on `archive/plant-pe06b2-wip-2026-08-30`. Neither branch is part of
-the maintained package.
-
 The [CPU coordinator](runtime-dataflow.md#serial-multi-rate-simulations)
 supports bounded periodic and captured timelines in direct Julia. It can
 run independent CPU trajectories on multiple threads. Within one trajectory,
@@ -64,13 +59,11 @@ overlap and transport remain outside this interface.
    inverse ownership is in registered AdaptiveOpticsCalibration;
    AOS retains physical forward prediction and the analytic Jacobian callback.
    Weighted-centroid estimation is not an AOS target.
-4. Build a separate SPIDERS instrument package from the retired Subaru/AO188
-   and AO3k composition, SpiderMan, service, and optical-engineering inputs.
-   Mark estimated chopper, stage, filter-wheel, and prescription values as
-   provisional.
-5. Add an external transport adapter after the simulated detector boundary. GPU
-   simulations may copy a completed frame to the CPU RTC boundary explicitly;
-   hidden mixed-device execution is out of scope.
+4. Maintain reusable external-pupil and detector nodes for SPIDERS in
+   `adaptive-optics-simulations/spiders`. Keep optical qualification and
+   instrument-specific assumptions with that simulation.
+5. Keep transport in AdaptiveOpticsSimPipeWireHIL. A GPU simulation may copy
+   a completed frame to a CPU RTC through an explicit transfer boundary.
 6. Extend graph-node coverage only when an actual architecture needs it. Keep
    large calibration arrays as prepared parameters, not scalar properties.
 7. Maintain deterministic explicit RNG ownership and compare scientific changes
@@ -83,10 +76,11 @@ overlap and transport remain outside this interface.
 
 ## Graph execution and FilterGraphs interoperability
 
-The fitted GPI2 plant runs on AOS `AlgorithmGraphs`. Prepare the authored
-definition with `prepare_algorithm_graph` and bind its command and camera
-frame ports with `prepare_graph_hil_boundary`. The same graph owns the
-science relay, atmosphere, mirror commands and detector state across steps.
+The GPI2 simulator in `adaptive-optics-simulations/gpi2` selects the
+`production` graph by default. It runs the analytic Pyramid, noisy UInt16
+camera and CAL2 pupil output. The separate optical-validation configuration
+adds the Proper science relay. Prepare a graph with `prepare_algorithm_graph`
+and bind its command and camera ports with `prepare_graph_hil_boundary`.
 
 The optional FilterGraphs extension supports the Shack–Hartmann/CMOS camera
 and the fitted SCC and LLOWFS optical paths. For the camera, qualify seeded
@@ -124,9 +118,3 @@ use explicit Julia composition, including `Simulations` for fixed schedules.
   topology mutation.
 - Camera or instrument parameters that have not been confirmed by their
   scientific or optical owners.
-
-## Documentation Rule
-
-Keep maintained documents concise and current. Use issues and pull requests for
-temporary plans and audits, and Git history or the named archive branches for
-the retired Plant implementation.

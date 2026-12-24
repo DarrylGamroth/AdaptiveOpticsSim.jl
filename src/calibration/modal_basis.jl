@@ -65,6 +65,12 @@ function _command_modes(M::Union{Optics.GaussianInfluenceOperator{T},Optics.Meas
     return modes
 end
 
+"""
+    basis_from_m2c(dm, tel, M2C)
+
+Apply the mirror influences to each mode-to-command column and return a cube with two
+telescope sampling axes and one mode axis.
+"""
 function basis_from_m2c(dm::DeformableMirror, tel::Telescope, M2C::AbstractMatrix)
     n = tel.params.resolution
     basis_mat = _command_modes(dm.state.modes, M2C)

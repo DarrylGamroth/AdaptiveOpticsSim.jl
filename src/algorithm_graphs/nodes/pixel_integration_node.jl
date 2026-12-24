@@ -1,3 +1,4 @@
+"""Integrate sampled optical input over detector pixels before readout."""
 struct PixelIntegrationNode{T<:Union{Float32,Float64}} end
 
 """Cold geometry and quantity contract for rectangular pixel integration."""
