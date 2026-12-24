@@ -42,6 +42,7 @@ no file parser. See the [YAML graph guide](docs/user-guide.md#yaml-graphs).
 - Choose a [model recipe](docs/model-cookbook.md) or explore the
   [tutorials](examples/tutorials/).
 - [Trace internal reflections through an optical train](docs/model-cookbook.md#trace-internal-reflections)
+- [Measure optical delays in a signed spectral cube](docs/model-cookbook.md#measure-delays-in-a-spectral-cube)
 - [Resolve interference by wavelength](docs/model-cookbook.md#resolve-interference-by-wavelength)
   for optical paths with different delays using the CPU API in this checkout.
 - Look up an operation in the [API reference](docs/api-reference.md) or

@@ -252,10 +252,46 @@ Use the same matrix for both only for nondispersive delays.
 | --- | --- |
 | `nothing` (default) | Coherent field sum. Omit `group_opd_m`. |
 | `Optics.RectangularWavenumberChannel(width)` | Multiply the interference term by `sinc(width * Δ)` for full width in inverse metres. |
+| `Optics.HannOPDScan(limit)` | Multiply by cos²(πΔ/(2 limit)) inside the scan and zero outside. |
 | `Optics.FiniteOPDScan(limit)` | Include the term only when `abs(Δ) < limit`, with limit in metres. |
+
+Use `output=:channel` and `Optics.synthesize_spectral_channel!(prepared, index)`
+for a single reusable plane. Direct OPD synthesis also accepts this owner.
 
 The [spectral cube example](model-cookbook.md#resolve-interference-by-wavelength)
 illustrates the distinction between reconstructed spectra and integrated intensity.
+
+### OPD transform
+
+`Optics.prepare_opd_transform(σ; bins, window, gain, mask, normalization,
+tile_pixels)` accepts N uniformly spaced positive wavenumbers in m⁻¹ in
+either order. Use Float64 for the axis. `Optics.transform_opd!(planes,
+transform, cube)` fills the last dimension with selected zero-based Fourier
+bins in the requested order, defaulting to 0 through floor(N/2).
+`transform.plan.opd_m` contains the delays d = k/(N |Δσ|) in metres.
+
+The coefficient is Σ wⱼ gⱼ Iⱼ exp(−2πi σⱼ d) divided by Σ wⱼ for
+`normalization=:mean` or by 1 for `:sum`. The mask sets excluded weights
+to zero. Gains multiply signed intensities. The band window w controls
+spectral leakage and broadens OPD peaks. A full-band sinusoid places half
+its amplitude in each conjugate bin away from DC and Nyquist. A transform
+referenced to the lowest channel needs the additional factor
+exp(−2πi min(σ) d) for this convention. Delays alias with period 1/|Δσ|.
+Only even lengths sample Nyquist, where quadrature is ambiguous.
+
+`Optics.reconstruct_spectrum!(output, transform, planes; scan=nothing)`
+returns signed calibrated channels in input order. Missing bins are zero.
+Apply a rectangular or Hann scan here to model the sampled instrument
+line shape, or during field synthesis for a locally linear phase model.
+Applying both weights twice changes the response. The inverse preserves
+gain and the band window and cannot recover masked information.
+Use a calibrated reader for the original measurement units and quality flags.
+No magnitude, square root, photon conversion or positivity clipping is implicit.
+
+FFT buffers scale with channel count times `tile_pixels` (default 32).
+For selected bins, retained planes scale with pixel count times selected
+bin count. Direct evaluation from a prepared spectral cube avoids storing
+the full detector cube. [Example](model-cookbook.md#measure-delays-in-a-spectral-cube).
 
 ## Atmospheres
 

@@ -33,6 +33,17 @@ struct FiniteOPDScan
     end
 end
 
+"""
+    HannOPDScan(limit_m)
+
+Symmetric raised cosine in group OPD with unit response at zero and
+zero response at and beyond the positive scan limit in metres.
+"""
+struct HannOPDScan
+    limit_m::Float64
+    HannOPDScan(limit_m::Real) = new(FiniteOPDScan(limit_m).limit_m)
+end
+
 struct _SpectralCubePlan{L,G}
     wavelengths_m::FixedSizeVectorDefault{Float64}
     basis::FixedSizeMatrixDefault{Float64}
@@ -130,7 +141,7 @@ function _cube_group_delays(::Nothing, group, shape)
     return nothing
 end
 
-function _cube_group_delays(line_shape::Union{RectangularWavenumberChannel,FiniteOPDScan},
+function _cube_group_delays(line_shape::Union{RectangularWavenumberChannel,FiniteOPDScan,HannOPDScan},
         group, shape)
     delays = _cube_delays(group, shape)
     for row in eachrow(delays)
@@ -142,11 +153,15 @@ function _cube_group_delays(line_shape::Union{RectangularWavenumberChannel,Finit
 end
 
 _cube_finite_argument(shape::RectangularWavenumberChannel, span) = isfinite(shape.width_per_m * span)
-_cube_finite_argument(::FiniteOPDScan, span) = true
+_cube_finite_argument(::Union{FiniteOPDScan,HannOPDScan}, span) = true
 
 @inline _cube_visibility(shape::RectangularWavenumberChannel, delta) =
     sinc(shape.width_per_m * delta)
 @inline _cube_visibility(shape::FiniteOPDScan, delta) = abs(delta) < shape.limit_m
+
+@inline function _cube_visibility(shape::HannOPDScan, delta)
+    return abs(delta) < shape.limit_m ? cospi(0.5 * (delta / shape.limit_m))^2 : 0.0
+end
 
 """
     prepare_spectral_cube(envelopes, anchor_wavelengths_m, wavelengths_m, phase_opd_m;
@@ -166,11 +181,12 @@ For each requested wavelength λ, path k receives the relative phase
 are in metres. OPD matrices have shape (channels, paths).
 
 The default combines all fields coherently. For a [`RectangularWavenumberChannel`](@ref)
-or [`FiniteOPDScan`](@ref), also supply group OPDs, even for nondispersive
+[`FiniteOPDScan`](@ref) or [`HannOPDScan`](@ref), also supply group OPDs, even for nondispersive
 paths where the two matrices agree. This model treats the envelope as
 constant and phase as linear in wavenumber within each channel.
 
-The output has the spatial axes of each envelope followed by wavelength in
+With `output=:channel` retain a single plane for `synthesize_spectral_channel!`
+or tiled `transform_opd!`. Otherwise the output has the spatial axes of each envelope followed by wavelength in
 caller order, with the real precision of the inputs. Calibration and summation
 use Float64. No channel weights, detector response or photon normalization
 are applied. A finite scan returns a signed reconstruction. For physical
@@ -189,8 +205,9 @@ function prepare_spectral_cube(envelopes::AbstractVector{<:AbstractMatrix},
     eltype(first_field) in (ComplexF32, ComplexF64) && !isempty(first_field) ||
         throw(InvalidConfiguration("expected nonempty ComplexF32 or ComplexF64 path fields"))
     T = real(eltype(first_field))
-    dims = (size(first_field)..., length(wavelengths))
-    out = isnothing(output) ? zeros(T, dims) : _cube_host(output)
+    single = output === :channel
+    dims = single ? size(first_field) : (size(first_field)..., length(wavelengths))
+    out = (single || isnothing(output)) ? zeros(T, dims) : _cube_host(output)
     size(out) == dims && eltype(out) === T || throw(DimensionMismatchError(
         "spectral cube output must match the grid, channel count and real precision"))
     for (i, field) in pairs(envelopes)
@@ -248,6 +265,53 @@ function _cube_combine!(image, fields, shape, group, c, count)
     return image
 end
 
+function _spectral_tile!(prepared, c, start, count)
+    plan, work = prepared.plan, prepared.workspace
+    fields, image = work.fields, work.image
+    anchors = size(plan.basis, 1)
+    for k in axes(fields, 2)
+        field = view(fields, 1:count, k)
+        fill!(field, 0)
+        for a in 1:anchors
+            b = plan.basis[a, c]
+            iszero(b) && continue
+            envelope = prepared.envelopes[(k - 1) * anchors + a]
+            @inbounds @simd for i in eachindex(field)
+                field[i] = _spectral_add_anchor(field[i], b, envelope[start + i])
+            end
+        end
+        field .*= plan.phasors[k, c]
+    end
+    _cube_combine!(image, fields, plan.line_shape, plan.group_opd_m, c, count)
+    return image
+end
+
+function _write_spectral_plane!(prepared, c, offset)
+    pixels = length(first(prepared.envelopes))
+    tile = length(prepared.workspace.image)
+    for start in 0:tile:(pixels - 1)
+        count = min(pixels - start, tile)
+        image = _spectral_tile!(prepared, c, start, count)
+        @inbounds @simd for i in 1:count
+            prepared.output[offset + start + i] = image[i]
+        end
+    end
+    return prepared.output
+end
+
+"""
+    synthesize_spectral_channel!(prepared, channel)
+
+Overwrite and return the same signed CPU plane on each call. Prepare with
+`output=:channel`. Indices follow the original wavelength order.
+"""
+function synthesize_spectral_channel!(prepared::PreparedSpectralCube, channel::Int)
+    ndims(prepared.output) == 2 || throw(ArgumentError("prepare with output=:channel"))
+    channel in eachindex(prepared.plan.wavelengths_m) ||
+        throw(BoundsError(prepared.plan.wavelengths_m, channel))
+    return _write_spectral_plane!(prepared, channel, 0)
+end
+
 """
     synthesize_spectral_cube!(prepared::PreparedSpectralCube)
 
@@ -258,30 +322,10 @@ samples for spectral analysis. Copy the result before reusing the owner
 if the current spectrum must be retained.
 """
 function synthesize_spectral_cube!(prepared::PreparedSpectralCube)
-    plan, work = prepared.plan, prepared.workspace
-    fields, image = work.fields, work.image
-    anchors = size(plan.basis, 1)
+    ndims(prepared.output) == 3 || throw(ArgumentError("expected a full cube destination"))
     pixels = length(first(prepared.envelopes))
-    for c in eachindex(plan.wavelengths_m), start in 0:length(image):(pixels - 1)
-        count = min(pixels - start, length(image))
-        for k in axes(fields, 2)
-            field = view(fields, 1:count, k)
-            fill!(field, 0)
-            for a in 1:anchors
-                b = plan.basis[a, c]
-                iszero(b) && continue
-                envelope = prepared.envelopes[(k - 1) * anchors + a]
-                @inbounds @simd for i in eachindex(field)
-                    field[i] = _spectral_add_anchor(field[i], b, envelope[start + i])
-                end
-            end
-            field .*= plan.phasors[k, c]
-        end
-        _cube_combine!(image, fields, plan.line_shape, plan.group_opd_m, c, count)
-        offset = (c - 1) * pixels + start
-        @inbounds @simd for i in 1:count
-            prepared.output[offset + i] = image[i]
-        end
+    for c in eachindex(prepared.plan.wavelengths_m)
+        _write_spectral_plane!(prepared, c, (c - 1) * pixels)
     end
     return prepared.output
 end
