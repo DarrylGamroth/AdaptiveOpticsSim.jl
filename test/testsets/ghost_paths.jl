@@ -208,10 +208,58 @@ end
     @test o.plan.ledger[2].phase_m ≈ 0.004 * indices.phase
     for cycles in (1 / 13, -1 / 7)
         fill!(opd, λ * cycles)
-        Optics.propagate_ghost_paths!(o)
+        metrics = Optics.ghost_path_metrics!(o)
         direct = fore.t * rear.t * cispi(4cycles)
         echo = direct * rear.r * back.r * cispi(4cycles)
         @test o.envelopes[1] ≈ fill(direct, size(opd))
         @test o.envelopes[2] ≈ fill(echo, size(opd))
+        row = only(metrics.paths)
+        ratio = echo / direct * cispi(2 * 0.004 * indices.phase / λ)
+        @test row.group_m ≈ 0.004 * indices.group
+        @test row.relative_power ≈ abs2(ratio)
+        @test row.direct_interference ≈ 2 * real(ratio)
+        @test row.max_direct_interference ≈ 2 * abs(ratio)
+        @test metrics.fractional_change ≈ abs2(1 + ratio) - 1
+    end
+end
+
+@testset "Integrated ghost power and signed interference" begin
+    λ = 1e-6
+    n = 1.5
+    face = Optics.OpticalInterface()
+    ideal = Optics.OpticalInterface(ideal=true)
+    # Half a wave of excess path makes the first return destructive.
+    d = λ / (4n)
+    for T in (Float32, Float64)
+        u = ones(Complex{T}, 9, 9)
+        field = ghost_test_field(u, λ, 50e-6)
+        gaps = (Optics.OpticalLayer(n, d),)
+        model = Optics.prepare_ghost_paths(field, (face, face), gaps; max_bounces=4)
+        fill!(model.image, NaN)
+        foreach(e -> fill!(e, NaN), model.envelopes)
+        report = Optics.ghost_path_metrics!(model)
+        tol = T == Float32 ? 5e-6 : 1e-12
+        @test report.direct_power ≈ length(u) * 0.96^2 rtol=tol
+        @test length(report.paths) == 2
+        a, b = report.paths
+        @test (a.index, b.index) == (2, 3)
+        @test a.phase_m ≈ λ / 2
+        @test b.group_m ≈ λ
+        @test a.relative_power ≈ 0.04^2 rtol=tol
+        @test b.relative_power ≈ 0.04^4 rtol=tol
+        @test a.direct_interference ≈ -0.08 rtol=tol
+        @test a.max_direct_interference ≈ 0.08 rtol=tol
+        @test b.direct_interference ≈ 2 * 0.04^2 rtol=tol
+        # Dropping interference between the two echoes misses -2R³.
+        @test report.fractional_change ≈ (1 - 0.04 + 0.04^2)^2 - 1 rtol=tol
+        @test sum(model.image) ≈ (1 + report.fractional_change) * report.direct_power rtol=tol
+        fill!(u, 2)
+        @test Optics.ghost_path_metrics!(model).direct_power ≈ 4 * report.direct_power rtol=tol
+        clear = Optics.prepare_ghost_paths(field, (ideal, ideal), gaps)
+        absent = Optics.ghost_path_metrics!(clear)
+        @test isempty(absent.paths)
+        @test iszero(absent.fractional_change)
+        fill!(u, 0)
+        @test_throws ArgumentError Optics.ghost_path_metrics!(model)
     end
 end
