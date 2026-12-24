@@ -163,6 +163,32 @@ detector, supply a physical channel coherence matrix to
 [`prepare_spectral_synthesis`](api-reference.md#spectral-synthesis) and
 apply the appropriate radiometric calibration.
 
+### Measure delays in a spectral cube
+
+A cosine with phase π/3 and 0.2 amplitude has a positive-delay coefficient
+of 0.1 exp(iπ/3). This example puts it exactly in bin 5.
+
+```julia
+using AdaptiveOpticsSim
+
+σ = 640010.0 .+ 125 .* (0:63)
+d = 5 / (64 * 125)
+cube = reshape(1 .+ 0.2 .* cospi.(2 .* σ .* d .+ 1/3), 1, 1, :)
+cal = Optics.prepare_opd_transform(σ; bins=[0, 5])
+planes = zeros(ComplexF64, 1, 1, 2)
+Optics.transform_opd!(planes, cal, cube)
+@assert cal.plan.opd_m[2] ≈ d
+@assert planes[1, 1, 2] ≈ 0.1cispi(1/3)
+signed = Optics.reconstruct_spectrum!(similar(cube), cal, planes)
+@assert signed ≈ cube
+```
+
+For a large optical model prepare `Optics.prepare_spectral_cube` at
+`inv.(σ)` with `output=:channel`. Read one channel at a time with
+`Optics.synthesize_spectral_channel!(model, index)`, or pass `model`
+directly to `Optics.transform_opd!(planes, cal, model)`. Copy a returned
+plane before reusing its storage. See [sampling limits](api-reference.md#opd-transform).
+
 ## Recipe 2: Atmosphere Plus Shack–Hartmann Sensing
 
 ```julia
