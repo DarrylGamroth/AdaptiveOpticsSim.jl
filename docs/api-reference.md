@@ -276,6 +276,14 @@ derivatives across visits with identical direction maps. Each visit still uses
 its own incident field. Projection onto sampled direction maps scales with the
 number of modes.
 
+When every surface perturbation is an OPD change, the checkpointed response
+stores one real phase map per surface direction. A change of `d` metres gives
+a phase change `2πd / λ` in radians. The corresponding field derivative is
+`im * E * (2πd / λ)`, where `E` includes that visit's reflection or transmission
+and live phase. Entrance shifts, gap thickness and detector gain can accompany
+these directions. Tilt, mask shifts and reflection gains use complex maps for
+the whole response.
+
 `max_checkpoint_bytes` limits the combined payload of these saved planes
 (default 64 MiB per response). It excludes direction maps, the reference,
 metadata, plans and workspace. If the planes exceed the limit, the operator
