@@ -28,10 +28,10 @@ function GhostPerturbation(; face::Int=0, opd_m=nothing, tilt_rad=(0, 0),
         mask_shift_m, reflection_gain, gap, thickness_m, input_shift_m, detector_gain)
 end
 
-struct _GhostDirection{T}
+struct _GhostDirection{T,M}
     incident::Union{Nothing,Matrix{Complex{T}}}
     face::Int
-    multipliers::Union{Nothing,NTuple{4,Matrix{Complex{T}}}}
+    multipliers::Union{Nothing,NTuple{4,Matrix{M}}}
     gap::Int
     transfer::Union{Nothing,Matrix{Complex{T}}}
     carrier_rate::T
@@ -44,19 +44,20 @@ struct _GhostCheckpoint{T}
     exit::Union{Nothing,Matrix{Complex{T}}}
 end
 
-struct _GhostLinearization{T,P}
+struct _GhostLinearization{T,P,M}
     paths::P
     incident::Matrix{Complex{T}}
     phasors::FixedSizeVectorDefault{Union{Nothing,Matrix{Complex{T}}}}
     reference::Matrix{Complex{T}}
-    directions::FixedSizeVectorDefault{_GhostDirection{T}}
+    directions::FixedSizeVectorDefault{_GhostDirection{T,M}}
     intensity::Bool
     checkpoints::Union{Nothing,FixedSizeVectorDefault{_GhostCheckpoint{T}}}
+    first_step::Int
 end
 
-struct _GhostResponseWorkspace{T,F}
+struct _GhostResponseWorkspace{T,F,M}
     fft::F
-    fields::FixedSizeVectorDefault{Matrix{Complex{T}}}
+    fields::FixedSizeVectorDefault{Matrix{M}}
     tangents::FixedSizeVectorDefault{Matrix{Complex{T}}}
     sum::Matrix{Complex{T}}
     intermediate::Union{Nothing,Matrix{Complex{T}}}
@@ -114,7 +115,24 @@ end
 @inline _ghost_direction_at(value::Real, i, j) = value
 @inline _ghost_direction_at(value::AbstractMatrix, i, j) = value[i, j]
 
-function _ghost_surface_derivative(model, meta, faces, indices, mode, ::Type{T}) where {T}
+# For OPD alone, dE = (im * E) * (2π * dOPD / λ). Each visit has its
+# own E, but the real phase direction is common to all four ports.
+_ghost_opd_only(mode) = mode.face == 0 || (!isnothing(mode.opd_m) &&
+    all(iszero, mode.tilt_rad) && all(iszero, mode.mask_shift_m) &&
+    iszero(mode.reflection_gain))
+
+function _ghost_phase_sources!(model, checkpoints)
+    for (step, saved) in zip(model.plan.steps, checkpoints)
+        source = saved.source
+        isnothing(source) && continue
+        action = model.plan.actions[step.action]
+        _ghost_visit!(source, source, action, model.workspace.phasors[action.face])
+        @. source *= im
+    end
+end
+
+function _ghost_surface_derivative(model, meta, faces, indices, mode,
+        ::Type{T}, ::Type{M}) where {T,M}
     i = mode.face
     if i == 0
         isnothing(mode.opd_m) && all(iszero, mode.tilt_rad) &&
@@ -126,6 +144,11 @@ function _ghost_surface_derivative(model, meta, faces, indices, mode, ::Type{T})
     left, right = indices[i], indices[i + 1]
     λ = model.plan.wavelength_m
     opd = isnothing(mode.opd_m) ? nothing : _ghost_direction_map(T, mode.opd_m, meta.dimensions)
+    if M === T
+        phase = similar(model.input, T)
+        @. phase = (2π / λ) * opd
+        return (phase, phase, phase, phase)
+    end
     mask = if all(iszero, mode.mask_shift_m)
         nothing
     else
@@ -133,7 +156,7 @@ function _ghost_surface_derivative(model, meta, faces, indices, mode, ::Type{T})
         _ghost_translation(face.pattern, mode.mask_shift_m, meta, model.workspace.fft, T)
     end
     phasor = model.workspace.phasors[i]
-    return ntuple(4) do port
+    maps = ntuple(4) do port
         action = model.plan.actions[4 * (i - 1) + port]
         backward = port > 2
         slope = _ghost_slope(left, right, backward, action.reflection)
@@ -157,10 +180,14 @@ function _ghost_surface_derivative(model, meta, faces, indices, mode, ::Type{T})
         end
         return gradient
     end
+    # Freeze identical front/back maps once. Equality of transmission does
+    # not imply equality of reflection, especially for tilted surfaces.
+    return (maps[1], maps[2], isequal(maps[1], maps[3]) ? maps[1] : maps[3],
+        isequal(maps[2], maps[4]) ? maps[2] : maps[4])
 end
 
 function _ghost_direction(model, meta, faces, indices, intensity, mode::GhostPerturbation,
-        ::Type{T}) where {T}
+        ::Type{T}, ::Type{M}) where {T,M}
     0 <= mode.face <= length(faces) && 0 <= mode.gap < length(faces) ||
         throw(ArgumentError("unknown surface or gap"))
     all(isfinite, (mode.tilt_rad..., mode.input_shift_m..., mode.mask_shift_m...,
@@ -169,7 +196,7 @@ function _ghost_direction(model, meta, faces, indices, intensity, mode::GhostPer
     gain = _ghost_direction_map(T, mode.detector_gain, size(model.image))
     intensity || iszero(gain) || throw(ArgumentError("detector gain requires intensity output"))
     incident = _ghost_translation(model.input, mode.input_shift_m, meta, model.workspace.fft, T)
-    multipliers = _ghost_surface_derivative(model, meta, faces, indices, mode, T)
+    multipliers = _ghost_surface_derivative(model, meta, faces, indices, mode, T, M)
     rate = zero(T)
     transfer = nothing
     if mode.gap > 0
@@ -183,7 +210,7 @@ function _ghost_direction(model, meta, faces, indices, intensity, mode::GhostPer
             transfer[i + 1, j + 1] = factor * (min(i, n - i)^2 + min(j, n - j)^2)
         end
     end
-    return _GhostDirection{T}(incident, mode.face, multipliers, mode.gap, transfer, rate, gain)
+    return _GhostDirection{T,M}(incident, mode.face, multipliers, mode.gap, transfer, rate, gain)
 end
 
 """
@@ -214,13 +241,28 @@ function prepare_ghost_response(input::ElectricField, faces, gaps, modes;
         push!(indices, material_indices(gap.medium, model.plan.wavelength_m).phase)
     end
     push!(indices, 1.0)
-    directions = _GhostDirection{T}[_ghost_direction(model, input.metadata, faces, indices,
-        intensity, mode, T) for mode in modes]
+    # Column replay needs the original per-port product rule. Checkpointed
+    # phase directions can share each visit's local field without more planes.
+    phase_only = !isnothing(checkpoints) && any(m -> m.face != 0, modes) &&
+        all(_ghost_opd_only, modes)
+    M = phase_only ? T : Complex{T}
+    directions = _GhostDirection{T,M}[_ghost_direction(model, input.metadata, faces, indices,
+        intensity, mode, T, M) for mode in modes]
+    phase_only && _ghost_phase_sources!(model, checkpoints)
     work = model.workspace
     plan = _GhostLinearization(model.plan, copy(model.input), work.phasors, work.total,
-        FixedSizeVectorDefault{_GhostDirection{T}}(directions), intensity, checkpoints)
+        FixedSizeVectorDefault{_GhostDirection{T,M}}(directions), intensity, checkpoints,
+        _ghost_first_step(model.plan.steps, checkpoints, directions))
     tangents = [similar(model.input) for _ in work.slots]
-    workspace = _GhostResponseWorkspace(work.fft, work.slots,
+    # Checkpointed actions need just one scratch plane for the surface
+    # combination or its real projection. Column replay needs all slots.
+    fields = if isnothing(checkpoints)
+        work.slots
+    else
+        scratch = phase_only ? similar(model.input, T) : first(work.slots)
+        FixedSizeVectorDefault{Matrix{M}}([scratch])
+    end
+    workspace = _GhostResponseWorkspace(work.fft, fields,
         FixedSizeVectorDefault{eltype(tangents)}(tangents), similar(model.input),
         work.intermediate, similar(work.total))
     return GhostResponse{T,typeof(plan),typeof(workspace)}(plan, workspace)

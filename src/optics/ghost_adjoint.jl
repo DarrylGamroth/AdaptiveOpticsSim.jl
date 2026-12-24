@@ -29,33 +29,99 @@ function _ghost_checkpoints(model::PreparedGhostPaths{T}, surfaces, gaps, limit)
     return FixedSizeVectorDefault{_GhostCheckpoint{T}}(snapshots)
 end
 
+# With fixed entrance illumination the tangent stays zero until a local
+# derivative is needed. Stop at the first fork so no skipped visit can
+# leave a live branch slot uninitialized. The adjoint stops at the same cut.
+function _ghost_first_step(steps, checkpoints, directions)
+    isnothing(checkpoints) && return 1
+    any(mode -> !isnothing(mode.incident), directions) && return 1
+    for (i, step) in enumerate(steps)
+        step.source == step.target || return i
+        (; source, spectrum, exit) = checkpoints[i]
+        isnothing(source) && isnothing(spectrum) && isnothing(exit) || return i
+    end
+    return length(steps) + 1
+end
+
 # Terminal phasors use only the extra thickness relative to the direct beam.
 @inline function _ghost_piston(paths, step, mode)
     return mode.gap == 0 ? zero(mode.carrier_rate) :
         mode.carrier_rate * (paths.ledger[step.output].passes[mode.gap] - 1)
 end
 
+# Apply the local product rule as source * sum(x[j] * multiplier[j]).
+# Only the sum can be shared between visits. A different incident field
+# reaches each surface, even when the derivative maps coincide.
+function _ghost_same_surface(plan, action, cached)
+    action == cached && return true
+    iszero(cached) && return false
+    face = plan.paths.actions[action].face
+    plan.paths.actions[cached].face == face || return false
+    a, b = mod1(action, 4), mod1(cached, 4)
+    for mode in plan.directions
+        mode.face == face || continue
+        mode.multipliers[a] === mode.multipliers[b] || return false
+    end
+    return true
+end
+
+function _ghost_add_surface!(t, combined, source, plan, x, action, cached)
+    if !_ghost_same_surface(plan, action, cached)
+        face = plan.paths.actions[action].face
+        port = mod1(action, 4)
+        # Stream two maps per pass over scratch, preserving mode order.
+        pending = 0
+        initialized = false
+        for (j, mode) in enumerate(plan.directions)
+            mode.face == face && !iszero(x[j]) || continue
+            if iszero(pending)
+                pending = j
+                continue
+            end
+            a = plan.directions[pending].multipliers[port]
+            b = mode.multipliers[port]
+            if initialized
+                @. combined = (combined + x[pending] * a) + x[j] * b
+            else
+                @. combined = x[pending] * a + x[j] * b
+                initialized = true
+            end
+            pending = 0
+        end
+        if !iszero(pending)
+            factor = plan.directions[pending].multipliers[port]
+            if initialized
+                @. combined += x[pending] * factor
+            else
+                @. t += x[pending] * (source * factor)
+            end
+        end
+        initialized || return cached
+    end
+    @. t += source * combined
+    return action
+end
+
 function _ghost_pushforward!(y, A, x, checkpoints)
     plan, work = A.plan, A.workspace
     paths = plan.paths
-    (; tangents, fft, output) = work
+    (; tangents, fft) = work
     fill!(work.sum, 0)
     fill!(first(tangents), 0)
     for (j, mode) in enumerate(plan.directions)
         input = mode.incident
         isnothing(input) || (@. tangents[1] += x[j] * input)
     end
-    for (i, step) in enumerate(paths.steps)
+    combined = first(work.fields)
+    cached = 0
+    for i in plan.first_step:length(paths.steps)
+        step = paths.steps[i]
         action = paths.actions[step.action]
         t = _ghost_visit!(tangents[step.target], tangents[step.source], action,
             plan.phasors[action.face])
         (; source, spectrum, exit) = checkpoints[i]
         if !isnothing(source)
-            for (j, mode) in enumerate(plan.directions)
-                mode.face == action.face && !iszero(x[j]) || continue
-                factor = mode.multipliers[mod1(step.action, 4)]
-                @. t += x[j] * (source * factor)
-            end
+            cached = _ghost_add_surface!(t, combined, source, plan, x, step.action, cached)
         end
         if step.gap != 0
             transfer = paths.transfers[step.gap]
@@ -63,32 +129,41 @@ function _ghost_pushforward!(y, A, x, checkpoints)
                 isempty(transfer) || _enqueue_fresnel!(t, transfer, fft)
             else
                 enqueue_fft_plan!(t, fft.forward)
-                isempty(transfer) || (t .*= transfer)
+                # Apply the nominal transfer exactly once. At zero distance
+                # only its derivative remains. The saved spectrum includes H.
+                pending = !isempty(transfer)
                 for (j, mode) in enumerate(plan.directions)
-                    mode.gap == step.gap || continue
-                    @. t += x[j] * (mode.transfer * spectrum)
+                    mode.gap == step.gap && !iszero(x[j]) || continue
+                    if pending
+                        @. t = t * transfer + x[j] * (mode.transfer * spectrum)
+                        pending = false
+                    else
+                        @. t += x[j] * (mode.transfer * spectrum)
+                    end
                 end
+                pending && (t .*= transfer)
                 enqueue_fft_plan!(t, fft.inverse)
             end
         else
-            if !isnothing(exit)
+            carrier = paths.carriers[step.output]
+            if isnothing(exit)
+                @. work.sum += carrier * t
+            else
                 rate = zero(eltype(x))
                 for (j, mode) in enumerate(plan.directions)
                     rate += x[j] * _ghost_piston(paths, step, mode)
                 end
-                @. t += (im * rate) * exit
+                @. work.sum += carrier * (t + (im * rate) * exit)
             end
-            carrier = paths.carriers[step.output]
-            @. work.sum += carrier * t
         end
     end
 
     kernel = paths.interpolation
-    if isnothing(kernel)
-        copyto!(output, work.sum)
+    output = if isnothing(kernel)
+        work.sum
     else
         mul!(work.intermediate, kernel, work.sum)
-        mul!(output, work.intermediate, transpose(kernel))
+        mul!(work.output, work.intermediate, transpose(kernel))
     end
     if plan.intensity
         @inbounds for i in eachindex(output)
@@ -110,19 +185,33 @@ function _ghost_pushforward!(y, A, x, checkpoints)
     return y
 end
 
-struct _GhostProjection{T,V}
+struct _GhostProjection{T,M,V}
     coefficients::V
-    directions::FixedSizeVectorDefault{_GhostDirection{T}}
+    directions::FixedSizeVectorDefault{_GhostDirection{T,M}}
+    scratch::Matrix{M}
 end
 
 # Real pairing of complex perturbations. In the Fourier plane Parseval
 # contributes 1 / length(field) because the forward FFT is unnormalised.
 function _ghost_contract(seed, source, factor)
     value = zero(real(eltype(seed)))
-    @inbounds for i in eachindex(seed)
+    # Independent pixels permit a vector reduction of the real pairing.
+    @inbounds @simd for i in eachindex(seed)
         value += real(conj(seed[i]) * (factor[i] * source[i]))
     end
     return value
+end
+
+# The phase checkpoint contains im * E. Form the real phase cotangent
+# once per visit before projecting it onto the real direction maps.
+function _ghost_surface_pullback!(projection::_GhostProjection{T,T}, step, action,
+        seed, source) where {T}
+    phase = projection.scratch
+    @. phase = real(conj(seed) * source)
+    for (j, mode) in enumerate(projection.directions)
+        mode.face == action.face || continue
+        projection.coefficients[j] += dot(phase, first(mode.multipliers))
+    end
 end
 
 function _ghost_surface_pullback!(projection::_GhostProjection, step, action, seed, source)
@@ -159,7 +248,10 @@ function _ghost_reverse_visit!(parent, seed, action)
         end
         fill!(seed, 0)
     elseif isnothing(weights)
-        @. parent = conj(action.weight) * seed
+        # Unit transmission already has the phased seed in the parent slot.
+        if parent !== seed || !isone(action.weight)
+            @. parent = conj(action.weight) * seed
+        end
     else
         @. parent = conj(weights) * seed
     end
@@ -167,7 +259,7 @@ end
 
 # Reverse the depth-first schedule. Transmission overwrites a slot, reflection
 # forks it. A slot with no surviving transmitted child starts with zero seed.
-function _ghost_reverse!(projection, paths, phasors, checkpoints, work)
+function _ghost_reverse!(projection, paths, phasors, checkpoints, work, first_step=1)
     (; tangents, fft) = work
     kernel = paths.interpolation
     if !isnothing(kernel)
@@ -180,7 +272,7 @@ function _ghost_reverse!(projection, paths, phasors, checkpoints, work)
     for slot in tangents
         fill!(slot, 0)
     end
-    for i in reverse(eachindex(paths.steps))
+    for i in length(paths.steps):-1:first_step
         step = paths.steps[i]
         action = paths.actions[step.action]
         seed = tangents[step.target]
@@ -228,8 +320,8 @@ function _ghost_pullback!(x, A, y, checkpoints)
             seed[i] = complex(y[i], y[i + length(seed)])
         end
     end
-    projection = _GhostProjection(x, plan.directions)
-    input = _ghost_reverse!(projection, plan.paths, plan.phasors, checkpoints, work)
+    projection = _GhostProjection(x, plan.directions, first(work.fields))
+    input = _ghost_reverse!(projection, plan.paths, plan.phasors, checkpoints, work, plan.first_step)
     for (j, mode) in enumerate(plan.directions)
         isnothing(mode.incident) || (x[j] += real(dot(input, mode.incident)))
     end

@@ -232,7 +232,21 @@ at the final interface. See [the plate example](model-cookbook.md#trace-internal
   path power can produce a much larger coherent intensity change.
   Each path retains one output field. Shared prefixes reuse both FFTs and
   storage, with one working field per active reflection depth.
+- `report = Optics.ghost_path_metrics!(model)` refreshes the envelopes and
+  image and allocates a snapshot with double-precision sums. `direct_power`
+  is the sum of squared direct amplitudes. Zero or nonfinite direct power
+  raises an error. Each row of `report.paths` has a ledger `index`, `phase_m`
+  and `group_m`. Divide the latter by the vacuum speed of light for the
+  excess bulk group delay in seconds. For direct field D and secondary G
+  including the bulk carrier, `relative_power` is ‖G‖²/‖D‖² and
+  `direct_interference` is 2 Re⟨D,G⟩/‖D‖². `max_direct_interference` replaces
+  the real part by the magnitude to allow an arbitrary constant phase.
+  `fractional_change` gives (‖D + ΣG‖² − ‖D‖²)/‖D‖² for the retained
+  monochromatic paths, including interference between secondaries. It can
+  be negative. Spectral or spatial averaging requires its own physical model.
 
+[Screen a resolved prescription](proper-integration-guide.md#sequential-zemax-preparation)
+for local plate candidates before building a physical model.
 This diagnostic uses the Julia API. It needs an explicit sequential model
 and does not infer coatings, stops, folds or reflections from a Zemax file
 or change compiled model execution.
@@ -268,8 +282,21 @@ derivatives of any parameter-dependent spectral visibility separately.
 By default the operator saves the native fields needed at active surface
 visits, the spectrum after each varied gap and the exit field on paths with
 variable excess delay. One tangent or reverse traversal then serves all
-coefficients. The number of FFTs per traversal is independent of mode count.
-Projection onto sampled direction maps still scales with the number of modes.
+coefficients. Both traversals skip fixed initial transmissions up to the first
+requested optical derivative or branch. An entrance shift requires the entire
+path. With checkpoints, more modes at the same locations cost no extra FFTs.
+For each input vector, the tangent can reuse the weighted sum of surface
+derivatives across visits with identical direction maps. Each visit still uses
+its own incident field. Projection onto sampled direction maps scales with the
+number of modes.
+
+When every surface perturbation is an OPD change, the checkpointed response
+stores one real phase map per surface direction. A change of `d` metres gives
+a phase change `2πd / λ` in radians. The corresponding field derivative is
+`im * E * (2πd / λ)`, where `E` includes that visit's reflection or transmission
+and live phase. Entrance shifts, gap thickness and detector gain can accompany
+these directions. Tilt, mask shifts and reflection gains use complex maps for
+the whole response.
 
 `max_checkpoint_bytes` limits the combined payload of these saved planes
 (default 64 MiB per response). It excludes direction maps, the reference,
@@ -277,6 +304,8 @@ metadata, plans and workspace. If the planes exceed the limit, the operator
 recomputes one response column at a time with one field and tangent per
 active reflection depth. Set the limit to zero to force recomputation.
 Both strategies use the same fixed path selection and real inner product.
+Vectorized sums over pixels can change rounding. Compare gradients with a
+tolerance appropriate to their scale.
 Use one operator per concurrent caller. Pass it to
 `Calibration.prepare_projected_reconstruction` with a trial basis and
 `block_size=1` for fitting with AdaptiveOpticsCalibration. Supply variances,

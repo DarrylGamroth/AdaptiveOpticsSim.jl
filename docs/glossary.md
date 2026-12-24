@@ -276,7 +276,10 @@ owned.
 | Optical pullback | The reverse action that maps a scalar loss gradient on an output field to gradients on the entrance field and optical parameters. Complex arrays use the real inner product Re(Σ conj(aᵢ)bᵢ). |
 | Optical checkpoint | A saved intermediate field or spectrum used to differentiate a fixed optical path without repeating its forward propagation. |
 | Ghost response | The local change in the coherent output field or detector intensity per real parameter at a fixed set of retained reflection paths. Repeated encounters contribute at each visit. |
+| Ghost candidate | An inspected substrate interval whose interfaces might support internal reflections. A local plate candidate has two planar standard boundaries and a positive unfolded thickness. This geometric classification establishes neither a measured reflectance nor detector coupling. |
 | Ghost path | A secondary optical path reaching the same output port after an even number of internal reflections. A bounce is one reflection. The ordered bounce list identifies a path within a sequential prescription. |
+| Isolated ghost power | Summed squared amplitude of a single secondary field on the output grid, before interference. Its ratio to direct power can differ from both incident-power bounds and a detector contrast. |
+| Direct interference | Twice the real part of the integrated complex overlap between the direct field and one secondary including its carrier. It is signed and depends on coherence. |
 | Ghost power bound | An upper bound on the power of one path as a fraction of incident power, using the largest local intensity response at each visit and lossless periodic propagation. It does not bound interference or contrast in an individual pixel. |
 | Group optical path | The physical length weighted by the group index n − λ dn/dλ. A path difference in metres divided by the vacuum speed of light gives a group delay in seconds. |
 | Reduced distance | The physical propagation length divided by the phase index in a homogeneous medium, used with the vacuum wavelength in the paraxial Fresnel kernel. |

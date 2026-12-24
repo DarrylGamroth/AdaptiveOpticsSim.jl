@@ -326,14 +326,19 @@ function prepare_ghost_paths(input::ElectricField, faces, gaps;
 end
 
 function _ghost_visit!(target, source, action, phasor)
-    weights = action.map
-    if isnothing(weights)
-        @. target = source * action.weight
+    if isnothing(action.map) && isone(action.weight)
+        if isnothing(phasor)
+            target === source || copyto!(target, source)
+        else
+            @. target = source * phasor
+        end
     else
-        @. target = source * weights
-    end
-    if !isnothing(phasor)
-        @. target *= phasor
+        weight = isnothing(action.map) ? action.weight : action.map
+        if isnothing(phasor)
+            @. target = source * weight
+        else
+            @. target = (source * weight) * phasor
+        end
     end
     return target
 end
@@ -411,4 +416,55 @@ function _ghost_coherent!(plan, input, screens, workspace, envelopes, checkpoint
         end
     end
     return total
+end
+
+"""
+    ghost_path_metrics!(model::PreparedGhostPaths)
+
+Refresh the bound fields and image and return a standalone, monochromatic
+snapshot. `direct_power` is summed squared amplitude on the output grid.
+Each `paths` row identifies a secondary by its ledger `index`, with excess
+bulk `phase_m` and `group_m`. Relative to direct power, `relative_power`
+is the isolated path power, `direct_interference` is its signed cross term
+with the direct field and `max_direct_interference` is the largest possible
+magnitude of that term under a uniform phase change.
+
+`fractional_change` includes interference among all retained paths. All
+ratios use the same positive finite direct power. This diagnostic allocates
+the report and accumulates in double precision.
+"""
+function ghost_path_metrics!(model::PreparedGhostPaths)
+    propagate_ghost_paths!(model)
+    (; plan, envelopes) = model
+    direct = first(envelopes)
+    direct_power = sum(z -> abs2(ComplexF64(z)), direct)
+    isfinite(direct_power) && direct_power > 0 ||
+        throw(ArgumentError("expected positive finite direct power"))
+
+    paths = map(2:length(envelopes)) do index
+        path = plan.ledger[index]
+        envelope = envelopes[index]
+        power = 0.0
+        overlap = 0.0 + 0.0im
+        for j in eachindex(direct, envelope)
+            value = ComplexF64(envelope[j])
+            power += abs2(value)
+            overlap += conj(ComplexF64(direct[j])) * value
+        end
+        cross = 2 * plan.carriers[index] * overlap / direct_power
+        return (; index, path.phase_m, path.group_m, relative_power=power / direct_power,
+            direct_interference=real(cross), max_direct_interference=abs(cross))
+    end
+
+    # Sum the secondaries separately so faint returns survive subtraction
+    # of the much brighter direct beam, including for single precision.
+    change = 0.0
+    for j in eachindex(direct)
+        secondary = 0.0 + 0.0im
+        for k in 2:length(envelopes)
+            secondary += ComplexF64(plan.carriers[k]) * ComplexF64(envelopes[k][j])
+        end
+        change += abs2(secondary) + 2 * real(conj(ComplexF64(direct[j])) * secondary)
+    end
+    return (; direct_power, paths, fractional_change=change / direct_power)
 end

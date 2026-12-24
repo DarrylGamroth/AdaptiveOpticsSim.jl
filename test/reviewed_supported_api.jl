@@ -124,6 +124,7 @@ const REVIEWED_SUPPORTED_API = (
             :HannOPDScan, :synthesize_spectral_channel!, :PreparedOPDTransform,
             :prepare_opd_transform, :transform_opd!, :reconstruct_spectrum!,
             :OpticalInterface, :PreparedGhostPaths, :prepare_ghost_paths, :propagate_ghost_paths!,
+            :ghost_path_metrics!,
             :GhostPerturbation, :GhostResponse, :prepare_ghost_response, :ghost_field,
             :PreparedSpectralSynthesis, :SpectralSynthesisPlan,
             :SpectralSynthesisProducts, :SpectralSynthesisWorkspace, :SpatialFilterPlan,
@@ -531,4 +532,11 @@ end
         :AcceleratorPlaneDevice,
     )
     @test isempty(filter(name -> isdefined(AdaptiveOpticsSim, name), retired))
+end
+
+@testset "Qualified Zemax ghost inspection" begin
+    for name in (:GhostCandidate, :ghost_candidates)
+        @test Base.ispublic(Optics.Zemax, name)
+        @test !Base.isexported(Optics.Zemax, name)
+    end
 end

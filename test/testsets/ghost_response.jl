@@ -79,6 +79,73 @@ end
     @test_throws ArgumentError Optics.prepare_ghost_response(field, faces, gaps, modes; intensity=false, output_size=18)
 end
 
+@testset "Unit transmission preserves the phase in the adjoint" begin
+    # An odd pixel count exercises the tail of the vectorized projection.
+    n, λ = 17, 1.3e-6
+    for T in (Float32, Float64)
+        u = Complex{T}[(1 + 0.3im) * cispi(2i / n) for i in 1:n, j in 1:n]
+        shape = T[80e-9 * cospi(2j / n) for i in 1:n, j in 1:n]
+        opd = T[λ * sinpi(2 * (i + j) / n) / 4 for i in 1:n, j in 1:n]
+        faces = (Optics.OpticalInterface(ideal=true),
+            Optics.OpticalInterface(ideal=true, opd_m=opd))
+        gaps = (Optics.OpticalLayer(1, 0),)
+        modes = (Optics.GhostPerturbation(face=1, opd_m=shape),)
+        field = ghost_test_field(u, λ, 25e-6)
+        # At zero separation the two phases add pointwise. Differentiate
+        # u * exp(2πim * (opd + x * shape) / λ) at x = 0 in Float64.
+        d = (2π * im / λ) .* shape .* u .* cispi.(2 .* opd ./ λ)
+        column = vcat(vec(real.(d)), vec(imag.(d)))
+        seed = T.(column .+ 0.2 .* sin.(eachindex(column)))
+        expected = dot(column, Float64.(seed))
+        for limit in (0, 1 << 20)
+            J = Optics.prepare_ghost_response(field, faces, gaps, modes;
+                intensity=false, max_checkpoint_bytes=limit)
+            @test J * T[1] ≈ column rtol=50eps(T)
+            @test only(J' * seed) ≈ expected rtol=50eps(T)
+        end
+    end
+end
+
+@testset "Surface directions across repeated transmissions" begin
+    # With zero spacing and n = 1.5 the direct and round-trip amplitudes
+    # are 0.96 and 0.96 * 0.04. The screen acts once and three times.
+    n, λ = 13, 1.55e-6
+    for T in (Float32, Float64)
+        u = Complex{T}[cispi((i + j) / n) for i in 1:n, j in 1:n]
+        field = ghost_test_field(u, λ, 25e-6)
+        shapes = ntuple(5) do k
+            T[6e-8 * cospi(2 * (i + k * j) / n) for i in 1:n, j in 1:n]
+        end
+        opd = T.(0.4 .* shapes[1] .+ λ / 9)
+        face = Optics.OpticalInterface()
+        faces = (face, Optics.OpticalInterface(ideal=true, opd_m=opd), face)
+        gap = Optics.OpticalLayer(1.5, 0)
+        modes = map(a -> Optics.GhostPerturbation(face=2, opd_m=a), shapes)
+        p = cispi.(2 .* opd ./ λ)
+        e = 0.96 .* u .* (p .+ 0.04 .* p .^ 3)
+        slope = (0.96 * 2π * im / λ) .* u .* (p .+ 0.12 .* p .^ 3)
+        tol = T === Float32 ? 4e-5 : 1e-12
+        for intensity in (false, true)
+            J = Optics.prepare_ghost_response(field, faces, (gap, gap), modes; intensity)
+            @test J.plan.reference ≈ e rtol=tol
+            column(a) = intensity ? vec(2 .* real.(conj.(e) .* a)) :
+                vcat(vec(real.(a)), vec(imag.(a)))
+            reference = hcat(map(s -> column(slope .* s), shapes)...)
+            w = T.(sin.(0.31 .* axes(reference, 1)))
+            @test J' * w ≈ reference' * w rtol=tol
+            y = similar(w)
+            # Check even and odd active counts, including nonadjacent pairs.
+            for x in (T[1, -0.4, 0.7, 0.2, 0.3], T[0, 0.1, 0, 0, 0], zeros(T, 5),
+                    T[0, 0.2, 0, 0, -0.6], T[1, -0.4, 0, 0.2, 0.3])
+                fill!(y, NaN)
+                fill!(first(J.workspace.fields), NaN)
+                @test mul!(y, J, x) ≈ reference * x rtol=tol
+            end
+            @test ghost_response_heap(J, ones(T, 5), y, zeros(T, 5)) == 0
+        end
+    end
+end
+
 # An independent Fourier-series oracle. The on-axis mode and two slanted
 # waves propagate by their analytic eigenvalues through up to two round trips.
 function plate_series(λ, state, illumination)
@@ -175,6 +242,57 @@ end
     @test iszero(dark' * ones(n^2))
 end
 
+@testset "Fixed entrance propagation and active zero-length gap" begin
+    n, dx, λ = 16, 25e-6, 1.2e-6
+    z, dz = 0.003, 0.001
+    ideal = Optics.OpticalInterface(ideal=true)
+    faces = (ideal, ideal, ideal)
+    gaps = (Optics.OpticalLayer(1, z), Optics.OpticalLayer(1, 0))
+    # Propagate one Fourier mode analytically. A fixed gap changes the
+    # operating field even when it contributes no derivative of its own.
+    rate = -π * λ * 5 / (n * dx)^2
+    for T in (Float32, Float64)
+        u = Complex{T}[cispi(2 * (i - 2j) / n) for i in 1:n, j in 1:n]
+        field = ghost_test_field(u, λ, dx)
+        modes = (Optics.GhostPerturbation(gap=2, thickness_m=dz),)
+        J = Optics.prepare_ghost_response(field, faces, gaps, modes; intensity=false)
+        @test J.plan.first_step == 2
+        expected = cis(z * rate) .* u
+        @test J.plan.reference ≈ expected rtol=50eps(T)
+        d = vec((im * rate * dz) .* expected)
+        column = vcat(real.(d), imag.(d))
+        seed = T.(column)
+        @test J * T[1] ≈ column rtol=50eps(T)
+        @test only(J' * seed) ≈ dot(column, Float64.(seed)) rtol=50eps(T)
+
+        # An upstream piston makes the incoming tangent nonzero. Apply
+        # the nominal transfer once even with zero or two thickness terms.
+        mixed = (Optics.GhostPerturbation(face=1, opd_m=λ / 8),
+            Optics.GhostPerturbation(gap=1, thickness_m=dz),
+            Optics.GhostPerturbation(gap=1, thickness_m=-dz / 4))
+        M = Optics.prepare_ghost_response(field, faces, gaps, mixed; intensity=false)
+        phase = vec(im .* expected)
+        wave = vcat(real.(phase), imag.(phase))
+        rates = [π / 4, rate * dz, -rate * dz / 4]
+        y = similar(seed)
+        for x in (T[1, 0, 0], T[1, 0, 1], T[1, -1, 0.5])
+            fill!(M.workspace.output, NaN)
+            fill!(M.workspace.sum, NaN)
+            fill!(y, NaN)
+            @test mul!(y, M, x) ≈ dot(rates, x) .* wave rtol=50eps(T)
+        end
+        @test M' * seed ≈ dot(wave, seed) .* rates rtol=50eps(T)
+        @test ghost_response_heap(M, ones(T, 3), y, zeros(T, 3)) == 0
+
+        # Detector gain alone has an empty optical traversal.
+        gain = (Optics.GhostPerturbation(detector_gain=0.5),)
+        G = Optics.prepare_ghost_response(field, faces, gaps, gain)
+        @test G.plan.first_step == length(G.plan.paths.steps) + 1
+        @test G * T[1] ≈ fill(0.5, n^2) rtol=50eps(T)
+        @test only(G' * ones(T, n^2)) ≈ n^2 / 2 rtol=50eps(T)
+    end
+end
+
 @testset "Reverse traversal of multiple branching surfaces" begin
     # Lossy surfaces and a zero gap rule out reconstructing primal fields
     # by dividing by a mask. Even-grid interpolation has a complex kernel.
@@ -197,6 +315,7 @@ end
             intensity, output_size=13, max_bounces=4, max_checkpoint_bytes=limit)
         J = build(64 * 1024^2)
         @test length(J.plan.paths.ledger) == 38
+        @test J.plan.first_step == 1  # The first direction shifts the entrance.
         @test !isnothing(J.plan.checkpoints)
         bytes = sum(c -> count(!isnothing, (c.source, c.spectrum, c.exit)),
             J.plan.checkpoints) * sizeof(u)
@@ -219,5 +338,39 @@ end
         @test iszero(mul!(gradient, J', zero(w)))
         @test mul!(gradient, J', w) ≈ expected rtol=tol
         @test ghost_response_heap(J, x, similar(w), gradient) == 0
+
+        # A later direction still needs the first reflection to initialize
+        # its branch. Compare with the unpruned single-column replay.
+        late = Optics.prepare_ghost_response(field, faces, gaps, (last(modes),);
+            intensity, output_size=13, max_bounces=4)
+        fork = late.plan.paths.steps[late.plan.first_step]
+        @test fork.source != fork.target
+        for slot in late.workspace.tangents
+            fill!(slot, NaN)
+        end
+        @test late * T[1] ≈ columns * T[0, 0, 0, 1] rtol=tol
+        @test only(late' * w) ≈ last(expected) rtol=tol
+
+        # Drop the reflection-gain and tilt mode. All surface directions are
+        # now OPD, even with the entrance, gap and readout terms still active.
+        phase_modes = (modes[1], modes[3], modes[4])
+        phase = Optics.prepare_ghost_response(field, faces, gaps, phase_modes;
+            intensity, output_size=13, max_bounces=4)
+        @test eltype(first(phase.workspace.fields)) == T
+        @test eltype(first(J.workspace.fields)) == Complex{T}
+        @test eltype(first(columns.workspace.fields)) == Complex{T}
+        @test phase.plan.reference == columns.plan.reference
+        active = [1, 3, 4]
+        x[2] = 0
+        target = columns * x
+        # Frozen phases and per-visit fields must survive later changes.
+        fill!(screen, NaN)
+        fill!(u, NaN)
+        fill!(first(phase.workspace.fields), NaN)
+        @test phase * x[active] ≈ target rtol=tol
+        fill!(first(phase.workspace.fields), NaN)
+        @test phase' * w ≈ expected[active] rtol=tol
+        @test phase * x[active] ≈ target rtol=tol
+        @test ghost_response_heap(phase, x[active], similar(w), zeros(T, 3)) == 0
     end
 end

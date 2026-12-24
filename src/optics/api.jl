@@ -92,6 +92,7 @@ public PreparedSpectralCube, prepare_spectral_cube, synthesize_spectral_cube!
 public HannOPDScan, synthesize_spectral_channel!, PreparedOPDTransform
 public prepare_opd_transform, transform_opd!, reconstruct_spectrum!
 public OpticalInterface, PreparedGhostPaths, prepare_ghost_paths, propagate_ghost_paths!
+public ghost_path_metrics!
 public GhostPerturbation, GhostResponse, prepare_ghost_response, ghost_field
 public PreparedSpectralSynthesis, prepare_spectral_synthesis, synthesize_spectrum!
 public prepare_compiled_optical_paths, propagate_compiled_optical_paths!
