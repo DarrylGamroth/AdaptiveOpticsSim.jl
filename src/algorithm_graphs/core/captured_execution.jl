@@ -1,5 +1,8 @@
 """Prepared direct-stream execution for an algorithm graph."""
-struct _PreparedStreamGraphExecution end
+struct _PreparedStreamGraphExecution{P<:StreamGraphExecution}
+    policy::P
+end
+_PreparedStreamGraphExecution() = _PreparedStreamGraphExecution(StreamGraphExecution())
 
 """Prepared bounded execution groups and their retained context lanes."""
 struct _PreparedGroupedStreamGraphExecution{
@@ -21,14 +24,14 @@ struct _PreparedCapturedGraphExecution{Captured}
 end
 
 @inline function _prepare_graph_execution(
-    ::StreamGraphExecution,
+    policy::StreamGraphExecution,
     nodes::Tuple,
     delayed_links::Tuple,
     delayed_values::Tuple,
     context,
     preparation::_GraphExecutionPreparation,
 )
-    return _PreparedStreamGraphExecution()
+    return _PreparedStreamGraphExecution(policy)
 end
 
 @inline _take_graph_execution_nodes(nodes::Tuple, ::Val{0}) = ()
@@ -184,8 +187,8 @@ end
 
 @inline graph_execution_policy(graph::PreparedAlgorithmGraph) =
     _graph_execution_policy(graph.execution)
-@inline _graph_execution_policy(::_PreparedStreamGraphExecution) =
-    StreamGraphExecution()
+@inline _graph_execution_policy(execution::_PreparedStreamGraphExecution) =
+    execution.policy
 @inline _graph_execution_policy(
     execution::_PreparedGroupedStreamGraphExecution,
 ) = execution.policy
@@ -240,10 +243,10 @@ function _drain_graph_contexts!(
 end
 
 @inline function _preflight_prepared_graph_execution!(
-    ::_PreparedStreamGraphExecution,
+    execution::_PreparedStreamGraphExecution,
     nodes::NamedTuple,
 )
-    return nothing
+    return _check_graph_libraries(execution.policy)
 end
 
 @inline function _preflight_prepared_graph_execution!(

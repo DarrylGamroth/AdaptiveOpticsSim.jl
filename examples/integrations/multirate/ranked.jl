@@ -114,4 +114,5 @@ function benchmark_ranked(io, setup; blocks=false)
     end
 end
 
-benchmark_ranked(stdout, stderr; blocks="--blocks" in ARGS)
+abspath(PROGRAM_FILE) == (@__FILE__) &&
+    benchmark_ranked(stdout, stderr; blocks="--blocks" in ARGS)

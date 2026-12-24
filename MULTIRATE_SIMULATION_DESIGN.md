@@ -12,7 +12,9 @@ threaded CPU batches. [Phase 5.2](#phase-52-parallel-cpu-branches) adds
 opt-in parallel branches within a single CPU trajectory.
 [Phase 5.3](#phase-53-dependency-driven-cpu-execution) releases nodes when
 their own direct inputs are ready. [Phase 5.4](#phase-54-cost-aware-cpu-scheduling)
-adds opt-in ordering by measured remaining work. CUDA qualification
+adds opt-in ordering by measured remaining work.
+[Phase 5.5](#phase-55-cpu-resource-allocation) compares graph and
+numerical-library teams on a common CPU budget. CUDA qualification
 remains open until rtc is available.
 
 Give one Julia coordinator authority over model time for a single trajectory.
@@ -1477,3 +1479,313 @@ merge, offline resolution in the temporary test project confirmed
 the project's compatibility range. No runtime dependency changed. This
 phase tested host execution only. CUDA remains deferred until rtc
 is available.
+
+## Phase 5.5 CPU resource allocation
+
+**Baseline.** On 2026-12-24 the pull on main in
+`~/workspaces/codex/AdaptiveOpticsSim.jl` found no new commits beyond
+`d757bbd4`. The local phase 5.4 baseline is `091af697` on AOS 0.4.23.
+The two untracked FFT and propagation result directories are unrelated.
+
+**Hypothesis.** On four physical cores, a whole-frame search should
+identify when a different branch count, FFT team or BLAS team improves
+the phase 5.4 ranked replay. Compare against both the original two
+workers and four ranked workers with the same affinity. A narrow graph
+may benefit from library parallelism. A wide one can spend its budget on
+independent nodes. Require the same scientific products and ordering.
+
+**Contract before measurement**
+
+- Keep selection explicit and cold. The caller supplies candidate budgets,
+  a graph factory, a product check and resource limits. Profile disposable
+  graphs only. Build fresh owners after changing FFT counts. Recheck the
+  selected configuration before preparing a live graph. Preserve the
+  existing serial, fixed level, FIFO and ranked defaults.
+- Count the caller in the branch budget. Reserve the branch count times
+  the larger numerical team because each synchronous node may run one
+  library at a time. Bound the search by the inherited physical-core set
+  and Julia pool. Exclude hidden teams. Keep trajectory concurrency off.
+  Bound retained graph storage separately from transient preparation,
+  native plans, worker stacks and library memory.
+- Trial combined teams only inside an explicit budget. Require the native
+  FFTW worker policy for combined FFTs. Compare against single-layer
+  controls. Require at least a 5% reduction in median time with no
+  regression in p95 versus the best single-layer candidate before
+  recommending a combined allocation. Treat this as a local selection
+  rule. Use independent paired replays to evaluate the actual choice.
+- Serialize changes to global library counts. Restore both counts on
+  success, rejection, interruption and error. Never change counts during
+  a submitted frame or switch FFTW worker implementations automatically.
+- Time a complete synchronous step including dispatch, numerical work,
+  waits, delayed links and publication. Exclude compilation, construction,
+  count changes and validation. Rotate paired order, compare copied serial
+  products, record setup and allocations, and retain outliers. These are
+  unpaced CPU software measurements. No CUDA work is included.
+
+### Implementation
+
+The [CPU search](src/algorithm_graphs/core/cpu_budgets.jl) is opt-in.
+`AlgorithmGraphs.tune_graph_cpu` takes a tuple of `GraphCPUBudget` values
+including serial, the graph definition, a factory for independent copies,
+a required product check and explicit core and retained byte limits.
+The [usage example](docs/runtime-dataflow.md#measuring-a-cpu-budget)
+prepares a new owner with the result. The time coordinator, node equations,
+graph links, FIFO queue and phase 5.4 path ranking are unchanged.
+
+1. Validate all candidates before building a graph. Reserve
+   `workers × max(fftw_threads, blas_threads)` cores within the supplied
+   limit, Julia default thread pool and available physical cores. Linux
+   uses the calling thread's affinity and sibling topology when available.
+   The caller still owns placement and exclusion of unrelated work.
+2. For each candidate, set library counts before constructing any plans.
+   Use direct host execution for one worker. With more workers, measure
+   node costs on a separate disposable owner for 3 warmup and 11 sample
+   frames. Rank by the phase 5.4 longest remaining direct path.
+3. Prepare another owner and time synchronous `step_graph!` calls.
+   Verify the corresponding products after every warmup and measured
+   step, outside the timer. Abort on an invalid candidate. Choose the
+   lowest median among single-layer policies, then fewer reserved cores,
+   then lower p95. A combined candidate needs its separate controls,
+   the 5% median gain and the p95 check above. Between qualifying
+   candidates use the same ordering. There is no per-frame retuning.
+4. Inside `with_graph_budget(choice)`, prepare fresh live owners with
+   `execution=choice`. Check the process, host, shape, adapter keys,
+   library configuration and planning mode at preparation. Reject reuse
+   and check counts again before every submission. Only that budget's
+   key and profile accompany the live policy. Finish any outstanding
+   tickets before exiting. Scopes reject overlap, including reentry,
+   and restore both library counts in nested cleanup handlers.
+
+The per-owner `Base.summarysize` check runs before use and after a timed
+trial. It includes reachable Julia products, parameters and scratch.
+It cannot prevent a large initial allocation, cap the sum of all owners
+or measure transient and native memory. Discard the choice when changing
+representative data, hidden plans or FFT wisdom. The caller must exclude
+external library users, parallel batches and hidden worker teams.
+
+The [multi-rate plant](examples/integrations/multirate/plant.jl) also
+accepts a measured `branch_budget`. Its factory builds independent
+Pyramid and science paths at the requested resolution with a tilted
+pupil. The two-rate comparison covers that optical graph. The rest of
+the closed loop shares the library counts while the single coordinator
+continues to own all timestamps. Reset builds fresh plans using the same
+choice. Keep the entire loop inside the scope.
+
+### CPU budget measurements
+
+The [commands](examples/integrations/multirate/README.md#cpu-thread-budgets)
+and [source](examples/integrations/multirate/budgets.jl) reproduce these
+[measurements](benchmarks/results/platform/2026-12-24-cpu-budgets/).
+The phase 5.4 controls use the existing `profile_graph_costs` and
+`ThreadedGraphExecution(...; scheduling=:ranked, profile)` on the same
+checkout and in the same process as the new search. This holds the
+runtime, numerical kernels, input arrays and CPU set constant.
+
+- Linux, Ryzen 7 6800H, powersave governor, inherited CPUs 0–15.
+  Each process used CPUs 2, 4, 6 and 8 on four different physical cores,
+  four Julia default threads, no interactive threads and one GC thread.
+  One benchmark ran at a time. The host was shared and unpaced.
+- Julia 1.13.5, local AOS 0.4.23, AOC 0.18.9, FilterGraphs 0.12.1,
+  FilterGraphAlgorithms 0.14.1 and Proper 0.4.9. FFTW.jl 1.10.0
+  reported FFTW 3.3.11 with the native worker pool. BLAS used ILP64
+  OpenBLAS_jll 0.3.30+1. Both libraries started at one thread.
+- Four independent 128² Pyramids and one behind OPD composition use the
+  same fixture as phase 5.4. The last sensor is either 128² or 256².
+  Two independent mirrors each apply a dense 16,384 × 256 Float32
+  influence matrix with opposite commands. Independent Float64 dot
+  products check sampled pixels and the two surfaces must be negatives.
+- The limit was 128 MiB per prepared graph. The largest recorded Julia
+  sizes were 8,131,136, 13,560,984 and 50,619,265 bytes respectively.
+  Search ran twice per case to separate compilation and provider startup.
+  Report the second search, with 5 warmup and 41 timed steps per candidate.
+  Each candidate starts fresh. The search tests candidates in supplied
+  order, so library history and transient load can influence selection.
+
+**Selection.** Each cell gives the median / p95 in ms. The library
+columns use FFTW for the sensors and BLAS for the mirrors. The combined
+team uses two graph workers and two threads in that library. The other
+library always has one thread. Bold indicates the selected candidate.
+
+| Graph and run | Serial | Ranked 2 | Ranked 4 | Library 2 | Library 4 | Combined |
+|---|---:|---:|---:|---:|---:|---:|
+| 128² A | 2.731 / 2.847 | 1.672 / 1.807 | **1.141 / 1.161** | 2.513 / 3.024 | 2.193 / 2.236 | 1.524 / 1.628 |
+| 128² B | 2.684 / 2.785 | 1.706 / 1.814 | **1.139 / 1.190** | 2.414 / 3.330 | 2.222 / 2.444 | 1.469 / 1.509 |
+| 256² A | 4.452 / 4.887 | 2.341 / 2.664 | **2.289 / 2.391** | 4.686 / 5.082 | 3.952 / 4.299 | 2.798 / 3.182 |
+| 256² B | 4.538 / 5.022 | 2.444 / 2.565 | **2.276 / 2.419** | 4.470 / 4.939 | 3.999 / 4.289 | 2.493 / 2.963 |
+| Mirrors A | 0.782 / 0.850 | 0.639 / 0.756 | 0.563 / 0.636 | 0.541 / 0.629 | **0.536 / 0.609** | 1.463 / 15.843 |
+| Mirrors B | 0.734 / 0.927 | 0.596 / 0.719 | 0.611 / 0.721 | **0.494 / 0.532** | 0.514 / 0.553 | 0.645 / 12.905 |
+
+**Independent replay.** Prepare new graphs and warm each for five steps.
+Each fresh process ran 42 rounds of five consecutive steps per policy,
+seven of every possible policy order. Pair by round and frame within
+each block. Save and poison outputs separately from timing. Require one
+sequence advance and equality with copied serial products, allowing
+`rtol = 64eps(Float32)` for threaded library output. The two runs contain
+3,780 measured steps. Every timed step reported zero Julia allocation
+and zero GC time. Medians use the two central observations and p95 and
+p99 use nearest rank. Include every outlier.
+
+| Graph and run | Ranked 2 median / p95 ms | Ranked 4 median / p95 ms | Selected median / p95 ms | Selected p99 / max ms | Wins vs 2 / 4 of 210 |
+|---|---:|---:|---:|---:|---:|
+| 128² A | 1.718 / 2.090 | 1.171 / 1.430 | 1.174 / 1.728 | 6.244 / 17.135 | 200 / 82 |
+| 128² B | 1.727 / 1.914 | 1.132 / 1.370 | 1.155 / 1.645 | 1.711 / 3.264 | 209 / 52 |
+| 256² A | 2.352 / 3.078 | 2.282 / 2.568 | 2.316 / 2.621 | 2.722 / 7.123 | 156 / 45 |
+| 256² B | 2.360 / 3.056 | 2.320 / 2.574 | 2.323 / 2.594 | 2.692 / 3.883 | 165 / 96 |
+| Mirrors A | 0.830 / 15.969 | 0.803 / 11.985 | 0.624 / 1.692 | 14.460 / 15.944 | 198 / 197 |
+| Mirrors B | 0.741 / 3.200 | 0.754 / 4.959 | 0.641 / 0.784 | 0.834 / 0.923 | 192 / 198 |
+
+The search found the same four-worker policy in both sensor cases.
+Against two workers the median ratios were 1.46× and 1.49× at 128²
+and 1.016× in both 256² runs. Four manually selected ranked workers
+matched or beat the selected policy on median and p95 in all four
+comparisons. The larger sensor limits how much parallel work can hide
+its execution. At 128² the 17.135 ms maximum also makes this unsuitable
+as evidence of a hard latency bound.
+
+Search cost 754–766 ms, 1,271–1,279 ms and 428–477 ms for the three cases.
+Live preparation added 8–45 ms. The CSVs separate cumulative search
+allocation from retained bytes. For each run, divide the difference in
+setup cost (search plus live preparation minus ranked two-worker setup)
+by the median step saving. The estimated break-even points are 1,320
+and 1,229 frames at 128² and 33,184 and 32,137 at 256². These estimates
+exclude compilation and assume unchanged work per step. When four workers
+are already known to fit the sensor workload, skip the search.
+
+**Fixed-count mirror control.** Both ranked policies can run only two
+mirror jobs. Interleaving them with threaded BLAS produced 54 and 38
+frames of at least 5 ms in run A and 4 and 10 in B. The separate controls
+each used a fresh process, 20 warmups and 1,001 steps under one policy.
+They used the same four CPUs and fresh plans. All 4,004 steps passed
+the product check with zero Julia allocation and GC time.
+
+| Fixed policy | Median ms | p95 ms | p99 ms | Max ms |
+|---|---:|---:|---:|---:|
+| Ranked 2 | 0.516 | 0.621 | 0.690 | 1.010 |
+| Ranked 4 | 0.532 | 0.615 | 0.709 | 1.025 |
+| BLAS 2 | 0.520 | 0.765 | 1.546 | 2.084 |
+| BLAS 4 | 0.566 | 0.638 | 0.657 | 1.129 |
+
+The apparent BLAS advantage in alternating runs disappeared. Changing
+counts, library worker lifetime, cache effects and OS scheduling remain
+possible contributors. This comparison does not isolate a cause. It
+rules out treating the alternating tails as a reliable steady-state
+cost of phase 5.4. Keep two graph workers for these mirrors if choosing
+manually. No combined candidate met the admission rule for the mirrors
+or the five-sensor cases.
+
+**Pyramid and Proper follow-up.** After fixing MR-29, a 256² closed-loop
+smoke test suggested trying two graph workers with two FFTW threads
+each. This is an additional workload. The two branches read the same
+tilted pupil and write private rates. The [benchmark](examples/integrations/multirate/budgets.jl)
+times only their parent graph. The first three cases above preceded
+the nested layout fix and used ordinary definitions with fixed types.
+The new case exercises the changed layout and exact replay checks.
+
+The pilot identified four FFTW threads as the strongest pure candidate.
+Two fresh processes each replayed 48 five-frame blocks per policy,
+using all 24 orders twice. Pair the selected graph with both phase 5.4
+controls and with a sequential graph using four FFTW threads. Both
+ranked controls have only two optical jobs to run.
+
+Both searches selected the combined 2 × 2 policy. Median / p95 in the
+search was 3.462 / 3.798 and 3.482 / 3.927 ms, compared with 3.751 /
+4.587 and 3.799 / 4.465 ms for four FFTW threads alone. The combined
+graph retained 8,542,679 Julia bytes. Selection took 1.69 and 1.70 s.
+The table reports independent replays with 240 steps per policy and
+zero timed Julia allocation or GC time in all 1,920 steps.
+
+| Policy | A median / p95 ms | B median / p95 ms | A p99 / max ms | B p99 / max ms |
+|---|---:|---:|---:|---:|
+| Ranked 2 | 4.647 / 4.834 | 4.664 / 4.889 | 5.604 / 5.695 | 5.424 / 5.787 |
+| Ranked 4 | 4.742 / 4.932 | 4.834 / 5.098 | 5.453 / 5.742 | 5.769 / 5.884 |
+| FFTW 4 | 4.385 / 5.759 | 4.350 / 6.093 | 6.715 / 7.108 | 7.519 / 10.348 |
+| Selected 2 × 2 | 3.531 / 4.257 | 3.582 / 4.363 | 4.603 / 4.872 | 4.684 / 4.718 |
+
+The combined policy beat ranked two-worker execution in 236 and 237
+paired steps and FFTW alone in 224 and 223. Median speedups were
+1.32× and 1.30× over ranked two-worker execution and 1.24× and 1.21×
+over four FFTW threads. Excluding the first frame in each block preserves
+the ordering. Against ranked two-worker preparation the estimated
+break-even points are 1,414 and 1,473 rate updates. This supports
+trying the combined team on long, similar optical runs. A 10 ms model
+trajectory has only 59 updates. The measurements exclude the rest of
+the simulation, so a full-loop speedup remains unverified.
+
+**Final confirmation.** After the layout fix, the [third replay](benchmarks/results/platform/2026-12-24-cpu-budgets/confirm.csv)
+of the original three cases passed all 1,890 product, sequence,
+allocation and GC checks. The [search](benchmarks/results/platform/2026-12-24-cpu-budgets/confirm-tuning.csv)
+again chose four workers for both sensor cases. Selected / ranked 2 /
+ranked 4 medians in ms were 1.117 / 1.654 / 1.111 at 128² and
+2.257 / 2.340 / 2.260 at 256². The mirror selection used two BLAS
+threads and recorded 0.656 / 0.751 / 0.773 ms under switching. The
+fixed-count runs remain the better evidence for sustained mirror work.
+
+### Phase 5.5 implementation review
+
+**Decision.** Keep the default host execution serial and the fixed
+threaded default at `:levels`. Use the search to explore an unfamiliar
+workload, then confirm the result under sustained operation. For the
+five-sensor example use four ranked workers if available. For the 256²
+Pyramid and Proper pair, test the 2 × 2 allocation with native FFTW.
+The comparison shows the benefit of choosing a suitable team size. The scheduling
+algorithm itself is unchanged from phase 5.4.
+
+- **MR-26 · resolved · high severity, high confidence.** The first
+  threaded smoke test raised a dispatch ambiguity during admission of an
+  ordinary worker policy. One method now computes the reservation for
+  both forms of threaded execution. The [original admission tests](test/testsets/threaded_graphs.jl)
+  again reject excess workers with the intended error and exercise all
+  three schedules.
+- **MR-27 · resolved · medium severity, high confidence.** Independent
+  review identified a first-frame bias in the pilot. It reapplied library
+  settings before every selected frame. The final comparison changes
+  policies in balanced five-frame blocks. CSV column `frame` distinguishes
+  the first step from the next four. The additional fixed-policy runs
+  above prevent a misleading conclusion about steady BLAS performance.
+  The Proper follow-up adds the fastest pure FFTW candidate to the
+  independent replay as well as both ranked controls.
+- **MR-28 · verified with limits · high consequence, high confidence.**
+  Process-wide count changes require exclusive ownership. A scoped atomic
+  guard rejects nesting and competing tasks without holding a Julia lock
+  across a simulation. Regression tests cover restoration after rejection,
+  exceptions and interruption, stale settings before node execution,
+  delayed state, zero-allocation replay, invalid controls, core overflow
+  and memory admission. Synthetic costs exercise both sides of the median
+  threshold and a p95 regression. Independent source review confirmed
+  the selection and cleanup logic under the exclusive-use contract.
+  There is no way here to police other packages changing global settings.
+- **MR-29 · resolved · high severity, high confidence.** The first
+  256² multi-rate trial rejected an equivalent Pyramid owner when the FFT
+  count changed. The single-threaded configuration had a tile workspace
+  and the two-threaded configuration had `tiles::Nothing`. All other
+  cost-key fields matched. Compare the node names and adapters, boundary
+  types, links, immutable adapter keys, dimensions and environment across
+  candidates. Bind the full concrete definition type from that candidate
+  for its ranked trial and live replay. The [regression tests](test/testsets/threaded_graphs.jl)
+  change the scratch type independently of the scientific gain and node
+  name. The original 256² native and Proper checks now prepare, execute,
+  reset and reproduce the science image with native FFTW workers.
+
+**Validation.** Julia 1.13.5 passed 11,903 checks across these selectors,
+counting repeated checks once. The current LTS, 1.10.14, is excluded by
+the project's Julia 1.13 compatibility. No dependency changed.
+
+| Selector | Passing checks |
+|---|---:|
+| Quality and algorithm graphs before MR-29 | 4,163 |
+| Additional MR-29 layout checks | 5 |
+| Reviewed public API and test impact | 574 |
+| Serial multi-rate fixture | 772 |
+| CPU trajectory and numerical library budgets | 144 |
+| Optical branches, including native and Proper budget replay | 265 |
+| Synchronous AMDGPU fixture on Radeon 680M (gfx1030) | 5,980 |
+
+The [CPU commands](#phase-52-implementation-review) used a temporary
+test environment with this checkout and the project test dependencies.
+After MR-29, repeat runs passed all 725 threaded checks with four Julia
+threads, the 56 applicable checks with one, all 57 quality checks,
+the API and impact checks and the optical branches. The
+[AMDGPU selector](examples/integrations/multirate/amdgpu/runtests.jl)
+exercised ordinary device paths with scalar indexing disabled. The CPU
+search does not schedule device work. CUDA remains deferred until rtc is
+available.

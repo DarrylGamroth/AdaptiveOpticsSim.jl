@@ -26,9 +26,10 @@ The [CPU coordinator](runtime-dataflow.md#serial-multi-rate-simulations)
 supports bounded periodic and captured timelines in direct Julia. It can
 run independent CPU trajectories on multiple threads. Within one trajectory,
 `ThreadedGraphExecution` can overlap independent optical branches using
-fixed batches, FIFO readiness or measured remaining-path priority. The
-[design](../MULTIRATE_SIMULATION_DESIGN.md#phase-54-cost-aware-cpu-scheduling)
-leaves CPU budget selection and heterogeneous placement for later experiments. The
+fixed batches, FIFO readiness or measured remaining-path priority.
+[Phase 5.5](../MULTIRATE_SIMULATION_DESIGN.md#phase-55-cpu-resource-allocation)
+adds explicit whole-graph CPU budget trials. Heterogeneous placement
+remains open. The
 [multi-rate example](../examples/integrations/multirate/) combines independent
 detector and source clocks with a scheduled RTC. Dynamic insertion, accelerator
 overlap and transport remain outside this interface.

@@ -150,6 +150,29 @@ function validate!(sim, truth, exact)
     exact && @assert t == truth
 end
 
+function check_rate_budget(path, resolution)
+    truth = trace!(prepare_simulation(; path, resolution))
+    budget = AlgorithmGraphs.GraphCPUBudget
+    candidates = (budget(), budget(workers=2), budget(fftw_threads=2))
+    choice = Multirate.tune_rate_budget(candidates; resolution, path,
+        max_cores=2, max_graph_bytes=64 * 1024^2)
+    @test choice.budget in candidates
+    @test FFTW.get_num_threads() == BLAS.get_num_threads() == 1
+    AlgorithmGraphs.with_graph_budget(choice) do
+        @test_throws ArgumentError prepare_simulation(; path, resolution,
+            branch_workers=2, branch_budget=choice)
+        sim = prepare_simulation(; path, resolution, branch_budget=choice)
+        @test Multirate.Simulations.simulation_workers(sim.owner) == choice.budget.workers
+        @test iszero(graph_step_sequence(sim.owner.plant.rates))
+        exact = choice.budget.fftw_threads == 1
+        run_until!(sim, STOP)
+        compare(products(sim), truth.products, exact)
+        validate!(sim, truth, exact)
+        @test sim.owner.plant.branch_budget === choice
+    end
+    @test FFTW.get_num_threads() == BLAS.get_num_threads() == 1
+end
+
 function trial!(sim, truth, exact)
     reset = @timed reset_simulation!(sim)
     data = @timed run_until!(sim, STOP)
@@ -216,6 +239,10 @@ function main()
         else
             @testset "CPU optical branches" begin
                 check_budgets()
+                # The 256² Pyramid can change the tile owner type when
+                # the FFT team changes. Replay must bind the chosen layout.
+                check_rate_budget(:native, 256)
+                check_rate_budget(:proper, 128)
                 for schedule in (:levels, :ready, :ranked)
                     check_branches(:native, schedule)
                     check_branches(:proper, schedule)

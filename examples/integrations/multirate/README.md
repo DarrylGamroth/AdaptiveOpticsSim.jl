@@ -86,7 +86,7 @@ after a successful reset.
 
 ## CPU thread budgets
 
-Use one parallel layer. Choose threaded FFTW or BLAS, independent simulations,
+Start with one parallel layer. Choose threaded FFTW or BLAS, independent simulations,
 or two optical branches of one CPU simulation.
 Choose counts within the physical cores available to the process. The
 scheduler leaves the library settings alone. Configure FFTW **before**
@@ -108,6 +108,52 @@ before the next boundary. Both native and Proper science are supported.
 The default `branch_workers=1` keeps the serial path. Prepare a fresh
 simulation to change FFTW settings. The Pyramid can select a different
 workspace layout at a different thread count.
+
+To compare budgets, start with one FFTW and BLAS thread and give this
+process exclusive control of both libraries. The following uses the imports
+above and two physical cores. It tests the two rates on a tilted pupil,
+then runs a fresh closed loop with the selected settings.
+
+```julia
+using AdaptiveOpticsSim.AlgorithmGraphs: GraphCPUBudget, with_graph_budget
+candidates = (GraphCPUBudget(), GraphCPUBudget(workers=2),
+    GraphCPUBudget(fftw_threads=2))
+choice = Multirate.tune_rate_budget(candidates; resolution=128,
+    max_cores=2, max_graph_bytes=64 * 1024^2)
+@show choice.budget choice.measurements
+image = with_graph_budget(choice) do
+    sim = prepare_simulation(resolution=128, branch_budget=choice)
+    run_until!(sim, ModelTimestamp(10_000_000))
+    copy(science_frame(sim))
+end
+```
+
+Use the same `path` and `resolution` for tuning and simulation. The
+budget covers the parent optical graph and both rate calculations.
+Other simulation work uses the same library settings but contributes
+no timing data to this search. Measure the complete loop independently.
+Keep preparation, replay and reset inside the scope. Do not run a
+parallel batch or change process settings there.
+
+For the 256² Proper case, start a fresh Julia process with four available
+cores and `--threads=4,0`. Select native FFTW before creating any plans
+or starting another FFTW user. With the same imports and both counts
+initially at one, try the combined policy with its single-layer controls.
+
+```julia
+using AdaptiveOpticsSim.Backends
+Backends.configure_fftw_threading!(:native)
+candidates = (GraphCPUBudget(), GraphCPUBudget(workers=2),
+    GraphCPUBudget(fftw_threads=2), GraphCPUBudget(fftw_threads=4),
+    GraphCPUBudget(workers=2, fftw_threads=2))
+choice = Multirate.tune_rate_budget(candidates; resolution=256, path=:proper,
+    max_cores=4, max_graph_bytes=128 * 1024^2)
+image = with_graph_budget(choice) do
+    sim = prepare_simulation(resolution=256, path=:proper, branch_budget=choice)
+    run_until!(sim, ModelTimestamp(10_000_000))
+    copy(science_frame(sim))
+end
+```
 
 For dependency-driven dispatch, use
 `prepare_simulation(resolution=128, branch_workers=2, branch_scheduling=:ready)`.
@@ -158,6 +204,37 @@ The control leaves per-event fields zero. The trace records the slowest
 refresh and duration totals across model events and both optical branches.
 See the [latency investigation](../../../MULTIRATE_SIMULATION_DESIGN.md#closed-loop-latency-investigation)
 for the instrumented scope and its limits.
+
+The [phase 5.5 benchmark](budgets.jl) compares the selected policy to
+two and four ranked workers. Use a fresh process each time and four
+distinct physical cores within the inherited affinity. The script chooses
+native FFTW at startup. It writes paired five-frame blocks to stdout and
+candidate costs to stderr. The fixed-count mirror controls each run in
+their own process. Run sequentially from the repository root.
+
+```sh
+p=examples/integrations/multirate
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+run_cpu_budgets() {
+    taskset --cpu-list 2,4,6,8 julia --startup-file=no --project="$p" \
+        --threads=4,0 --gcthreads=1 "$p/budgets.jl" "$@"
+}
+run_cpu_budgets > paired.csv 2> tuning.csv
+run_cpu_budgets > repeat.csv 2> repeat-tuning.csv
+run_cpu_budgets --rates > rates.csv 2> rates-tuning.csv
+run_cpu_budgets --rates > rates-repeat.csv 2> rates-repeat-tuning.csv
+for policy in ranked2 blas4 ranked4 blas2
+do
+    run_cpu_budgets --steady "$policy" > "steady-$policy.csv"
+done
+```
+
+The `--rates` runs exercise the complete Pyramid and Proper rate pair at
+256² with a fixed pupil. They exclude the controller, exposure integration
+and the rest of the calendar.
+See the [CPU budget measurements](../../../MULTIRATE_SIMULATION_DESIGN.md#cpu-budget-measurements)
+for the selection rule, setup cost, paired results and interpretation
+of the mirror latency spikes.
 
 Run the branch checks and collect interleaved trials on two physical cores.
 The benchmark writes one CSV row per trajectory. Select different allowed

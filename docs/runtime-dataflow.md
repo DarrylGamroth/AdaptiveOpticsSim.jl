@@ -134,7 +134,7 @@ on that stream observes every lane. A failed partial submission drains
 all lanes before storage can be reset. The host executes the same grouping
 serially and creates no Julia worker tasks.
 
-For parallel CPU execution, give the graph a worker budget at preparation.
+For a fixed CPU worker count, give the graph a worker budget at preparation.
 Set both libraries to one thread **before** constructing optical plans.
 
 ```julia
@@ -199,6 +199,55 @@ when it records a failure. The earliest failed node in prepared order among
 the jobs that ran is reported as `AlgorithmGraphs.ThreadedNodeError` with
 its name and captured cause. Earlier mutations can survive. Reset the failed
 graph before reuse.
+
+### Measuring a CPU budget
+
+For a long run whose best worker count is unknown, compare explicit
+candidates once. Use an exclusive process. Start with one FFTW and BLAS
+thread and supply a factory with independent mutable state. In this
+example the inputs are constant, the graph is stateless and each output
+is an array. For a stateful graph, compare against the reference for
+the corresponding frame, including the warmup frames.
+
+```julia
+using AdaptiveOpticsSim.AlgorithmGraphs: GraphCPUBudget, tune_graph_cpu, with_graph_budget
+
+reference = prepare_algorithm_graph(make_definition())
+step_graph!(reference)
+expected = map(copy, reference.outputs)
+check(graph, budget) = all(map(isapprox, graph.outputs, expected))
+candidates = (GraphCPUBudget(), GraphCPUBudget(workers=2),
+    GraphCPUBudget(fftw_threads=2), GraphCPUBudget(blas_threads=2))
+choice = tune_graph_cpu(make_definition, make_definition(), candidates;
+    verify=check, max_cores=2, max_graph_bytes=128 * 1024^2)
+with_graph_budget(choice) do
+    graph = prepare_algorithm_graph(make_definition(); execution=choice)
+    for _ in 1:1000
+        step_graph!(graph)
+    end
+end
+```
+
+Inspect `choice.budget` and `choice.measurements`. Selection uses the
+median synchronous step time, with fewer reserved cores and then lower
+p95 breaking ties. A combined branch and library team needs both matching
+single-layer controls. It must improve the best single-layer median by at
+least 5% without increasing p95. A 2 × 2 trial needs four available cores
+and four default Julia threads. Combining graph workers with FFTs also
+requires `Backends.configure_fftw_threading!(:native)` at process startup.
+Use only synchronous nodes that run at most one numerical team at a time.
+
+Each scope temporarily sets global counts and restores both on exit.
+Exclude other FFTW and BLAS users, including concurrent simulations.
+Prepare fresh FFT plans in the scope and finish every submitted frame
+before returning. A changed count on submission stops the graph. Restore
+the settings and reset before reuse. The byte cap checks Julia storage
+reachable from each prepared graph before stepping and again after
+measurement. Budget transient construction, stacks, native plans and
+library buffers separately. Validate the chosen policy over an independent
+replay before using it for a latency-sensitive workload.
+
+### Accelerator capture
 
 An accelerator application may separately select `CapturedGraphExecution()`.
 That policy records each complete graph step as one native CUDA Graph or HIP

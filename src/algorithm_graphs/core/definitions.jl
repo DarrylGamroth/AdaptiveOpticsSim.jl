@@ -4,12 +4,51 @@ struct AlgorithmGraphError <: AbstractAdaptiveOpticsSimError
 end
 
 """
+    GraphCPUBudget(; workers=1, fftw_threads=1, blas_threads=1)
+
+One candidate for [`tune_graph_cpu`](@ref). Reserve `workers` graph lanes
+including the caller and up to `max(fftw_threads, blas_threads)` cores
+per lane. A node may use one numerical team at a time. Do not nest
+other teams in these graphs.
+"""
+struct GraphCPUBudget
+    workers::Int
+    fftw_threads::Int
+    blas_threads::Int
+
+    function GraphCPUBudget(; workers::Int=1, fftw_threads::Int=1, blas_threads::Int=1)
+        min(workers, fftw_threads, blas_threads) >= 1 ||
+            throw(ArgumentError("graph and library thread counts must be positive"))
+        Base.Checked.checked_mul(workers, max(fftw_threads, blas_threads))
+        return new(workers, fftw_threads, blas_threads)
+    end
+end
+
+# Only the explicit whole-graph search and its selected replay bind a budget.
+struct _GraphCPUChoice{K,P,M<:Tuple}
+    budget::GraphCPUBudget
+    key::K
+    profile::P
+    max_graph_bytes::Int
+    measurements::M
+end
+
+"""
     StreamGraphExecution()
 
 Execute every algorithm node directly on the retained host or accelerator
 stream. This is the default unless a node requires graph capture.
 """
-struct StreamGraphExecution end
+struct StreamGraphExecution{A<:Union{Nothing,_GraphCPUChoice}}
+    allocation::A
+
+    StreamGraphExecution() = new{Nothing}(nothing)
+    function StreamGraphExecution(allocation::_GraphCPUChoice)
+        allocation.budget.workers == 1 ||
+            throw(ArgumentError("direct execution requires one graph worker"))
+        return new{typeof(allocation)}(allocation)
+    end
+end
 
 struct _GraphCostProfile{K<:NamedTuple,T<:NamedTuple}
     key::K
@@ -37,10 +76,11 @@ read-only, and supply synchronous adapters with private state, scratch, RNGs
 and outputs. Declare every ordering constraint as a link. Hidden aliases,
 side effects and nested worker teams are outside this contract.
 """
-struct ThreadedGraphExecution{P<:Union{Nothing,_GraphCostProfile}}
+struct ThreadedGraphExecution{P<:Union{Nothing,_GraphCostProfile},A<:Union{Nothing,_GraphCPUChoice}}
     workers::Int
     scheduling::Symbol
     profile::P
+    allocation::A
 
     function ThreadedGraphExecution(workers::Int=2; scheduling::Symbol=:levels,
             profile::Union{Nothing,_GraphCostProfile}=nothing)
@@ -49,7 +89,16 @@ struct ThreadedGraphExecution{P<:Union{Nothing,_GraphCostProfile}}
             throw(ArgumentError("threaded scheduling must be :levels, :ready or :ranked"))
         (scheduling === :ranked) == !isnothing(profile) ||
             throw(ArgumentError("supply a profile exactly when scheduling=:ranked"))
-        return new{typeof(profile)}(workers, scheduling, profile)
+        return new{typeof(profile),Nothing}(workers, scheduling, profile, nothing)
+    end
+
+    function ThreadedGraphExecution(allocation::_GraphCPUChoice)
+        allocation.budget.workers >= 2 ||
+            throw(ArgumentError("threaded execution requires at least two graph workers"))
+        profile = allocation.profile
+        scheduling = isnothing(profile) ? :ready : :ranked
+        return new{typeof(profile),typeof(allocation)}(
+            allocation.budget.workers, scheduling, profile, allocation)
     end
 end
 

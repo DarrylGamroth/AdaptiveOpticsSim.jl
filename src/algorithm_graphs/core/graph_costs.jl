@@ -108,6 +108,10 @@ function profile_graph_costs(factory, definition::AlgorithmGraphDefinition;
     isequal(_graph_cost_key(disposable, workers), key) ||
         throw(ArgumentError("profile factory must reproduce the target graph configuration"))
     graph = prepare_algorithm_graph(disposable; execution=policy)
+    return _measure_graph_profile!(graph, key, warmup, samples)
+end
+
+function _measure_graph_profile!(graph, key, warmup, samples)
     jobs = first(graph.execution.schedule).schedule.jobs
     measurements = Matrix{UInt64}(undef, samples, length(jobs))
     for _ in 1:warmup

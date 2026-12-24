@@ -264,7 +264,10 @@ their own output policy. See the [detector transfer traces](../benchmarks/result
 The opt-in host policy `ThreadedGraphExecution` supports fixed batches
 by dependency depth and a bounded queue with FIFO (`:ready`) or measured
 remaining-path priority (`:ranked`). It requires single-threaded FFTW and BLAS,
-read-only shared inputs and private synchronous node owners. The
+read-only shared inputs and private synchronous node owners.
+The advanced [CPU budget search](runtime-dataflow.md#measuring-a-cpu-budget)
+can also qualify a specific combined team for exclusive host replay.
+The
 [multi-rate fixture](../examples/integrations/multirate/README.md#cpu-thread-budgets)
 checks Pyramid and science branches on the same composed pupil.
 

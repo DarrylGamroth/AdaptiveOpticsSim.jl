@@ -833,8 +833,8 @@ _admit_graph_execution(target, execution) = execution
 function _admit_graph_execution(target, execution::ThreadedGraphExecution)
     target == HostComputeDevice() ||
         throw(AlgorithmGraphError("threaded graph execution requires a host target"))
-    _check_cpu_workers(execution.workers)
-    _check_serial_libraries()
+    _check_cpu_workers(_graph_core_count(execution))
+    _check_graph_libraries(execution)
     return execution
 end
 
@@ -958,6 +958,8 @@ one context lane per node in the widest explicit group and inserts reusable
 same-device event dependencies between groups.
 On the host, [`ThreadedGraphExecution`](@ref) derives batches or a readiness
 queue from direct links and runs independent nodes on a bounded Julia team.
+To apply a measured CPU budget, pass the result of [`tune_graph_cpu`](@ref)
+as `execution` inside [`with_graph_budget`](@ref) with fresh owners.
 
 Pass an idle prepared graph as `reuse` to share fixed resources on the same
 device when a node supports it. The device defaults to that graph's target.
@@ -972,6 +974,7 @@ function prepare_algorithm_graph(
         Nothing,
         StreamGraphExecution,
         ThreadedGraphExecution,
+        _GraphCPUChoice,
         GroupedStreamGraphExecution,
         CapturedGraphExecution,
     }=nothing,
@@ -982,17 +985,20 @@ function prepare_algorithm_graph(
             throw(AlgorithmGraphError("graph reuse requires an idle, healthy graph"))
     end
     policy = _resolve_graph_execution(definition, target, execution)
-    _validate_graph_profile(definition, policy)
+    allocation = _graph_allocation(policy)
+    _validate_cpu_choice(definition, allocation, reuse)
+    isnothing(allocation) && _validate_graph_profile(definition, policy)
     context = _prepare_device_execution_context(target)
     return _with_prepared_device_execution_context(context) do
         try
-            return _prepare_algorithm_graph(
+            graph = _prepare_algorithm_graph(
                 definition,
                 target,
                 context,
                 policy,
                 isnothing(reuse) ? (;) : reuse.nodes,
             )
+            return _check_graph_allocation(graph, allocation)
         finally
             _synchronize_context!(context)
         end

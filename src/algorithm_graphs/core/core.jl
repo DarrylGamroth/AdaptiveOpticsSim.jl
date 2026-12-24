@@ -36,5 +36,6 @@ include("ready_execution.jl")
 include("captured_execution.jl")
 include("execution.jl")
 include("graph_costs.jl")
+include("cpu_budgets.jl")
 
 end # module GraphCore

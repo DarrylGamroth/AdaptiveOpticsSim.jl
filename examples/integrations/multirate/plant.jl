@@ -263,7 +263,42 @@ function prepare_optics(opd, path)
     return pyramid, prepare_science(pupil, Val(path))
 end
 
-function prepare_rates(pyramid, science, workers, scheduling, path, resolution, cached)
+function rate_workload(resolution, path)
+    FFTW.get_num_threads() == BLAS.get_num_threads() == 1 ||
+        throw(ArgumentError("build the reference rates with one FFTW and BLAS thread"))
+    opd = Float32[1e-7 * (2i - resolution - 1) / resolution
+        for i in 1:resolution, j in 1:resolution]
+    factory() = rate_definition(prepare_optics(copy(opd), path)...)
+    pyramid, science = prepare_optics(copy(opd), path)
+    step_graph!(pyramid)
+    propagate_science!(science)
+    return factory, (; wfs=copy(graph_output(pyramid, :rate)), image=copy(science.rate))
+end
+
+function rate_products(graph)
+    pyramid = AlgorithmGraphs.prepared_graph_node(graph, :pyramid_rate)
+    science = AlgorithmGraphs.prepared_graph_node(graph, :science_rate)
+    return (; wfs=graph_output(pyramid.graph, :rate), image=science.branch.rate)
+end
+
+"""Compare CPU budgets on the two optical rates for a fixed, tilted pupil."""
+function tune_rate_budget(candidates; resolution, path=:native, max_cores, max_graph_bytes)
+    all(b -> b.workers <= 2, candidates) ||
+        throw(ArgumentError("the rate graph has only two independent branches"))
+    factory, expected = rate_workload(resolution, path)
+    function verify(graph, b)
+        actual = rate_products(graph)
+        b.fftw_threads == b.blas_threads == 1 && return actual == expected
+        return isapprox(actual.wfs, expected.wfs; rtol=64eps(Float32)) &&
+            isapprox(actual.image, expected.image; rtol=64eps(Float32))
+    end
+    return AlgorithmGraphs.tune_graph_cpu(factory, factory(), candidates;
+        max_cores, max_graph_bytes, verify)
+end
+
+function prepare_rates(pyramid, science, workers, scheduling, path, resolution, cached, budget)
+    isnothing(budget) ||
+        return prepare_algorithm_graph(rate_definition(pyramid, science); execution=budget)
     workers == 1 && return nothing
     definition = rate_definition(pyramid, science)
     profile = if scheduling === :ranked
@@ -277,7 +312,13 @@ end
 
 function prepare_plant(t, seed, path, target=Backends.HostComputeDevice(),
         resolution=DEFAULT_RESOLUTION, branch_workers=1, branch_scheduling=:levels,
-        cached=nothing)
+        cached=nothing, branch_budget=nothing)
+    if !isnothing(branch_budget)
+        branch_workers == 1 && branch_scheduling === :levels ||
+            throw(ArgumentError("the measured budget already determines branch scheduling"))
+        target == Backends.HostComputeDevice() ||
+            throw(ArgumentError("a branch budget requires a CPU plant"))
+    end
     branch_workers in (1, 2) || throw(ArgumentError("use one or two optical workers"))
     branch_workers == 1 && branch_scheduling !== :levels &&
         throw(ArgumentError("select two optical workers to change branch scheduling"))
@@ -291,7 +332,7 @@ function prepare_plant(t, seed, path, target=Backends.HostComputeDevice(),
     opd = graph_output(composition, Val(:opd))
     pyramid, science = prepare_optics(opd, path)
     rates = prepare_rates(pyramid, science, branch_workers, branch_scheduling,
-        path, resolution, cached)
+        path, resolution, cached, branch_budget)
     wfs_rate = graph_output(pyramid, Val(:rate))
     # The CCD requires angular metadata. The illustrative WFS plate scale
     # does not rescale the cell-integrated Pyramid photon rate.
@@ -300,5 +341,5 @@ function prepare_plant(t, seed, path, target=Backends.HostComputeDevice(),
         rad2deg(WAVELENGTH / DIAMETER) * 3600)
     staging = target == Backends.HostComputeDevice() ? nothing : zeros(Float32, size(wfs_rate))
     return (; target, resolution, air, mirror, composition, pyramid, wfs_rate, science, rates,
-        wfs, camera, staging)
+        wfs, camera, staging, branch_budget)
 end

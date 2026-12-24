@@ -142,6 +142,12 @@ All lanes join before
 the caller commits delayed links or reports failure. Model time, reset and
 frame publication remain single-writer operations.
 
+The optional [CPU budget search](../src/algorithm_graphs/core/cpu_budgets.jl)
+measures complete synchronous steps on new owners per candidate. It uses
+the same profile key and checks the chosen library counts at submission.
+The search and replay scopes exclude one another. The caller must exclude
+external library users. Never mutate global thread counts in a frame.
+
 `step_graph_async!` submits that order with one writer and a strict capacity of
 one in-flight frame. Its completion ticket retains ownership of every mutable
 graph resource. `wait_graph_step!` observes device completion and publishes the
@@ -446,8 +452,9 @@ A static lane owns scratch through completion, even when a Julia task
 migrates. Join all lanes before publication, reset or reuse. The caller
 selects a positive limit within its inherited affinity, Julia pool and
 memory budget. Keep FFTW, BLAS and kernel workers at one when the outer
-team runs. For threaded transforms prepare fresh plans in isolation and
-restore the caller's settings before replay.
+team runs, except for a [measured graph budget](runtime-dataflow.md#measuring-a-cpu-budget).
+For threaded transforms prepare fresh plans in isolation and restore the
+caller's settings after replay.
 
 In chopped operation propagate a common prefix once only for equal
 inputs. The requested phase can change inside a pupil sample. Integrate

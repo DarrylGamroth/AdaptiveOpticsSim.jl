@@ -381,6 +381,7 @@ const REVIEWED_SUPPORTED_API = (
         (
             :AbstractPreparedBorrowedFrameHILBoundary, :hil_frame_exposure_nanoseconds,
             :ThreadedNodeError, :profile_graph_costs, :graph_node_cost_key,
+            :GraphCPUBudget, :tune_graph_cpu, :with_graph_budget,
             :copyto_graph_input!,
             :graph_input_contract, :graph_output_contract,
             :CCDAcquisitionNode, :CCDAcquisitionNodeConfig,

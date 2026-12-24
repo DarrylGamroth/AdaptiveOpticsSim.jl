@@ -15,7 +15,8 @@ import FilterGraphs as FG
 import FilterGraphAlgorithms as FGA
 import AdaptiveOpticsCalibration as AOC
 using AdaptiveOpticsCalibration.Reconstructors
-using LinearAlgebra: I
+import FFTW
+using LinearAlgebra: I, BLAS
 
 export Timing, Limits, prepare_simulation, next_event_time, simulation_time,
     step_event!, run_until!, reset_simulation!, statistics, science_frame,
@@ -59,9 +60,9 @@ end
 
 function prepare_loop(timing, seed, path, missing_sequence,
         target=Backends.HostComputeDevice(), resolution=DEFAULT_RESOLUTION,
-        branch_workers=1, branch_scheduling=:levels)
+        branch_workers=1, branch_scheduling=:levels, branch_budget=nothing)
     plant = prepare_plant(timing, seed, path, target, resolution, branch_workers,
-        branch_scheduling)
+        branch_scheduling, nothing, branch_budget)
     calibration = calibrate(timing, resolution)
     rtc = prepare_controller(calibration)
     return Loop(timing, UInt64(seed), path, missing_sequence,
@@ -72,7 +73,7 @@ end
     prepare_simulation(timing=Timing(); horizon=ModelTimestamp(10_000_000),
                        limits=Limits(), seed=17, path=:native, missing_sequence=0,
                        target=Backends.HostComputeDevice(), resolution=8,
-                       branch_workers=1, branch_scheduling=:levels)
+                       branch_workers=1, branch_scheduling=:levels, branch_budget=nothing)
 
 Prepare one trajectory on the selected plant device. Calibration and
 control run on the CPU. The WFS integrates throughout each period.
@@ -85,16 +86,18 @@ FFTW and BLAS thread before preparation and throughout the run and reset.
 Choose `branch_scheduling=:ready` for FIFO or `:ranked` for measured path
 priority. The latter profiles a disposable pair of optical graphs and
 reuses its profile on reset. Here both branches meet at one required join.
+Alternatively, pass the result of `Multirate.tune_rate_budget` as `branch_budget`
+and keep preparation, runs and resets inside `AlgorithmGraphs.with_graph_budget`.
 """
 function prepare_simulation(timing=Timing(); horizon=ModelTimestamp(10_000_000),
         limits=Limits(), seed::Integer=17, path=:native, missing_sequence::Int=0,
         target=Backends.HostComputeDevice(), resolution::Int=DEFAULT_RESOLUTION,
-        branch_workers::Int=1, branch_scheduling::Symbol=:levels)
+        branch_workers::Int=1, branch_scheduling::Symbol=:levels, branch_budget=nothing)
     path in (:native, :proper) || throw(ArgumentError("unknown science path"))
     missing_sequence >= 0 || throw(ArgumentError("negative missing sequence"))
     validate(timing, horizon, limits)
     owner = prepare_loop(timing, seed, path, missing_sequence, target, resolution,
-        branch_workers, branch_scheduling)
+        branch_workers, branch_scheduling, branch_budget)
     return Simulations.prepare_simulation(owner, operations(timing);
         horizon, limits=schedule_limits(limits))
 end
@@ -102,7 +105,11 @@ end
 plant_graphs(p) = (p.air, p.mirror, p.composition, p.pyramid, p.science.graph,
     p.wfs.detector, p.camera.detector)
 
-Simulations.simulation_workers(owner::Loop) = isnothing(owner.plant.rates) ? 1 : 2
+function Simulations.simulation_workers(owner::Loop)
+    plant = owner.plant
+    isnothing(plant.rates) && return 1
+    return isnothing(plant.branch_budget) ? 2 : plant.branch_budget.budget.workers
+end
 
 function Simulations.reset_simulation_state!(owner::Loop)
     old = owner.plant
@@ -118,11 +125,12 @@ function Simulations.reset_simulation_state!(owner::Loop)
     for graph in graphs
         graph_failed(graph) && reset_graph!(graph)
     end
-    policy = isnothing(old.rates) ? nothing : graph_execution_policy(old.rates)
+    policy = isnothing(old.rates) || !isnothing(old.branch_budget) ? nothing :
+        graph_execution_policy(old.rates)
     scheduling = isnothing(policy) ? :levels : policy.scheduling
     cached = isnothing(policy) ? nothing : policy.profile
     plant = prepare_plant(owner.timing, owner.seed, owner.path, old.target, old.resolution,
-        Simulations.simulation_workers(owner), scheduling, cached)
+        isnothing(policy) ? 1 : policy.workers, scheduling, cached, old.branch_budget)
     rtc = prepare_controller(owner.calibration)
     owner.plant = plant
     owner.rtc = rtc

@@ -6,6 +6,7 @@ export PreparedAlgorithmGraph, GraphStepTicket
 export StreamGraphExecution, GroupedStreamGraphExecution, ThreadedGraphExecution
 public ThreadedNodeError
 public profile_graph_costs, graph_node_cost_key
+public GraphCPUBudget, tune_graph_cpu, with_graph_budget
 export CapturedGraphExecution
 export PreparedGraphHILBoundary, PreparedGraphCalibrationBoundary
 public AbstractPreparedBorrowedFrameHILBoundary, hil_frame_exposure_nanoseconds

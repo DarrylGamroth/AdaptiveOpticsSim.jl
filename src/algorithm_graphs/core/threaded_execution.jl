@@ -93,9 +93,9 @@ end
 @inline _graph_execution_policy(execution::_PreparedThreadedGraphExecution) = execution.policy
 @inline _captured_graph_node_count(::_PreparedThreadedGraphExecution) = 0
 
-@inline function _preflight_prepared_graph_execution!(::_PreparedThreadedGraphExecution,
+@inline function _preflight_prepared_graph_execution!(execution::_PreparedThreadedGraphExecution,
         nodes::NamedTuple)
-    _check_serial_libraries()
+    _check_graph_libraries(execution.policy)
 end
 
 # done stays set until the next submission. If the parent is interrupted it

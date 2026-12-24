@@ -105,6 +105,13 @@ record `profile.node_ns`. Keep shared inputs read-only until the
 whole frame completes. Combine inputs in a fixed order even when independent
 branches finish in a different order.
 
+For deterministic reference runs use one graph worker and one thread in
+each numerical library. [CPU budget trials](runtime-dataflow.md#measuring-a-cpu-budget)
+use measured times, so a repeated search can select a different team.
+Record the candidates, chosen counts, Julia pool, affinity, FFTW policy,
+library providers and accuracy tolerances. Rebuild plans with the selected
+settings before replay. Threaded reductions may change rounding.
+
 Accelerator array fills are addressed by a node-local draw sequence, random
 domain, element, and sub-draw. CPU detector draws advance their node-local
 SplitMix64 state.

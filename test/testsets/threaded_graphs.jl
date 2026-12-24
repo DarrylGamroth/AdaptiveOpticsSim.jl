@@ -2,7 +2,8 @@ module ThreadedGraphTests
 
 using Test
 using AdaptiveOpticsSim.AlgorithmGraphs
-using AdaptiveOpticsSim.AlgorithmGraphs: prepared_graph_node
+using AdaptiveOpticsSim.AlgorithmGraphs: prepared_graph_node, GraphCPUBudget,
+    tune_graph_cpu, with_graph_budget
 import AdaptiveOpticsSim.Backends
 import FFTW
 using LinearAlgebra: BLAS
@@ -496,6 +497,162 @@ end
         @test map(lane -> lane.first_job, tie_graph.execution.schedule) == (1, 3)
         check_ranked_dispatch(profile)
         check_fanout(2; scheduling=:ranked)
+    end
+end
+
+function correct_frame(graph, b)
+    return graph.outputs.sum == [12] &&
+        graph.outputs.prior == [graph_step_sequence(graph) == 1 ? 4 : 12] &&
+        FFTW.get_num_threads() == b.fftw_threads && BLAS.get_num_threads() == b.blas_threads
+end
+
+@testset "CPU trial storage may vary while replay stays exact" begin
+    function make(layout; gain=2, name=:count)
+        config = (; gain, seen=Int[], layout)
+        return algorithm_graph((algorithm_node(name, Recorder, config),);
+            delayed_links=(delayed_link(name => :y, name => :x, [3]),),
+            outputs=(graph_output(:result, name => :y),))
+    end
+    limits = (; max_cores=1, max_graph_bytes=2^24,
+        verify=(g, _) -> only(g.outputs.result) == 3 * 2^Int(graph_step_sequence(g)))
+    reference = make(nothing)
+    trial() = make(zeros(2))
+    choice = tune_graph_cpu(trial, reference, (GraphCPUBudget(),); limits...)
+    @test isempty(only(reference.nodes).config.seen)
+    @test_throws ArgumentError tune_graph_cpu(() -> make(zeros(2); gain=3),
+        reference, (GraphCPUBudget(),); limits...)
+    @test_throws ArgumentError tune_graph_cpu(() -> make(zeros(2); name=:changed),
+        reference, (GraphCPUBudget(),); limits...)
+    with_graph_budget(choice) do
+        @test_throws ArgumentError prepare_algorithm_graph(reference; execution=choice)
+        graph = prepare_algorithm_graph(trial(); execution=choice)
+        step_graph!(graph)
+        @test graph.outputs.result == [6]
+    end
+end
+
+@testset "Whole-graph CPU budget admission and selection" begin
+    core = AlgorithmGraphs.GraphCore
+    serial = GraphCPUBudget()
+    outer = GraphCPUBudget(workers=2)
+    inner = GraphCPUBudget(blas_threads=2)
+    mixed = GraphCPUBudget(workers=2, blas_threads=2)
+    @test_throws ArgumentError GraphCPUBudget(workers=0)
+    @test_throws ArgumentError GraphCPUBudget(fftw_threads=-1)
+    @test_throws ArgumentError GraphCPUBudget(blas_threads=0)
+    @test_throws OverflowError GraphCPUBudget(workers=typemax(Int), fftw_threads=2)
+    @test core._graph_core_count(GraphCPUBudget(fftw_threads=2, blas_threads=3)) == 3
+    @test_throws ArgumentError core._check_budget(mixed, 3)
+    @test_throws ArgumentError core._check_budget(
+        GraphCPUBudget(workers=2, fftw_threads=2, blas_threads=2), 4)
+    if Backends.fftw_threading() !== :native
+        @test_throws ArgumentError core._check_budget(GraphCPUBudget(workers=2,
+            fftw_threads=2), 4)
+    end
+    # Fix the timing evidence independently of this machine and the clock.
+    measurement(b, median, tail) = core._GraphCPUMeasurement(b, median, tail, 10)
+    function select(median, tail)
+        core._choose_budget((measurement(serial, 125, 150), measurement(outer, 100, 110),
+            measurement(inner, 101, 105), measurement(mixed, median, tail))).budget
+    end
+    @test select(95, 110) == mixed
+    @test select(96, 100) == outer
+    @test select(90, 111) == outer
+    @test core._choose_budget((measurement(outer, 1, 2),
+        measurement(serial, 1, 2))).budget == serial
+
+    bytes = 2^24
+    limits = (; max_cores=1, max_graph_bytes=bytes, verify=correct_frame)
+    search(candidates; kw...) = tune_graph_cpu(fixture, fixture(), candidates; limits..., kw...)
+    @test_throws ArgumentError search(())
+    @test_throws ArgumentError search((outer,))
+    @test_throws ArgumentError search((serial, serial))
+    @test_throws ArgumentError search((serial, outer))
+    @test_throws ArgumentError search((serial,); max_cores=Threads.nthreads(:default) + 1)
+    @test_throws ArgumentError search((serial,); warmup=0)
+    @test_throws ArgumentError search((serial,); samples=19)
+    @test_throws ArgumentError search((serial,); samples=22)
+    @test_throws ArgumentError search((serial,); max_graph_bytes=1,
+        verify=(_, _) -> error("ran before storage admission"))
+    @test_throws ArgumentError tune_graph_cpu(fixture, recording_graph(Int[]),
+        (serial,); limits...)
+    if Backends._cpu_worker_limit(4) == 4
+        @test_throws ArgumentError search((serial, inner, mixed); max_cores=4)
+        @test_throws ArgumentError search((serial, outer, mixed); max_cores=4)
+        seen = GraphCPUBudget[]
+        candidates = (serial, inner, outer, mixed)
+        choice = search(candidates; max_cores=4, verify=(g, b) -> begin
+            push!(seen, b)
+            correct_frame(g, b)
+        end)
+        @test seen == repeat(collect(candidates); inner=26)
+        @test choice.budget in candidates
+        @test map(m -> m.budget, choice.measurements) == candidates
+        @test all(m -> m.median_ns <= m.p95_ns && 0 < m.graph_bytes <= bytes,
+            choice.measurements)
+        with_graph_budget(choice) do
+            graph = prepare_algorithm_graph(fixture(); execution=choice)
+            step_graph!(graph)
+            @test correct_frame(graph, choice.budget)
+            if choice.budget.workers == 2
+                @test graph_execution_policy(graph).scheduling === :ranked
+                @test_throws ArgumentError StreamGraphExecution(choice)
+            end
+        end
+    end
+end
+
+@testset "CPU trial isolation, replay and restoration" begin
+    serial = (GraphCPUBudget(),)
+    limits = (; max_cores=1, max_graph_bytes=2^24)
+    fft, blas = FFTW.get_num_threads(), BLAS.get_num_threads()
+    try
+        FFTW.set_num_threads(2)
+        BLAS.set_num_threads(2)
+        counts() = (FFTW.get_num_threads(), BLAS.get_num_threads())
+        @test_throws ArgumentError tune_graph_cpu(fixture, fixture(), serial;
+            limits..., verify=Returns(false))
+        @test counts() == (2, 2)
+        @test_throws InterruptException tune_graph_cpu(fixture, fixture(), serial;
+            limits..., verify=(_, _) -> throw(InterruptException()))
+        @test counts() == (2, 2)
+        choice = tune_graph_cpu(fixture, fixture(), serial; limits..., verify=correct_frame)
+        @test counts() == (2, 2)
+        @test_throws ArgumentError ThreadedGraphExecution(choice)
+        @test_throws ArgumentError prepare_algorithm_graph(fixture(); execution=choice)
+        @test_throws ErrorException with_graph_budget(() -> error("stop"), choice)
+        @test counts() == (2, 2)
+        graph = with_graph_budget(choice) do
+            @test counts() == (1, 1)
+            @test_throws ArgumentError with_graph_budget(counts, choice)
+            concurrent = Threads.@spawn :default try
+                with_graph_budget(counts, choice)
+            catch e
+                e
+            end
+            @test fetch(concurrent) isa ArgumentError
+            @test_throws ArgumentError prepare_algorithm_graph(recording_graph(Int[]);
+                execution=choice)
+            live = prepare_algorithm_graph(fixture(); execution=choice)
+            @test_throws ArgumentError prepare_algorithm_graph(fixture();
+                execution=choice, reuse=live)
+            @test !graph_step_pending(live) && iszero(graph_step_sequence(live))
+            live
+        end
+        @test counts() == (2, 2)
+        @test_throws ArgumentError step_graph!(graph)
+        @test iszero(prepared_graph_node(graph, :a).invocations)
+        @test graph_failed(graph) && !graph_step_pending(graph)
+        with_graph_budget(choice) do
+            reset_graph!(graph)
+            step_graph!(graph)
+            @test correct_frame(graph, choice.budget)
+            @test (@allocated step_graph!(graph)) == 0
+        end
+        @test counts() == (2, 2)
+    finally
+        BLAS.set_num_threads(blas)
+        FFTW.set_num_threads(fft)
     end
 end
 

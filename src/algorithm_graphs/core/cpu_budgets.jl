@@ -1,0 +1,253 @@
+# A scope can span a whole simulation. Avoid holding a lock that inhibits
+# finalizers on the calling thread for that long. External users of the
+# process-wide numerical libraries must be quiescent throughout.
+const _budget_active = Threads.Atomic{Bool}(false)
+
+_graph_core_count(b::GraphCPUBudget) = b.workers * max(b.fftw_threads, b.blas_threads)
+_graph_core_count(p::ThreadedGraphExecution) =
+    isnothing(p.allocation) ? p.workers : _graph_core_count(p.allocation.budget)
+_combined(b) = b.workers > 1 && max(b.fftw_threads, b.blas_threads) > 1
+
+function _check_budget(b, limit)
+    _graph_core_count(b) <= limit ||
+        throw(ArgumentError("graph and library teams exceed the CPU budget"))
+    if _combined(b)
+        min(b.fftw_threads, b.blas_threads) == 1 ||
+            throw(ArgumentError("combine graph workers with only one numerical team"))
+        b.fftw_threads == 1 || fftw_threading() === :native ||
+            throw(ArgumentError("combined graph and FFT teams require native FFTW workers"))
+    end
+    return nothing
+end
+
+@inline _check_graph_libraries(::StreamGraphExecution{Nothing}) = nothing
+@inline _check_graph_libraries(::ThreadedGraphExecution{P,Nothing}) where {P} =
+    _check_serial_libraries()
+@inline _check_graph_libraries(policy) = _check_graph_counts(policy.allocation.budget)
+@inline function _check_graph_counts(b)
+    FFTW.get_num_threads() == b.fftw_threads && BLAS.get_num_threads() == b.blas_threads ||
+        throw(ArgumentError("FFTW or BLAS thread count differs from the prepared graph budget"))
+    return nothing
+end
+
+function _admit_graph_execution(target, policy::StreamGraphExecution{<:_GraphCPUChoice})
+    target == HostComputeDevice() || throw(AlgorithmGraphError("CPU budget requires a host graph"))
+    _check_cpu_workers(_graph_core_count(policy.allocation.budget))
+    _check_graph_libraries(policy)
+    return policy
+end
+
+function _with_cpu_budget(f, budget)
+    Threads.atomic_cas!(_budget_active, false, true) &&
+        throw(ArgumentError("cannot nest or overlap graph CPU budget scopes"))
+    try
+        fft, blas = FFTW.get_num_threads(), BLAS.get_num_threads()
+        try
+            fft == budget.fftw_threads || FFTW.set_num_threads(budget.fftw_threads)
+            blas == budget.blas_threads || BLAS.set_num_threads(budget.blas_threads)
+            _check_graph_counts(budget)
+            return f()
+        finally
+            Base.disable_sigint() do
+                try
+                    BLAS.get_num_threads() == blas || BLAS.set_num_threads(blas)
+                finally
+                    FFTW.get_num_threads() == fft || FFTW.set_num_threads(fft)
+                end
+            end
+        end
+    finally
+        _budget_active[] = false
+    end
+end
+
+struct _GraphCPUMeasurement
+    budget::GraphCPUBudget
+    median_ns::UInt64
+    p95_ns::UInt64
+    graph_bytes::Int
+end
+
+# Count all Julia-reachable storage, including products and scratch. Do this
+# outside timing and before the first numerical operation on each owner.
+function _check_graph_bytes(graph, limit)
+    bytes = Base.summarysize(graph)
+    bytes <= limit || throw(ArgumentError(
+        "prepared CPU graph retains $bytes Julia bytes, exceeding the limit of $limit"))
+    return bytes
+end
+
+function _resolve_graph_execution(definition, target, choice::_GraphCPUChoice)
+    # Keep diagnostic measurements out of the live graph and its byte limit.
+    allocation = _GraphCPUChoice(choice.budget, choice.key, choice.profile,
+        choice.max_graph_bytes, ())
+    policy = choice.budget.workers == 1 ? StreamGraphExecution(allocation) :
+        ThreadedGraphExecution(allocation)
+    return _resolve_graph_execution(definition, target, policy)
+end
+
+_graph_allocation(policy) = nothing
+_graph_allocation(policy::Union{StreamGraphExecution,ThreadedGraphExecution}) =
+    policy.allocation
+
+_check_graph_allocation(graph, ::Nothing) = graph
+function _check_graph_allocation(graph, choice::_GraphCPUChoice)
+    _check_graph_bytes(graph, choice.max_graph_bytes)
+    return graph
+end
+
+_validate_cpu_choice(definition, ::Nothing, previous) = nothing
+function _validate_cpu_choice(definition, choice::_GraphCPUChoice, previous)
+    isnothing(previous) || throw(ArgumentError("CPU tuning requires freshly prepared owners"))
+    isequal(_graph_cost_key(definition, choice.budget.workers), choice.key) ||
+        throw(ArgumentError("CPU budget choice does not match the graph or host"))
+    return nothing
+end
+
+function _budget_topology(d)
+    nodes = map(node -> (_node_name(node), _node_type(node)), d.nodes)
+    return (nodes, typeof(d.inputs), typeof(d.outputs), typeof(d.links),
+        typeof(d.delayed_links), typeof(d.parameters))
+end
+
+# A nested owner can change concrete scratch type when it is built under
+# a different FFT thread count. Compare the adapter's declared cost key
+# across budgets, then bind the exact concrete type for this trial and replay.
+function _candidate_key(definition, trial, workers)
+    expected = _graph_cost_key(definition, workers)
+    typeof(trial) === typeof(definition) && return expected
+    actual = _graph_cost_key(trial, workers)
+    _budget_topology(definition) == _budget_topology(trial) &&
+        typeof(expected.nodes) === typeof(actual.nodes) &&
+        isequal(merge(expected, (; topology=actual.topology)), actual) ||
+        throw(ArgumentError("CPU budget factory changed the graph or adapter cost keys"))
+    return actual
+end
+
+function _disposable_graph(definition, key, budget, profile, limit)
+    execution = _GraphCPUChoice(budget, key, profile, limit, ())
+    return prepare_algorithm_graph(definition; execution)
+end
+
+function _budget_trial!(verify, graph, b)
+    start = time_ns()
+    step_graph!(graph)
+    elapsed = time_ns() - start
+    verify(graph, b) === true ||
+        throw(ArgumentError("graph CPU candidate failed the supplied product check"))
+    return elapsed
+end
+
+function _measure_budget!(verify, graph, b, warmup, samples, limit)
+    for _ in 1:warmup
+        _budget_trial!(verify, graph, b)
+    end
+    times = Vector{UInt64}(undef, samples)
+    for i in eachindex(times)
+        times[i] = _budget_trial!(verify, graph, b)
+    end
+    bytes = _check_graph_bytes(graph, limit)
+    sort!(times)
+    return _GraphCPUMeasurement(b, times[samples ÷ 2 + 1], times[cld(19 * samples, 20)], bytes)
+end
+
+function _probe_budget(factory, verify, definition, b, limit, warmup, samples)
+    return _with_cpu_budget(b) do
+        trial = factory()
+        key = _candidate_key(definition, trial, b.workers)
+        profile = nothing
+        if b.workers > 1
+            probe = _disposable_graph(trial, key, b, nothing, limit)
+            profile = _measure_graph_profile!(probe, key, 3, 11)
+            trial = factory()
+        end
+        graph = _disposable_graph(trial, key, b, profile, limit)
+        result = _measure_budget!(verify, graph, b, warmup, samples, limit)
+        return (; key, profile, result)
+    end
+end
+
+_budget_order(m) = (m.median_ns, _graph_core_count(m.budget), m.p95_ns)
+function _choose_budget(measurements)
+    pure = filter(m -> !_combined(m.budget), measurements)
+    best = argmin(_budget_order, pure)
+    winner = best
+    for m in measurements
+        _combined(m.budget) || continue
+        # Require at least 5% median improvement with no p95 regression.
+        100 * widen(m.median_ns) <= 95 * widen(best.median_ns) || continue
+        m.p95_ns <= best.p95_ns || continue
+        _budget_order(m) < _budget_order(winner) && (winner = m)
+    end
+    return winner
+end
+
+"""
+    tune_graph_cpu(factory, definition, candidates; verify, max_cores,
+                   max_graph_bytes, warmup=5, samples=21)
+
+Compare an explicit tuple of [`GraphCPUBudget`](@ref) values. Include
+the serial baseline and each combined team's separate branch and library
+controls. Give the tuner exclusive use of FFTW and BLAS. It changes their
+thread counts temporarily and restores both on all exits. It never selects
+a different FFTW worker implementation. Combined FFTs require `:native`.
+
+For each trial `factory()` must build a fresh, equivalent, privately owned
+definition. Nested owners may vary their storage with library settings
+when their immutable `graph_node_cost_key` still matches. A live graph
+must match the concrete layout of the chosen trial exactly.
+Branch candidates use ranked scheduling. After each warmed or
+measured synchronous step, `verify(graph, budget)` must return `true` for
+correct products. Any error aborts the search. The memory limit applies to
+each prepared graph's Julia storage by `Base.summarysize`. Allow additional
+space for transient preparation, native plans, library buffers and stacks.
+
+The result exposes `budget` and `measurements` with median and p95 in
+nanoseconds. A combined candidate must improve the best single-layer
+median by 5% without increasing p95. Apply the result in this process
+with [`with_graph_budget`](@ref).
+"""
+function tune_graph_cpu(factory, definition::AlgorithmGraphDefinition, candidates::Tuple;
+        verify, max_cores::Int, max_graph_bytes::Int, warmup::Int=5, samples::Int=21)
+    max_cores > 0 && max_graph_bytes > 0 ||
+        throw(ArgumentError("positive core and graph storage limits required"))
+    _check_cpu_workers(max_cores)
+    warmup > 0 && samples >= 21 && isodd(samples) ||
+        throw(ArgumentError("use positive warmup and an odd sample count of at least 21"))
+    all(b -> b isa GraphCPUBudget, candidates) ||
+        throw(ArgumentError("supply GraphCPUBudget candidates"))
+    GraphCPUBudget() in candidates && allunique(candidates) ||
+        throw(ArgumentError("include serial execution and distinct CPU budgets"))
+    for b in candidates
+        _check_budget(b, max_cores)
+        if _combined(b)
+            outer = GraphCPUBudget(; workers=b.workers)
+            inner = GraphCPUBudget(; fftw_threads=b.fftw_threads, blas_threads=b.blas_threads)
+            outer in candidates && inner in candidates ||
+                throw(ArgumentError("combined budgets need matching single-layer controls"))
+        end
+    end
+    trials = map(candidates) do b
+        _probe_budget(factory, verify, definition, b, max_graph_bytes, warmup, samples)
+    end
+    measurements = map(t -> t.result, trials)
+    winner = _choose_budget(measurements)
+    trial = trials[findfirst(==(winner), measurements)]
+    return _GraphCPUChoice(winner.budget, trial.key, trial.profile, max_graph_bytes, measurements)
+end
+
+"""
+    with_graph_budget(f, choice)
+
+Temporarily apply the chosen FFTW and BLAS counts. Prepare fresh owners
+with `prepare_algorithm_graph(definition; execution=choice)` in this scope.
+Return `f()` and restore the caller's counts even on failure. Finish work and retire
+all tickets inside the scope. This operation requires exclusive use of the
+process libraries. Do not change counts, start nested teams or reuse plans
+built outside the scope. Retune after changes to the workload or FFT wisdom.
+"""
+function with_graph_budget(f, choice::_GraphCPUChoice)
+    b = choice.budget
+    _check_cpu_workers(_graph_core_count(b))
+    return _with_cpu_budget(f, b)
+end
