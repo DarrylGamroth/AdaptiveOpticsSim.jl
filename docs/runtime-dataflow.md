@@ -247,6 +247,53 @@ measurement. Budget transient construction, stacks, native plans and
 library buffers separately. Validate the chosen policy over an independent
 replay before using it for a latency-sensitive workload.
 
+### Reusing a validated CPU decision
+
+Use `AlgorithmGraphs.replay_graph_cpu!` when a repeatable private trajectory
+and a full serial reference are available. It can reuse a successful budget
+and ranked costs across Julia processes. The graph, controller and random
+state start fresh on every attempt. For the stateless example above,
+`check` can also check every frame of the run.
+
+```julia
+using AdaptiveOpticsSim.AlgorithmGraphs: replay_graph_cpu!
+
+result = replay_graph_cpu!(make_definition, make_definition(), candidates;
+        prepare_verify=() -> check, frames=1000, workload_key="constant-input-v1",
+        cache_dir=cache_directory, max_cores=2, max_graph_bytes=128 * 1024^2) do graph, budget
+    valid = true
+    for _ in 1:1000
+        step_graph!(graph)
+        valid &= check(graph, budget)
+    end
+    return valid
+end
+```
+
+Supply a trusted local `cache_directory` with one writer. The nonempty
+`workload_key` must identify data, calibration, implementation revisions,
+seeds, planning settings and reference policy beyond the adapter cost
+keys. Change it when these change. The cache also matches the graph,
+machine, Julia and library environment, affinity, ordered candidates,
+search settings, resource limits and frame count. It stores a candidate
+index and integer node times. Removing a record forces a search.
+
+On a miss, `prepare_verify()` builds the short search verifier. On every
+attempt, the callback must execute all requested steps, check the
+corresponding serial history and return a Boolean. A numerical rejection
+of a nonserial team retries once with a fresh serial graph. Treat output
+as private until successful return. Construct a new controller in the
+callback and overwrite all results on retry. Exceptions, incomplete
+trajectories and a failed serial check abort the operation. Inspect
+`result.cache_hit`, `result.rejected` and the final `result.budget`.
+
+FFTW wisdom is separate process-wide state. Import the trusted planning
+data before preparing the reference, check its products and keep the
+worker policy and numerical libraries exclusive throughout. The
+[REVOLT example](../examples/integrations/multirate/instruments/replay.jl)
+compares the entire seeded feedback history, including scheduled
+detector inputs and constraint returns.
+
 ### Accelerator capture
 
 An accelerator application may separately select `CapturedGraphExecution()`.

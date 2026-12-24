@@ -3,7 +3,7 @@ module ThreadedGraphTests
 using Test
 using AdaptiveOpticsSim.AlgorithmGraphs
 using AdaptiveOpticsSim.AlgorithmGraphs: prepared_graph_node, GraphCPUBudget,
-    tune_graph_cpu, with_graph_budget
+    tune_graph_cpu, with_graph_budget, replay_graph_cpu!
 import AdaptiveOpticsSim.Backends
 import FFTW
 using LinearAlgebra: BLAS
@@ -598,6 +598,108 @@ end
                 @test graph_execution_policy(graph).scheduling === :ranked
                 @test_throws ArgumentError StreamGraphExecution(choice)
             end
+        end
+    end
+end
+
+@testset "Validated CPU replay and cache invalidation" begin
+    serial = GraphCPUBudget()
+    seen = Ref(0)
+    verify() = (seen[] += 1; correct_frame)
+    function replay!(graph, budget)
+        @test iszero(graph_step_sequence(graph))
+        for _ in 1:30
+            step_graph!(graph)
+            correct_frame(graph, budget) || return false
+        end
+        return true
+    end
+    mktempdir() do directory
+        options = (; prepare_verify=verify, frames=30, workload_key="loop-A",
+            cache_dir=directory, max_cores=1, max_graph_bytes=2^24)
+        run!(f=replay!; kw...) = replay_graph_cpu!(f, fixture, fixture(), (serial,);
+            options..., kw...)
+        first_run = run!()
+        @test !first_run.cache_hit && isnothing(first_run.rejected)
+        @test first_run.budget == serial && length(first_run.measurements) == 1
+        path = only(readdir(directory; join=true))
+        record = read(path, String)
+        hit = run!(; prepare_verify=() -> error("hit started a search"))
+        @test hit.cache_hit && isempty(hit.measurements) && hit.budget == serial
+        @test seen[] == 1
+        @test_throws ArgumentError run!(; frames=0)
+        @test_throws ArgumentError run!(; workload_key=" ")
+        @test_throws ArgumentError run!(; max_cores=0)
+        @test_throws ArgumentError run!(; max_graph_bytes=1)
+        @test_throws ArgumentError run!(Returns(true))
+        @test_throws ArgumentError run!((g, b) -> (replay!(g, b); nothing))
+        @test_throws InterruptException run!((g, b) -> throw(InterruptException()))
+        @test read(path, String) == record
+        @test !run!(; samples=23).cache_hit
+        @test !run!(; max_graph_bytes=2^23).cache_hit
+        @test !run!(; workload_key="loop-B").cache_hit
+        longer = run!(; frames=31) do graph, budget
+            replay!(graph, budget)
+            step_graph!(graph)
+            correct_frame(graph, budget)
+        end
+        @test !longer.cache_hit
+        for corrupt in ("", "1\tbad\n", "2\tbad\n", repeat("1", 8192), record * "!")
+            write(path, corrupt)
+            @test !run!().cache_hit
+            @test read(path, String) == record
+        end
+        reject(g, b) = (replay!(g, b); false)
+        @test_throws ArgumentError run!(reject)
+        @test !ispath(path)
+        @test_throws ArgumentError run!(reject)
+        @test !ispath(path)
+        @test_throws ArgumentError run!(; prepare_verify=() -> Returns(false))
+        @test !ispath(path)
+        @test_throws ArgumentError replay_graph_cpu!(replay!, fixture,
+            recording_graph(Int[]), (serial,); options...)
+    end
+
+    if Backends._cpu_worker_limit(2) == 2
+        mktempdir() do directory
+            core = AlgorithmGraphs.GraphCore
+            outer = GraphCPUBudget(workers=2)
+            candidates = (serial, outer)
+            controls = (; frames=30, max_cores=2, max_graph_bytes=2^24, warmup=5, samples=21)
+            path = core._cpu_replay_path(directory, fixture(), candidates, "loop", controls)
+            # Force the ranked path without relying on the test host's clock.
+            costs = ntuple(UInt64, 5)
+            core._write_cpu_record(path, candidates, (; budget=outer, costs))
+            @test isnothing(core._read_cpu_record(path, candidates, 4))
+            other = core._cpu_replay_path(directory, fixture(), reverse(candidates),
+                "loop", controls)
+            cp(path, other)
+            @test isnothing(core._read_cpu_record(other, reverse(candidates), 5))
+            calls = GraphCPUBudget[]
+            function accept_serial!(graph, budget)
+                push!(calls, budget)
+                if budget == outer
+                    profile = graph_execution_policy(graph).profile
+                    @test keys(profile.node_ns) == keys(graph.nodes)
+                    @test values(profile.node_ns) == costs
+                end
+                replay!(graph, budget)
+                # A mismatch after the 26-step open-loop check must still reject.
+                budget == outer && (graph.outputs.sum[1] += 1)
+                return correct_frame(graph, budget)
+            end
+            cached!() = replay_graph_cpu!(accept_serial!, fixture, fixture(), candidates;
+                controls..., prepare_verify=() -> error("unexpected search"),
+                workload_key="loop", cache_dir=directory)
+            counts() = (FFTW.get_num_threads(), BLAS.get_num_threads())
+            before = counts()
+            fallback = cached!()
+            @test calls == [outer, serial]
+            @test fallback.cache_hit && fallback.rejected == outer
+            @test fallback.budget == serial
+            @test counts() == before
+            @test isnothing(cached!().rejected)
+            @test calls == [outer, serial, serial]
         end
     end
 end

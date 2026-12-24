@@ -4,6 +4,7 @@ module GraphCore
 using FixedSizeArrays: FixedSizeVector, FixedSizeVectorDefault
 import FFTW
 using LinearAlgebra: BLAS
+using SHA: sha256
 import ...AdaptiveOpticsSim: AbstractAdaptiveOpticsSimError
 import ...Backends:
     AbstractComputeDevice,
@@ -37,5 +38,6 @@ include("captured_execution.jl")
 include("execution.jl")
 include("graph_costs.jl")
 include("cpu_budgets.jl")
+include("cpu_replay.jl")
 
 end # module GraphCore

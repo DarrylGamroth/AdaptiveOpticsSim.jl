@@ -17,15 +17,8 @@ function load_plant(spec)
     return (; system.graph, port, definition=deepcopy(system.definition))
 end
 
-function choose(plant, policy, candidates)
-    (; definition, graph, port) = plant
-    factory() = deepcopy(definition)
-    if policy === :ranked
-        profile = AlgorithmGraphs.profile_graph_costs(factory, definition; workers=2)
-        execution = ThreadedGraphExecution(2; scheduling=:ranked, profile)
-        return (; execution, budget=RANKED, measurements=())
-    end
-    @assert policy === :selected
+function open_loop_verifier(plant)
+    (; graph, port) = plant
     # The fresh serial plant supplies moving open-loop detector products.
     # Include all 26 reference frames and the product checks in the tuning bill.
     expected = map(1:26) do _
@@ -33,6 +26,19 @@ function choose(plant, policy, candidates)
         copy(graph_output(graph, port))
     end
     verify(g, b) = graph_output(g, port) == expected[graph_step_sequence(g)]
+    return verify
+end
+
+function choose(plant, policy, candidates)
+    definition = plant.definition
+    factory() = deepcopy(definition)
+    if policy === :ranked
+        profile = AlgorithmGraphs.profile_graph_costs(factory, definition; workers=2)
+        execution = ThreadedGraphExecution(2; scheduling=:ranked, profile)
+        return (; execution, budget=RANKED, measurements=())
+    end
+    @assert policy === :selected
+    verify = open_loop_verifier(plant)
     choice = tune_graph_cpu(factory, definition, candidates; max_cores=4,
         max_graph_bytes=2^30, verify, warmup=5, samples=21)
     return (; execution=choice, choice.budget, choice.measurements)
@@ -101,12 +107,16 @@ function reference(spec)
     return expected
 end
 
-function benchmark!(files, name, spec, reverse_order, candidates, expected)
+function history_digest(expected)
     digest = SHA.SHA2_256_CTX()
     for frame in expected, product in frame
         SHA.update!(digest, reinterpret(UInt8, vec(product)))
     end
-    println(name, " serial reference ", bytes2hex(SHA.digest!(digest)),
+    return bytes2hex(SHA.digest!(digest))
+end
+
+function benchmark!(files, name, spec, reverse_order, candidates, expected)
+    println(name, " serial reference ", history_digest(expected),
         " peak absolute command (m) ", maximum(x -> maximum(abs, x.command), expected))
     flush(stdout)
     history = [map(similar, first(expected)) for _ in 1:FRAMES]

@@ -356,6 +356,49 @@ taskset --cpu-list 2,4,6,8 julia --startup-file=no --project="$p" \
 See the [results and review](../../../MULTIRATE_SIMULATION_DESIGN.md#phase-55-revolt-closed-loop-comparison)
 for the measurement boundaries and limitations.
 
+### Validated REVOLT replay
+
+[replay.jl](instruments/replay.jl) compares fresh ranked execution,
+whole-graph tuning and validated replay. Instantiate the dedicated
+instrument environment as above. Use a private experiment directory
+on a trusted local filesystem. The writer creates it, so supply a new
+path. Use the same four allowed physical cores in both processes.
+
+```sh
+p=examples/integrations/multirate/instruments
+instruments=../adaptive-optics-simulations
+experiment=$(mktemp -d)/revolt
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+measure_replay() {
+    taskset --cpu-list 2,4,6,8 julia --startup-file=no --project="$p" \
+        --threads=4,0 --gcthreads=1 "$p/replay.jl" "$instruments" "$experiment" "$1"
+}
+measure_replay writer && measure_replay reader
+```
+
+The writer creates two independent decisions per controller. The reader
+imports that instrument's local FFTW wisdom before generating its own
+serial reference and requires an identical reference digest. Run one
+process at a time. The script clears process-wide FFTW wisdom between
+instruments. Keep planning files private to the measurement host.
+
+Round 0 exercises each policy over 12 frames with a separate cache.
+Rounds 1 and 2 each start fresh 200-frame simulations. Round 3 uses
+the phase 5.4 profile, phase 5.5 choice and phase 5.6 cache from round
+2, with new plant and controller instances. The CSVs in `writer/` and
+`reader/` use the same instrument, round, position and policy keys.
+
+- `runs.csv` reports the source of the decision and the inclusive cost
+  of each trajectory. A failed comparison in an older policy has
+  `valid=0`. Keep such timings separate from verified comparisons.
+- `attempts.csv` and `frames.csv` separate rejected attempts from their
+  serial retries. `run_ms` in the runs file covers the final attempt.
+  The total includes every attempt, comparison and cache write.
+- `search.csv` contains only actual trials. `references.csv` reports
+  shared reference generation and wisdom import outside the run totals.
+
+See the [phase 5.6 design and results](../../../MULTIRATE_SIMULATION_DESIGN.md#phase-56-validated-cpu-replay).
+
 ### Other CPU checks
 
 Run the branch checks and collect interleaved trials on two physical cores.

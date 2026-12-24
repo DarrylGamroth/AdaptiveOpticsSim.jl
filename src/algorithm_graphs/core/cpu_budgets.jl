@@ -209,6 +209,12 @@ with [`with_graph_budget`](@ref).
 """
 function tune_graph_cpu(factory, definition::AlgorithmGraphDefinition, candidates::Tuple;
         verify, max_cores::Int, max_graph_bytes::Int, warmup::Int=5, samples::Int=21)
+    _check_cpu_search(candidates, max_cores, max_graph_bytes, warmup, samples)
+    return _search_graph_cpu(factory, verify, definition, candidates, max_graph_bytes,
+        warmup, samples)
+end
+
+function _check_cpu_search(candidates, max_cores, max_graph_bytes, warmup, samples)
     max_cores > 0 && max_graph_bytes > 0 ||
         throw(ArgumentError("positive core and graph storage limits required"))
     _check_cpu_workers(max_cores)
@@ -227,6 +233,11 @@ function tune_graph_cpu(factory, definition::AlgorithmGraphDefinition, candidate
                 throw(ArgumentError("combined budgets need matching single-layer controls"))
         end
     end
+    return nothing
+end
+
+function _search_graph_cpu(factory, verify, definition, candidates, max_graph_bytes,
+        warmup, samples)
     trials = map(candidates) do b
         _probe_budget(factory, verify, definition, b, max_graph_bytes, warmup, samples)
     end
