@@ -20,7 +20,9 @@ includes the cost of tuning, preparation and reset. The
 [REVOLT comparison](#phase-55-revolt-closed-loop-comparison) measures
 the two calibrated instrument loops with fresh setup.
 [Phase 5.6](#phase-56-validated-cpu-replay) reuses a measured decision
-and checks the complete trajectory. CUDA qualification remains open
+and checks the complete trajectory. [Phase 5.7](#phase-57-staged-search-and-reference-reuse)
+screens CPU budgets and saves the serial checks across restarts.
+CUDA qualification remains open
 until rtc is available.
 
 Give one Julia coordinator authority over model time for a single trajectory.
@@ -2492,3 +2494,285 @@ planner passed 4,874 assertions in total, including 60 for validated
 replay. The focused threaded tests also passed separately. Use the
 [selector commands](#phase-52-parallel-cpu-branches) with these versions.
 Julia 1.10.14 LTS is outside AOS compatibility.
+
+## Phase 5.7 staged search and reference reuse
+
+On both full REVOLT loops, test whether fewer disposable steps and graph
+preparations cut warmed first-search time by at least 30% against phase
+5.6. On a valid restart require zero serial exposures, zero search steps
+and the same checks on all 200 scheduled exposures. Flag a warmed median
+frame slowdown over 5% or any additional frame-loop allocation. Keep the
+defaults, limits, control pairs and 21-sample confirmation rule. Screening
+can miss the best team. Measure both selection and the resulting trajectory.
+
+Use the same 4-core host budget, 2 ms model period, gains, seeds and files
+as phase 5.6. Compare phases 5.4–5.7 on the merged source. Separate first
+use in a new Julia process from warmed searches, reuse and frame execution.
+Charge serial preparation, planning, compilation, validation, persistence
+and retries to the run that incurs them. Check corruption, invalidation and
+a late mismatch independently. Keep the optical reference outside the
+generic scheduler. No CUDA or hardware transport is involved.
+
+### Decision and ownership
+
+The [CPU search](src/algorithm_graphs/core/cpu_budgets.jl) and
+[validated replay](src/algorithm_graphs/core/cpu_replay.jl) accept
+`expected_frames`. Leave it unset for the phase 5.5 search. Set it to
+the total frames the caller expects to execute under this decision,
+including repeats. The replay horizon still determines how many frames
+must be validated on each invocation. A change in the expected total
+invalidates the performance decision. No scheduling policy, worker
+count or library default changes. No new callback runs in `step_graph!`.
+
+1. Admit the whole candidate set and fully measure the serial control.
+   Test single-worker library teams in descending core count, then
+   graph teams, then combined teams. Skip a challenger if even ideal
+   linear scaling over N expected frames would save fewer steps than
+   its trial costs. For P reserved cores this requires N × (P − 1) ≥
+   warmup + samples + profiling steps.
+2. With multiple graph workers, reuse the 3 + 11 node profile and the
+   same direct-link dependency graph used for ranking. Estimate the
+   fastest possible frame under those costs as the larger of the
+   critical path and total node work divided by graph workers. Delayed
+   links cross frame boundaries. The profile is specific to this library
+   budget. For library scaling use real whole-graph pilot timings so
+   adapters need no new FFTW or BLAS annotations.
+3. Let B be the fastest accepted median so far, E the candidate estimate
+   and S the number of trial steps still to run. Require E < B and
+   N × (B − E) ≥ S × E. Apply this first to a branch estimate, then to
+   the median of the last three warmups with S = 21. Check every warmup
+   and confirmation step against the moving open-loop verifier. Use a
+   fresh owner after profiling and for the actual closed loop.
+4. Only confirmed timings enter `measurements`. Both separate controls
+   must finish before a combined team is eligible. It still needs a 5%
+   median gain and no p95 increase over the best confirmed pure team.
+   The pilot can discard a winning team or a required control. Estimates
+   ignore future setup and compilation. The independent comparison uses
+   actual paid time, including discarded work.
+
+The [reference cache](examples/integrations/multirate/instruments/reference_cache.jl)
+belongs to the example. A serial run with the direct controller produces
+one SHA-256 per named product per exposure. Include element type, shape
+and column-major bytes, preserving even the sign of zero. Require finite
+serial products. Ordered hashes occupy 25,600 bytes. A full history digest
+and record checksum bring the file to 25,664 bytes. Neither graph nor
+controller state is serialized. Save current scheduled products in
+poisoned private storage and hash them after the last frame. Compare
+the first divergent exposure by product. The existing scheduled input
+checks independently enforce the two acquisition IDs, timing, outcome,
+missing ports and availability at each step. Hashes give byte-level
+evidence subject to collision risk. They cannot provide residuals or
+replace validation of the physical model.
+
+The reference key covers the pinned instrument and calibration files,
+seeds, horizon, controller contract, resolved dependency manifest, local
+AOS sources and extensions, reference code, precision environment, CPU
+and numerical libraries. New scientific inputs need an updated trusted
+instrument digest. The input loader rejects unreviewed file changes
+before any cache lookup. Keep the cache local with one writer. Checksums
+detect damage and cannot authenticate an untrusted writer.
+
+- Restore the serial wisdom before preparation. Bind the reference to
+  its exact plan file. Regenerate the direct trajectory on missing,
+  incompatible or corrupt reference data. An optimized snapshot has
+  its own checksum, reference identity and generation identifier.
+  A missing or failed import starts a separate CPU decision using
+  the serial wisdom. The valid reference survives. The reverse path
+  conservatively invalidates both when the scientific identity changes.
+- Limit wisdom payloads to 1 MiB, read at most one byte beyond a record
+  limit, refuse file symlinks and publish by same-directory rename.
+  A new generation becomes reusable only after trajectory validation.
+  Keep plans out of version control. Erase the private experiment
+  directory after retaining the CSVs when reuse is no longer needed.
+- On numerical rejection restore serial wisdom before constructing a
+  fresh plant for the scheduler's single serial retry. Regenerate the
+  direct history for diagnosis and fail on any reference drift. A
+  terminal error preserves completed attempt rows. An exception or
+  incomplete trajectory cannot be accepted as a successful replay.
+
+### Phase 5.7 REVOLT protocol
+
+On 2026-12-24 the first pull merged `fffd9079` (AOS 0.4.25) into
+`2a1044c2` at `bb54f6d8` on `main` in
+`~/workspaces/codex/AdaptiveOpticsSim.jl`. The second pull found no
+new changes. Both original untracked platform result directories
+remain untouched. The adjacent `adaptive-optics-simulations` checkout
+at `83c846f2` had local changes and was read-only. Both pinned instrument
+and calibration digests matched. All four policies use this same graph
+source and the [previous workload and machine](#revolt-workload-and-timing-boundaries).
+The instrument project used local AOS 0.4.25, FilterGraphs 0.12.1,
+FilterGraphAlgorithms 0.14.1, PipeWireAORTC 0.10.1 and AOC 0.18.9.
+
+The [driver](examples/integrations/multirate/instruments/restart.jl)
+and [commands](examples/integrations/multirate/README.md#cold-revolt-restarts)
+give each phase and instrument its own Julia 1.13.5 process. Use four
+physical cores, one OpenBLAS thread and native FFTW. Keep one active
+workload. Start with the same five candidate budgets as phase 5.6 at
+a 1 GiB cap per graph. Use `expected_frames=2000` in 5.7 to model ten
+planned uses. Each measured loop is still one 200-exposure run. Never
+divide its selection cost by ten.
+
+- Start an empty 5.7 writer per instrument to generate paired serial
+  plans. The other three policies regenerate direct serial histories
+  under those plans. The 5.6 reader uses its writer's own saved FFTW
+  snapshot. Compare the full reference digests across processes. Give
+  the 5.7 reader only the saved records and pinned instrument inputs.
+- Time from immediately before launching Julia until the first verified
+  run returns, including loading, compilation, setup, reference work,
+  tuning or lookup, fresh plant and controller, every exposure, output
+  copies, checks and persistence. Use existing package precompilation
+  and OS caches. This measures a cold Julia process on a running host.
+  The first instrument run has no discarded prefix. File reporting
+  and process shutdown are outside the measured interval.
+- In the same process repeat selection on fresh owners. In 5.4 and 5.5
+  measure a second loop reusing that profile or choice. In 5.6 and 5.7
+  use two independent warm misses and measure a warm hit in the restart
+  process. Run a full GC between repetitions outside the timer. Keep
+  round 0's records for the restart. Alternate the older controls'
+  instrument order. Startup and restart have one observation each per
+  policy per instrument. Order and host drift can affect close results.
+- Compare warmed totals from the start of policy preparation through
+  verification. They include preallocating and poisoning the scheduled
+  history, which phase 5.6's previous study did outside the timer.
+  Reuse the process's serial reference across its repetitions. Frame
+  timings include scheduled control and saving all four products.
+  Validation and optional retry stay in total time. Count all attempts.
+  The model advances 400 ms per loop without wall-clock pacing.
+
+### Phase 5.7 results
+
+[Cold starts](benchmarks/results/platform/2026-12-24-staged-replay/cold.csv)
+and [run totals](benchmarks/results/platform/2026-12-24-staged-replay/runs.csv)
+give elapsed seconds below. Launch through completion is the inclusive
+cost. Reference work is inside that interval. Selection is inside policy
+time. First dispatch can charge compilation to either preparation or
+execution. Remaining wall time includes Julia startup and package loading.
+Phases 5.4 and 5.5 have no persistent decision, so their initial column
+also represents the cost of starting again in a fresh process.
+
+| Instrument | Phase | Launch to completion | Reference work | Selection | Policy time |
+|---|---|---:|---:|---:|---:|
+| Classic | 5.4 ranked | 67.57 | 44.99 | 3.71 | 17.16 |
+| Classic | 5.5 exhaustive | 78.26 | 45.18 | 15.00 | 27.65 |
+| Classic | 5.6 miss | 78.70 | 44.59 | 15.14 | 28.75 |
+| Classic | 5.7 miss | 75.01 | 45.63 | 10.03 | 24.10 |
+| Classic | 5.6 restart | 65.51 | 44.80 | 1.07 | 15.31 |
+| Classic | 5.7 restart | 62.30 | 2.66 | 1.06 | 54.27 |
+| Copper | 5.4 ranked | 124.98 | 74.56 | 5.90 | 45.12 |
+| Copper | 5.5 exhaustive | 155.44 | 74.33 | 45.29 | 75.79 |
+| Copper | 5.6 miss | 157.73 | 74.10 | 46.00 | 78.36 |
+| Copper | 5.7 miss | 140.89 | 76.47 | 25.88 | 59.15 |
+| Copper | 5.6 restart | 113.47 | 74.36 | 1.14 | 33.78 |
+| Copper | 5.7 restart | 80.72 | 2.67 | 1.14 | 72.78 |
+
+Warmed elapsed seconds per 200 frames, with initial serial preparation
+already paid. Fresh 5.6 and 5.7 cells give the midpoint of two trials.
+Each other cell is one run. Reuse is a new trajectory in a warmed process,
+including checks. Its lookup cost was under 0.006 s for persistent records.
+
+| Instrument | Phase | Fresh selection | Fresh total | Reuse total | Reuse execution |
+|---|---|---:|---:|---:|---:|
+| Classic | 5.4 | 0.97 | 5.23 | 4.14 | 2.12 |
+| Classic | 5.5 | 8.78 | 12.77 | 4.06 | 2.09 |
+| Classic | 5.6 | 8.54 | 12.49 | 4.00 | 2.08 |
+| Classic | 5.7 | 5.00 | 9.54 | 4.54 | 2.07 |
+| Copper | 5.4 | 3.21 | 36.08 | 33.69 | 31.68 |
+| Copper | 5.5 | 36.10 | 60.67 | 26.17 | 24.22 |
+| Copper | 5.6 | 36.75 | 62.50 | 25.58 | 23.92 |
+| Copper | 5.7 | 19.95 | 46.85 | 26.94 | 23.95 |
+
+[Frame timings](benchmarks/results/platform/2026-12-24-staged-replay/frames.csv)
+in milliseconds give median / nearest-rank p95 / maximum. Pool the two
+warm misses per phase and instrument for 5.6 and 5.7 (400 exposures).
+Each fresh 5.4 or 5.5 trial and each reuse trial covers 200 exposures.
+
+| Instrument | Phase | Warm fresh | Warm reuse |
+|---|---|---|---|
+| Classic | 5.4 | 10.56 / 10.87 / 12.90 | 10.57 / 10.86 / 11.35 |
+| Classic | 5.5 | 10.26 / 11.37 / 11.82 | 10.41 / 11.20 / 11.77 |
+| Classic | 5.6 | 10.56 / 11.11 / 12.45 | 10.24 / 11.00 / 12.22 |
+| Classic | 5.7 | 10.13 / 10.99 / 11.90 | 10.20 / 10.99 / 12.29 |
+| Copper | 5.4 | 154.51 / 156.88 / 158.43 | 158.05 / 160.12 / 173.57 |
+| Copper | 5.5 | 112.95 / 116.36 / 118.59 | 120.74 / 125.17 / 128.43 |
+| Copper | 5.6 | 118.78 / 123.07 / 128.88 | 119.11 / 123.64 / 129.99 |
+| Copper | 5.7 | 118.98 / 126.05 / 146.82 | 119.19 / 123.62 / 127.95 |
+
+All 20 warmed executions allocated 44,800 Julia bytes each with zero
+recorded GC time in the frame loop. Warm miss cumulative Julia allocation
+fell from 3.86 to 2.63 GB on Classic and from 4.05 to 2.79 GB on Copper.
+Peak process RSS across all phases was 3.05 GB. The first 5.7 decision
+file took 67 bytes per case. Serial and optimized plan records occupied
+10,700 and 26,056 bytes for Classic and 7,225 and 10,875 for Copper.
+The scheduled result history still occupies memory during validation.
+
+### Phase 5.7 review
+
+- **MR-41 · tuning target met.** Warmed selection fell by 41.4% on
+  Classic (4.92–5.08 s versus 8.53–8.54 s) and 45.7% on Copper
+  (19.77–20.13 s versus 36.65–36.85 s). Fresh warmed totals fell
+  23.7% and 25.0% including validation. All six staged searches
+  [confirmed](benchmarks/results/platform/2026-12-24-staged-replay/search.csv)
+  serial and four-thread FFTW. Every exhaustive and staged choice used
+  one graph worker, four FFTW threads and one BLAS thread. The unconfirmed
+  candidates still incur screening cost. Two cases with the same winner
+  cannot establish that the heuristic finds the global optimum.
+- **MR-42 · reference reuse works across processes.** All 32 scheduled
+  loops and 6,400 exposures passed. Each instrument had one direct
+  history digest across all six processes. Neither staged restart
+  regenerated any serial frames or searched. The restart advantage over
+  5.6 was 3.22 s (4.9%) on Classic and 32.74 s (28.9%) on Copper.
+  The two 5.7 reference loads took about 2.7 s each including compilation.
+  Compilation inside subsequent policy execution rose from 11.0 to
+  49.6 s and from 9.1 to 46.8 s respectively. Much of the old reference
+  cost moved to first use. One initial launch plus one restart cost
+  137.31 versus 144.22 s for Classic and 221.62 versus 271.20 s for
+  Copper, comparing 5.7 with 5.6. The small Classic difference needs
+  repeat measurements before making a general speed claim.
+- **MR-43 · keep the policy opt-in.** For a single cold loop, ranked
+  5.4 was fastest in both cases. For repeated restarts, prefer 5.7
+  on Copper. For repeated Classic runs, ranking remains competitive.
+  In a warm process with an available direct history, keep the arrays
+  and compare them directly. The [checks](benchmarks/results/platform/2026-12-24-staged-replay/attempts.csv)
+  on warm hits took 531 versus 7 ms and 1,049 versus 19 ms for hashes
+  versus direct array comparisons. The full warm hit **regressed** by
+  13.3% and 5.3% respectively despite similar execution times. Staged
+  search works independently of the optional fingerprint storage.
+  The warmed median frame criterion passed. Copper's maximum on warm
+  misses rose to 146.82 ms at exposure 10 of the first staged repetition.
+  There was no frame-loop GC in that run. The cause is unresolved.
+  These unpaced samples provide no hardware deadline guarantee.
+- **MR-44 · recovery corrected.** An independent review identified
+  that the optimized FFTW snapshot could remain active for a serial
+  retry and a diagnostic regeneration could be omitted from the
+  initial frame count. Restore serial wisdom before rebuilding all
+  owners and count diagnostic serial frames separately from scheduled
+  attempts. The initial Classic staged writer ran before this change.
+  It had no rejection, so the recovery path was unused. All other
+  processes used the correction. No optical retry occurred. A separate
+  [regression test](examples/integrations/multirate/instruments/test_reference_cache.jl)
+  installs distinct FFTW plans and requires the original plan to be
+  available and the other absent at rebuild. Synthetic checks also
+  change each product at frame 140 and exercise invalidated keys,
+  damaged records, interrupted generation and planner failure.
+  The [graph tests](test/testsets/threaded_graphs.jl) force profile
+  rejection, pilot rejection, full confirmation and delayed replay
+  rejection. CUDA qualification remains deferred to rtc.
+
+The isolated Julia 1.13.5 CPU environment used the project dependencies
+and test extras with the local AOS checkout. With four default threads
+and one GC thread the `quality` and `algorithm-graphs` selectors,
+reviewed API and impact planner passed 4,903 assertions. The separate
+instrument cache and recovery tests passed 41. Julia 1.10.14 LTS falls
+outside the project's Julia 1.13 compatibility. The complete package
+matrix, accelerator execution, live controller I/O and real-time
+scheduling were outside this CPU study.
+
+```sh
+# test_env contains local AOS, its dependencies and test extras
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 taskset --cpu-list 2,4,6,8 \
+    julia --startup-file=no --project="$test_env" --threads=4,0 --gcthreads=1 \
+    -e 'push!(ARGS, "quality", "algorithm-graphs")
+        include("test/runtests.jl")
+        include("test/reviewed_supported_api.jl")
+        include("test/ci/test_impact_planner.jl")'
+```

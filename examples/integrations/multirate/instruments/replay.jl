@@ -20,19 +20,43 @@ function poison!(history)
     end
 end
 
+function compare_history(history, expected, n)
+    i = findfirst(i -> history[i] != expected[i], 1:n)
+    isnothing(i) && return (0, "")
+    changed = filter(k -> history[i][k] != expected[i][k], keys(expected[i]))
+    return (i, join(changed, '+'))
+end
+
+function allocate_history(loop, n)
+    template = (; raw=loop.rtc.inputs.raw, loop.command, feedback=loop.rtc.inputs[FEEDBACK],
+        pupil=graph_output(loop.plant, :pupil_opd))
+    history = [map(similar, template) for _ in 1:n]
+    poison!(history)
+    return history
+end
+
 function attempt!(trial, graph, budget)
     (; history, stamps, attempts, spec, port, expected, n) = trial
-    isempty(attempts) || poison!(history)
     loop = prepare_loop(graph, spec, port, true)
+    if isnothing(history)
+        history = allocate_history(loop, n)
+    elseif !isempty(attempts)
+        poison!(history)
+    end
     times = stamps[length(attempts) + 1]
     run = @timed run_frames!(history, times, loop, n)
-    check = @timed findfirst(i -> history[i] != expected[i], 1:n)
-    i = check.value
-    changed = isnothing(i) ? "" :
-        join(filter(k -> history[i][k] != expected[i][k], keys(expected[i])), '+')
+    check = @timed compare_history(history, expected, n)
+    i, changed = check.value
     push!(attempts, Attempt(budget, 1e3 * run.time, run.bytes, 1e3 * run.gctime,
-        1e3 * check.time, something(i, 0), changed))
-    return isnothing(i)
+        1e3 * check.time, i, changed))
+    return iszero(i)
+end
+
+function replay_definition(plant, data, policy)
+    if policy === :staged && !isempty(data.attempts)
+        return data.serial_factory()
+    end
+    return deepcopy(plant.definition)
 end
 
 function compare_policy!(data, policy, prior, cache_dir, workload_key, save_wisdom)
@@ -40,10 +64,12 @@ function compare_policy!(data, policy, prior, cache_dir, workload_key, save_wisd
     plant = loaded.value
     trial = (; data..., plant.port)
     load_ms = 1e3 * loaded.time
-    if policy === :validated
-        result = replay_graph_cpu!(() -> deepcopy(plant.definition), plant.definition,
+    if policy === :validated || policy === :staged
+        expected_frames = policy === :staged ? data.expected_frames : nothing
+        result = replay_graph_cpu!(() -> replay_definition(plant, data, policy), plant.definition,
             CANDIDATES; prepare_verify=() -> open_loop_verifier(plant), frames=data.n,
-            max_cores=4, max_graph_bytes=2^30, cache_dir, workload_key) do graph, budget
+            max_cores=4, max_graph_bytes=2^30, cache_dir, workload_key,
+            expected_frames) do graph, budget
             attempt!(trial, graph, budget)
         end
         if !isnothing(save_wisdom)

@@ -572,6 +572,15 @@ end
     @test_throws ArgumentError search((serial,); warmup=0)
     @test_throws ArgumentError search((serial,); samples=19)
     @test_throws ArgumentError search((serial,); samples=22)
+    @test_throws ArgumentError search((serial,); expected_frames=0)
+    @test_throws ArgumentError search((serial,); expected_frames=30, warmup=2)
+    @test core._can_amortize(UInt64(120), UInt64(100), 105, 21)
+    @test !core._can_amortize(UInt64(120), UInt64(100), 104, 21)
+    @test !core._can_amortize(UInt64(90), UInt64(100), typemax(Int), 21)
+    @test core._can_amortize(typemax(UInt64), UInt64(1), typemax(Int), 21)
+    @test !core._confirmed_controls(mixed, (measurement(outer, 1, 2),))
+    @test core._confirmed_controls(mixed, (measurement(outer, 1, 2),
+        measurement(inner, 2, 3)))
     @test_throws ArgumentError search((serial,); max_graph_bytes=1,
         verify=(_, _) -> error("ran before storage admission"))
     @test_throws ArgumentError tune_graph_cpu(fixture, recording_graph(Int[]),
@@ -590,6 +599,37 @@ end
         @test map(m -> m.budget, choice.measurements) == candidates
         @test all(m -> m.median_ns <= m.p95_ns && 0 < m.graph_bytes <= bytes,
             choice.measurements)
+        function staged(frames)
+            empty!(seen)
+            return search(reverse(candidates); max_cores=4, expected_frames=frames,
+                verify=(g, b) -> (push!(seen, b); correct_frame(g, b)))
+        end
+        @test staged(1).budget == serial
+        @test seen == fill(serial, 26)
+        screened = staged(1000)
+        confirmed = map(m -> m.budget, screened.measurements)
+        @test first(confirmed) == serial && screened.budget in confirmed
+        @test seen[1:31] == [fill(serial, 26); fill(inner, 5)]
+        @test all(b -> count(==(b), seen) == 26, confirmed)
+        @test all(b -> b in confirmed || count(==(b), seen) in (0, 5), candidates)
+        @test !(mixed in seen) || (outer in confirmed && inner in confirmed)
+        @test_throws ArgumentError search(candidates; max_cores=4, expected_frames=1000,
+            verify=(g, b) -> b == serial)
+
+        # Force a pilot rejection, a profile rejection and a complete
+        # confirmation independently of the timing order on this host.
+        function probe(b, best)
+            empty!(seen)
+            check(g, budget) = (push!(seen, budget); correct_frame(g, budget))
+            return core._probe_budget(fixture, check, fixture(), b, bytes, 5, 21,
+                (; best, frames=1000))
+        end
+        @test isnothing(probe(inner, zero(UInt64)))
+        @test seen == fill(inner, 5)
+        @test isnothing(probe(outer, zero(UInt64)))
+        @test isempty(seen)
+        @test probe(outer, typemax(UInt64)).result.budget == outer
+        @test seen == fill(outer, 26)
         with_graph_budget(choice) do
             graph = prepare_algorithm_graph(fixture(); execution=choice)
             step_graph!(graph)
@@ -638,6 +678,10 @@ end
         @test !run!(; samples=23).cache_hit
         @test !run!(; max_graph_bytes=2^23).cache_hit
         @test !run!(; workload_key="loop-B").cache_hit
+        @test_throws ArgumentError run!(; expected_frames=29)
+        @test !run!(; expected_frames=30).cache_hit
+        @test run!(; expected_frames=30).cache_hit
+        @test !run!(; expected_frames=60).cache_hit
         longer = run!(; frames=31) do graph, budget
             replay!(graph, budget)
             step_graph!(graph)

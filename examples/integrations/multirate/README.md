@@ -399,6 +399,64 @@ the phase 5.4 profile, phase 5.5 choice and phase 5.6 cache from round
 
 See the [phase 5.6 design and results](../../../MULTIRATE_SIMULATION_DESIGN.md#phase-56-validated-cpu-replay).
 
+### Cold REVOLT restarts
+
+[restart.jl](instruments/restart.jl) runs one phase and one instrument per
+Julia process, including the full first 200 exposures. Instantiate the
+instrument project first. Use a new private experiment directory, a single
+writer and the same four physical cores throughout. This script replaces
+process-wide FFTW wisdom. Do not import untrusted files. The instrument
+checkout is read-only. Run these commands from the AOS repository root.
+
+```sh
+set -e
+p=examples/integrations/multirate/instruments
+instruments=../adaptive-optics-simulations
+experiment=$(mktemp -d)/restart
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+julia --startup-file=no --project="$p" "$p/test_reference_cache.jl"
+measure_restart() {
+    REVOLT_START=$(date +%s.%N) taskset --cpu-list 2,4,6,8 julia --startup-file=no \
+        --project="$p" --threads=4,0 --gcthreads=1 "$p/restart.jl" "$instruments" \
+        "$experiment" "revolt-$1" "$2" "$3"
+}
+measure_restart classic staged initial
+measure_restart copper staged initial
+measure_restart classic validated initial
+measure_restart copper validated initial
+measure_restart classic ranked initial
+measure_restart copper selected initial
+measure_restart classic selected initial
+measure_restart copper ranked initial
+measure_restart copper validated restart
+measure_restart classic staged restart
+measure_restart classic validated restart
+measure_restart copper staged restart
+```
+
+Start with `staged initial` for each instrument to establish the serial
+plans and per-exposure fingerprints. The independent 5.4–5.6 controls
+regenerate direct histories with paired plans. Require one digest per
+instrument across all processes. Only the phase 5.7 reader can skip that
+regeneration. Check the `serial_frames` column, `source`, every `valid`
+flag and the attempt records. Each staged search assumes ten uses of the
+choice. Change `EXPECTED_FRAMES` to test a different horizon.
+
+- `cold.csv` measures launch to the first completed, verified trajectory,
+  including input checks, package loading, compilation and reference setup.
+  `launch_ms` ends at script entry. `reference_ms` includes any initial
+  serial generation and the corresponding cache work.
+- Round 0 in `runs.csv` is part of that wall time. Initial rounds 1 and 2
+  repeat fresh searches with independent cache slots for 5.6 and 5.7.
+  For 5.4 and 5.5 they measure fresh selection and same-process reuse.
+  Restart round 1 repeats a hit in the reader process. Timing includes
+  creating, poisoning and checking the complete result history.
+- `search.csv` lists fully measured controls and challengers. Pilot work
+  is charged to selection. As in phase 5.6, `attempts.csv` and `frames.csv`
+  include rejected attempts and separate frame execution from validation.
+
+See the [phase 5.7 results and review](../../../MULTIRATE_SIMULATION_DESIGN.md#phase-57-staged-search-and-reference-reuse).
+
 ### Other CPU checks
 
 Run the branch checks and collect interleaved trials on two physical cores.

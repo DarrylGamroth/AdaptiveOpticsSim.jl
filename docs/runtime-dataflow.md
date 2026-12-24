@@ -245,6 +245,22 @@ measurement. Budget transient construction, stacks, native plans and
 library buffers separately. Validate the chosen policy over an independent
 replay before using it for a latency-sensitive workload.
 
+For an opt-in staged search, pass `expected_frames` to `tune_graph_cpu` or
+`replay_graph_cpu!`. Count all the frames you expect to run with that choice.
+For example, ten identical 200-frame runs justify `expected_frames=2000`.
+Omit it to test every candidate. A short single run may cost less with
+an existing profile or a fixed policy.
+
+Staging measures serial execution first, then tries wider numerical teams
+before graph teams. It uses the measured critical path for graph workers
+and the median of the last three warmups for a pilot. A challenger needs
+enough projected savings over the horizon to cover the remaining trial
+steps. This estimate excludes future setup cost and can miss a faster
+team. A combined team also needs both separate controls to have completed
+confirmation. Only confirmed candidates enter the usual median and p95
+comparison. Use at least three warmups and keep the verifier valid for
+every frame, including pilots that stop early.
+
 ### Reusing a validated CPU decision
 
 Use `AlgorithmGraphs.replay_graph_cpu!` when a repeatable private trajectory
@@ -275,6 +291,8 @@ keys. Change it when these change. The cache also matches the graph,
 machine, Julia and library environment, affinity, ordered candidates,
 search settings, resource limits and frame count. It stores a candidate
 index and integer node times. Removing a record forces a search.
+For staged replay the expected total must cover at least this trajectory.
+A different `expected_frames` value starts a separate decision record.
 
 On a miss, `prepare_verify()` builds the short search verifier. On every
 attempt, the callback must execute all requested steps, check the
@@ -291,6 +309,13 @@ worker policy and numerical libraries exclusive throughout. The
 [REVOLT example](../examples/integrations/multirate/instruments/replay.jl)
 compares the entire seeded feedback history, including scheduled
 detector inputs and constraint returns.
+
+For identical seeded inputs, the [restart example](../examples/integrations/multirate/instruments/restart.jl)
+can replace the in-memory serial history with per-exposure fingerprints.
+It restores serial and optimized planning data separately. The application
+owns the reference key and checks every scheduled output even when both
+caches match. Keep a direct serial generator for new inputs and diagnosis.
+Use an exclusive process because the example clears global FFTW wisdom.
 
 ### Accelerator capture
 

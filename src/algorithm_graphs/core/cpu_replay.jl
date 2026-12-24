@@ -74,13 +74,17 @@ end
 
 """
     replay_graph_cpu!(replay!, factory, definition, candidates; prepare_verify,
-        frames, workload_key, cache_dir, max_cores, max_graph_bytes, warmup=5, samples=21)
+        frames, workload_key, cache_dir, max_cores, max_graph_bytes, warmup=5,
+        samples=21, expected_frames=nothing)
 
 Run a private CPU trajectory with a validated, reusable budget. Supply the
 same independent factory, candidate controls and exclusive library access
 as for [`tune_graph_cpu`](@ref). On a miss `prepare_verify()` builds that
 search's step verifier. A hit skips the search. Both paths prepare a new
 graph and call `replay!(graph, budget)` under the selected library counts.
+Set `expected_frames` to the total number of frames across planned uses
+to opt into staged tuning. It must cover this run and is part of the
+decision key. The reference and replay always cover exactly `frames`.
 
 Complete exactly `frames` synchronous graph steps and compare the entire
 history against an independent reference. Return `true` for agreement and
@@ -100,18 +104,21 @@ The result reports the accepted `budget`, `cache_hit`, any `rejected` budget,
 function replay_graph_cpu!(replay!, factory, definition::AlgorithmGraphDefinition,
         candidates::Tuple; prepare_verify, frames::Int, workload_key::AbstractString,
         cache_dir::AbstractString, max_cores::Int, max_graph_bytes::Int,
-        warmup::Int=5, samples::Int=21)
+        warmup::Int=5, samples::Int=21, expected_frames::Union{Nothing,Int}=nothing)
     start = time_ns()
     frames > 0 || throw(ArgumentError("positive CPU replay length required"))
-    _check_cpu_search(candidates, max_cores, max_graph_bytes, warmup, samples)
-    path = _cpu_replay_path(cache_dir, definition, candidates, workload_key,
-        (; frames, max_cores, max_graph_bytes, warmup, samples))
+    isnothing(expected_frames) || expected_frames >= frames ||
+        throw(ArgumentError("expected_frames must cover the CPU replay"))
+    _check_cpu_search(candidates, max_cores, max_graph_bytes, warmup, samples, expected_frames)
+    controls = (; frames, max_cores, max_graph_bytes, warmup, samples)
+    settings = isnothing(expected_frames) ? controls : (; controls..., expected_frames)
+    path = _cpu_replay_path(cache_dir, definition, candidates, workload_key, settings)
     decision = _read_cpu_record(path, candidates, length(definition.nodes))
     cache_hit = !isnothing(decision)
     measurements = ()
     if !cache_hit
         choice = _search_graph_cpu(factory, prepare_verify(), definition, candidates,
-            max_graph_bytes, warmup, samples)
+            max_graph_bytes, warmup, samples, expected_frames)
         measurements = choice.measurements
         costs = isnothing(choice.profile) ? () : values(choice.profile.node_ns)
         decision = (; choice.budget, costs)
