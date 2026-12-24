@@ -201,7 +201,7 @@ end
             # planes catch overlap, missing tails and partial-batch reads.
             copyto!(actual, initial)
             for index in (count + 1):-1:1
-                part = WavefrontSensors._PyramidPartition(index, count + 1)
+                part = WavefrontSensors._PyramidPartition(index, count + 1, false)
                 WavefrontSensors._merge_pyramid_partition!(actual, planes, part)
             end
             @test actual == expected
@@ -222,11 +222,11 @@ end
         end
     end
     for (T, n, centered) in ((Float32, 12, false), (Float64, 12, true),
-            (Float32, 128, true))
+            (Float32, 128, true), (Float32, 136, true))
         opd = T[1e-8 * (i - 2j) for i in 1:n, j in 1:n]
         for (quantity, x) in ((:opd, opd), (:electric_field, cispi.(opd ./ T(375e-9))))
             options = (; T, psf_centering=centered, modulation_points=5,
-                diffraction_padding=n == 128 ? 4 : 2, pupil_samples=n ÷ 2, binning=2)
+                diffraction_padding=n >= 128 ? 4 : 2, pupil_samples=n ÷ 2, binning=2)
             serial = pyramid_field_graph(x, quantity; options...)
             graph = build(x, quantity, 3; options...)
             p = prepared(graph)
@@ -242,8 +242,16 @@ end
                 planes = (p.workspace.points.focal_field,
                     (j.workspace.points.focal_field for j in jobs)...)
                 @test allunique(objectid.(planes))
-                @test all(i -> p.workers.planes[i] === jobs[i].workspace.intensity,
-                    eachindex(jobs))
+                if n >= 128
+                    fields = p.workers.planes.fields
+                    @test first(fields) === p.workspace.points.pupil_field
+                    @test all(i -> fields[i + 1] === jobs[i].workspace.points.pupil_field,
+                        eachindex(jobs))
+                    @test all(j -> isnothing(j.workspace.intensity), jobs)
+                else
+                    @test all(i -> p.workers.planes[i] === jobs[i].workspace.intensity,
+                        eachindex(jobs))
+                end
             end
             for factor in (one(T), T(-0.5))
                 x .*= factor
@@ -255,7 +263,7 @@ end
                 if available
                     for h in p.workers.helpers
                         scratch = h.job.workspace
-                        fill!(scratch.intensity, T(NaN))
+                        isnothing(scratch.intensity) || fill!(scratch.intensity, T(NaN))
                         fill!(scratch.points.focal_field, Complex{T}(NaN))
                         fill!(scratch.points.pupil_field, Complex{T}(NaN))
                     end
@@ -269,11 +277,11 @@ end
                 @test p.output.values == first_rate
             end
             @test pyramid_field_graph_allocation(graph) == 0
-            if available && n == 128
+            if available && n >= 128
                 # Five points end with a caller-only batch on two workers
                 # or a single helper on three workers.
-                # This grid crosses the wakeup threshold with even one helper.
-                @test sizeof(p.workspace.intensity) >= 1024^2
+                # Every helper must have finished its inverse partition.
+                @test p.workspace.intensity == prepared(serial).workspace.intensity
                 for h in p.workers.helpers
                     @test h.job.work isa W._PyramidPartition
                     @test isnothing(h.signal.job)
@@ -288,14 +296,37 @@ end
     @test isnothing(prepared(build(opd, :opd, 4; scratch_bytes=bytes - 1)).workers)
     @test isnothing(prepared(build(opd, :opd, 4; modulation=0)).workers)
     if available
-        # A tiled helper owns one complex plane, one intensity plane and
-        # the complete FFT tile. A one-byte shortfall must exclude it.
+        # A tiled helper owns one complex plane and its FFT tile.
+        # A one-byte shortfall must exclude it.
         tiled = zeros(Float32, 128, 128)
-        budget = 512^2 * (sizeof(ComplexF32) + sizeof(Float32)) + 512 * 64 * sizeof(ComplexF32)
+        budget = (512^2 + 512 * 64) * sizeof(ComplexF32)
         small = build(tiled, :opd, 2; diffraction_padding=4, scratch_bytes=budget - 1)
         exact = build(tiled, :opd, 2; diffraction_padding=4, scratch_bytes=budget)
         @test isnothing(prepared(small).workers)
         @test length(prepared(exact).workers.helpers) == 1
+
+        # Force a failure only in the helper's half of the final inverse.
+        # The caller must drain that job and overwrite its partial sum on retry.
+        stage = prepared(exact)
+        step_graph!(exact)
+        fields = stage.workers.planes.fields
+        caller = W._PyramidTileBatch(collect(fields))
+        saved = fields[2]
+        fields[2] = zeros(ComplexF32, 511, 512) # FFTW rejects the wrong transform length.
+        try
+            @test_throws Base.CapturedException W._pyramid_batch!(stage.workspace,
+                stage.front_end, stage.input, stage.workers.helpers, caller,
+                W._PyramidPartition(1, 2, true))
+        finally
+            fields[2] = saved
+        end
+        helper = only(stage.workers.helpers)
+        @test isnothing(helper.signal.job)
+        @test isnothing(helper.signal.failure)
+        fill!(stage.workspace.intensity, NaN)
+        step_graph!(small)
+        step_graph!(exact)
+        @test stage.workspace.intensity == prepared(small).workspace.intensity
 
         graph = build(opd, :opd, 8; scratch_bytes=bytes, modulation_points=3)
         workers = prepared(graph).workers
@@ -572,6 +603,9 @@ end
             logs, _ = Test.collect_test_logs(build)
             pairs = only(filter(r -> r.message == "CPU Pyramid modulation", logs)).kwargs[:candidates]
             path = only(readdir(cache_dir; join=true))
+            W._save_pyramid_count(path, something(findfirst(==((1, 2)), pairs)))
+            tiled = build()
+            @test tiled.workers.planes isa W._PyramidTileBatch
             W._save_pyramid_count(path, length(pairs))
             tuned = build()
             @test tuned.workers isa W._ThreadedPyramid
@@ -580,9 +614,38 @@ end
                 pupil.opd .= [phase * sinpi((i + 3j) / 16) for i in 1:128, j in 1:128]
                 form_wfs_optical_products!(rate, pupil, serial)
                 expected = copy(rate.values)
+                expected_field = copy(serial.workspace.pupil_field)
+                fill!(rate.values, NaN)
+                fill!(serial.workspace.pupil_field, ComplexF32(NaN))
+                form_wfs_optical_products!(rate, pupil, tiled)
+                @test rate.values == expected
+                @test tiled.workspace.pupil_field == expected_field
                 fill!(rate.values, NaN)
                 form_wfs_optical_products!(rate, pupil, tuned)
                 @test isapprox(rate.values, expected; rtol=64eps(Float32))
+            end
+        end
+
+        # A 520-wide resized field retains its tile plans but needs full
+        # transforms and a real intensity image per helper.
+        W.ensure_pyramid_buffers!(sensor, 520, pupil)
+        resized = photon_rate_map(front, pupil)
+        reference = prepare_wfs_optics(front, pupil, resized)
+        form_wfs_optical_products!(resized, pupil, reference)
+        expected = copy(resized.values)
+        budget = 520^2 * (sizeof(ComplexF32) + sizeof(Float32)) + 520 * 32 * sizeof(ComplexF32)
+        for bytes in (budget - 1, budget)
+            stage = W.with_pyramid_workers(2; scratch_bytes=bytes) do
+                prepare_wfs_optics(front, pupil, resized)
+            end
+            if bytes < budget
+                @test isnothing(stage.workers)
+            else
+                @test stage.workers.planes isa AbstractVector
+                @test only(stage.workers.planes) isa Matrix{Float32}
+                fill!(resized.values, NaN)
+                form_wfs_optical_products!(resized, pupil, stage)
+                @test resized.values == expected
             end
         end
     end

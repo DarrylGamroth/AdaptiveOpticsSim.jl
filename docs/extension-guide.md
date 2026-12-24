@@ -380,9 +380,10 @@ their existing execution paths.
 
 The requested count includes the caller. The number of points, available
 Julia threads and extra array budget per stage (256 MiB by default) cap it.
-Each helper owns an intensity plane, one centered or two uncentered complex
-planes, any FFT tile and independent FFT handles. Only the arrays count
-towards the cap. A single point, insufficient budget, a multithreaded plan
+Each helper owns one centered or two uncentered complex planes, any
+FFT tile and independent FFT handles. Whole-axis transforms also require
+a real intensity plane per helper. Only the arrays count towards the cap.
+A single point, insufficient budget, a multithreaded plan
 or a provider other than native FFTW leaves the stage serial over points.
 Allow for multiple prepared stages when budgeting a bundle or sweep.
 
@@ -404,14 +405,24 @@ FFTW may choose a different factorization for a separate destination,
 so allow floating-point rounding when comparing to an in-place inverse.
 See the [paired CPU replays](../benchmarks/results/platform/2026-12-23-pyramid-axes/README.md).
 
-Workers share the input, pupil phase, mask and modulation tables. After each
-batch finishes, the team splits the output pixels into disjoint ranges if
-the completed helper planes contain at least 1 MiB of samples. The caller
-handles smaller sums alone. Every pixel receives the original sequence of
-additions, with a separate rounding at each point. All ranges finish before
-any helper reuses its plane. This needs no extra optical arrays. Tiled
-detection writes the first point directly into each fresh accumulation
-plane. See the [CPU pipeline measurements](../benchmarks/results/platform/2026-12-23-cpu-pipelines/README.md).
+Workers share the input, pupil phase, mask and modulation tables. On
+tiled grids they first process separate modulation points through the
+masked second axis. After all fields are ready, each worker takes a
+disjoint range of output columns. For each block it runs the final inverse
+and adds intensities directly to the output in modulation order. No helper
+intensity images are needed when using only single-threaded FFT plans.
+For example, at 2048² each helper needs 32 MiB for its field and 1 MiB
+for its tile. The default budget fits seven helpers plus the caller.
+See the [paired CPU replays](../benchmarks/results/platform/2026-12-23-cpu-reprofile/README.md).
+
+Joint tuning with multiple FFT threads reserves the extra intensity
+plane for whole-axis candidates. A resized sensor whose tiles no longer
+cover the grid also uses the whole-axis path and counts the retained
+tile against the budget. With whole-axis transforms, the team splits the
+ordered sum across disjoint pixel ranges once the helper images total at
+least 1 MiB. The caller handles smaller sums alone. In both paths every
+pixel receives the original sequence of additions, and the entire team
+finishes before the next batch reuses its arrays.
 
 Keep one caller per stage, and use one worker when already distributing
 independent simulations. Compare whole-loop times and memory for your
