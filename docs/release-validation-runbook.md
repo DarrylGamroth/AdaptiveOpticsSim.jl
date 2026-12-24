@@ -130,7 +130,9 @@ does not qualify SPIDERS optical fidelity.
 
 ## External Reference Checks
 
-Run only when the relevant sibling repositories and datasets are present:
+For the optional CPU optics comparison, supply both pinned source locations
+as described in the [Proper guide](proper-integration-guide.md#optional-comparison-with-a-fitted-camera).
+Run the following additional checks only with their associated repositories and datasets present.
 
 ~~~bash
 ADAPTIVEOPTICS_VALIDATE_TRUTH=1 ./scripts/run_release_validation.sh
