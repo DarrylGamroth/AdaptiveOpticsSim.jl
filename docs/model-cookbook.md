@@ -71,6 +71,28 @@ basis, complex path coefficients, per-channel coherence, and normalized
 photon-number weights. This combines calibrated fields and intensities; it does
 not propagate, resample, or infer photometry.
 
+### Calculate a plate round trip
+
+For a 2 mm substrate with an entrance film and a bare rear face, the first
+internal echo crosses the substrate three times. Compute its amplitude
+relative to the direct beam and its excess optical length separately.
+
+```julia
+using AdaptiveOpticsSim
+
+λ = 550e-9
+plate = Optics.OpticalLayer(1.5, 0.002)
+films = (Optics.OpticalLayer(1.38, λ / (4 * 1.38)),)
+front = Optics.coating_coefficients(1, plate.medium, films, λ; reverse=true)
+rear = Optics.coating_coefficients(plate.medium, 1, (), λ)
+delay = Optics.optical_path_delays((plate,), λ; passes=(3,), reference_passes=(1,))
+@assert delay.phase_m ≈ 0.006
+echo_ratio = rear.r * front.r * cispi(2 * delay.phase_m / λ)
+```
+
+When supplying envelopes to a spectral cube, omit the `cispi` factor and
+pass the corresponding phase and group lengths in the delay matrices.
+
 ### Resolve interference by wavelength
 
 Run this example with the source checkout. The second path carries half

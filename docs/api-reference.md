@@ -162,6 +162,28 @@ The additional packed scratch contains `length(output) * n_path *
 (n_anchor + length(channels))` complex elements. CPU execution retains its
 independent per-path arithmetic and zero-allocation warmed execution.
 
+### Optical materials and path lengths
+
+Use `Optics.SellmeierGlass(record; temperature_c)` with a formula 2 catalog
+record or supply a positive constant index. `Optics.material_indices(medium, λ)`
+returns phase and group indices. Use vacuum wavelengths and physical lengths
+in metres throughout the API. The catalog retains its original micrometre
+units. The caller chooses a consistent air or vacuum index convention and
+accounts for thermal expansion in the supplied lengths.
+
+`Optics.optical_path_delays(layers, λ; passes, reference_passes)` returns
+bulk phase length ΣnL, group length Σ(n − λ dn/dλ)L and reduced distance
+ΣL/n for the difference in traversals. Use `Optics.OpticalLayer` for gaps
+and films. Pass films separately to `Optics.coating_coefficients` and multiply
+the appropriate complex amplitude into each envelope once. Keep film phase
+out of the bulk lengths. The bulk group length alone approximates channel
+visibility only when the coating response varies slowly within a channel.
+Resolve narrow film features with direct wavelength samples.
+
+The [coated plate example](model-cookbook.md#calculate-a-plate-round-trip)
+assumes normal incidence and transparent isotropic media. Polarization,
+absorption, oblique incidence and surface scatter require other models.
+
 ### Wavelength-resolved spectra
 
 Use `Optics.prepare_spectral_cube(envelopes, anchors_m, wavelengths_m,
