@@ -552,6 +552,34 @@ check_sodium_layer_profile_wfs(CPUBackend(), Float64)
     end
 end
 
+@testset "Masked Pyramid axis consumes only active columns before each overwrite" begin
+    if Backends._native_fftw()
+        rng = Xoshiro(942)
+        for n in (512, 544)
+            # Deliberately end in a partial group. NaNs outside the pupil expose
+            # a gather that reads past the last active column.
+            active = 138:370
+            field = zeros(ComplexF32, n, n)
+            randn!(rng, view(field, :, active))
+            mask = cis.(randn(rng, Float32, n, n))
+            spectrum = Backends.fft(ComplexF64.(field), (2,))
+            expected = n .* Backends.ifft(spectrum .* mask, (2,))
+            storage = permutedims(mask)
+            tiles = WavefrontSensors._pyramid_axis_tiles(field, transpose(storage))
+            @test size(tiles.tile) == (n, n == 512 ? 64 : 32)
+            columns = (; active, tiles)
+            for reuse in (false, true)
+                src = fill(ComplexF32(NaN), n, n)
+                src[:, active] .= view(field, :, active)
+                dest = reuse ? src : fill(ComplexF32(NaN), n, n)
+                fill!(tiles.tile, ComplexF32(NaN))
+                WavefrontSensors._pyramid_masked_axis!(dest, src, storage, columns)
+                @test dest ≈ expected rtol=3e-6
+            end
+        end
+    end
+end
+
 @testset "Pyramid final inverse reuses the tile without replacing its input" begin
     if Backends._native_fftw()
         field = randn(Xoshiro(941), ComplexF32, 512, 512)

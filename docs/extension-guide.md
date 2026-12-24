@@ -386,6 +386,13 @@ towards the cap. A single point, insufficient budget, a multithreaded plan
 or a provider other than native FFTW leaves the stage serial over points.
 Allow for multiple prepared stages when budgeting a bundle or sweep.
 
+Centered, at least twofold padded ComplexF32 fields use tiles with
+single-threaded native FFTW when the grid side is a multiple of 32 from
+512 to 2048. Each tile has 64 columns if the side is divisible by 64,
+otherwise 32. At side length n a worker needs n × columns × 8 bytes
+for the tile. The helper budget includes that storage, so a tight
+budget can admit fewer workers with wider tiles.
+
 The tiled CPU path transforms active pupil columns first. Each worker
 then gathers a block of frequencies into its private tile, transforms the
 second axis, applies the sampled mask and reverses that axis. Once all

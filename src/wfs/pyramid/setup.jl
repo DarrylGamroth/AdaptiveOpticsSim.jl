@@ -139,12 +139,16 @@ function _pyramid_column_fft(field::Matrix{<:Union{ComplexF32,ComplexF64}}, widt
     return (; active, first_axis, second_axis, tiles)
 end
 
-# A full sensor also needs the original axis plans to publish focal diagnostics.
-const _PYRAMID_TILE_WIDTH = 32
+# Every tiled grid must support whole 8 × 8 transposes and complete FFT blocks.
+const _PYRAMID_MIN_TILE_WIDTH = 32
 
 _pyramid_axis_tiles(field, mask) = nothing
 function _pyramid_axis_tiles(field, ::Transpose)
-    tile = similar(field, size(field, 1), _PYRAMID_TILE_WIDTH)
+    n = size(field, 1)
+    # Double the contiguous span when complete blocks cover the grid.
+    wide = 2 * _PYRAMID_MIN_TILE_WIDTH
+    width = iszero(n % wide) ? wide : _PYRAMID_MIN_TILE_WIDTH
+    tile = similar(field, n, width)
     forward = plan_repeated_fft_backend!(tile, (1,))
     backward = plan_repeated_bfft_backend!(tile, (1,))
     scale = pyramid_bfft_amplitude_scale(real(eltype(field)), size(field, 1))
@@ -159,7 +163,7 @@ end
 _pyramid_cpu_mask(storage, centered, width) = storage
 function _pyramid_cpu_mask(storage::Matrix{ComplexF32}, centered, width)
     n = size(storage, 1)
-    if centered && 2width <= n && 512 <= n <= 2048 && iszero(n % _PYRAMID_TILE_WIDTH) &&
+    if centered && 2width <= n && 512 <= n <= 2048 && iszero(n % _PYRAMID_MIN_TILE_WIDTH) &&
             _native_fftw() && FFTW.get_num_threads() == 1
         return transpose(storage)
     end

@@ -288,6 +288,15 @@ end
     @test isnothing(prepared(build(opd, :opd, 4; scratch_bytes=bytes - 1)).workers)
     @test isnothing(prepared(build(opd, :opd, 4; modulation=0)).workers)
     if available
+        # A tiled helper owns one complex plane, one intensity plane and
+        # the complete FFT tile. A one-byte shortfall must exclude it.
+        tiled = zeros(Float32, 128, 128)
+        budget = 512^2 * (sizeof(ComplexF32) + sizeof(Float32)) + 512 * 64 * sizeof(ComplexF32)
+        small = build(tiled, :opd, 2; diffraction_padding=4, scratch_bytes=budget - 1)
+        exact = build(tiled, :opd, 2; diffraction_padding=4, scratch_bytes=budget)
+        @test isnothing(prepared(small).workers)
+        @test length(prepared(exact).workers.helpers) == 1
+
         graph = build(opd, :opd, 8; scratch_bytes=bytes, modulation_points=3)
         workers = prepared(graph).workers
         helper = only(workers.helpers)
