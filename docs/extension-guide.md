@@ -407,6 +407,8 @@ measured FFTW plan per workspace without increasing the array budget.
 FFTW may choose a different factorization for a separate destination,
 so allow floating-point rounding when comparing to an in-place inverse.
 See the [paired CPU replays](../benchmarks/results/platform/2026-12-23-pyramid-axes/README.md).
+A [direct-output inverse](../benchmarks/results/platform/2026-12-24-pyramid-direct/README.md)
+removed the explicit scatter but increased all three replay medians.
 
 Workers share the input, pupil phase, mask and modulation tables. On
 tiled grids they first process separate modulation points through the
