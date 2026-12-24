@@ -131,19 +131,18 @@ function _pyramid_active_input!(field, incident, phasor, active)
     return columns
 end
 
-# Gather 32 x frequencies at a time, with y contiguous for FFTW. Keep
-# the two y transforms and multiplication together. Groups of eight y
-# samples avoid conflicts between power-of-two column strides.
+# Pair adjacent x frequencies while gathering the active columns. Keep y
+# contiguous for both transforms and apply every sampled mask value once.
 function _pyramid_masked_axis!(dest, src, mask, columns)
     (; active, tiles) = columns
     (; tile, forward, backward) = tiles
-    n = size(src, 1)
-    width = _PYRAMID_TILE_WIDTH
+    n, width = size(tile)
     @inbounds for offset in 0:width:(n - 1)
         fill!(tile, zero(eltype(tile)))
-        for y in first(active):16:last(active), k in 1:width
-            @simd for j in y:min(y + 15, last(active))
+        for y in first(active):8:last(active), k in 1:2:width
+            @simd for j in y:min(y + 7, last(active))
                 tile[j, k] = src[offset + k, j]
+                tile[j, k + 1] = src[offset + k + 1, j]
             end
         end
         execute_fft_plan!(tile, forward)
@@ -152,10 +151,9 @@ function _pyramid_masked_axis!(dest, src, mask, columns)
         end
         execute_fft_plan!(tile, backward)
         # This batch has consumed every input it overwrites when dest === src.
-        for y in 1:8:n, k in 1:width
-            @simd for j in y:(y + 7)
-                dest[offset + k, j] = tile[j, k]
-            end
+        # Write eight consecutive x frequencies per row of the 8 × 8 block.
+        for y in 1:8:n, k in 1:8:width, j in y:(y + 7)
+            Base.Cartesian.@nexprs 8 i -> dest[offset + k + i - 1, j] = tile[j, k + i - 1]
         end
     end
     return dest
@@ -196,7 +194,7 @@ function _pyramid_range!(incident::F, out, ws, resolution, centered, indices,
     reuse = points.pupil_field === points.focal_field
     columns = points.column_fft
     if !isnothing(columns) && !isnothing(columns.tiles) && columns.active == active &&
-            iszero(size(points.focal_field, 1) % _PYRAMID_TILE_WIDTH) &&
+            iszero(size(points.focal_field, 1) % _PYRAMID_MIN_TILE_WIDTH) &&
             axes(out) == axes(points.pupil_field)
         field = points.focal_field
         for point in indices

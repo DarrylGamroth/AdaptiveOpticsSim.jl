@@ -54,7 +54,7 @@ end
 
 # FFTW embeds the team size in each plan. Borrow the existing phase, spectrum
 # and intensity planes, leaving the original sensor and its LGS plans intact.
-# Use whole-axis transforms for threaded FFTs instead of 32-column tiles.
+# Use whole-axis transforms for threaded FFTs instead of column tiles.
 function _threaded_pyramid_workspace(ws)
     storage = _pyramid_point_storage(ws)
     (; field, focal_field, pupil_field) = storage
