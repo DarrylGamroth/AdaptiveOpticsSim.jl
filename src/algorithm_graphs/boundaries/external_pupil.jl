@@ -113,10 +113,27 @@ function _reset_intensity_exposure!(exposure,time,execution)
     return exposure
 end
 
-function _validate_intensity(intensity)
-    all(intensity) do value
+# Both types widen exactly to Float64. Ordered comparisons reject NaN and
+# infinities while accepting either sign of zero. Reduce across the whole
+# dense image so the common valid case can use SIMD.
+function _intensity_valid(intensity::Matrix{T}) where {T<:Union{Float32,Float64}}
+    valid = true
+    @inbounds @simd for i in eachindex(intensity)
+        value = intensity[i]
+        valid &= (value >= zero(T)) & (value <= floatmax(T))
+    end
+    return valid
+end
+
+function _intensity_valid(intensity)
+    return all(intensity) do value
         value isa Real && isfinite(value) && isfinite(Float64(value)) && value >= 0
-    end || throw(AlgorithmGraphError("intensity must be real, finite, nonnegative and representable as Float64"))
+    end
+end
+
+function _validate_intensity(intensity)
+    _intensity_valid(intensity) ||
+        throw(AlgorithmGraphError("intensity must be real, finite, nonnegative and representable as Float64"))
     return nothing
 end
 
