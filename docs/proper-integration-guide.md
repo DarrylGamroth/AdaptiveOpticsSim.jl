@@ -1189,6 +1189,61 @@ compares a compiled model against the original compiler's hash-bound products.
 Such agreement is a regression check between models with shared ancestry; it
 does not establish independent physical truth or convergence.
 
+### Optional comparison with a fitted camera
+
+Ordinary tests use synthetic inputs. Run the cold-tool tests from the checkout
+with `python -m unittest discover -s tools -p 'test_*.py'`. They need no source
+checkouts, JAX runtime or fitted data. For an independent optical check, run
+`test/proper/compiled_paths.jl` with the Julia environment below.
+
+Use `tools/check_external_optics.py` only with trusted local source trees and
+permission to use the fitted inputs. Prepare the Python dependencies of the two
+projects (including CPU JAX, SciPy, Astropy and PyYAML) separately. Supply the
+following clean revisions explicitly. The selector loads both packages from
+their `src` directories, bypassing installed copies.
+
+- `New-Earth-Lab/spectre` at `336ba8db23a14b75e500c95f1472f102b1257b87`
+- `New-Earth-Lab/spiders-sim` at `5b9bdb92703d303aa9dc85e23c3e716162297fac`
+
+`presets` compares the entire set of preset names, grids, bands, ghost switches
+and detector MTF flags. `products` requires the upstream `models/physical15` tree
+and an instantiated Julia environment using this checkout, Proper, FFTW, YAML
+and FITSIO. The default is `test/proper`. `all` runs both checks.
+
+```sh
+export SPECTRE=/path/to/spectre SPIDERS_SIM=/path/to/spiders-sim
+python tools/check_external_optics.py presets --spectre "$SPECTRE" --spiders-sim "$SPIDERS_SIM"
+python tools/check_external_optics.py products --spectre "$SPECTRE" --spiders-sim "$SPIDERS_SIM" \
+    --julia-project test/proper --samples 20
+```
+
+The CPU selector checks revisions and the fitted model manifest before
+generating products. Missing inputs fail the requested check. It downloads
+nothing and removes temporary exports after use. Allow several GiB of temporary
+disk space and memory. Keep fitted inputs and generated products local unless
+you have permission to redistribute them.
+
+For the upstream `medium` preset (512², three spectral anchors, eight channels,
+ghosts and fitted pixel MTF), construct the upstream camera independently of
+the exporter. Compare all pixels of the fringed, unfringed and reference images
+for the internal source and sky. Cases include zero command, three actuator
+pokes, an asymmetric Fourier command and a sky case with extra OPD and
+attenuation. The relative image L2 limits against the upstream Float64 products
+are `2e-8` in Float64 and `5e-4` in Float32. This checks agreement with the fitted
+simulation. Instrument performance still needs independent measurements.
+
+Warm timing uses the final case per mode. Both sides start with sampled OPD
+and end with three detector images. Command conversion, file I/O and exporting
+extra fields are excluded. The selector checks that the timed upstream path
+matches `Spiders.image`. It reports construction and export time separately,
+then median and p95 latency. Julia preparation includes loading compiled
+arrays. Julia heap allocation per call and retained owner size differ in scope
+from Python's traced peak during a call, which excludes native JAX storage.
+Peak process RSS includes earlier work and can inherit the launching process's
+high-water mark. Use retained owner size to compare Julia precisions.
+
+### Running compiled optical path tests
+
 Explicit optional selectors (Julia 1.13+, with the checkout, Proper, YAML and
 FITSIO in the selected environment) are:
 

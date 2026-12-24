@@ -493,7 +493,7 @@ def export(args):
     print(f"Exported {len(propagations)} path/anchor propagations, {len(arrays.known)} deduplicated arrays to {args.output}")
 
 
-def write_references(sim,output):
+def write_references(sim, output, *, include_fields=True):
     """Deterministic command and OPD fixtures, plus actual Spiders.image products."""
     from astropy.io import fits
     valid=np.flatnonzero(sim.dm.valid)
@@ -529,12 +529,14 @@ def write_references(sim,output):
             fits.PrimaryHDU(value, header=header).writeto(output/filename,overwrite=True)
             entry[name]=filename
             entry[name+"_sha256"]=hashlib.sha256((output/filename).read_bytes()).hexdigest()
+        references.append(entry)
+        if not include_fields:
+            continue
         for branch,fields in image.fields.items():
             for k,path in enumerate(fields):
                 for j,field in enumerate(path):
                     fits.HDUList([fits.PrimaryHDU(field.real,header=header),fits.ImageHDU(field.imag,name="IMAG")]).writeto(
                         output/f"oracle_{label}_{branch}_{k}_{j}.fits",overwrite=True)
-        references.append(entry)
     return references
 
 
