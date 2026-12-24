@@ -317,6 +317,13 @@ owns the reference key and checks every scheduled output even when both
 caches match. Keep a direct serial generator for new inputs and diagnosis.
 Use an exclusive process because the example clears global FFTW wisdom.
 
+For multiple runs in that process, the [REVOLT application](../examples/integrations/multirate/README.md#reusing-a-verified-revolt-history)
+can retain one private history within a byte limit. A fresh reader first
+checks all fingerprints. Later runs compare the same four products byte
+for byte on every exposure. Each run rebuilds the plant and controller.
+The application also offers an opt-in precompile workload. Neither facility
+changes graph scheduling, thread admission or the validation contract.
+
 ### Accelerator capture
 
 An accelerator application may separately select `CapturedGraphExecution()`.

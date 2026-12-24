@@ -457,6 +457,128 @@ choice. Change `EXPECTED_FRAMES` to test a different horizon.
 
 See the [phase 5.7 results and review](../../../MULTIRATE_SIMULATION_DESIGN.md#phase-57-staged-search-and-reference-reuse).
 
+### Reusing a verified REVOLT history
+
+The optional `REVOLTReplay` package lives in the instrument project.
+Use the dedicated CPU process and trusted files described above.
+A session holds one complete history or none. Choose the retained
+history limit separately from graph, controller and result storage.
+The 192 MiB limit below fits either 200-exposure case. A zero limit
+keeps 5.7 fingerprint verification. Repeated calls build a fresh plant
+and controller, check the pinned inputs and validate the entire output.
+The return value includes diagnostics. It never exposes reference arrays.
+
+```julia
+using REVOLTReplay
+using AdaptiveOpticsSim.Backends
+using FFTW, LinearAlgebra
+
+Backends.configure_fftw_threading!(:native)
+FFTW.set_num_threads(1)
+BLAS.set_num_threads(1)
+session = REVOLTReplay.ReplaySession(192 * 1024^2)
+try
+    for _ in 1:2
+        report = REVOLTReplay.replay!(session, root, "revolt-classic", cache)
+        @show report.serial_frames report.verifier report.retained
+    end
+finally
+    close(session)
+end
+```
+
+Here `root` is the instrument checkout and `cache` is a private directory
+for Classic. Start Julia with `--threads=4,0` and four available physical
+cores. One process owns FFTW wisdom and library counts. Use one session
+at a time. Restart Julia after changing code, dependencies or preferences.
+On an empty cache the serial reference supplies the bytes.
+On a valid restart the first call uses SHA-256 before retaining the
+scheduled history. A change to the scientific inputs or saved plans,
+a failure or a rejected attempt invalidates that history. Retention
+does not authorize reuse of a CPU budget under a different horizon.
+
+### Building and measuring the application
+
+An ordinary import needs no instrument checkout. To precompile the
+offline CPU workload, set `workload_root` to the absolute checkout path
+in the instrument project's local preferences. Both pinned instruments
+must be available when building or rebuilding. A temporary directory
+holds each fixture. Keep the resulting Julia cache local to this trusted
+machine. Clear the preference to return to ordinary package builds.
+
+Instantiate the instrument project as for the [restart test](#cold-revolt-restarts)
+with a new experiment directory. The package-only `plain` control below
+assumes the preference is initially unset. Run from the repository root.
+
+```bash
+set -e
+p=examples/integrations/multirate/instruments
+instruments=../adaptive-optics-simulations
+t=$(mktemp -d)
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+cpu=(taskset --cpu-list 2,4,6,8 julia --startup-file=no --project="$p" --threads=4,0 --gcthreads=1)
+measure_revolt() {
+    REVOLT_START=$(date +%s.%N) "${cpu[@]}" "$p/session.jl" "$instruments" "$@"
+}
+"${cpu[@]}" "$p/test_reference_cache.jl"
+time "${cpu[@]}" -e 'using REVOLTReplay'
+for case_name in classic copper; do
+    measure_revolt "$t/control" "revolt-$case_name" script 0 0
+    measure_revolt "$t/control" "revolt-$case_name" plain 0 1
+done
+"${cpu[@]}" -e 'using Preferences
+    set_preferences!(joinpath(dirname(Base.active_project()), "LocalPreferences.toml"),
+        "REVOLTReplay", "workload_root" => abspath(ARGS[1]))' "$instruments"
+time "${cpu[@]}" -e 'using REVOLTReplay'
+for trial in 1 2 3 4 5; do
+    if (( trial % 2 )); then
+        names="classic copper"
+        builds="script workload"
+        limits="0 201326592"
+    else
+        names="copper classic"
+        builds="workload script"
+        limits="201326592 0"
+    fi
+    for case_name in $names; do
+        for limit in $limits; do
+            for build in $builds; do
+                measure_revolt "$t/control" "revolt-$case_name" "$build" "$limit" "$trial"
+            done
+        done
+    done
+done
+```
+
+For separate diagnostics, run the first writer with the workload enabled
+in an empty directory, then take a second warm sample on the script path.
+The optional integration test alters the final Classic exposure in private
+storage and checks recovery. Keep tracing in separate processes by adding
+`--trace-compile=reader.trace --trace-compile-timing` before the script.
+
+```bash
+for case_name in classic copper; do
+    measure_revolt "$t/initial" "revolt-$case_name" workload 201326592 0
+    REVOLT_WARM_RUNS=2 measure_revolt "$t/control" "revolt-$case_name" script 201326592 6
+done
+"${cpu[@]}" "$p/test_reference_cache.jl" "$instruments"
+```
+
+By default each [session invocation](instruments/session.jl) writes two rows to
+`runs.csv`. Round 0 measures launch to first verified result using the
+shell timestamp. Round 1 measures a new loop in the same process after
+an explicit collection. Both totals include input and plan validation,
+fresh setup, all snapshots and verification. `reference_ms`, `load_ms`,
+`select_ms` and `compile_ms` are components that can overlap.
+`attempts.csv` records run time, allocations, frame median and nearest-rank
+p95, verification and the first disagreement for each attempt.
+`search.csv` records fully confirmed candidates on misses. Require the
+same digest throughout each paired comparison. Inspect serial counts,
+selection, attempts and retained bytes before interpreting timings.
+
+See the [phase 5.8 measurements and review](../../../MULTIRATE_SIMULATION_DESIGN.md#phase-58-revolt-reuse)
+for the build cost, paired controls and limitations.
+
 ### Other CPU checks
 
 Run the branch checks and collect interleaved trials on two physical cores.

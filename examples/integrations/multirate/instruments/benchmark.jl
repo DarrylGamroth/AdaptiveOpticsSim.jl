@@ -1,62 +1,6 @@
 # Run in a dedicated CPU process. See ../README.md for affinity and invocation.
-include("runtests.jl")
-using AdaptiveOpticsSim.Backends
-
-const FRAMES = 200
-const PREFIX = 12
-const RANKED = GraphCPUBudget(workers=2)
-const CANDIDATES = (GraphCPUBudget(), RANKED, GraphCPUBudget(fftw_threads=2),
-    GraphCPUBudget(fftw_threads=4), GraphCPUBudget(workers=2, fftw_threads=2))
-
-function load_plant(spec)
-    system = IC.prepare_system(spec.declaration)
-    @assert system.frame_period_s == 0.002f0
-    port = Symbol(system.declaration.document["hil"]["frame_output"])
-    # IC supplies the serial plant and its definition. Never advance a definition
-    # shared with the active controller or a different timing candidate.
-    return (; system.graph, port, definition=deepcopy(system.definition))
-end
-
-function open_loop_verifier(plant)
-    (; graph, port) = plant
-    # The fresh serial plant supplies moving open-loop detector products.
-    # Include all 26 reference frames and the product checks in the tuning bill.
-    expected = map(1:26) do _
-        step_graph!(graph)
-        copy(graph_output(graph, port))
-    end
-    verify(g, b) = graph_output(g, port) == expected[graph_step_sequence(g)]
-    return verify
-end
-
-function choose(plant, policy, candidates)
-    definition = plant.definition
-    factory() = deepcopy(definition)
-    if policy === :ranked
-        profile = AlgorithmGraphs.profile_graph_costs(factory, definition; workers=2)
-        execution = ThreadedGraphExecution(2; scheduling=:ranked, profile)
-        return (; execution, budget=RANKED, measurements=())
-    end
-    @assert policy === :selected
-    verify = open_loop_verifier(plant)
-    choice = tune_graph_cpu(factory, definition, candidates; max_cores=4,
-        max_graph_bytes=2^30, verify, warmup=5, samples=21)
-    return (; execution=choice, choice.budget, choice.measurements)
-end
-
-in_scope(f, execution::ThreadedGraphExecution) = f()
-in_scope(f, execution) = with_graph_budget(f, execution)
-
-function run_frames!(history, stamps, loop, n)
-    stamps[1] = time_ns()
-    for i in 1:n
-        products = exposure!(loop, i)
-        # Snapshot borrowed arrays before the next command changes the plant.
-        map(copyto!, history[i], products)
-        stamps[i + 1] = time_ns()
-    end
-    return nothing
-end
+include("src/loop.jl")
+include("src/policies.jl")
 
 function fresh!(history, stamps, spec, n, policy, candidates)
     loaded = @timed load_plant(spec)
@@ -96,23 +40,6 @@ function record(files, key, timed, stamps, n)
     println(key, " frames=", n, " team=", (b.workers, b.fftw_threads),
         " total_s=", timed.time)
     flush(stdout)
-end
-
-function reference(spec)
-    plant = load_plant(spec)
-    expected = trajectory!(plant.graph, spec, plant.port, false; frames=FRAMES)
-    @assert first(expected).raw != last(expected).raw
-    @assert first(expected).command != last(expected).command
-    @assert any(x -> any(!iszero, x.command), expected)
-    return expected
-end
-
-function history_digest(expected)
-    digest = SHA.SHA2_256_CTX()
-    for frame in expected, product in frame
-        SHA.update!(digest, reinterpret(UInt8, vec(product)))
-    end
-    return bytes2hex(SHA.digest!(digest))
 end
 
 function benchmark!(files, name, spec, reverse_order, candidates, expected)

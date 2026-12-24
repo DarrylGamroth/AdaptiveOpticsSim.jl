@@ -12,7 +12,8 @@ function reference_key(digest, frames)
     # camera and mirror geometry, controller, parameters and calibration.
     package = pkgdir(AdaptiveOpticsSim)
     files = [joinpath(@__DIR__, name) for name in
-        ("Manifest.toml", "runtests.jl", "benchmark.jl", "reference_cache.jl")]
+        ("Manifest.toml", "reference_cache.jl", "src/loop.jl", "src/policies.jl",
+            "src/staged.jl", "src/session.jl")]
     for subdir in ("src", "ext"), (root, _, names) in walkdir(joinpath(package, subdir))
         append!(files, (joinpath(root, name) for name in sort(names) if endswith(name, ".jl")))
     end
@@ -134,9 +135,11 @@ function optimized_plans!(directory, baseline)
     # only available after selection and successful trajectory validation.
     if !isnothing(bytes) && length(bytes) > HASH_BYTES
         if restore_plans!(directory, bytes[(HASH_BYTES + 1):end])
-            return (; path, generation=bytes[1:HASH_BYTES], hit=true)
+            return (; path, generation=bytes[1:HASH_BYTES], hit=true,
+                snapshot=bytes2hex(sha256(bytes)))
         end
         restore_plans!(directory, baseline.wisdom) || error("lost serial planning data")
     end
-    return (; path, generation=sha256(tempname(directory; cleanup=false)), hit=false)
+    return (; path, generation=sha256(tempname(directory; cleanup=false)), hit=false,
+        snapshot="")
 end

@@ -3,8 +3,7 @@ const PROCESS_START = parse(Float64, get(ENV, "REVOLT_START", string(time())))
 const SCRIPT_START = time()
 include("replay.jl")
 include("reference_cache.jl")
-
-const EXPECTED_FRAMES = 10 * FRAMES
+include("src/staged.jl")
 
 function baseline!(spec, digest, policy, directory, restarting)
     FFTW.forget_wisdom()
@@ -28,37 +27,6 @@ function baseline!(spec, digest, policy, directory, restarting)
     end
     expected = reference(spec)
     return (; expected, digest=history_digest(expected), base=plans, serial_frames=FRAMES)
-end
-
-function serial_definition(build, directory, wisdom)
-    @assert FFTW.get_num_threads() == BLAS.get_num_threads() == 1
-    restore_plans!(directory, wisdom) || error("lost serial planning data")
-    return build().definition
-end
-
-function staged!(data, directory, cache, baseline)
-    restore_plans!(directory, baseline.wisdom) || error("lost serial planning data")
-    plans = optimized_plans!(cache, baseline)
-    key = baseline.identity * bytes2hex(plans.generation)
-    # Rebuild even nested plant owners under the original serial wisdom
-    # before the scheduler prepares a retry. Never copy suspect plans.
-    serial_factory() = serial_definition(() -> load_plant(data.spec), directory, baseline.wisdom)
-    result = try
-        compare_policy!((; data..., serial_factory), :staged, nothing, cache, key, nothing)
-    finally
-        # A numerical rejection is exceptional. Diagnose it with the original
-        # serial plans, even when the independent serial retry also failed.
-        if any(a -> !iszero(a.mismatch), data.attempts)
-            restore_plans!(directory, baseline.wisdom) || error("cannot restore serial plans")
-            direct = reference(data.spec)
-            i, changed = compare_history(direct, baseline.hashes, FRAMES)
-            iszero(i) || error("serial reference drift at exposure $i in $changed")
-        end
-    end
-    if result.source === :miss || length(data.attempts) > 1
-        write_record(plans.path, baseline.identity, [plans.generation; export_plans(cache)])
-    end
-    return result
 end
 
 function measure!(files, name, digest, spec, policy, mode, directory)

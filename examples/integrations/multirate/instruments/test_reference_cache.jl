@@ -1,5 +1,7 @@
 # Dedicated host process. These tests clear FFTW wisdom.
+using Test
 include("restart.jl")
+include("src/session.jl")
 
 @testset "REVOLT reference and planning records" begin
     Backends.configure_fftw_threading!(:native)
@@ -35,7 +37,13 @@ include("restart.jl")
         plans = optimized_plans!(directory, hit)
         @test !plans.hit
         write_record(plans.path, hit.identity, [plans.generation; hit.wisdom])
-        @test optimized_plans!(directory, hit).generation == plans.generation
+        restored = optimized_plans!(directory, hit)
+        @test restored.generation == plans.generation
+        FFTW.plan_fft(zeros(ComplexF32, 41))
+        write_record(plans.path, hit.identity, [plans.generation; export_plans(directory)])
+        rewritten = optimized_plans!(directory, hit)
+        @test rewritten.generation == restored.generation
+        @test rewritten.snapshot != restored.snapshot
         write_record(plans.path, hit.identity, [plans.generation; zeros(UInt8, 20)])
         replacement = optimized_plans!(directory, hit)
         @test !replacement.hit && replacement.generation != plans.generation
@@ -94,5 +102,133 @@ end
         push!(data.attempts, Attempt(GraphCPUBudget(fftw_threads=4),
             0.0, 0, 0.0, 0.0, 140, "command"))
         @test replay_definition(plant, data, :staged) === :fresh
+    end
+end
+
+@testset "Bounded, private, bitwise replay references" begin
+    n = 200
+    original = [(raw=fill(UInt16(i), 2, 3), command=Float32[i], feedback=zeros(Float32, 2),
+        pupil=ones(Float32, 4, 4)) for i in 1:n]
+    hashes = fingerprints(original)
+    bytes = Base.summarysize(original)
+    @test_throws ArgumentError ReplaySession(-1)
+    @test isnothing(retain(original, bytes - 1))
+    @test retain(original, bytes).bytes == bytes
+    @test !same_product(original[1].raw, reshape(original[1].raw, 3, 2))
+    @test !same_product(UInt32[0], Int32[0])
+    @test_throws AssertionError compare_bytes(original, original, n - 1)
+    for name in PRODUCT_NAMES
+        changed = deepcopy(original)
+        changed[199][name][1] += 1
+        @test compare_bytes(changed, original, n) == (199, string(name))
+    end
+    late = deepcopy(original)
+    late[end].feedback[1] = -0.0f0
+    @test compare_bytes(late, original, n) == (n, "feedback")
+
+    session = ReplaySession(bytes)
+    function attempt(check, history)
+        i, changed = compare_history(history, check, n)
+        return Attempt(GraphCPUBudget(), 0.0, 0, 0.0, 0.0, i, changed)
+    end
+    baseline = (; identity="seed", hashes)
+    plans = (; snapshot="one")
+    function successful(s, key; direct=nothing, records=hashes, final=key)
+        base = (; identity="seed", hashes=records)
+        return verify_replay!(s, base, (; snapshot=key), direct) do check
+            trial = deepcopy(original)
+            a = attempt(check, trial)
+            @test iszero(a.mismatch)
+            return (; snapshot=final), [a]
+        end
+    end
+    # A fingerprint match alone cannot publish a history.
+    @test_throws InterruptException verify_replay!(session, baseline, plans, nothing) do check
+        @test iszero(attempt(check, deepcopy(original)).mismatch)
+        @test !isnothing(check.pending)
+        throw(InterruptException())
+    end
+    @test iszero(retained_bytes(session))
+    log = diagnostics(n)
+    @test_throws ArgumentError verify_replay!(session, baseline, plans, nothing) do check
+        for _ in 1:2
+            push!(log.attempts, attempt(check, late))
+        end
+        throw(ArgumentError("serial CPU replay failed validation"))
+    end
+    @test [a.mismatch for a in log.attempts] == [n, n]
+    @test iszero(retained_bytes(session))
+    @test successful(session, "one").verifier === :sha256
+    @test retained_bytes(session) == bytes
+    snapshot = session.reference
+    @test all(!Base.mightalias(x, y) for (a, b) in zip(snapshot.history, original)
+        for (x, y) in zip(a, b))
+    # Poison the fingerprints. A memory hit compares bytes independently.
+    @test successful(session, "one"; records=zero(hashes)).verifier === :bytes
+    @test session.reference === snapshot
+    @test fingerprints(snapshot.history) == hashes
+    @test successful(session, "changed-plans").verifier === :sha256
+    @test session.reference !== snapshot
+    # The candidate and its accepted serial retry must both be discarded.
+    verify_replay!(session, baseline, (; snapshot="changed-plans"), nothing) do check
+        rejected = attempt(check, late)
+        retry = attempt(check, deepcopy(original))
+        @test rejected.mismatch == n && iszero(retry.mismatch)
+        return (; snapshot="retry"), [rejected, retry]
+    end
+    @test iszero(retained_bytes(session))
+    @test successful(session, "changed-plans").verifier === :sha256
+    @test successful(session, "changed-plans"; final="rewritten").verifier === :bytes
+    @test iszero(retained_bytes(session))
+    @test successful(session, "rewritten").verifier === :sha256
+    close(session)
+    @test iszero(retained_bytes(session)) && isempty(session.identity)
+    direct = retain(deepcopy(original), bytes)
+    @test successful(session, "new-input"; direct).verifier === :bytes
+    @test session.reference === direct
+    @test_throws ArgumentError replay!(session, "", "unknown", "")
+    @test iszero(retained_bytes(session))
+    for limit in (0, bytes - 1)
+        bounded = ReplaySession(limit)
+        for _ in 1:2
+            @test successful(bounded, "small").verifier === :sha256
+            @test iszero(retained_bytes(bounded))
+        end
+    end
+end
+
+# Optional end-to-end fault injection in a private fixture. Force a serial
+# decision so a late mismatch reaches the terminal failure path on any host.
+if !isempty(ARGS)
+    import REVOLTReplay as App
+    @testset "Classic horizon, final exposure rejection and fresh replay" begin
+        mktempdir() do directory
+            session = App.ReplaySession(8 * 1024^2)
+            n = 3
+            function run!(horizon, log=App.diagnostics(n))
+                return App.replay!(session, log, abspath(only(ARGS)), "revolt-classic",
+                    directory; n, expected_frames=horizon, candidates=(GraphCPUBudget(),),
+                    max_cores=1)
+            end
+            generated = run!(10n)
+            @test generated.serial_frames == n && generated.verifier === :bytes
+            close(session)
+            reader = run!(10n)
+            @test reader.result.source === :hit && reader.verifier === :sha256
+            @test iszero(reader.serial_frames) && reader.retained > 0
+            @test run!(10n).verifier === :bytes
+            log = App.diagnostics(n)
+            session.reference.history[end].raw[1] ⊻= 0x0001
+            @test_throws ArgumentError run!(10n, log)
+            @test only(log.attempts).mismatch == n
+            @test only(log.attempts).changed == "raw"
+            @test iszero(App.retained_bytes(session))
+            retry = run!(10n)
+            @test retry.result.source === :miss && retry.verifier === :sha256
+            @test iszero(retry.serial_frames) && retry.digest == generated.digest
+            @test run!(11n).result.source === :miss
+            @test run!(11n).result.source === :hit
+            close(session)
+        end
     end
 end

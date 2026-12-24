@@ -24,7 +24,9 @@ and checks the complete trajectory. [Phase 5.7](#phase-57-staged-search-and-refe
 screens CPU budgets and saves the serial checks across restarts.
 The [graph processing review](#graph-processing-review)
 compares these capabilities with native PipeWire and SPECULA/ITERAS and informs the
-[phase 5.8 proposal](#phase-58-proposal). CUDA qualification remains
+[phase 5.8 proposal](#phase-58-proposal). The
+[REVOLT results](#phase-58-revolt-reuse) cover both the retained
+history and the application build. CUDA qualification remains
 open until rtc is available.
 
 Give one Julia coordinator authority over model time for a single trajectory.
@@ -3066,7 +3068,6 @@ allocation and peak RSS. Do not add trace times to uninstrumented totals.
   within 5% of the in-memory 5.6 controls. Target at least 30% lower
   median cold reader wall time on each instrument. These are proposed
   engineering gates. The comparison experiment measures one component.
-  A precompiled application and complete 5.8 runs remain future work.
 - Exercise failure before promotion, signed zero, changed type, shape,
   seed, calibration, planner and horizon, late corruption, budget
   exhaustion, aliasing, eviction and replay after rejection. Check
@@ -3075,3 +3076,253 @@ allocation and peak RSS. Do not add trace times to uninstrumented totals.
 
 Keep CUDA qualification on rtc separate. The [graph priorities](docs/roadmap.md#graph-processing-priorities)
 carry the scheduling diagnostics and phase 6 placement evaluation forward.
+
+## Phase 5.8 REVOLT reuse
+
+### Ownership and validity
+
+The [application package](examples/integrations/multirate/instruments/src/REVOLTReplay.jl)
+is local to the instrument project. The script control includes the same
+loop, CPU policies and reference code. The core AOS project, graph
+scheduler, staged search and candidate budgets are unchanged.
+
+**5.8a.** A [session](examples/integrations/multirate/instruments/src/session.jl)
+keeps at most one private history. Its byte limit covers retained
+snapshots as measured by `Base.summarysize`. The active plant, the
+fresh poisoned destination, timing data, compiler and transient copies
+need separate memory. The caller receives timing and decision metadata.
+No caller or active graph receives the retained arrays.
+
+1. Check the pinned instrument and calibration files on every call.
+   Validate the scientific key, checksums and serial and optimized
+   wisdom, including the optimized snapshot bytes. Read the small records
+   even on warm hits to detect replacement. Changes to the application
+   sources and manifest require a new reference after this upgrade.
+2. On a miss, generate the direct history and save the 5.7 fingerprints.
+   Use the direct arrays for validation if they fit. On a disk hit the
+   scheduled history must match all fingerprints before it can become
+   a reference. Commit ownership only after the scheduler has accepted
+   the run, checked its storage and completed cache writes.
+3. For the same identity, compare names, types, shapes and dense storage
+   bytes of raw pixels, command, constraint return and pupil OPD on each
+   exposure. Keep the scheduled acquisition, timing, availability, command
+   and feedback checks. A zero or insufficient budget uses the disk oracle.
+4. A different scientific identity or FFTW snapshot, failure, rejection
+   or explicit close releases the previous history. Serial recovery uses
+   the original plans. Neither the rejected history nor its diagnostic
+   retry becomes a reference. The harness writes completed attempt
+   diagnostics on exceptions. Every attempt owns new closed-loop state.
+
+**5.8b.** The optional [PrecompileTools workload](examples/integrations/multirate/instruments/src/workload.jl)
+requires an explicit local build preference and the pinned inputs. A
+normal package build needs no instrument checkout. Each fixture creates
+three direct exposures and replays them twice through the actual scheduled
+controller, first with hashes and then with bytes. A temporary directory
+holds a seeded serial decision because a Julia package build may have one
+thread. A missing decision fails before tuning. The application precompiles
+the ordinary entry point as well. No live controller, mutable history,
+task or FFT handle becomes a package constant. The workload leaves the
+application to admit the real budget on the measurement host.
+
+### Reproduction and controls
+
+The [commands and field definitions](examples/integrations/multirate/README.md#building-and-measuring-the-application)
+use a dedicated Linux process for each reader and one writer at a time.
+The measured checkout was `~/workspaces/codex/AdaptiveOpticsSim.jl`,
+`main` at `cd99678c` after merging `8aae1638` into `35da5480`, with
+the changes recorded here. Two unrelated result directories
+(`2026-12-14-fft-pairs` and `2026-12-17-propagation-traffic`) were already
+untracked. The read-only sibling `adaptive-optics-simulations` was on
+`main` at `83c846f` with local edits. Every launch validated both the
+chosen declaration and its ordered calibration bytes against the
+[fixture pins](examples/integrations/multirate/instruments/src/loop.jl).
+
+- Ryzen 7 6800H, SMT enabled, powersave governor, Linux 6.12.117,
+  affinity 2,4,6,8 within the inherited CPU set. Julia 1.13.5 release,
+  four default threads, no interactive pool, one GC thread. The
+  instrument project requires 1.13 and excludes LTS 1.10.14.
+  AOS 0.4.25, FilterGraphs 0.12.1, FilterGraphAlgorithms 0.14.1,
+  PipeWireAORTC 0.10.1, FFTW.jl 1.10.0 with native threading, BLAS
+  and OpenMP limited to one thread, PrecompileTools 1.4.0 and
+  Preferences 1.6.1. The existing dependency cache was warm.
+- Cold means the shell timestamp just before a new Julia process
+  through the first verified result. It includes imports and compilation.
+  Warm means a second invocation with a new graph after an explicit
+  collection outside the timer. Both include all file, plan, setup,
+  snapshot and verification costs. The 5.7 control now also rereads the
+  small records on each warm run. No trace or CSV printing is charged
+  to an uninstrumented trajectory. Timings are unpaced simulations.
+- Each trajectory spans 200 scheduled exposures, 2 ms of simulated time
+  each, with a 2,000-frame tuning horizon. Test scripts with zero and
+  192 MiB retention measure 5.7 and 5.8a respectively. The same limits
+  with the workload built measure 5.8b alone and both together. Alternate
+  build, retention and instrument order on successive trials. Each cell
+  uses five fresh processes. There is one additional no-workload package
+  control per instrument. The first Classic control pair straddled the
+  application build, with the no-workload controls between them.
+- The initial script imported graph types into `Main`. The package
+  produced another CPU key and performed an extra search on the same
+  scientific record. Moving the script imports into a private module
+  allowed both builds to hit the same decision. The initial search chose
+  serial for Classic and four FFTW threads for Copper. Both package
+  searches chose one graph worker, four FFTW threads and one BLAS
+  thread. Only these latter decisions and their matching wisdom were
+  available to the paired readers. Check all eight input files by
+  checksum between launches. Keep search misses out of the hit sample.
+
+### Reader measurements
+
+The [runs](benchmarks/results/platform/2026-12-24-revolt-reuse/runs.csv)
+and [attempts](benchmarks/results/platform/2026-12-24-revolt-reuse/attempts.csv)
+use `series=reader` for this comparison. Times are medians of five
+processes with ranges for cold and warm totals. Frame columns summarize
+the median and nearest-rank p95 of each warm 200-exposure run. Each
+row reports a first cold hit followed by the first in-process reuse.
+
+| Instrument | Phase | Cold wall s | Warm total s | Warm check ms | Warm frame median / p95 ms |
+|---|---|---:|---:|---:|---:|
+| Classic | 5.7 | 62.36 (62.13–62.58) | 4.60 (4.55–4.63) | 528.2 | 10.52 / 11.19 |
+| Classic | 5.8a | 62.76 (62.35–62.96) | 4.14 (4.13–4.18) | 87.7 | 10.19 / 11.07 |
+| Classic | 5.8b | 9.65 (9.61–9.69) | 4.53 (4.52–4.54) | 528.7 | 10.13 / 10.91 |
+| Classic | Both | 9.67 (9.63–9.86) | 4.04 (4.02–4.08) | 43.4 | 10.20 / 10.99 |
+| Copper | 5.7 | 81.44 (81.11–81.99) | 26.32 (26.06–27.88) | 1,040.3 | 116.01 / 120.29 |
+| Copper | 5.8a | 81.61 (81.48–81.82) | 25.67 (25.06–25.81) | 123.1 | 117.26 / 120.60 |
+| Copper | 5.8b | 32.57 (32.28–32.65) | 26.13 (25.81–28.27) | 1,042.9 | 116.20 / 119.84 |
+| Copper | Both | 32.45 (32.17–32.77) | 25.26 (24.91–25.44) | 87.5 | 116.40 / 119.98 |
+
+Script or package loading is timed at script entry. Compilation below
+is Julia's reported time inside the replay call. Reference preparation
+includes checking saved records and restoring plans. Selection covers
+the CPU decision lookup. Compilation overlaps both, so these columns
+cannot be added. Allocation is cumulative inside the cold and warm calls.
+Peak RSS is the largest observed process high-water mark in the cell.
+All GB are decimal.
+
+| Instrument | Phase | Import s | Cold compile s | Cold reference / selection ms | Allocated cold / warm GB | Peak GB |
+|---|---|---:|---:|---:|---:|---:|
+| Classic | 5.7 | 3.09 | 53.93 | 663 / 1,040 | 6.69 / 0.984 | 2.19 |
+| Classic | 5.8a | 3.09 | 54.28 | 666 / 1,043 | 6.69 / 1.000 | 2.40 |
+| Classic | 5.8b | 3.35 | 0.99 | 39 / 235 | 1.03 / 0.984 | 1.69 |
+| Classic | Both | 3.36 | 0.99 | 39 / 240 | 1.03 / 0.983 | 1.79 |
+| Copper | 5.7 | 3.11 | 51.23 | 664 / 1,133 | 7.65 / 1.110 | 2.29 |
+| Copper | 5.8a | 3.13 | 51.56 | 666 / 1,125 | 7.66 / 1.126 | 2.45 |
+| Copper | 5.8b | 3.38 | 2.46 | 39 / 256 | 1.27 / 1.110 | 1.96 |
+| Copper | Both | 3.37 | 2.33 | 39 / 256 | 1.27 / 1.109 | 2.08 |
+
+### Application build and startup
+
+With dependencies already compiled, time a fresh `using REVOLTReplay`
+process including Julia launch, compilation of this package and import.
+The ordinary build took 7.00 s, wrote 365,998 bytes of .ji and .so
+files and reached 0.95 GB peak RSS. With the workload enabled it took
+112.89 s, wrote 76,436,555 bytes and reached 3.61 GB peak RSS.
+The no-workload package readers took 62.63 and 80.62 s cold and 4.57
+and 25.58 s warm. Packaging alone left 54.34 and 51.44 s of compilation
+in the cold calls. The workload accounts for the large reduction.
+
+Against the script, 112.89 s divided by 52.68 s or 48.99 s saved per
+combined restart rounds up to **three launches** on either instrument.
+The incremental build over the ordinary package was 105.89 s. Budget
+for rebuilds when Julia, target, dependencies, sources or workload
+preferences change. The estimate excludes the shared dependency build
+and assumes valid scientific records. A single persistent process pays
+for compilation once and can choose 5.8a independently.
+
+### Empty scientific cache and tuning
+
+The [setup series](benchmarks/results/platform/2026-12-24-revolt-reuse/runs.csv)
+includes an empty-cache launch per instrument with the script and the
+workload build, plus the two extra package searches described above.
+Each empty start generated all 200 direct exposures and then completed
+200 scheduled exposures. Each instrument reproduced the same digest
+across all measured setups and readers. The
+[search records](benchmarks/results/platform/2026-12-24-revolt-reuse/search.csv)
+list confirmed candidates. Selection time includes screening. All times
+below are seconds, with the package build billed separately.
+
+| Instrument | Empty start | Reference | Selection | Wall | Warm reuse | FFTW threads |
+|---|---|---:|---:|---:|---:|---:|
+| Classic | 5.7 | 43.86 | 9.65 | 75.36 | 4.58 | 1 |
+| Classic | Both | 5.06 | 10.37 | 23.89 | 3.98 | 2 |
+| Copper | 5.7 | 76.06 | 26.72 | 144.55 | 27.35 | 4 |
+| Copper | Both | 36.65 | 23.56 | 91.57 | 26.39 | 4 |
+
+These are independent starts with new FFT planning and one search
+observation each. The faster first result chiefly reflects less Julia
+compilation. There is no evidence here for a faster search algorithm.
+Counting the entire build before a single empty start gives **136.78 s**
+for Classic or **204.46 s** for Copper. Use the ordinary path for one
+launch when the workload cache would have to be built just for it.
+
+### Phase 5.8 review
+
+- **MR-45 · combined targets met.** Median launch to verified result
+  fell 84.5% on Classic and 60.2% on Copper. First warm verification
+  fell 91.8% and 91.6%. Warm totals fell 12.1% and 4.0%. The resulting
+  4.04 and 25.26 s are within 5% of the historical 5.6 controls
+  (4.003 and 25.584 s). Those controls came from an earlier run. Use
+  the paired 5.7 measurements for current speed comparisons.
+- **MR-46 · correctness and storage passed.** All 84 reader trajectories
+  (16,800 exposures including the plain package checks) hit the same
+  decision per instrument, generated zero serial frames and passed in
+  one attempt. No input record changed. The first cold pass checked
+  800 product fingerprints. Memory hits used direct comparisons and
+  no product hashes. Classic retained 96,074,440 B and Copper
+  186,424,040 B per session. The warm frame loop allocated 44,800 B
+  with zero recorded GC time in every reader. The 192 MiB setting is
+  a measurement choice. Use a zero limit where this storage would
+  crowd out the plant or other trajectories.
+- **MR-47 · frame latency passed for combined reuse.** Across individual
+  matched trials the largest increase in either warmed median or p95
+  was 1.22% with both features. All cell medians stayed within the
+  5% regression limit. One 5.8b-only Copper pair exceeded that limit.
+  In trial 2 the median rose 7.03% and p95 rose 6.82%, with the same
+  CPU decision and no frame-loop GC. The cause is unresolved. Keep
+  the outlier in the sample. These data establish no deadline guarantee.
+- **MR-48 · two review findings corrected.** Optimized wisdom can change
+  under one generation on a new search. The session now checks the
+  snapshot digest and drops a retained history on replacement. A
+  terminal failure could also lose completed attempt records. The
+  caller now owns those diagnostics before starting the replay.
+  The [fault checks](examples/integrations/multirate/instruments/test_reference_cache.jl)
+  cover replacement under an unchanged generation, interruption after
+  verification, a rejected attempt with a successful retry and terminal
+  failure. The real three-exposure Classic test changed the last raw
+  product, checked the failed exposure, required eviction and a new
+  CPU search, then changed the tuning horizon and checked miss and hit.
+  All 111 checks passed. The separate [controller integration tests](examples/integrations/multirate/instruments/runtests.jl)
+  passed 14 checks across both instruments.
+- **MR-49 · compilation target met without a custom sysimage.** Separate
+  real restarts with `--trace-compile-timing` recorded 161 Classic and
+  174 Copper entries, including 8 and 10 recompilations. Both traced
+  cold and warm trajectories passed. The Classic trace included a
+  355 ms driver call and 162 ms CPU replay specialization. Copper
+  included 806 ms for `prepare_wfs_optics` and 359 ms for
+  `run_frames!`. The three-frame serial build leaves some work for
+  the actual four-thread choice. With about 1.0 and 2.3 s of measured
+  cold compilation left inside replay, defer a separate sysimage.
+  Revisit it only with a launch target that justifies its build and
+  version management costs.
+- **MR-50 · memory alone misses the first-reuse verification target.**
+  The script saved 83.4% and 88.2% on the first byte check. These runs
+  still compiled code for a median 56 and 58 ms during reuse. One
+  additional process per instrument (`series=steady`, trial 6) repeated
+  the warm pass. Check times fell from 98.7 to 42.9 ms on Classic and
+  from 120.0 to 63.6 ms on Copper, with zero reported compilation on
+  the second pass. This supports a first-use cost. The two samples do
+  not establish a distribution. Use both features when the first warm
+  check matters.
+- **MR-51 · retain serial recovery.** An exploratory run changed source
+  files between invocations. This forced a new scientific identity and
+  new plans. Copper's four-thread attempt differed in raw and command
+  at exposure 100. The fresh serial retry and direct diagnosis matched
+  the regenerated reference. This observation does not identify the
+  responsible FFT. The pilot preceded the final validation changes and
+  is excluded from the measured series. Restart Julia after source
+  changes and keep inputs fixed throughout each run.
+
+Across the three archived series all 102 scheduled trajectories
+(20,400 exposures) passed without retry, with one digest per instrument.
+Keep the application features opt-in. The controller and calibration
+checks ran entirely on private CPU arrays. Hardware transport, hardware
+deadlines and CUDA on rtc remain unqualified by this experiment.

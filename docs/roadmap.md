@@ -25,7 +25,9 @@ fixed batches, FIFO readiness or measured remaining-path priority.
 [Phases 5.5–5.7](../MULTIRATE_SIMULATION_DESIGN.md#phase-57-staged-search-and-reference-reuse)
 add explicit graph, FFTW and BLAS budget trials, validated decision
 reuse and optional staged search. The REVOLT example also caches
-scientific reference fingerprints across processes. The
+scientific reference fingerprints across processes. [Phase 5.8](../MULTIRATE_SIMULATION_DESIGN.md#phase-58-revolt-reuse)
+adds bounded in-process verification and an optional Julia application
+build for repeated restarts. The
 [multi-rate example](../examples/integrations/multirate/) combines independent
 detector and source clocks with a scheduled RTC. Dynamic insertion, accelerator
 overlap and transport remain outside this interface.
@@ -99,11 +101,10 @@ first two decisions from explicit contracts. Users still supply device
 boundaries and transfers. Use PipeWire's activation timing to guide
 diagnostics and the ITERAS cost model to guide placement experiments.
 
-1. **Reduce repeated start and verification costs.** The proposed
-   [phase 5.8](../MULTIRATE_SIMULATION_DESIGN.md#phase-58-proposal)
-   targets compilation on a fresh Julia launch and an optional private
-   reference in a running process. Verify every exposure in both cases.
-   Keep the instrument workload and reference policy downstream.
+1. **Qualify reuse for each workload.** Follow the
+   [phase 5.8 review](../MULTIRATE_SIMULATION_DESIGN.md#phase-58-review)
+   when choosing a reference budget and deciding whether enough launches
+   will amortize an application build. Keep instrument policy downstream.
 2. **Explain scheduling decisions.** Give users a way to inspect the
    prepared order, delays, critical path, resource limits, screened
    candidates and reasons for cache misses. Pair a preparation report
