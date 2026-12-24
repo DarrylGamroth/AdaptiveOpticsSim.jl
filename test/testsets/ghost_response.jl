@@ -350,5 +350,27 @@ end
         end
         @test late * T[1] ≈ columns * T[0, 0, 0, 1] rtol=tol
         @test only(late' * w) ≈ last(expected) rtol=tol
+
+        # Drop the reflection-gain and tilt mode. All surface directions are
+        # now OPD, even with the entrance, gap and readout terms still active.
+        phase_modes = (modes[1], modes[3], modes[4])
+        phase = Optics.prepare_ghost_response(field, faces, gaps, phase_modes;
+            intensity, output_size=13, max_bounces=4)
+        @test eltype(first(phase.workspace.fields)) == T
+        @test eltype(first(J.workspace.fields)) == Complex{T}
+        @test eltype(first(columns.workspace.fields)) == Complex{T}
+        @test phase.plan.reference == columns.plan.reference
+        active = [1, 3, 4]
+        x[2] = 0
+        target = columns * x
+        # Frozen phases and per-visit fields must survive later changes.
+        fill!(screen, NaN)
+        fill!(u, NaN)
+        fill!(first(phase.workspace.fields), NaN)
+        @test phase * x[active] ≈ target rtol=tol
+        fill!(first(phase.workspace.fields), NaN)
+        @test phase' * w ≈ expected[active] rtol=tol
+        @test phase * x[active] ≈ target rtol=tol
+        @test ghost_response_heap(phase, x[active], similar(w), zeros(T, 3)) == 0
     end
 end

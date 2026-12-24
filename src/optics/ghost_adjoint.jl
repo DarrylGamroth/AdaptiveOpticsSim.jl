@@ -112,7 +112,6 @@ function _ghost_pushforward!(y, A, x, checkpoints)
         input = mode.incident
         isnothing(input) || (@. tangents[1] += x[j] * input)
     end
-    # Column replay and checkpointed execution are mutually exclusive.
     combined = first(work.fields)
     cached = 0
     for i in plan.first_step:length(paths.steps)
@@ -186,9 +185,10 @@ function _ghost_pushforward!(y, A, x, checkpoints)
     return y
 end
 
-struct _GhostProjection{T,V}
+struct _GhostProjection{T,M,V}
     coefficients::V
-    directions::FixedSizeVectorDefault{_GhostDirection{T}}
+    directions::FixedSizeVectorDefault{_GhostDirection{T,M}}
+    scratch::Matrix{M}
 end
 
 # Real pairing of complex perturbations. In the Fourier plane Parseval
@@ -200,6 +200,18 @@ function _ghost_contract(seed, source, factor)
         value += real(conj(seed[i]) * (factor[i] * source[i]))
     end
     return value
+end
+
+# The phase checkpoint contains im * E. Form the real phase cotangent
+# once per visit before projecting it onto the real direction maps.
+function _ghost_surface_pullback!(projection::_GhostProjection{T,T}, step, action,
+        seed, source) where {T}
+    phase = projection.scratch
+    @. phase = real(conj(seed) * source)
+    for (j, mode) in enumerate(projection.directions)
+        mode.face == action.face || continue
+        projection.coefficients[j] += dot(phase, first(mode.multipliers))
+    end
 end
 
 function _ghost_surface_pullback!(projection::_GhostProjection, step, action, seed, source)
@@ -308,7 +320,7 @@ function _ghost_pullback!(x, A, y, checkpoints)
             seed[i] = complex(y[i], y[i + length(seed)])
         end
     end
-    projection = _GhostProjection(x, plan.directions)
+    projection = _GhostProjection(x, plan.directions, first(work.fields))
     input = _ghost_reverse!(projection, plan.paths, plan.phasors, checkpoints, work, plan.first_step)
     for (j, mode) in enumerate(plan.directions)
         isnothing(mode.incident) || (x[j] += real(dot(input, mode.incident)))
