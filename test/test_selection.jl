@@ -71,7 +71,7 @@ const TEST_SUITE_SPECS = (
     TestSuiteSpec("spectral-synthesis", "testsets/spectral_synthesis.jl",
         "testsets/spectral_cube.jl", "testsets/optical_materials.jl",
         "testsets/ghost_paths.jl", "testsets/opd_transform.jl",
-        "testsets/ghost_response.jl";
+        "testsets/ghost_response.jl", "testsets/ghost_chainrules.jl";
         fixtures=("spectral_synthesis_range.jl",)),
     TestSuiteSpec("output-snapshot", "testsets/output_snapshot.jl"),
     TestSuiteSpec("prepared-optics-ownership",

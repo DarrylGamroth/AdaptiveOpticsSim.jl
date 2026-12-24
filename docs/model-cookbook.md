@@ -167,6 +167,52 @@ Use zero to recompute each column. The same `J' * weights` call works for both.
 [Response conventions](api-reference.md#ghost-response) describe the
 supported perturbations and when to recompute the linearization.
 
+### Differentiate live optical screens
+
+Add `ChainRulesCore` to your Julia application environment. The following CPU
+example computes a scalar intensity loss and its gradient on a thin phase screen
+inside a plate. Multiple reflections pass through the same screen. The
+pullback returns the sum of all those sensitivities in one matrix.
+
+```julia
+using AdaptiveOpticsSim
+using AdaptiveOpticsSim.Optics
+using ChainRulesCore: rrule
+using LinearAlgebra
+
+u = ones(ComplexF64, 16, 16)
+meta = OpticalPlaneMetadata(PupilPlane(), u; coordinate_domain=MetricCoordinates(),
+    sampling=(25e-6, 25e-6), spectral=MonochromaticChannel(1.55e-6))
+opd = [50e-9cospi((i + 2j) / 8) for i in 1:16, j in 1:16]
+face = Optics.OpticalInterface()
+faces = (face, Optics.OpticalInterface(ideal=true, opd_m=opd), face)
+gap = Optics.OpticalLayer(1.5, 0.001)
+model = Optics.prepare_ghost_paths(ElectricField(meta, u), faces, (gap, gap))
+
+E, back = rrule(Optics.ghost_field, model, u, (nothing, opd, nothing))
+weights = [i <= 8 ? 1.0 : 0.0 for i in 1:16, j in 1:16]
+loss = dot(weights, abs2.(E))
+_, _, entrance_gradient, screen_gradients = back(2 .* weights .* E)
+opd_gradient = screen_gradients[2]
+```
+
+With Zygote installed, the same rule works inside a differentiable loss.
+Use the variables from the preceding example.
+
+```julia
+using Zygote
+function weighted_power(s)
+    field = Optics.ghost_field(model, u, (nothing, s, nothing))
+    return sum(weights .* abs2.(field))
+end
+g = only(Zygote.gradient(weighted_power, opd))
+@assert g ≈ opd_gradient
+```
+
+The geometry and path list stay fixed. For thickness, tilt or gain directions
+use [the prepared response](#differentiate-a-plate-model). See the
+[API guide](api-reference.md#differentiable-optical-fields) for storage costs.
+
 ### Resolve interference by wavelength
 
 Run this example with the source checkout. The second path carries half
