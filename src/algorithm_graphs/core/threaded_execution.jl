@@ -19,7 +19,7 @@ end
 
 # Visit already sorted nodes once. A delayed link reads the prior frame and
 # therefore contributes no predecessor to the current frame.
-function _graph_batches(nodes, links, workers)
+function _graph_batches(nodes, links, workers, trace)
     depth = Dict{Symbol,Int}()
     levels = Vector{Int}[]
     for (i, node) in enumerate(nodes)
@@ -33,8 +33,34 @@ function _graph_batches(nodes, links, workers)
         level > length(levels) && push!(levels, Int[])
         push!(levels[level], i)
     end
-    return Tuple(Tuple(_GraphJob(nodes[i]) for i in indices)
+    return Tuple(Tuple(_batch_job(nodes[i], trace, i, lane)
+        for (lane, i) in enumerate(indices))
         for level in levels for indices in Iterators.partition(level, workers))
+end
+
+# Like _GraphJob, give the signal a stable reference. An inline wrapper
+# with mixed fields would be boxed at every assignment to signal.job.
+mutable struct _BatchTraceJob{J,T}
+    const job::J
+    const trace::T
+    const index::Int
+    const lane::Int
+end
+
+_batch_job(node, ::Nothing, i, lane) = _GraphJob(node)
+_batch_job(node, trace, i, lane) = _BatchTraceJob(_GraphJob(node), trace, i, lane)
+_batch_slot(job) = _trace_slot(job.trace, job.index)
+
+function _run_graph_job!(job::_BatchTraceJob)
+    return _time_job!(job.job, _batch_slot(job))
+end
+@inline _time_job!(job, ::Nothing) = _run_graph_job!(job)
+@inline function _time_job!(job, slot::_NodeTiming)
+    slot.started = time_ns()
+    failure = _run_graph_job!(job)
+    slot.finished = time_ns()
+    slot.failed = !isnothing(failure)
+    return failure
 end
 
 @noinline function _run_graph_job!(job::_GraphJob)
@@ -70,6 +96,9 @@ function _graph_helper(::Type{J}) where {J}
     return (; signal, task)
 end
 
+_attach_trace(preparation, trace) = preparation
+_attach_trace(preparation::NamedTuple, trace) = (; preparation..., trace)
+
 function _prepare_graph_execution_preparation(::ThreadedGraphExecution, nodes::Tuple,
         links::Tuple, target::HostComputeDevice, context)
     return (; contexts=(context,), node_contexts=_repeat_graph_node_contexts(nodes, context),
@@ -79,9 +108,9 @@ end
 function _prepare_graph_execution(execution::ThreadedGraphExecution, nodes::Tuple,
         delayed_links::Tuple, delayed_values::Tuple, context, preparation)
     if execution.scheduling !== :levels
-        return _prepare_ready_execution(execution, nodes, preparation.links)
+        return _prepare_ready_execution(execution, nodes, preparation.links, preparation.trace)
     end
-    batches = _graph_batches(nodes, preparation.links, execution.workers)
+    batches = _graph_batches(nodes, preparation.links, execution.workers, preparation.trace)
     width = maximum(length, batches)
     helpers = ntuple(width - 1) do i
         jobs = Tuple(typeof(batch[i + 1]) for batch in batches if length(batch) > i)
@@ -118,7 +147,15 @@ end
     return _join_graph_jobs!(Base.tail(helpers), Base.tail(jobs), failure)
 end
 
-_cancel_graph_job!(::_GraphJob) = nothing
+_cancel_graph_job!(::Union{_GraphJob,_BatchTraceJob}) = nothing
+_admit_batch_job!(::_GraphJob) = nothing
+_publish_batch_job!(::_GraphJob) = nothing
+function _admit_batch_job!(job::_BatchTraceJob)
+    slot = _batch_slot(job)
+    _ready!(slot)
+    _claim!(slot, job.lane)
+end
+_publish_batch_job!(job::_BatchTraceJob) = _publish!(_batch_slot(job))
 
 function _run_graph_batch!(helpers, batch)
     jobs = Base.tail(batch)
@@ -140,8 +177,10 @@ end
 
 function _execute_graph_schedule!(batches::Tuple, helpers)
     foreach(batches) do batch
+        foreach(_admit_batch_job!, batch)
         failure = _run_graph_batch!(helpers, batch)
         isnothing(failure) || throw(failure)
+        foreach(_publish_batch_job!, batch)
     end
     return nothing
 end

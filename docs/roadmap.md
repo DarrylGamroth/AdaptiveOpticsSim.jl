@@ -105,11 +105,11 @@ diagnostics and the ITERAS cost model to guide placement experiments.
    [phase 5.8 review](../MULTIRATE_SIMULATION_DESIGN.md#phase-58-review)
    when choosing a reference budget and deciding whether enough launches
    will amortize an application build. Keep instrument policy downstream.
-2. **Explain scheduling decisions.** Give users a way to inspect the
-   prepared order, delays, critical path, resource limits, screened
-   candidates and reasons for cache misses. Pair a preparation report
-   with opt-in timing of actual event rates, waits and transfers. Test
-   it on uneven branches and on the multi-rate camera and RTC fixture.
+2. **Inspect real executions.** Use the [graph diagnostics](runtime-dataflow.md#graph-diagnostics)
+   to explain order, delays, ranks, resource limits and CPU decisions.
+   Pair bounded timing with actual multi-rate activation counts. Track
+   [CPU and device acceptance separately](../MULTIRATE_SIMULATION_DESIGN.md#definition-of-done).
+   Keep the local synchronous AMDGPU evidence separate from CUDA on rtc.
 3. **Evaluate placement before automating it.** Phase 6 should compare
    explicit placements against a measured single-device baseline.
    Account for memory, synchronization, transfers, command deadlines

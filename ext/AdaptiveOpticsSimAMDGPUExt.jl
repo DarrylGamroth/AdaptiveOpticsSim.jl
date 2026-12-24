@@ -117,6 +117,22 @@ struct AMDGPUPreparedDeviceExecutionContext{
     compute_device::D
 end
 
+# Optional whole-frame markers on the prepared stream. Query elapsed time
+# only after the existing graph completion wait. Never insert a host fence.
+struct _GraphTiming
+    markers::NTuple{2,AMDGPU.HIP.HIPEvent}
+end
+
+function AOG.GraphCore._trace_events(context::AMDGPUPreparedDeviceExecutionContext)
+    markers = ntuple(_ -> AMDGPU.HIP.HIPEvent(context.stream;
+        do_record=false, timing=true), 2)
+    return _GraphTiming(markers)
+end
+AOG.GraphCore._trace_marker!(events::_GraphTiming, i) = AMDGPU.HIP.record(events.markers[i])
+function AOG.GraphCore._trace_elapsed(events::_GraphTiming)
+    return round(UInt64, AMDGPU.HIP.elapsed(events.markers...) * 1e9)
+end
+
 struct AMDGPUPreparedDeviceGraph{Graph,Executable}
     graph::Graph
     executable::Executable

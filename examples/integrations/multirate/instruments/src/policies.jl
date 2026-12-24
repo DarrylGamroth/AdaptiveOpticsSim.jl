@@ -30,6 +30,41 @@ struct Attempt
     changed::String
 end
 
+# Reduce the bounded trace only after the timed trajectory and verification.
+# Do not retain the graph, controller, or any scientific products.
+struct TraceSummary
+    frames::Int
+    nodes::Int
+    trace_bytes::Int
+    payload_bytes::Int
+    copied_bytes::Int
+    queued_ns::UInt64
+    dispatch_ns::UInt64
+    work_ns::UInt64
+    publish_ns::UInt64
+    wait_ns::UInt64
+end
+
+function summarize_trace(graph, n)
+    trace = AlgorithmGraphs.graph_trace(graph; model_ns=2_000_000:2_000_000:2_000_000n)
+    @assert trace.completed == n && iszero(trace.dropped)
+    queued = dispatch = work = publish = UInt64(0)
+    nodes = 0
+    for f in trace.frames, s in f.nodes
+        @assert f.start <= s.ready <= s.claimed <= s.started <= s.finished <=
+            s.published <= f.submitted
+        nodes += 1
+        queued += s.claimed - s.ready
+        dispatch += s.started - s.claimed
+        work += s.finished - s.started
+        publish += s.published - s.finished
+    end
+    payload = sum(e -> e.payload_bytes, trace.edges; init=0)
+    copied = sum(e -> e.committed_copy_bytes, trace.edges; init=0)
+    return TraceSummary(n, nodes, trace.trace_bytes, payload, copied, queued, dispatch,
+        work, publish, trace.wait_ns)
+end
+
 function poison!(history)
     for frame in history, data in frame
         fill!(data, typemax(eltype(data)))
@@ -92,8 +127,13 @@ function compare_policy!(data, policy, prior, cache_dir, workload_key, save_wisd
         result = replay_graph_cpu!(() -> replay_definition(plant, data, policy), plant.definition,
             candidates; prepare_verify, frames=data.n,
             max_cores, max_graph_bytes=2^30, cache_dir, workload_key,
-            expected_frames) do graph, budget
-            attempt!(trial, graph, budget)
+            expected_frames, diagnostics=get(data, :diagnostics, nothing),
+            trace_frames=get(data, :trace_frames, 0)) do graph, budget
+            valid = attempt!(trial, graph, budget)
+            if get(data, :trace_frames, 0) > 0
+                push!(data.traces, summarize_trace(graph, data.n))
+            end
+            return valid
         end
         if !isnothing(save_wisdom)
             # A dedicated process and a private, newly created cache directory.

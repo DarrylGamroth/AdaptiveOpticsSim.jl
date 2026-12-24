@@ -324,6 +324,62 @@ for byte on every exposure. Each run rebuilds the plant and controller.
 The application also offers an opt-in precompile workload. Neither facility
 changes graph scheduling, thread admission or the validation contract.
 
+### Graph diagnostics
+
+The qualified `AlgorithmGraphs` API can inspect an idle graph. All collection
+and output below the loop are cold operations. Use the same single writer
+that submits and retires frames.
+
+```julia
+import AdaptiveOpticsSim.AlgorithmGraphs as AG
+
+graph = AG.prepare_algorithm_graph(definition; trace_frames=2)
+report = AG.graph_execution_report(graph)
+AG.step_graph!(graph)
+AG.step_graph!(graph)
+trace = AG.graph_trace(graph; model_ns=(2_000_000, 4_000_000))
+events = AG.graph_timeline(trace)
+open("graph.dot", "w") do io
+    AG.write_graph_dot(io, report)
+end
+AG.reset_graph_trace!(graph)
+```
+
+A report works with tracing disabled. It lists direct and one-frame delayed
+edges, their logical sizes, execution order, lane count, capture capability
+per owner, selected policy and any bound CPU budget. Node depth starts at
+one. Only direct dependencies constrain the same-frame critical path.
+A frozen profile supplies median costs in nanoseconds. Otherwise ranks
+count nodes. The parallelism bound is an upper bound from the longest chain.
+A capture-safe owner still needs a supported target and compatible peers.
+Julia-reachable storage excludes native plans and device pools.
+
+Pass a caller-owned `AG.GraphCPUDiagnostics()` as `diagnostics` to
+`AG.tune_graph_cpu` or `AG.replay_graph_cpu!`. Inspect `decisions` for
+each budget's screening reason, incumbent, estimate, pilot and confirmed
+measurement where available. The lookup distinguishes a hit, a missing
+key and an invalid record. It cannot infer which part of a missing
+identity changed. Check `rejected` and `selected` after replay. Supply
+`trace_frames` to trace only the replay, then snapshot inside the callback.
+
+A positive capacity reserves a fixed prefix of submissions, including
+failures. Excess submissions increment `dropped`. Trace reset preserves
+scientific state. Graph reset preserves trace history. CPU stream and
+threaded slots contain monotonic host nanoseconds. Ready means admission
+by the chosen policy, including batch barriers. Lane numbers identify
+logical workers. A zero timestamp marks an unreached stage. Grouped and
+device paths expose frame boundaries. `device_ns` is available for timed
+HIP stream events after the normal wait. It has no host timestamp origin.
+The optional model timestamps come from the caller, one per retained frame.
+Serialize `events` with a JSON writer for Perfetto outside the loop.
+Graphviz draws delayed links dashed.
+
+Edge totals count logical payloads of successfully published retained
+frames. Direct edges share or defer products. Delayed links copy into
+prior-state storage. Explicit `copyto_graph_input!` submissions count over
+the whole trace lifetime. None of these counters measures physical bus
+traffic or internal copies within an adapter.
+
 ### Accelerator capture
 
 An accelerator application may separately select `CapturedGraphExecution()`.
@@ -1100,6 +1156,14 @@ operation and exposure or graph ordinal. Generic hook failures use occurrence
 zero. The last completed time remains valid. Owner state may be
 partially mutated. Discard borrowed products and call `reset_simulation!`
 before reuse. A failed reset keeps the run stopped.
+
+Use `Simulations.simulation_profile(sim)` for successful occurrence counts
+since reset. Rates divide these counts by elapsed model seconds, including
+any origin actions. Failed or zero-duration runs have no rate. Supply
+`trace_events` at preparation to retain a bounded prefix of actions and
+boundary hooks with host timestamps, model locations and failure flags.
+Overflow increments `dropped` while the occurrence counters continue.
+A successful simulation reset clears both. Inspect only between steps.
 
 ### Independent CPU trajectories
 

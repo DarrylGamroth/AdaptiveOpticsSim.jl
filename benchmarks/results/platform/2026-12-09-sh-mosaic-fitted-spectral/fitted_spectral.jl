@@ -113,7 +113,7 @@ function capture_with_tables(baseline, tables)
         end
         active = map(synthesis -> synthesis in USED, owner.propagation.synthesis)
         return PreparedAlgorithmGraph(name, target, context, nodes, execution, delayed_links,
-            inputs, outputs, state), active
+            inputs, outputs, state, baseline.connections, nothing), active
     finally
         empty!(TABLES)
         empty!(USED)

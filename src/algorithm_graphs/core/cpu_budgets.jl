@@ -68,6 +68,8 @@ struct _GraphCPUMeasurement
     graph_bytes::Int
 end
 
+include("cpu_diagnostics.jl")
+
 # Count all Julia-reachable storage, including products and scratch. Do this
 # outside timing and before the first numerical operation on each owner.
 function _check_graph_bytes(graph, limit)
@@ -124,9 +126,9 @@ function _candidate_key(definition, trial, workers)
     return actual
 end
 
-function _disposable_graph(definition, key, budget, profile, limit)
+function _disposable_graph(definition, key, budget, profile, limit, trace_frames=0)
     execution = _GraphCPUChoice(budget, key, profile, limit, ())
-    return prepare_algorithm_graph(definition; execution)
+    return prepare_algorithm_graph(definition; execution, trace_frames)
 end
 
 function _budget_trial!(verify, graph, b)
@@ -145,7 +147,7 @@ function _can_amortize(incumbent, estimate, frames, steps)
     return widen(incumbent - estimate) * UInt128(frames) >= widen(estimate) * UInt128(steps)
 end
 
-function _measure_budget!(verify, graph, b, warmup, samples, limit, screen)
+function _measure_budget!(verify, graph, b, warmup, samples, limit, screen, row)
     times = Vector{UInt64}(undef, samples)
     for i in 1:warmup
         elapsed = _budget_trial!(verify, graph, b)
@@ -153,7 +155,9 @@ function _measure_budget!(verify, graph, b, warmup, samples, limit, screen)
     end
     if !isnothing(screen)
         pilot = partialsort!(view(times, 1:3), 2)
+        isnothing(row) || (row.pilot_ns = pilot)
         if !_can_amortize(screen.best, pilot, screen.frames, samples)
+            _reason!(row, :pilot)
             _check_graph_bytes(graph, limit)
             return nothing
         end
@@ -167,7 +171,8 @@ function _measure_budget!(verify, graph, b, warmup, samples, limit, screen)
 end
 
 function _probe_budget(factory, verify, definition, b, limit, warmup, samples,
-        screen=nothing)
+        screen=nothing, row=nothing)
+    _reason!(row, :probing)
     return _with_cpu_budget(b) do
         trial = factory()
         key = _candidate_key(definition, trial, b.workers)
@@ -182,14 +187,21 @@ function _probe_budget(factory, verify, definition, b, limit, warmup, samples,
                 path = maximum(_graph_ranks(deps, costs))
                 work = foldl(Base.Checked.checked_add, costs)
                 estimate = max(path, cld(work, UInt64(b.workers)))
-                _can_amortize(screen.best, estimate, screen.frames, warmup + samples) ||
+                isnothing(row) || (row.profile_ns = estimate)
+                if !_can_amortize(screen.best, estimate, screen.frames, warmup + samples)
+                    _reason!(row, :profile)
                     return nothing
+                end
             end
             trial = factory()
         end
         graph = _disposable_graph(trial, key, b, profile, limit)
-        result = _measure_budget!(verify, graph, b, warmup, samples, limit, screen)
+        result = _measure_budget!(verify, graph, b, warmup, samples, limit, screen, row)
         isnothing(result) && return nothing
+        if !isnothing(row)
+            row.measurement = result
+            row.reason = :confirmed
+        end
         return (; key, profile, result)
     end
 end
@@ -211,7 +223,7 @@ end
 
 """
     tune_graph_cpu(factory, definition, candidates; verify, max_cores,
-                   max_graph_bytes, warmup=5, samples=21, expected_frames=nothing)
+                   max_graph_bytes, warmup=5, samples=21, expected_frames=nothing, diagnostics=nothing)
 
 Compare an explicit tuple of [`GraphCPUBudget`](@ref) values. Include
 the serial baseline and each combined team's separate branch and library
@@ -239,15 +251,18 @@ across anticipated uses to screen challengers against the best confirmed
 median. Use at least three warmups. The serial control always completes.
 The last three warmups estimate whether the remaining samples can pay
 for themselves. A branch profile also estimates the critical path.
+Pass [`GraphCPUDiagnostics`](@ref) to inspect intermediate screening decisions.
 Only fully measured candidates appear in `measurements` or can win.
 Screening is a heuristic and may miss the fastest team.
 """
 function tune_graph_cpu(factory, definition::AlgorithmGraphDefinition, candidates::Tuple;
         verify, max_cores::Int, max_graph_bytes::Int, warmup::Int=5, samples::Int=21,
-        expected_frames::Union{Nothing,Int}=nothing)
+        expected_frames::Union{Nothing,Int}=nothing,
+        diagnostics::Union{Nothing,GraphCPUDiagnostics}=nothing)
     _check_cpu_search(candidates, max_cores, max_graph_bytes, warmup, samples, expected_frames)
+    _start_search!(diagnostics, candidates, max_cores, max_graph_bytes, expected_frames)
     return _search_graph_cpu(factory, verify, definition, candidates, max_graph_bytes,
-        warmup, samples, expected_frames)
+        warmup, samples, expected_frames, diagnostics)
 end
 
 function _check_cpu_search(candidates, max_cores, max_graph_bytes, warmup, samples,
@@ -277,14 +292,16 @@ function _check_cpu_search(candidates, max_cores, max_graph_bytes, warmup, sampl
 end
 
 function _search_graph_cpu(factory, verify, definition, candidates, max_graph_bytes,
-        warmup, samples, ::Nothing)
+        warmup, samples, ::Nothing, diagnostics)
     trials = map(candidates) do b
-        _probe_budget(factory, verify, definition, b, max_graph_bytes, warmup, samples)
+        _probe_budget(factory, verify, definition, b, max_graph_bytes, warmup, samples,
+            nothing, _candidate(diagnostics, b))
     end
     measurements = map(t -> t.result, trials)
     winner = _choose_budget(measurements)
     trial = trials[findfirst(==(winner), measurements)]
-    return _GraphCPUChoice(winner.budget, trial.key, trial.profile, max_graph_bytes, measurements)
+    choice = _GraphCPUChoice(winner.budget, trial.key, trial.profile, max_graph_bytes, measurements)
+    return _finish_search!(diagnostics, choice)
 end
 
 # Try wider library teams first. A combined team may only challenge fully
@@ -299,23 +316,33 @@ function _confirmed_controls(b, measurements)
 end
 
 function _search_graph_cpu(factory, verify, definition, candidates, limit,
-        warmup, samples, frames::Int)
+        warmup, samples, frames::Int, diagnostics)
     serial = GraphCPUBudget()
-    best = _probe_budget(factory, verify, definition, serial, limit, warmup, samples)
+    best = _probe_budget(factory, verify, definition, serial, limit, warmup, samples,
+        nothing, _candidate(diagnostics, serial))
     measurements = [best.result]
     for b in sort!(collect(candidates); by=_screen_order)
         b == serial && continue
-        _confirmed_controls(b, measurements) || continue
+        row = _candidate(diagnostics, b)
+        isnothing(row) || (row.incumbent_ns = best.result.median_ns)
+        if !_confirmed_controls(b, measurements)
+            _reason!(row, :missing_control)
+            continue
+        end
         # Even ideal linear scaling must repay the trial (and any profile).
         steps = warmup + samples + (b.workers > 1 ? 14 : 0)
-        widen(frames) * (_graph_core_count(b) - 1) >= steps || continue
+        if widen(frames) * (_graph_core_count(b) - 1) < steps
+            _reason!(row, :horizon)
+            continue
+        end
         screen = (; best=best.result.median_ns, frames)
-        trial = _probe_budget(factory, verify, definition, b, limit, warmup, samples, screen)
+        trial = _probe_budget(factory, verify, definition, b, limit, warmup, samples, screen, row)
         isnothing(trial) && continue
         push!(measurements, trial.result)
         _choose_budget(measurements) == trial.result && (best = trial)
     end
-    return _GraphCPUChoice(best.result.budget, best.key, best.profile, limit, Tuple(measurements))
+    choice = _GraphCPUChoice(best.result.budget, best.key, best.profile, limit, Tuple(measurements))
+    return _finish_search!(diagnostics, choice)
 end
 
 """

@@ -236,6 +236,40 @@ end
     @test sum(frame(sim.owner.plant.camera)) ≈ 130_000 rtol=2e-6
 end
 
+@testset "Finite multi-rate resource profile" begin
+    for path in (:native, :proper)
+        control = prepare_simulation(; path)
+        run_until!(control, STOP)
+        sim = prepare_simulation(; path, trace_events=512, trace_frames=64)
+        run_until!(sim, STOP)
+        @test statistics(sim) == statistics(control)
+        @test science_frame(sim) == science_frame(control)
+        @test sim.owner.readout_frame == control.owner.readout_frame
+        @test sim.owner.state.applied == control.owner.state.applied
+        profile = M.resource_profile(sim)
+        counts = Dict(op.name => op.count for op in profile.schedule.operations)
+        @test counts[:sample] == profile.profiles.air.activations == 40
+        @test counts[:close_wfs] == profile.profiles.wfs.activations == 20
+        @test counts[:close_science] == profile.profiles.camera.activations == 1
+        @test counts[:effective] == 19
+        @test iszero(profile.schedule.dropped) && iszero(profile.host_bytes)
+        @test all(g -> g.trace.completed == g.activations, profile.profiles)
+        @test profile.profiles.mirror.inputs.command == sizeof(Float32)
+        @test profile.profiles.wfs.outputs.frame == 16sizeof(Float32)
+        reset_simulation!(sim)
+        @test isempty(M.resource_profile(sim).profiles.air.trace.frames)
+        # Proper initializes its scratch on the first event after reconstruction.
+        reset_simulation!(control)
+        fresh = allocated_run(control)
+        @test allocated_run(sim) == fresh
+        @test science_frame(sim) == science_frame(control)
+        reset_simulation!(sim)
+        step_event!(sim)
+        @test allocated_run(sim) == 0
+        @test science_frame(sim) == science_frame(control)
+    end
+end
+
 @testset "Proper science prescription" begin
     sim = prepare_simulation(path=:proper)
     run_until!(sim, ModelTimestamp(700_000))

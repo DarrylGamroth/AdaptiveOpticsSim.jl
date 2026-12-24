@@ -42,14 +42,27 @@ function record_attempts(experiment, key, log)
         record_trial(joinpath(experiment, "attempts.csv"), (; key..., index, n,
             b.workers, b.fftw_threads, b.blas_threads, a.run_ms, a.run_bytes, a.gc_ms,
             median_ns=(durations[n ÷ 2] + durations[n ÷ 2 + 1]) / 2,
-            p95_ns=durations[cld(95n, 100)], a.check_ms, a.mismatch, a.changed))
+            p95_ns=durations[cld(95n, 100)], p99_ns=durations[cld(99n, 100)],
+            max_ns=last(durations), a.check_ms, a.mismatch, a.changed))
+        if index <= length(log.traces)
+            s = log.traces[index]
+            record_trial(joinpath(experiment, "traces.csv"), (; key..., index, s.frames,
+                s.nodes, s.trace_bytes, s.payload_bytes, s.copied_bytes, s.queued_ns,
+                s.dispatch_ns, s.work_ns, s.publish_ns, s.wait_ns))
+        end
+    end
+    for row in log.diagnostics.decisions
+        b = row.budget
+        record_trial(joinpath(experiment, "decisions.csv"), (; key..., log.diagnostics.cache,
+            b.workers, b.fftw_threads, b.blas_threads, row.reason, row.incumbent_ns,
+            row.profile_ns, row.pilot_ns))
     end
 end
 
 function measure!(session, root, experiment, name, trial, round)
     directory = joinpath(experiment, name)
     key = (; name, build=BUILD, limit=session.limit, trial, round)
-    log = App.diagnostics(App.FRAMES)
+    log = App.diagnostics(App.FRAMES; trace=get(ENV, "REVOLT_TRACE", "0") == "1")
     timed = try
         @timed Base.invokelatest(App.replay!, session, log, root, name, directory)
     catch

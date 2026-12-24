@@ -216,12 +216,18 @@ if !isempty(ARGS)
             reader = run!(10n)
             @test reader.result.source === :hit && reader.verifier === :sha256
             @test iszero(reader.serial_frames) && reader.retained > 0
-            @test run!(10n).verifier === :bytes
-            log = App.diagnostics(n)
+            trace = App.diagnostics(n; trace=true)
+            @test run!(10n, trace).verifier === :bytes
+            @test only(trace.traces).frames == n
+            @test trace.diagnostics.cache === :hit
+            log = App.diagnostics(n; trace=true)
             session.reference.history[end].raw[1] ⊻= 0x0001
             @test_throws ArgumentError run!(10n, log)
             @test only(log.attempts).mismatch == n
             @test only(log.attempts).changed == "raw"
+            @test log.diagnostics.rejected == GraphCPUBudget()
+            @test isnothing(log.diagnostics.selected)
+            @test only(log.traces).frames == n
             @test iszero(App.retained_bytes(session))
             retry = run!(10n)
             @test retry.result.source === :miss && retry.verifier === :sha256

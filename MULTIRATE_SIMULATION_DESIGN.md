@@ -26,8 +26,10 @@ The [graph processing review](#graph-processing-review)
 compares these capabilities with native PipeWire and SPECULA/ITERAS and informs the
 [phase 5.8 proposal](#phase-58-proposal). The
 [REVOLT results](#phase-58-revolt-reuse) cover both the retained
-history and the application build. CUDA qualification remains
-open until rtc is available.
+history and the application build. [Phase 5.9](#phase-59-graph-diagnostics)
+makes scheduling decisions and execution costs inspectable. The
+[definition of done](#definition-of-done) separates the local CPU milestone,
+backend qualification and placement experiments. CUDA remains open for rtc.
 
 Give one Julia coordinator authority over model time for a single trajectory.
 It schedules whole prepared graphs, exposure intervals and command adoption.
@@ -367,7 +369,10 @@ pending result arrives at 10,050 µs without repeating or losing the boundary.
 | 5.5. CPU resource allocation | Measure whole-graph performance across explicit branch, FFTW and BLAS budgets. Admit combined policies only with evidence and bounded core and scratch use. |
 | 5.6. Validated replay | Persist a CPU decision after a full private replay. Revalidate every trajectory, including hits and any serial retry. |
 | 5.7. Staged search and reference reuse | Screen CPU candidates using the expected horizon. Persist independent serial fingerprints and verified FFTW planning records in the REVOLT application. |
-| 5.8. Proposed startup and reuse work | Measure precompilation on actual cold hits. Compare repeated runs directly with a private, bounded reference while preserving byte-level verification. |
+| 5.8. Startup and reuse | Precompile the optional application and compare repeated runs with one private, bounded reference. Check cold hits and every byte of every product. |
+| 5.9a. Explain execution | Inspect the prepared graph, resource limits and candidate decisions. Check direct and delayed edges, measured ranks, capture eligibility, cache hits, misses and rejected choices. |
+| 5.9b. Observe execution | Opt into bounded graph and schedule timelines. Show dependency release, queue time, failure drains and overflow. Export DOT and Perfetto events off the execution path. |
+| 5.9c. Measure placement inputs | Count activations, logical payloads, explicit copies, waits, retained storage and available device timings. Separate measured costs from estimates and unknowns. |
 | 6. Heterogeneous placement | Evaluate device memory, transfer costs, host work and synchronization against pinned single-device references. Qualify CUDA on rtc separately. |
 
 For each phase poison reused destinations, save independent references and
@@ -383,6 +388,56 @@ Measure preparation cost, peak and retained bytes, transfers, synchronizations,
 median, p95, p99 and maximum latency against the direct loop with identical
 inputs and thread budgets. Separate host submission, device execution and
 synchronized completion. Report numerical and performance results separately.
+
+### Definition of done
+
+**A. Local CPU scheduler.** Close this milestone when all of the following
+hold on the same source and instrument inputs.
+
+- Calendar ties, half-open shutters, integer timestamps, delayed commands,
+  captured identities and reset agree with independent oracles. The native
+  and Proper paths complete the two-rate camera and feedback example.
+  Serial, levels, FIFO and ranked branches respect direct dependencies.
+  On failure, join outstanding work before reuse, stop publication and
+  reproduce the reference after reset.
+- Check core and storage bounds, FFTW and BLAS admission and restoration,
+  cache invalidation, candidate rejection and serial retry. Verify every
+  frame, including decision hits and warm reuse. Keep decision evidence,
+  model time and host timing distinct. The trace has a fixed capacity,
+  observable loss and no authority over scheduling or product visibility.
+- On both REVOLT Classic and Copper, compare 200 scheduled exposures
+  against the 5.8 application with the same hardware, inputs and thread
+  budget. Require exact raw pixels, command, feedback and pupil OPD on
+  every exposure. Report initial reference and tuning costs, process
+  restarts, same-process reuse, retained memory, allocations and latency
+  tails. Count a fallback separately from a verified optimized attempt.
+- Require zero added warmed scheduler allocations. For each instrument,
+  compare the median of the warm runs' frame medians and the median of
+  their p95s. Allow at most 5% regression with tracing off versus 5.8.
+  Target less than 10% overhead for the same measures with tracing on
+  versus off. Preserve individual outliers. Review the full results and
+  any failed gate before changing execution defaults.
+- Publish the supported API inventory, tested invocation, bounded storage
+  semantics, limitations and review. Keep a serial path with no tuning,
+  persistence, optional compiler workload or instrumentation required.
+
+**B. Accelerator qualification, separately per backend.** Confirm device
+identity and disable scalar indexing. Check native capture, admitted
+stream paths, external writes, explicit host transfers, stale tickets,
+drains, reset and numerical agreement with CPU. Measure synchronized
+latency, device work and peak memory with identical inputs. Test overlap
+with explicit dependencies against the synchronous control before enabling
+it. The local AMDGPU result covers its tested paths only. Run the CUDA
+matrix on rtc before closing the cross-backend milestone.
+
+**C. Placement, phase 6.** Start with a branched case and a measured
+single-device reference. Mark pinned state and legal cut points. Predict
+the order of a few explicit alternatives from activation counts, work,
+transfer, synchronization and peak storage. Verify that order on held-out
+synchronized runs with the same command visibility and science products.
+Reject memory violations or any changed trajectory. Only consider automatic
+placement after this test succeeds. Distributed execution, a dynamic graph,
+transport and hardware deadlines require separate work.
 
 ### Optional scaling
 
@@ -2815,7 +2870,7 @@ Julia arrays. No cross-runtime speed or real-time claim follows.
 | What crosses an iteration? | [Delayed links](src/algorithm_graphs/core/execution.jl) expose initialized prior-step state and commit after success. The application models shutter integration, command adoption and held values separately. | [Feedback links][pw-links] affect scheduling direction. [Async links][pw-schedule] use alternating slots, generally adding a cycle with a driver-output exception. Neither defines optical exposure semantics. | [Connections][it-links] admit direct inputs or a one-step delay via trigger order. Objects such as [DelayLine][it-delay] implement physical delays and fractional-step averaging. |
 | What is optimized? | [Rank](src/algorithm_graphs/core/graph_costs.jl) orders ready CPU work. [Budget trials](src/algorithm_graphs/core/cpu_budgets.jl) measure *one team allocation per graph* under core and graph storage limits. | [Graph recalculation][pw-recalc] resolves runnable components and driver constraints. The dependency countdown itself has no measured critical-path priority. | The optional [allocator][it-allocator] estimates time per step for placements. [Memory-aware HEFT and local search][it-solver] group constrained objects, try placements and eligible splits, then move or swap groups. The trigger order remains fixed. |
 | Who owns movement and parallelism? | One target per graph. The caller owns explicit transfer boundaries. Independent CPU trajectories, branch workers, FFTW and BLAS have explicit budgets. [Grouped streams and whole-graph capture](src/algorithm_graphs/core/captured_execution.jl) are backend and adapter dependent. | Negotiated ports and buffers, shared activation state and data-loop scheduling support clients in separate processes. Link readiness alone does not guarantee parallel execution. | [Input acquisition][it-links] can use local references, device copies or MPI. The [accelerator][it-accel] captures eligible objects individually as CUDA graphs. Host readiness still runs, and objects can skip a trigger. |
-| What can users inspect? | Schedule payload, costs, confirmed CPU trials, selected team, failure site, attempt logs and [one-slot observations](src/algorithm_graphs/boundaries/output_snapshot.jl). A busy snapshot slot can drop a sample. | [Signal, wake and finish times][pw-stamps] separate scheduling delay from processing. [Driver diagnostics][pw-xrun] expose incomplete cycles and xruns. | [Phase traces][it-trace], graph diagrams and [allocation reports][it-report] expose object work, placement and resource estimates. [Profiles][it-profile] include activity, device work and data sizes. |
+| What can users inspect? | [Phase 5.9](#phase-59-graph-diagnostics) adds DOT, ranks, admission and cache decisions, bounded timelines, activation counts and device spans alongside [one-slot observations](src/algorithm_graphs/boundaries/output_snapshot.jl). Each reports its own loss. | [Signal, wake and finish times][pw-stamps] separate scheduling delay from processing. [Driver diagnostics][pw-xrun] expose incomplete cycles and xruns. | [Phase traces][it-trace], graph diagrams and [allocation reports][it-report] expose object work, placement and resource estimates. [Profiles][it-profile] include activity, device work and data sizes. |
 | What does replay mean? | Captured times reproduce event order. [Validated CPU replay](src/algorithm_graphs/core/cpu_replay.jl) reruns fresh state and verifies results. A fingerprint cannot supply a missing intermediate array. | Cycles, buffers and timestamps support transport. Reconstructing a seeded scientific trajectory requires an application recording contract. | [Targeted replay][it-replay] can replace stored outputs with data sources, retain needed producers, restore recorded seeds and [pre-roll][it-preroll] stateful dependencies. |
 
 **Concrete distinction.** Suppose A feeds C while B is independent.
@@ -2843,10 +2898,10 @@ its output becomes available explicit in both designs.
   are separate costs. The current [restart driver](examples/integrations/multirate/instruments/restart.jl)
   passes fingerprints on every repetition. Address these costs in
   [phase 5.8](#phase-58-proposal). Neither requires a different ready queue.
-- **GR-02 · high priority, observed.** The tuner exposes completed trials
-  but omits pilot estimates and reasons for dropping candidates. A cached
-  decision contains a team index and optional ranks. The current cost
-  profile measures isolated node work, not time eligible but waiting.
+- **GR-02 · addressed in [phase 5.9](#phase-59-graph-diagnostics).**
+  Through 5.8 the tuner exposed completed trials but omitted pilot
+  estimates and screening reasons. The cost profile measured isolated
+  node work and omitted time eligible but waiting.
   Adopt PipeWire's distinction between readiness, start and completion
   and ITERAS's breakdown of work. Start with a cold, inspectable report
   of direct and delayed edges, ranks, candidate decisions, resource
@@ -2854,7 +2909,7 @@ its output becomes available explicit in both designs.
   tracing separately. Check A → C with slow B, failure drains, and a
   two-rate exposure schedule. Measure observer overhead with tracing off
   and on. No logging or per-event allocation in the default executor.
-- **GR-03 · phase 6 prerequisite, observed gap.** Two REVOLT loops
+- **GR-03 · measurement started in 5.9c, qualification open.** Two REVOLT loops
   selected a single graph worker and four FFTW threads. These cases
   do not test distributed placement. Before a solver, collect activation
   counts across a complete multi-rate cycle or finite horizon, link
@@ -3326,3 +3381,329 @@ Across the three archived series all 102 scheduled trajectories
 Keep the application features opt-in. The controller and calibration
 checks ran entirely on private CPU arrays. Hardware transport, hardware
 deadlines and CUDA on rtc remain unqualified by this experiment.
+
+## Phase 5.9 graph diagnostics
+
+The [definition of done](#definition-of-done) separates explaining a
+schedule, observing an execution and validating a proposed placement.
+The [usage guide](docs/runtime-dataflow.md#graph-diagnostics) covers the
+qualified APIs. The Julia coordinator still owns model time. The
+prepared graph retains one outstanding frame. No changes to the static
+file format, execution defaults, ranking formula or admission thresholds.
+
+### 5.9a — Explain the choice
+
+The [execution report](src/algorithm_graphs/core/reports.jl) uses the
+same dependency construction and reverse path calculation as the ready
+queue. It preserves port multiplicity, depth, order, groups, admitted
+lanes, delayed edges, capture requirements and owner capability. For a
+direct edge i → j, rank(i) is cost(i) plus the maximum successor rank,
+with zero for an empty successor set. Only a frozen cost profile supplies
+nanoseconds. Unit costs show graph structure. A delayed link affects
+the next frame. A deferred optical sum carries a logical array but
+requires no separate intermediate field. DOT export labels the ranks
+and edge bytes.
+
+The caller can retain [search evidence](src/algorithm_graphs/core/cpu_diagnostics.jl)
+independently of executable state. The staged search records the incumbent,
+remaining-path and work estimate, three-step pilot, confirmed measurements
+and the reason for each decision. It retains the original lookup outcome
+through a scientific rejection and distinguishes the rejected team from
+the final accepted budget. A key miss is distinguishable from a malformed
+record. The digest alone cannot identify a changed input. An invalid
+candidate list fails before starting a search. Cached decisions never
+acquire fabricated historical trials.
+
+### 5.9b — Observe the execution
+
+The [trace](src/algorithm_graphs/core/tracing.jl) reserves a prefix of
+whole submissions. The coordinator selects the frame before waking any
+helper. A CPU node has a unique slot. Initial reservations, queue releases
+and batch joins use their existing synchronization. A lane is a logical
+worker and can migrate between physical cores. A slow independent B
+holds C behind the level barrier in the A → C example. Under readiness C
+can start after A publishes while B is still blocked. A join consuming
+B and C waits for both.
+
+Measure admission to claim, dispatch to start, work to finish and time to
+publication separately. Never infer a physical time from these stamps.
+The application can associate a model timestamp with each retained frame.
+A failed frame has a terminal stamp, including its drain, and no sequence
+commit. Unreached stages remain zero. Reading or clearing while a ticket
+is outstanding fails. The normal reset keeps the graph trace for diagnosis.
+Clearing it has no scientific effect. Excess frames increment a saturating
+loss counter. Export and allocation of snapshots happen after execution.
+
+The [simulation profile](src/simulations/execution.jl) counts actual
+successful actions even when the retained prefix overflows. A failed
+boundary can have completed earlier actions. Its last published time
+stays unchanged and rates are unavailable. The event trace distinguishes
+the action hook and boundary work, including the precise location reported
+by a failing optical branch. Simulation reset clears this run's profile.
+
+### 5.9c — Measure placement inputs
+
+The [finite example](examples/integrations/multirate/profile.jl) records
+the activation count of each prepared graph, its device and logical
+external payload, host preparation and submission, completion waits,
+Julia storage, process high-water mark and the known WFS transfer. The
+[AMDGPU extension](ext/AdaptiveOpticsSimAMDGPUExt.jl) prepares two timed
+HIP events per traced graph and reuses them on the prepared stream.
+Read elapsed time only after the normal synchronization succeeds. The
+span includes device work between markers, including stream stalls.
+It excludes later status checks. A grouped execution joins its lanes
+before the second marker. Grouped and captured execution report the
+whole frame. No extra device wait or per-kernel instrumentation is added.
+
+Sum logical bytes over successful retained frames separately from copies.
+Direct data links have zero copy cost in the current binding. Delayed
+state copies count once per completed frame. Explicit graph input copies
+count submitted bytes over the full collection interval, even on overflow.
+Copies hidden inside owners, traffic due to status and validation,
+bandwidth and a device-to-device transfer model remain unmeasured.
+
+### REVOLT protocol
+
+The source checkout was `~/workspaces/codex/AdaptiveOpticsSim.jl`, branch
+`main`. The initial pull merged `0499868e` with `35df718e` at `4fbeac85`.
+That merge is the 5.8 control in a detached worktree. The 5.9 measurement
+adds the source in this commit. The same two unrelated result directories
+from the [5.8 protocol](#reproduction-and-controls) were already untracked.
+The read-only instrument checkout remained at `83c846f` with local edits.
+Both cases checked pinned declarations and ordered calibration bytes.
+The application manifests matched byte for byte.
+
+Use the [application workload](examples/integrations/multirate/README.md#building-and-measuring-the-application)
+and [trace switch](examples/integrations/multirate/README.md#tracing-a-verified-revolt-loop).
+The Ryzen 7 6800H, Linux 6.12.117, powersave governor, affinity 2,4,6,8,
+four Julia workers, one GC thread, native FFTW, single-threaded BLAS and
+OpenMP match the preceding protocol. Julia 1.13.5, AOS 0.4.25,
+FilterGraphs 0.12.1, FilterGraphAlgorithms 0.14.1, PipeWireAORTC 0.10.1
+and FFTW.jl 1.10.0. Julia LTS 1.10.14 is excluded by project compatibility.
+One measurement process ran at a time. Precompile the application before
+the timed launches. Use 192 MiB for the private reference, a 2,000-frame
+search horizon and 200 exposures per trajectory. Each exposure simulates
+2 ms. The outer frame timer covers optical propagation, scheduled RTC,
+command checks, feedback and snapshots. The graph trace covers the plant. Both 5.9 modes collect the cold
+CPU decision evidence, including when frame tracing is disabled.
+The wall timer also includes plan loading, fresh setup, verification and
+any trace reduction. CSV writes are outside that timer.
+
+Start each release with a completely empty application directory. Trial 0
+includes generation of the independent serial reference and the actual
+search. Reconstruct the plant and controller for the second call. These
+are single observations, separate from the repeated reader sample.
+
+| Instrument | Version | Serial reference s | Selection s | First verified result s | Second call s | Graph / FFTW / BLAS |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| Classic | 5.8 | 5.032 | 7.483 | 20.909 | 3.915 | 1 / 4 / 1 |
+| Classic | 5.9 | 5.103 | 7.728 | 21.544 | 4.039 | 1 / 1 / 1 |
+| Copper | 5.8 | 36.546 | 23.286 | 90.831 | 26.166 | 1 / 4 / 1 |
+| Copper | 5.9 | 36.463 | 23.818 | 92.054 | 26.349 | 1 / 4 / 1 |
+
+All four searches passed on the first attempt. Classic's 5.9 serial
+incumbent was 9.698 ms. The four-thread pilot of 9.601 ms did not predict
+enough savings to repay confirmation over the supplied horizon. The
+two-thread FFTW option passed screening but lost confirmation. For both
+instruments the two-worker estimate failed the profile screen and the
+combined team lacked a confirmed outer control. See the
+[screening decisions](benchmarks/results/platform/2026-12-24-graph-diagnostics/decisions.csv) and
+[confirmed trials](benchmarks/results/platform/2026-12-24-graph-diagnostics/search.csv).
+
+### Matched readers
+
+Separate the observed tuning decision from the cost of observing the
+scheduler. The Classic four-thread estimate missed confirmation by
+6.371 ms over the whole horizon. It projected 195.244 ms of savings
+against 201.615 ms for 21 confirmation frames. That margin is small
+enough for pilot variation to affect which teams reach confirmation.
+No scheduling threshold was changed.
+
+Use the [paired control](benchmarks/results/platform/2026-12-24-graph-diagnostics/paired.jl)
+with fresh directories. Run the ordinary writers from the application
+guide under the corresponding projects, with `p58` and `p59` below the
+experiment directory. For each `revolt-classic` and `revolt-copper`, run
+`paired.jl collect ROOT EXPERIMENT NAME` under 5.8 and
+`paired.jl verify ROOT EXPERIMENT NAME` under 5.9. ROOT is the instrument
+checkout. Keep the temporary inputs private on this host. The control
+checks the old decision and plan records, imports the two sets of FFTW
+wisdom, regenerates all 200 direct serial exposures under 5.9, requires
+the same history digest, then verifies another 200 scheduled exposures
+before recording the fixed choice. Only the matched comparison uses this
+choice. The independent 5.9 writer and its decisions stay intact.
+
+Use separate processes for 5.8, matched 5.9 and matched 5.9 with
+`REVOLT_TRACE=1`. Copy only the two verified 5.9 case directories from
+`matched` to the fresh trace directory. Check all eight input files per
+directory by checksum between launches. Alternate case order and rotate
+the three configurations. Repeat five times. Run the independently
+selected Classic team in five additional processes. The selected Copper
+team already has the matched thread counts. Shell launch to verified
+result measures a cold process with a warm filesystem. A second new
+plant in the same process after collection measures warm reuse.
+The temporary 5.8 driver also reports p99 and maximum from the same
+sorted stamp differences after the timer. Its original writer lacks
+these two fields. Keep all outliers in the sample.
+
+The [run totals](benchmarks/results/platform/2026-12-24-graph-diagnostics/runs.csv)
+and [attempts](benchmarks/results/platform/2026-12-24-graph-diagnostics/attempts.csv)
+use `writer`, `reader` and `selected` to separate these populations.
+Round 0 is a new process and round 1 reuses the verified history.
+The [trace summaries](benchmarks/results/platform/2026-12-24-graph-diagnostics/traces.csv)
+are computed after timing the frame loop. Summed node work can overlap
+on separate workers. Here it represents just one graph lane.
+
+Cold and warm columns give the median and range across five launches.
+Frame times are medians of the warm 200-frame median, nearest-rank p95 and
+p99, followed by the largest single warm frame across the five launches.
+All matched rows used one graph worker, four FFTW threads and one BLAS
+thread. The separate Classic result uses the selected serial budget.
+
+| Loop | Build | Cold s | Warm s | Median ms | p95 ms | p99 ms | Max ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Classic | 5.8 | 9.680 (9.547–9.700) | 4.019 (3.861–4.050) | 10.201 | 11.098 | 11.403 | 12.613 |
+| Classic | 5.9 | 9.798 (9.747–9.825) | 3.931 (3.919–3.942) | 10.542 | 11.153 | 11.504 | 13.180 |
+| Classic | 5.9 traced | 9.747 (9.709–9.769) | 3.933 (3.919–3.954) | 10.439 | 11.242 | 11.601 | 13.461 |
+| Copper | 5.8 | 32.299 (31.934–32.331) | 24.950 (24.522–25.030) | 114.808 | 119.609 | 121.010 | 140.631 |
+| Copper | 5.9 | 32.712 (32.226–32.926) | 24.829 (24.556–25.302) | 113.196 | 117.533 | 119.691 | 142.193 |
+| Copper | 5.9 traced | 33.193 (32.999–33.331) | 24.973 (24.569–25.578) | 113.969 | 119.405 | 123.004 | 136.593 |
+
+Classic with the independent serial decision took 9.869 s cold and
+4.004 s warm. Its warm median and p95 were 10.586 and 10.914 ms.
+The selected team has a slightly higher median and lower p95 than the
+fixed four-thread team in these runs. Retain both observations. The
+open-loop tuner does not optimize the whole controller and verification
+interval.
+
+| Loop | Matched 5.9 vs 5.8 median / p95 | Trace vs matched 5.9 median / p95 | Cold compile s, 5.8 / 5.9 / trace | Peak RSS MiB, 5.8 / 5.9 / trace |
+| --- | ---: | ---: | ---: | ---: |
+| Classic | +3.35% / +0.50% | −0.98% / +0.80% | 0.99 / 1.08 / 1.04 | 1713 / 1732 / 1741 |
+| Copper | −1.40% / −1.74% | +0.68% / +1.59% | 2.35 / 2.54 / 3.02 | 1942 / 1981 / 1992 |
+
+Each traced trajectory retained 200 frames and 1,000 CPU node slots in
+78,464 Julia bytes of timing storage. Classic had 237,363,200 logical
+edge bytes and Copper 556,236,800. Neither graph committed delayed-edge
+copies. These counters exclude snapshots and all controller-side data
+movement. Median total node work was 1.984 s and 22.844 s respectively.
+The measured queue intervals include immediate admission on a serial
+stream. Do not interpret them as proof of worker contention. Single-lane
+REVOLT runs cannot establish a benefit from adding graph workers.
+
+### Multi-rate resource observations
+
+The [profile driver](examples/integrations/multirate/profile.jl) used the
+default 8 × 8 pupil and 4 × 4 WFS, single-threaded FFTW and BLAS and seed
+17. Run each target in a separate process, warm up once, collect, then
+time a newly constructed trajectory through 10 ms. These are single
+accounting samples. The two local path environments load this checkout
+despite old AOS version metadata in their existing manifests. Proper
+0.4.9 and AdaptiveOpticsCalibration 0.18.9 were used. The device was a
+Radeon 680M, gfx1030, HIP device 1, AMDGPU.jl 2.13.1 with scalar indexing
+disabled.
+
+| Path | Setup ms | Run ms | Julia bytes during run | Retained Julia bytes | Host submission ms | Completion wait ms | HIP span ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU native | 2.471 | 0.289 | 0 | 175,185 | 0.180 | 0.005 | — |
+| CPU Proper | 2.858 | 0.383 | 1,728 | 176,327 | 0.299 | 0.005 | — |
+| AMDGPU native | 33.266 | 10.652 | 11,552 | 123,660 | 3.646 | 2.735 | 4.175 |
+
+The [per-graph sample](benchmarks/results/platform/2026-12-24-graph-diagnostics/graphs.csv)
+records 40 atmosphere steps, 20 mirror applications including the initial
+command, 59 pupil updates, 59 evaluations of each optical path, 20 WFS
+frames and one science frame. The 19 adopted commands cause additional
+optical refreshes between atmosphere samples. For example, the proposed
+cost of moving the science input must use 59 fields, even though the
+camera reads once. The actual device fixture stages 20 × 64 B of detector
+pixels to the host. The RTC remains on the CPU. No graph placement changed.
+
+The [resource sample](benchmarks/results/platform/2026-12-24-graph-diagnostics/resources.csv)
+reports peak RSS in bytes and 59,380 B peak used by the HIP memory pool.
+These peaks include warmup. Other pools, driver memory, native FFT
+workspaces and the controller are outside the HIP pool metric. Host
+submission includes CPU computation. Device spans can overlap host
+intervals. Adding them would double count work. Use measured transfers
+and synchronized trials to evaluate any proposed cut.
+
+### Phase 5.9 review
+
+- **MR-52 · evidence corrected.** Source review found that a deferred
+  OPD sum could be counted as a small wrapper. The admitted shape and
+  precision now determine logical payload. Tests cover Float32 and
+  Float64. Grouped host execution now returns only supported frame
+  stamps. Three existing private benchmark constructors now carry the
+  graph's connection metadata. Those historical experiments were not
+  rerun.
+- **MR-53 · allocation corrected.** The level scheduler initially boxed
+  its trace wrapper at two handoffs and allocated 96 B on the five-node
+  test. Passing a prepared job by reference reduced the same check to
+  zero. The native fixture and warmed Proper interval both allocate zero.
+  Proper's 1,728 B of first-use storage after reset matched its untraced
+  control. The standalone profiler uses a typed function boundary after
+  an initial measurement included 16 B at the call site.
+- **MR-54 · recovery passed.** The independent review and gated tests
+  checked producer publication, joins and drain ordering. Rejected budgets
+  remain distinct from the verified choice. Invalid candidates keep the
+  original validation errors. The cache test rejected an altered final
+  Classic exposure, retained the attempt and recovered on fresh state.
+  Injecting a HIP completion error and a failed reset left the simulation
+  stopped. The failed frame had no elapsed-device claim. A successful
+  reset then reproduced the reference.
+- **MR-55 · scientific and storage gates passed.** All 70 reader
+  trajectories (14,000 exposures) hit their decision and required no
+  regenerated serial exposures or retries. Every instrument retained a
+  single digest across both versions. Each cold reader checked 800
+  product fingerprints. Warm verification compared the four complete
+  arrays per exposure. Retained histories were 96,074,440 and
+  186,424,040 B. All warm loops reported 44,800 B and zero GC time.
+  All 32 input files across the four directories retained their checksums.
+- **MR-56 · latency gates passed at the specified aggregation.** Classic's
+  largest individual matched median increase was 5.45% in trial 5,
+  despite identical budgets and no frame-loop GC. The cause remains
+  unresolved. All aggregate increases fell below 5%. The largest
+  individual increase with tracing was 4.93% for Copper p95, below the
+  10% target. Median cold startup rose by 0.118 s on Classic and 0.413 s
+  on Copper with tracing off. Warm byte comparison also rose from 31.4
+  to 37.5 ms and 63.1 to 86.0 ms respectively. These are small samples
+  on an unpaced host. Treat small gains and regressions as observations
+  and retain the existing defaults.
+
+- **MR-57 · nested optical execution corrected.** Instrumenting each
+  nested owner changed its concrete configuration. The ranked test
+  rejected the disposable profile factory. Collecting both jobs at the
+  enclosing rate graph keeps the child types unchanged, preserves
+  activation counts and avoids duplicate timing. The same test passed
+  after the correction, together with a tuned budget and reset.
+
+### Verification and decision
+
+On Julia 1.13.5 with four default threads and one GC thread, run the
+following from the project root. Use a test environment with the package
+and its test extras for the first three checks. The two integration
+projects use the local AOS path.
+
+```bash
+julia --startup-file=no --project="$test_env" --threads=4,0 --gcthreads=1 test/runtests.jl quality algorithm-graphs
+julia --startup-file=no --project="$test_env" --threads=4,0 --gcthreads=1 test/runtests.jl graph-input-copy
+julia --startup-file=no --project="$test_env" --threads=4,0 --gcthreads=1 -e 'using AdaptiveOpticsSim, Test; include("test/reviewed_supported_api.jl"); include("test/ci/test_impact_planner.jl")'
+p=examples/integrations/multirate
+julia --startup-file=no --project="$p" --threads=4,0 --gcthreads=1 "$p/runtests.jl"
+julia --startup-file=no --project="$p" --threads=4,0 --gcthreads=1 "$p/branches.jl" --native
+julia --startup-file=no --project="$p/amdgpu" --threads=4,0 --gcthreads=1 "$p/amdgpu/runtests.jl"
+julia --startup-file=no --project="$p/amdgpu" --threads=4,0 --gcthreads=1 "$p/amdgpu/recovery.jl"
+julia --startup-file=no --project="$p/instruments" --threads=4,0 --gcthreads=1 "$p/instruments/test_reference_cache.jl" ../adaptive-optics-simulations
+```
+
+These selectors passed, including 161 graph diagnostic checks, 275
+optical branch checks, 604 isolated device recovery checks and 116
+reference and cache checks. An independent JSON reader verified 236
+complete events exported using JSON.jl 1.14.0 from 59 two-branch
+evaluations. DOT text was checked directly. GUI rendering and import
+into Perfetto were not exercised.
+
+**Decision.** The local CPU milestone meets gate A. The additional
+HIP measurements and recovery checks support the synchronous paths
+exercised on this host. Gate B still requires CUDA on rtc and separate
+overlap qualification. Gate C needs explicit alternative placements,
+measured cut costs and held-out validation of predicted ordering.
+The two REVOLT cases validate software controllers with private arrays.
+They establish neither hardware timing nor multi-device scaling.

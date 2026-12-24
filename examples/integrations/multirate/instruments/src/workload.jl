@@ -17,7 +17,8 @@ function compile_case(root, name, digest, directory)
     core._write_cpu_record(path, candidates, (; budget=only(candidates), costs=()))
     session = ReplaySession(8 * 1024^2)
     for verifier in (:sha256, :bytes)
-        verified = replay!(session, root, name, directory; n, candidates, max_cores=1)
+        log = diagnostics(n; trace=verifier === :bytes)
+        verified = replay!(session, log, root, name, directory; n, candidates, max_cores=1)
         @assert verified.result.source === :hit && verified.verifier === verifier
         @assert iszero(verified.serial_frames)
     end

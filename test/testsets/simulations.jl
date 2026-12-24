@@ -34,6 +34,36 @@ op(name, p, start=0; kwargs...) = SimulationOperation(name, :finish, clock(p, st
 prepare(ops; stop=32, limits=ScheduleLimits()) =
     prepare_simulation(Recorder(), ops; horizon=ModelTimestamp(stop), limits)
 
+@testset "Measured activations, boundary ordering and overflow" begin
+    operations = (op(:fast, 2, 2), op(:slow, 4, 4))
+    horizon = ModelTimestamp(8)
+    prepare_trace(n) = prepare_simulation(Recorder(), operations; horizon, trace_events=n)
+    @test_throws ArgumentError prepare_trace(-1)
+    for capacity in (0, 4, 11)
+        sim = prepare_trace(capacity)
+        run_until!(sim, horizon)
+        p = Simulations.simulation_profile(sim)
+        @test map(o -> o.count, p.operations) == [4, 2]
+        @test map(o -> o.hz, p.operations) == [5e8, 2.5e8]
+        @test length(p.events) == capacity
+        @test p.dropped == (capacity == 4 ? 7 : 0)
+        @test all(e -> !e.failed && e.start <= e.finish, p.events)
+        if capacity == 11
+            @test map(e -> e.location.operation, p.events[end-2:end]) ==
+                [:fast, :slow, :finish_boundary]
+        end
+        reset_simulation!(sim)
+        @test isempty(Simulations.simulation_profile(sim).events)
+    end
+    sim = prepare_trace(12)
+    sim.owner.fail = :slow
+    @test_throws SimulationError run_until!(sim, horizon)
+    p = Simulations.simulation_profile(sim)
+    @test last(p.events).failed && last(p.events).location == simulation_failure(sim)
+    @test map(o -> o.count, p.operations) == [2, 0]
+    @test all(o -> isnothing(o.hz), p.operations)
+end
+
 @testset "Merged model time and independent operation ordinals" begin
     # Compare all actions, including inactive offsets in early cycles, against
     # direct enumeration. A small entry limit forces the same finite trajectory.

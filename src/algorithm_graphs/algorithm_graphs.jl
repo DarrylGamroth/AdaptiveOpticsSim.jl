@@ -16,6 +16,8 @@ import .GraphCore:
     StreamGraphExecution, GroupedStreamGraphExecution, CapturedGraphExecution,
     ThreadedGraphExecution, ThreadedNodeError,
     profile_graph_costs, graph_node_cost_key,
+    GraphCPUDiagnostics, graph_execution_report, graph_trace, reset_graph_trace!,
+    graph_timeline, write_graph_dot,
     GraphCPUBudget, tune_graph_cpu, with_graph_budget, replay_graph_cpu!,
     algorithm_node, algorithm_graph, graph_input, graph_output, link, delayed_link,
     sparse_parameter, graph_input_contract, graph_output_contract,

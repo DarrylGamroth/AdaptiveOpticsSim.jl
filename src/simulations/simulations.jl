@@ -18,7 +18,7 @@ export SimulationOperation, ScheduleLimits, prepare_simulation, next_event_time,
     schedule_summary, SimulationError
 public PreparedSimulation, SimulationEvent, SimulationFailure
 public execute_event!, finish_boundary!, reset_simulation_state!
-public simulation_workers
+public simulation_workers, simulation_profile
 
 include("calendar.jl")
 include("execution.jl")

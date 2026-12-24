@@ -61,30 +61,66 @@ Cold reconstruction is permitted. Throw on failure to keep the run stopped.
 """
 function reset_simulation_state! end
 
+struct _EventTiming
+    location::SimulationFailure
+    start::UInt64
+    finish::UInt64
+    failed::Bool
+end
+
+mutable struct _EventTrace
+    const entries::FixedSizeVectorDefault{_EventTiming}
+    used::Int
+    dropped::Int
+end
+
+function _event_trace(capacity)
+    iszero(capacity) && return nothing
+    dummy = SimulationFailure(ModelTimestamp(0), :boundary, :finish_boundary, 0, 0)
+    entries = FixedSizeVectorDefault(fill(_EventTiming(dummy, 0, 0, false), capacity))
+    return _EventTrace(entries, 0, 0)
+end
+
+_event_start(::Nothing) = nothing
+_event_start(::_EventTrace) = time_ns()
+_record_event!(::Nothing, location, start, failed) = nothing
+function _record_event!(trace, location, start, failed)
+    if trace.used == length(trace.entries)
+        trace.dropped += trace.dropped < typemax(Int)
+    else
+        trace.used += 1
+        trace.entries[trace.used] = _EventTiming(location, start, time_ns(), failed)
+    end
+    return nothing
+end
+
 """One caller's serial trajectory. The bound scientific state is available as `sim.owner`."""
-mutable struct PreparedSimulation{Owner,Boundaries,Drivers}
+mutable struct PreparedSimulation{Owner,Boundaries,Drivers,Trace}
     const owner::Owner
     const calendar::_Calendar
     const boundaries::Boundaries
     const drivers::Drivers
     const cursor::_Cursor
+    const trace::Trace
     failure::Union{Nothing,SimulationFailure}
     busy::Bool
 end
 
 """
-    prepare_simulation(owner, operations; horizon, limits=ScheduleLimits())
+    prepare_simulation(owner, operations; horizon, limits=ScheduleLimits(), trace_events=0)
 
 Bind one initialized owner and a tuple of operations through an inclusive
 `ModelTimestamp` horizon. Seal a bounded repeating calendar when possible,
 otherwise seal finite boundaries. Captured streams are copied into private
 drivers. The caller owns physical input validation and exclusive access.
+Set a positive trace capacity for [`simulation_profile`](@ref), including boundary hooks.
 """
 function prepare_simulation(owner, operations::Tuple; horizon::ModelTimestamp,
-        limits::ScheduleLimits=ScheduleLimits())
+        limits::ScheduleLimits=ScheduleLimits(), trace_events::Int=0)
+    trace_events >= 0 || throw(ArgumentError("negative event trace capacity"))
     calendar, boundaries, drivers = _prepare_schedule(operations, horizon, limits)
     return PreparedSimulation(owner, calendar, boundaries, drivers,
-        _Cursor(calendar), nothing, false)
+        _Cursor(calendar), _event_trace(trace_events), nothing, false)
 end
 
 """Inspect the schedule payload, excluding object headers, owner storage and cold builders."""
@@ -92,6 +128,32 @@ function schedule_summary(sim::PreparedSimulation)
     c = sim.calendar
     return (; operations=length(c.operations), entries=length(c.entries),
         cycle_ns=c.cycle_ns, horizon=c.horizon, payload_bytes=c.payload_bytes)
+end
+
+"""
+    simulation_profile(sim)
+
+Inspect successful activations per operation and the optional bounded event
+trace since reset. Counts include completed actions on a partially failed
+boundary. Rates divide the actual count (including due origin actions) by
+published model seconds and are absent before positive time or after failure.
+Each timed entry has a model location and monotonic host start
+and finish in ns. Overflow drops observations only. A boundary entry times
+the finish hook and calendar advance. Read the profile only between steps.
+"""
+function simulation_profile(sim::PreparedSimulation)
+    sim.busy && throw(ArgumentError("simulation is executing"))
+    t = sim.trace
+    events = isnothing(t) ? _EventTiming[] : [t.entries[i] for i in 1:t.used]
+    elapsed = model_nanoseconds(something(simulation_time(sim), ModelTimestamp(0)))
+    operations = map(eachindex(sim.calendar.operations)) do i
+        op = sim.calendar.operations[i]
+        count = sim.cursor.occurrences[i]
+        hz = iszero(elapsed) || !isnothing(sim.failure) ? nothing : 1e9 * count / elapsed
+        return (; op.name, op.phase, count, hz)
+    end
+    return (; operations, events, time=simulation_time(sim), horizon=sim.calendar.horizon,
+        dropped=isnothing(t) ? 0 : t.dropped, capacity=isnothing(t) ? 0 : length(t.entries))
 end
 
 """Return the failing location until a successful reset, or `nothing`."""
@@ -163,6 +225,7 @@ function step_event!(sim::PreparedSimulation)
     offset = model_nanoseconds(stamp) - cursor.base_ns
     location = SimulationFailure(stamp, :boundary, :finish_boundary, 0, 0)
     sim.busy = true
+    start = _event_start(sim.trace)
     try
         isempty(calendar.dependencies) || _mark_due!(cursor, calendar, offset, model_nanoseconds(stamp))
         while true
@@ -173,18 +236,24 @@ function step_event!(sim::PreparedSimulation)
             final && op.phase === :start && continue
             ordinal = cursor.occurrences[i] + UInt64(1)
             location = SimulationFailure(stamp, op.phase, op.name, i, ordinal)
+            start = _event_start(sim.trace)
             _dispatch!(sim.owner, location, sim.drivers, i)
+            _record_event!(sim.trace, location, start, false)
             cursor.occurrences[i] = ordinal
         end
         location = SimulationFailure(stamp, :boundary, :finish_boundary, 0, 0)
+        start = _event_start(sim.trace)
         finish_boundary!(sim.owner, stamp, final)
         final || _advance!(cursor, calendar, sim.boundaries)
+        _record_event!(sim.trace, location, start, false)
         cursor.completed = stamp
     catch cause
         if _boundary_failure(cause, location)
+            _record_event!(sim.trace, cause.failure, start, true)
             sim.failure = cause.failure
             rethrow()
         end
+        _record_event!(sim.trace, location, start, true)
         sim.failure = location
         throw(SimulationError(location, cause))
     finally
@@ -282,6 +351,9 @@ function reset_simulation!(sim::PreparedSimulation)
         cursor.completed = nothing
         fill!(cursor.occurrences, 0)
         fill!(cursor.due, false)
+        if !isnothing(sim.trace)
+            sim.trace.used = sim.trace.dropped = 0
+        end
         sim.failure = nothing
     catch cause
         location = SimulationFailure(something(simulation_time(sim), ModelTimestamp(0)),

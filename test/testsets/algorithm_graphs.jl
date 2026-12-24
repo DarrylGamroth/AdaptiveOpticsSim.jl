@@ -899,6 +899,12 @@ Backends._wait_prepared_device_execution_event!(event::Int, lane::GraphTestStrea
 
     @test graph_execution_policy(graph) === execution
     @test captured_graph_node_count(graph) == 0
+    grouped = prepare_algorithm_graph(definition; execution, trace_frames=2)
+    @test warmed_async_graph_step_allocation_bytes(grouped) == 0
+    @test all(f -> isempty(f.nodes), AOG.graph_trace(grouped).frames)
+    grouped_report = AOG.graph_execution_report(grouped)
+    @test grouped_report.lanes == 2
+    @test grouped_report.groups == ((:source_a, :source_b), (:add_a, :add_b), (:sum,))
     @test length(graph.execution.contexts) == 2
     @test graph.execution.contexts isa FixedSizeVector
     @test graph.execution.events isa FixedSizeVector
@@ -3606,6 +3612,7 @@ end
         role === :graph_frame && (graph = AOG.PreparedAlgorithmGraph(
             graph.name, graph.target, graph.context, graph.nodes, graph.execution,
             graph.delayed_links, graph.inputs, (frame=graph_frame,), graph.state,
+            graph.connections, graph.trace,
         ))
         buffers = (dm=Float32[8, 9], tiptilt=Float32[10, 11], offload=Float32[12, 13])
         frame_buffer = Float32[14, 15]

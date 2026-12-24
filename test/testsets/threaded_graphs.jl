@@ -3,7 +3,8 @@ module ThreadedGraphTests
 using Test
 using AdaptiveOpticsSim.AlgorithmGraphs
 using AdaptiveOpticsSim.AlgorithmGraphs: prepared_graph_node, GraphCPUBudget,
-    tune_graph_cpu, with_graph_budget, replay_graph_cpu!
+    tune_graph_cpu, with_graph_budget, replay_graph_cpu!, GraphCPUDiagnostics,
+    graph_execution_report, graph_trace, graph_timeline, reset_graph_trace!, write_graph_dot
 import AdaptiveOpticsSim.Backends
 import FFTW
 using LinearAlgebra: BLAS
@@ -85,7 +86,8 @@ function check_release(scheduling, reverse_order)
         links=(link(:a => :y, :c => :x), link(:c => :y, :sum => :left),
             link(:b => :y, :sum => :right)),
         outputs=(graph_output(:result, :sum => :y),))
-    graph = prepare_algorithm_graph(definition; execution=ThreadedGraphExecution(2; scheduling))
+    graph = prepare_algorithm_graph(definition; execution=ThreadedGraphExecution(2; scheduling),
+        trace_frames=reverse_order ? 1 : 0)
     a, b, c = map(name -> prepared_graph_node(graph, name), (:a, :b, :c))
     a.entered = Channel{Nothing}(1)
     b.entered = Channel{Nothing}(1)
@@ -108,6 +110,16 @@ function check_release(scheduling, reverse_order)
     @test_throws AlgorithmGraphError reset_graph!(graph)
     wait_graph_step!(ticket)
     @test graph_output(graph, :result) == [15]
+    if reverse_order
+        nodes = Dict(n.name => n for n in only(graph_trace(graph).frames).nodes)
+        @test nodes[:a].published <= nodes[:c].ready
+        @test max(nodes[:c].published, nodes[:b].published) <= nodes[:sum].ready
+        if scheduling === :ready
+            @test nodes[:c].started <= nodes[:b].finished
+        else
+            @test nodes[:b].published <= nodes[:c].ready
+        end
+    end
     @test (a.invocations, b.invocations, c.invocations) == (1, 1, 1)
     reset_graph!(graph)
     step_graph!(graph)
@@ -137,6 +149,10 @@ function check_fanout(workers; scheduling=:ready)
     if scheduling === :ranked
         cost = profile.node_ns
         ranks = first(graph.execution.schedule).schedule.queue.ranks
+        report = graph_execution_report(graph)
+        @test report.rank_unit === :ns && report.node_ns == cost
+        @test values(report.ranks) == Tuple(ranks)
+        @test length(report.edges) == 7
         @test ranks[1] == cost.root + max(cost.a + cost.double + cost.sum,
             cost.b + cost.sum, cost.c)
     end
@@ -262,6 +278,70 @@ function fixture()
         links=(link(:a => :y, :c => :x),),
         delayed_links=(delayed_link(:d => :y, :previous => :x, [3]),),
         outputs=(graph_output(:sum, :c => :y), graph_output(:prior, :previous => :y)))
+end
+
+function check_trace(execution)
+    graph = prepare_algorithm_graph(fixture(); execution, trace_frames=2)
+    report = graph_execution_report(graph)
+    if report.rank_unit === :nodes
+        @test report.critical_path == (:a, :c)
+    end
+    @test report.depth.previous == 1 && report.depth.c == 2
+    @test report.parallelism_bound == 4 && report.retained_bytes > 0
+    @test report.lanes == (isnothing(execution) ? 1 : 2)
+    @test report.capture.a === false
+    @test map(e -> e.copied_bytes, report.edges) == (0, sizeof(Int))
+    @test occursin("dashed", sprint(write_graph_dot, report))
+    AlgorithmGraphs.copyto_graph_input!(graph, :a, [10])
+    ticket = step_graph_async!(graph)
+    @test_throws ArgumentError graph_execution_report(graph)
+    @test_throws ArgumentError graph_trace(graph)
+    @test_throws ArgumentError reset_graph_trace!(graph)
+    wait_graph_step!(ticket)
+    @test graph.outputs == (sum=[12], prior=[4])
+    @test (@allocated step_graph!(graph)) == 0
+    @test graph.outputs == (sum=[12], prior=[12])
+    step_graph!(graph)
+    @test_throws DimensionMismatch graph_trace(graph; model_ns=[1])
+    t = graph_trace(graph; model_ns=(10, 20))
+    @test t.input_copies == 1 && t.input_bytes == sizeof(Int)
+    @test t.completed == 2 && t.dropped == 1 && t.frames[2].model_ns == 20
+    @test t.edges[2].committed_copy_bytes == 2sizeof(Int)
+    @test length(graph_timeline(t).traceEvents) == 14
+    for f in t.frames
+        @test f.start <= f.submitted <= f.wait <= f.synchronized <= f.terminal
+        @test !f.failed && isnothing(f.device_ns)
+        for n in f.nodes
+            @test f.start <= n.ready <= n.claimed <= n.started <= n.finished <=
+                n.published <= f.submitted
+        end
+    end
+    reset_graph_trace!(graph)
+    @test graph_step_sequence(graph) == 3
+    @test isempty(graph_trace(graph).frames) && t.frames[1].submission == 1
+    prepared_graph_node(graph, :a).fail = true
+    error_type = isnothing(execution) ? ErrorException : AlgorithmGraphs.ThreadedNodeError
+    @test_throws error_type step_graph!(graph)
+    failed = only(graph_trace(graph).frames)
+    @test failed.failed && iszero(failed.submitted)
+    @test only(n for n in failed.nodes if n.name === :a).failed
+    @test iszero(only(n for n in failed.nodes if n.name === :c).ready)
+    reset_graph!(graph)
+    step_graph!(graph)
+    @test graph.outputs == (sum=[12], prior=[4])
+    @test graph_trace(graph).completed == 1
+end
+
+@testset "Bounded graph traces and reports" begin
+    @test_throws ArgumentError prepare_algorithm_graph(fixture(); trace_frames=-1)
+    @test_throws ArgumentError graph_trace(prepare_algorithm_graph(fixture()))
+    check_trace(nothing)
+    if Backends._cpu_worker_limit(2) == 2
+        check_trace(ThreadedGraphExecution())
+        check_trace(ThreadedGraphExecution(2; scheduling=:ready))
+        profile = AlgorithmGraphs.profile_graph_costs(fixture, fixture(); workers=2)
+        check_trace(ThreadedGraphExecution(2; scheduling=:ranked, profile))
+    end
 end
 
 @testset "CPU graph admission and fixed dependency levels" begin
@@ -599,12 +679,19 @@ end
         @test map(m -> m.budget, choice.measurements) == candidates
         @test all(m -> m.median_ns <= m.p95_ns && 0 < m.graph_bytes <= bytes,
             choice.measurements)
+        diagnostics = GraphCPUDiagnostics()
         function staged(frames)
             empty!(seen)
-            return search(reverse(candidates); max_cores=4, expected_frames=frames,
+            return search(reverse(candidates); diagnostics, max_cores=4, expected_frames=frames,
                 verify=(g, b) -> (push!(seen, b); correct_frame(g, b)))
         end
         @test staged(1).budget == serial
+        @test diagnostics.selected == serial && diagnostics.expected_frames == 1
+        @test diagnostics.max_cores == 4 && diagnostics.max_graph_bytes == bytes
+        reasons = Dict(row.budget => row.reason for row in diagnostics.decisions)
+        @test reasons[serial] === :selected
+        @test reasons[inner] === reasons[outer] === :horizon
+        @test reasons[mixed] === :missing_control
         @test seen == fill(serial, 26)
         screened = staged(1000)
         confirmed = map(m -> m.budget, screened.measurements)
@@ -618,15 +705,18 @@ end
 
         # Force a pilot rejection, a profile rejection and a complete
         # confirmation independently of the timing order on this host.
+        decision(b) = only(filter(d -> d.budget == b, diagnostics.decisions))
         function probe(b, best)
             empty!(seen)
             check(g, budget) = (push!(seen, budget); correct_frame(g, budget))
             return core._probe_budget(fixture, check, fixture(), b, bytes, 5, 21,
-                (; best, frames=1000))
+                (; best, frames=1000), decision(b))
         end
         @test isnothing(probe(inner, zero(UInt64)))
+        @test decision(inner).reason === :pilot && decision(inner).pilot_ns > 0
         @test seen == fill(inner, 5)
         @test isnothing(probe(outer, zero(UInt64)))
+        @test decision(outer).reason === :profile && decision(outer).profile_ns > 0
         @test isempty(seen)
         @test probe(outer, typemax(UInt64)).result.budget == outer
         @test seen == fill(outer, 26)
@@ -659,12 +749,24 @@ end
             cache_dir=directory, max_cores=1, max_graph_bytes=2^24)
         run!(f=replay!; kw...) = replay_graph_cpu!(f, fixture, fixture(), (serial,);
             options..., kw...)
-        first_run = run!()
+        diagnostics = GraphCPUDiagnostics()
+        @test_throws ArgumentError replay_graph_cpu!(replay!, fixture, fixture(), (1,);
+            options..., diagnostics)
+        first_run = run!(; diagnostics)
+        @test diagnostics.cache === :no_matching_key && diagnostics.selected == serial
         @test !first_run.cache_hit && isnothing(first_run.rejected)
         @test first_run.budget == serial && length(first_run.measurements) == 1
         path = only(readdir(directory; join=true))
         record = read(path, String)
-        hit = run!(; prepare_verify=() -> error("hit started a search"))
+        hit = run!(; diagnostics, trace_frames=30,
+                prepare_verify=() -> error("hit started a search")) do graph, budget
+            valid = replay!(graph, budget)
+            @test graph_trace(graph).completed == 30
+            @test graph_execution_report(graph).budget == budget
+            valid
+        end
+        @test diagnostics.cache === :hit && diagnostics.key == basename(path)
+        @test only(diagnostics.decisions).reason === :cached
         @test hit.cache_hit && isempty(hit.measurements) && hit.budget == serial
         @test seen[] == 1
         @test_throws ArgumentError run!(; frames=0)
@@ -690,7 +792,8 @@ end
         @test !longer.cache_hit
         for corrupt in ("", "1\tbad\n", "2\tbad\n", repeat("1", 8192), record * "!")
             write(path, corrupt)
-            @test !run!().cache_hit
+            @test !run!(; diagnostics).cache_hit
+            @test diagnostics.cache === :invalid_record
             @test read(path, String) == record
         end
         reject(g, b) = (replay!(g, b); false)
@@ -732,8 +835,9 @@ end
                 budget == outer && (graph.outputs.sum[1] += 1)
                 return correct_frame(graph, budget)
             end
+            diagnostics = GraphCPUDiagnostics()
             cached!() = replay_graph_cpu!(accept_serial!, fixture, fixture(), candidates;
-                controls..., prepare_verify=() -> error("unexpected search"),
+                controls..., diagnostics, prepare_verify=() -> error("unexpected search"),
                 workload_key="loop", cache_dir=directory)
             counts() = (FFTW.get_num_threads(), BLAS.get_num_threads())
             before = counts()
@@ -741,6 +845,7 @@ end
             @test calls == [outer, serial]
             @test fallback.cache_hit && fallback.rejected == outer
             @test fallback.budget == serial
+            @test diagnostics.selected == serial && diagnostics.rejected == outer
             @test counts() == before
             @test isnothing(cached!().rejected)
             @test calls == [outer, serial, serial]

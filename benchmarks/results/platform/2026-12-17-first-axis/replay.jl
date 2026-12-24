@@ -180,7 +180,7 @@ function full_grid_graph(graph)
         typeof(graph.execution)(native, length(nodes))
     end
     return AG.GraphCore.PreparedAlgorithmGraph(graph.name, graph.target, graph.context, nodes, execution,
-        (), graph.inputs, graph.outputs, deepcopy(graph.state))
+        (), graph.inputs, graph.outputs, deepcopy(graph.state), graph.connections, nothing)
 end
 
 # Exercise more spatial structure than the small calibration bases.

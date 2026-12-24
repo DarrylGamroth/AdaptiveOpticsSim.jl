@@ -810,6 +810,8 @@ mutable struct PreparedAlgorithmGraph{
     Inputs<:NamedTuple,
     Outputs<:NamedTuple,
     State<:AlgorithmGraphState,
+    Connections<:NamedTuple,
+    Trace,
 }
     const name::Symbol
     const target::Target
@@ -820,6 +822,8 @@ mutable struct PreparedAlgorithmGraph{
     const inputs::Inputs
     const outputs::Outputs
     const state::State
+    const connections::Connections
+    const trace::Trace
 end
 
 function _resolve_graph_execution(definition, target, execution)
@@ -841,12 +845,17 @@ function _admit_graph_execution(target, execution::ThreadedGraphExecution)
     return execution
 end
 
+function _graph_payload_bytes(format::_GraphPortFormat{T}) where {T}
+    return foldl(Base.Checked.checked_mul, format.shape; init=sizeof(T))
+end
+
 function _prepare_algorithm_graph(
     definition::AlgorithmGraphDefinition,
     target::AbstractComputeDevice,
     context,
     execution,
     previous,
+    trace_frames,
 )
     admitted_nodes = _admitted_graph_nodes(definition)
     _validate_parameters!(admitted_nodes, definition.parameters, target)
@@ -911,13 +920,25 @@ function _prepare_algorithm_graph(
             false,
         )
         _synchronize_graph_execution_preparation!(execution_preparation)
+        # Port references are singletons. Do not retain the definition or
+        # caller-owned delay initializers for cold inspection.
+        delayed = map(d -> AlgorithmLink(d.source, d.destination), definition.delayed_links)
+        # A deferred sum has a logical array format but no materialized array.
+        payload = map((definition.links..., delayed...)) do link
+            _, contract = _endpoint_contract(admitted_nodes, link.source)
+            _graph_payload_bytes(contract.format)
+        end
+        required = map(n -> _requires_graph_capture(_node_type(n), target), definition.nodes)
+        capture_required = NamedTuple{keys(admitted_nodes)}(required)
+        connections = (; direct=definition.links, delayed, payload, capture_required)
+        trace = _prepare_trace(trace_frames, target, context, nodes, execution)
         prepared_execution = _prepare_graph_execution(
             execution,
             values(nodes),
             prepared_delays,
             state.delayed_values,
             context,
-            execution_preparation,
+            _attach_trace(execution_preparation, trace),
         )
         return PreparedAlgorithmGraph(
             definition.name,
@@ -929,6 +950,8 @@ function _prepare_algorithm_graph(
             prepared_inputs,
             outputs,
             state,
+            connections,
+            trace,
         )
     catch
         try
@@ -942,7 +965,8 @@ function _prepare_algorithm_graph(
 end
 
 """
-    prepare_algorithm_graph(definition; reuse=nothing, target=HostComputeDevice(), execution=nothing)
+    prepare_algorithm_graph(definition; reuse=nothing, target=HostComputeDevice(),
+        execution=nothing, trace_frames=0)
 
 Admit every node's fixed ports, validate all exact formats and connections,
 allocate required intermediate and delayed storage, then prepare every node against its
@@ -964,6 +988,9 @@ queue from direct links and runs independent nodes on a bounded Julia team.
 To apply a measured CPU budget, pass the result of [`tune_graph_cpu`](@ref)
 as `execution` inside [`with_graph_budget`](@ref) with fresh owners.
 
+Set a positive `trace_frames` to record that many submissions for [`graph_trace`](@ref).
+Tracing is disabled by default.
+
 Pass an idle prepared graph as `reuse` to share fixed resources on the same
 device when a node supports it. The device defaults to that graph's target.
 Every node gets new execution state and outputs. Inputs and parameters remain
@@ -981,7 +1008,9 @@ function prepare_algorithm_graph(
         GroupedStreamGraphExecution,
         CapturedGraphExecution,
     }=nothing,
+    trace_frames::Int=0,
 )
+    trace_frames >= 0 || throw(ArgumentError("negative frame trace capacity"))
     if !isnothing(reuse)
         target == reuse.target || throw(AlgorithmGraphError("graph reuse requires the same device"))
         (reuse.state.pending || reuse.state.failed) &&
@@ -1000,6 +1029,7 @@ function prepare_algorithm_graph(
                 context,
                 policy,
                 isnothing(reuse) ? (;) : reuse.nodes,
+                trace_frames,
             )
             return _check_graph_allocation(graph, allocation)
         finally

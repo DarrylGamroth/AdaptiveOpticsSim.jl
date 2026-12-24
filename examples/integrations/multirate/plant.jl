@@ -25,7 +25,7 @@ function host_frame!(staging, frame)
 end
 
 function prepare_atmosphere(t, seed, target=Backends.HostComputeDevice(),
-        resolution=DEFAULT_RESOLUTION)
+        resolution=DEFAULT_RESOLUTION; trace_frames=0)
     node = multilayer_atmosphere_opd_node(:air; resolution,
         telescope_diameter_m=DIAMETER, r0=2.0, reference_wavelength_m=500e-9,
         L0=30.0, fractional_cn2=(0.7, 0.3), wind_speed=(5.0, 9.0),
@@ -34,10 +34,10 @@ function prepare_atmosphere(t, seed, target=Backends.HostComputeDevice(),
         atmosphere_step=model_duration_seconds(schedule_period(t.source)),
         rng_seed=seed, atmosphere_opd_schema=OPD_SCHEMA)
     return prepare_algorithm_graph(algorithm_graph((node,);
-        outputs=(graph_output(:opd, :air => :atmosphere_opd),)); target)
+        outputs=(graph_output(:opd, :air => :atmosphere_opd),)); target, trace_frames)
 end
 
-function prepare_mirror(target, resolution)
+function prepare_mirror(target, resolution; trace_frames=0)
     # One static tilt coordinate. A command in metres gives ±command at the edges.
     tilt = Float32[(2i - resolution - 1) / (resolution - 1)
         for i in 1:resolution, j in 1:resolution]
@@ -53,20 +53,20 @@ function prepare_mirror(target, resolution)
         inputs=(graph_input(:command, :dm => :pdm_command, command),),
         parameters=(sparse_parameter(:dm => :actuator_coordinates, coordinates),
             sparse_parameter(:dm => :influence_functions, influences)),
-        outputs=(graph_output(:surface, :dm => :surface_opd),)); target)
+        outputs=(graph_output(:surface, :dm => :surface_opd),)); target, trace_frames)
 end
 
-function prepare_pupil(air, mirror, target, resolution)
+function prepare_pupil(air, mirror, target, resolution; trace_frames=0)
     node = pupil_opd_composition_node(:sum; resolution,
         uncompensated_opd_schema=OPD_SCHEMA, surface_opd_schema=OPD_SCHEMA,
         pupil_opd_schema=OPD_SCHEMA)
     return prepare_algorithm_graph(algorithm_graph((node,);
         inputs=(graph_input(:air, :sum => :uncompensated_opd, graph_output(air, Val(:opd))),
             graph_input(:mirror, :sum => :surface_opd, graph_output(mirror, Val(:surface)))),
-        outputs=(graph_output(:opd, :sum => :pupil_opd),)); target)
+        outputs=(graph_output(:opd, :sum => :pupil_opd),)); target, trace_frames)
 end
 
-function prepare_pyramid(opd)
+function prepare_pyramid(opd; trace_frames=0)
     target = compute_device(opd)
     resolution = size(opd, 1)
     node = pyramid_rate_node(:pyramid; resolution, telescope_diameter_m=DIAMETER,
@@ -75,10 +75,10 @@ function prepare_pyramid(opd)
         opd_schema=OPD_SCHEMA, photon_rate_schema=RATE_SCHEMA)
     return prepare_algorithm_graph(algorithm_graph((node,);
         inputs=(graph_input(:opd, :pyramid => :opd, opd),),
-        outputs=(graph_output(:rate, :pyramid => :photon_rate),)); target)
+        outputs=(graph_output(:rate, :pyramid => :photon_rate),)); target, trace_frames)
 end
 
-function prepare_science(pupil, ::Val{:native})
+function prepare_science(pupil, ::Val{:native}; trace_frames=0)
     target = compute_device(opd_map(pupil))
     source = Source(; band=:custom, wavelength=WAVELENGTH, photon_irradiance=IRRADIANCE,
         radiometry=PhysicalPhotonIrradianceSource(), T=Float32)
@@ -89,11 +89,11 @@ function prepare_science(pupil, ::Val{:native})
         input_schema="multirate.field.c32/1", output_schema=RATE_SCHEMA, output=IntensityMap)
     graph = prepare_algorithm_graph(algorithm_graph((node,);
         inputs=(graph_input(:field, :focus => :input, field_values(field)),),
-        outputs=(graph_output(:rate, :focus => :output),)); target)
+        outputs=(graph_output(:rate, :focus => :output),)); target, trace_frames)
     return (; graph, pupil, field, formation, rate=graph_output(graph, Val(:rate)))
 end
 
-function prepare_science(pupil, ::Val{:proper})
+function prepare_science(pupil, ::Val{:proper}; trace_frames=0)
     target = compute_device(opd_map(pupil))
     resolution = size(opd_map(pupil), 1)
     # A unit-magnification sampled entrance and an ideal lens to focus.
@@ -104,7 +104,7 @@ function prepare_science(pupil, ::Val{:proper})
     graph = prepare_algorithm_graph(algorithm_graph((node,);
         inputs=(graph_input(:opd, :focus => :pupil_opd, opd_map(pupil)),
             graph_input(:amplitude, :focus => :pupil_amplitude, pupil_amplitude(pupil))),
-        outputs=(graph_output(:intensity, :focus => :output),)); target)
+        outputs=(graph_output(:intensity, :focus => :output),)); target, trace_frames)
     rate = fill!(similar(opd_map(pupil)), 0)
     synchronize_product!(rate)
     return (; graph, pupil, field=nothing, formation=nothing, rate)
@@ -168,7 +168,7 @@ mutable struct Exposure{G,W,S}
     open::Bool
 end
 
-function prepare_exposure(rate, duration, pixel_scale)
+function prepare_exposure(rate, duration, pixel_scale; trace_frames=0)
     node = ccd_acquisition_node(:ccd; rows=size(rate, 1), columns=size(rate, 2),
         pixel_scale_arcsec=pixel_scale, wavelength_m=WAVELENGTH,
         exposure_duration_s=model_duration_seconds(duration), quantum_efficiency=1,
@@ -180,7 +180,7 @@ function prepare_exposure(rate, duration, pixel_scale)
     synchronize_product!(mean_rate)
     graph = prepare_algorithm_graph(algorithm_graph((node,);
         inputs=(graph_input(:mean, :ccd => :photon_rate, mean_rate),),
-        outputs=(graph_output(:frame, :ccd => :frame),)); target)
+        outputs=(graph_output(:frame, :ccd => :frame),)); target, trace_frames)
     return Exposure(graph, weighted, rate_status(target, rate),
         model_nanoseconds(duration), 0, 0, false)
 end
@@ -254,13 +254,13 @@ function AlgorithmGraphs.graph_node_cost_key(::Type{RateBranch}, owner)
         diameter=DIAMETER, wavelength=WAVELENGTH, irradiance=IRRADIANCE)
 end
 
-function prepare_optics(opd, path)
-    pyramid = prepare_pyramid(opd)
+function prepare_optics(opd, path; trace_frames=0)
+    pyramid = prepare_pyramid(opd; trace_frames)
     telescope = Telescope(; resolution=size(opd, 1), diameter=DIAMETER, T=Float32,
         backend=backend(opd))
     pupil = PupilFunction(telescope, opd)
     synchronize_product!(opd)
-    return pyramid, prepare_science(pupil, Val(path))
+    return pyramid, prepare_science(pupil, Val(path); trace_frames)
 end
 
 function rate_workload(resolution, path)
@@ -296,9 +296,10 @@ function tune_rate_budget(candidates; resolution, path=:native, max_cores, max_g
         max_cores, max_graph_bytes, verify)
 end
 
-function prepare_rates(pyramid, science, workers, scheduling, path, resolution, cached, budget)
+function prepare_rates(pyramid, science, workers, scheduling, path, resolution, cached, budget;
+        trace_frames=0)
     isnothing(budget) ||
-        return prepare_algorithm_graph(rate_definition(pyramid, science); execution=budget)
+        return prepare_algorithm_graph(rate_definition(pyramid, science); execution=budget, trace_frames)
     workers == 1 && return nothing
     definition = rate_definition(pyramid, science)
     profile = if scheduling === :ranked
@@ -307,12 +308,12 @@ function prepare_rates(pyramid, science, workers, scheduling, path, resolution, 
         end
     end
     execution = ThreadedGraphExecution(workers; scheduling, profile)
-    return prepare_algorithm_graph(definition; execution)
+    return prepare_algorithm_graph(definition; execution, trace_frames)
 end
 
 function prepare_plant(t, seed, path, target=Backends.HostComputeDevice(),
         resolution=DEFAULT_RESOLUTION, branch_workers=1, branch_scheduling=:levels,
-        cached=nothing, branch_budget=nothing)
+        cached=nothing, branch_budget=nothing; trace_frames=0)
     if !isnothing(branch_budget)
         branch_workers == 1 && branch_scheduling === :levels ||
             throw(ArgumentError("the measured budget already determines branch scheduling"))
@@ -326,20 +327,23 @@ function prepare_plant(t, seed, path, target=Backends.HostComputeDevice(),
         throw(ArgumentError("parallel optical branches require a CPU plant"))
     resolution >= 8 && iseven(resolution) ||
         throw(ArgumentError("the two-sample Pyramid needs an even resolution of at least 8"))
-    air = prepare_atmosphere(t, seed, target, resolution)
-    mirror = prepare_mirror(target, resolution)
-    composition = prepare_pupil(air, mirror, target, resolution)
+    air = prepare_atmosphere(t, seed, target, resolution; trace_frames)
+    mirror = prepare_mirror(target, resolution; trace_frames)
+    composition = prepare_pupil(air, mirror, target, resolution; trace_frames)
     opd = graph_output(composition, Val(:opd))
-    pyramid, science = prepare_optics(opd, path)
+    # A rate graph already times both optical jobs. Keep its nested owner
+    # types identical to those used by the cost profile and CPU search.
+    nested = branch_workers > 1 || !isnothing(branch_budget)
+    pyramid, science = prepare_optics(opd, path; trace_frames=nested ? 0 : trace_frames)
     rates = prepare_rates(pyramid, science, branch_workers, branch_scheduling,
-        path, resolution, cached, branch_budget)
+        path, resolution, cached, branch_budget; trace_frames)
     wfs_rate = graph_output(pyramid, Val(:rate))
     # The CCD requires angular metadata. The illustrative WFS plate scale
     # does not rescale the cell-integrated Pyramid photon rate.
-    wfs = prepare_exposure(wfs_rate, schedule_period(t.wfs), 0.1)
+    wfs = prepare_exposure(wfs_rate, schedule_period(t.wfs), 0.1; trace_frames)
     camera = prepare_exposure(science.rate, t.science_exposure,
-        rad2deg(WAVELENGTH / DIAMETER) * 3600)
+        rad2deg(WAVELENGTH / DIAMETER) * 3600; trace_frames)
     staging = target == Backends.HostComputeDevice() ? nothing : zeros(Float32, size(wfs_rate))
     return (; target, resolution, air, mirror, composition, pyramid, wfs_rate, science, rates,
-        wfs, camera, staging, branch_budget)
+        wfs, camera, staging, branch_budget, trace_frames)
 end

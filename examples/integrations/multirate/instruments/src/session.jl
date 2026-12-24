@@ -98,7 +98,11 @@ function prepare_reference(session, spec, digest, directory, n)
     return (; baseline, cache, plans, direct=direct[])
 end
 
-diagnostics(n) = (; attempts=Attempt[], stamps=ntuple(_ -> zeros(UInt64, n + 1), 2))
+function diagnostics(n; trace=false)
+    return (; attempts=Attempt[], stamps=ntuple(_ -> zeros(UInt64, n + 1), 2),
+        diagnostics=AlgorithmGraphs.GraphCPUDiagnostics(), trace_frames=trace ? n : 0,
+        traces=TraceSummary[])
+end
 
 """
     replay!(session, root, name, directory; expected_frames=2000)
@@ -124,8 +128,7 @@ function replay!(session::ReplaySession, log, root, name, directory;
         timing = @timed prepare_reference(session, spec, digest, directory, n)
         (; baseline, cache, plans, direct) = timing.value
         verified = verify_replay!(session, baseline, plans, direct) do expected
-            data = (; spec, history=nothing, expected, n, log.attempts, log.stamps,
-                expected_frames)
+            data = (; spec, history=nothing, expected, n, log..., expected_frames)
             result = staged!(data, directory, cache, baseline, plans; candidates, max_cores)
             return result, data.attempts
         end

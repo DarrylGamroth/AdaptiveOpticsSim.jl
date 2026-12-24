@@ -51,7 +51,7 @@ function _write_cpu_record(path, candidates, decision)
     return nothing
 end
 
-function _replay_decision(replay!, factory, definition, decision, frames, limit)
+function _replay_decision(replay!, factory, definition, decision, frames, limit, trace_frames)
     (; budget, costs) = decision
     return _with_cpu_budget(budget) do
         trial = factory()
@@ -60,7 +60,7 @@ function _replay_decision(replay!, factory, definition, decision, frames, limit)
             order = _graph_node_order(_node_names(trial.nodes), trial.links)
             _GraphCostProfile(key, NamedTuple{order}(costs), 3, 11)
         end
-        graph = _disposable_graph(trial, key, budget, profile, limit)
+        graph = _disposable_graph(trial, key, budget, profile, limit, trace_frames)
         valid = replay!(graph, budget)
         _check_graph_counts(budget)
         !graph_step_pending(graph) && !graph_failed(graph) &&
@@ -75,7 +75,7 @@ end
 """
     replay_graph_cpu!(replay!, factory, definition, candidates; prepare_verify,
         frames, workload_key, cache_dir, max_cores, max_graph_bytes, warmup=5,
-        samples=21, expected_frames=nothing)
+        samples=21, expected_frames=nothing, diagnostics=nothing, trace_frames=0)
 
 Run a private CPU trajectory with a validated, reusable budget. Supply the
 same independent factory, candidate controls and exclusive library access
@@ -93,6 +93,10 @@ budget once with a fresh serial graph. Supply fresh controller state and
 fully overwrite private results on **each** invocation. Publish only after
 this function returns. Exceptions propagate without retry.
 
+Pass [`GraphCPUDiagnostics`](@ref) to keep cache and search evidence. A positive
+`trace_frames` records the replay graphs only, within the graph storage limit.
+Inspect [`graph_trace`](@ref) inside the callback after completing all steps.
+
 Use a trusted local directory with one writer. Include representative
 inputs, parameters, model revisions, seeds, FFT planning and the validation
 contract in the nonempty string `workload_key`. The cache adds graph cost
@@ -104,37 +108,51 @@ The result reports the accepted `budget`, `cache_hit`, any `rejected` budget,
 function replay_graph_cpu!(replay!, factory, definition::AlgorithmGraphDefinition,
         candidates::Tuple; prepare_verify, frames::Int, workload_key::AbstractString,
         cache_dir::AbstractString, max_cores::Int, max_graph_bytes::Int,
-        warmup::Int=5, samples::Int=21, expected_frames::Union{Nothing,Int}=nothing)
+        warmup::Int=5, samples::Int=21, expected_frames::Union{Nothing,Int}=nothing,
+        diagnostics::Union{Nothing,GraphCPUDiagnostics}=nothing, trace_frames::Int=0)
     start = time_ns()
+    trace_frames >= 0 || throw(ArgumentError("negative frame trace capacity"))
     frames > 0 || throw(ArgumentError("positive CPU replay length required"))
     isnothing(expected_frames) || expected_frames >= frames ||
         throw(ArgumentError("expected_frames must cover the CPU replay"))
     _check_cpu_search(candidates, max_cores, max_graph_bytes, warmup, samples, expected_frames)
+    _start_search!(diagnostics, candidates, max_cores, max_graph_bytes, expected_frames)
     controls = (; frames, max_cores, max_graph_bytes, warmup, samples)
     settings = isnothing(expected_frames) ? controls : (; controls..., expected_frames)
     path = _cpu_replay_path(cache_dir, definition, candidates, workload_key, settings)
     decision = _read_cpu_record(path, candidates, length(definition.nodes))
+    _record_lookup!(diagnostics, path, decision)
     cache_hit = !isnothing(decision)
     measurements = ()
     if !cache_hit
         choice = _search_graph_cpu(factory, prepare_verify(), definition, candidates,
-            max_graph_bytes, warmup, samples, expected_frames)
+            max_graph_bytes, warmup, samples, expected_frames, diagnostics)
         measurements = choice.measurements
         costs = isnothing(choice.profile) ? () : values(choice.profile.node_ns)
         decision = (; choice.budget, costs)
     end
+    # Only a verified replay can publish a selected budget.
+    isnothing(diagnostics) || (diagnostics.selected = nothing)
     selection_ns = time_ns() - start
     rejected = nothing
-    if !_replay_decision(replay!, factory, definition, decision, frames, max_graph_bytes)
+    if !_replay_decision(replay!, factory, definition, decision, frames, max_graph_bytes, trace_frames)
         cache_hit && rm(path)
         rejected = decision.budget
+        if !isnothing(diagnostics)
+            diagnostics.rejected = rejected
+            _reason!(_candidate(diagnostics, rejected), :rejected)
+        end
         decision = (; budget=GraphCPUBudget(), costs=())
         rejected != decision.budget &&
-            _replay_decision(replay!, factory, definition, decision, frames, max_graph_bytes) ||
+            _replay_decision(replay!, factory, definition, decision, frames, max_graph_bytes, trace_frames) ||
             throw(ArgumentError("serial CPU replay failed validation"))
     end
     if !cache_hit || !isnothing(rejected)
         _write_cpu_record(path, candidates, decision)
+    end
+    if !isnothing(diagnostics)
+        diagnostics.selected = decision.budget
+        isnothing(rejected) || _reason!(_candidate(diagnostics, decision.budget), :fallback)
     end
     return (; decision.budget, cache_hit, rejected, selection_ns, measurements)
 end

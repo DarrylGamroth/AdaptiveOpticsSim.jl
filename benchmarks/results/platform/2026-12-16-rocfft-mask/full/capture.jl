@@ -66,7 +66,7 @@ function recapture(graph, adapter=TiledRate)
         execution = AG.GraphCore._PreparedCapturedGraphExecution(captured, length(owners))
         return AG.PreparedAlgorithmGraph(graph.name, graph.target, graph.context,
             graph.nodes, execution, graph.delayed_links, graph.inputs, graph.outputs,
-            graph.state)
+            graph.state, graph.connections, nothing)
     end
 end
 

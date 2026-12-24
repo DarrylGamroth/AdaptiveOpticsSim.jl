@@ -27,7 +27,7 @@ function AlgorithmGraphs._synchronize_graph!(
 end
 
 @testset "Failed science completion survives a failed reset" begin
-    sim = prepare_simulation(; target=TARGET)
+    sim = prepare_simulation(; target=TARGET, trace_frames=64, trace_events=512)
     reference = prepare_simulation(; target=TARGET)
     run_until!(sim, ModelTimestamp(650_000))
     p = sim.owner.plant
@@ -40,6 +40,10 @@ end
         @test simulation_time(sim) == ModelTimestamp(650_000)
         @test completion_errors[] == 2
         @test graph_failed(g) && !graph_step_pending(g)
+        failed = last(AlgorithmGraphs.graph_trace(g).frames)
+        @test failed.failed && iszero(failed.synchronized) && isnothing(failed.device_ns)
+        event = last(Multirate.Simulations.simulation_profile(sim).events)
+        @test event.failed && event.location == simulation_failure(sim)
         @test_throws SimulationError reset_simulation!(sim)
         @test completion_errors[] > 2
         @test sim.owner.plant.science.graph === g

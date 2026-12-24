@@ -84,6 +84,42 @@ streams before replacing them. A failed reset retains the old plant and
 blocks further steps and publication. Discard previous storage references
 after a successful reset.
 
+## Inspecting the schedule and the plant
+
+The [resource example](profile.jl) runs the same 10 ms horizon twice in a
+fresh process. It warms the implementation, then measures a new owner,
+including any first-use scratch. It requires one FFTW and BLAS thread and
+checks the update count and science flux before reporting. Run each command
+alone. The AMDGPU project is optional.
+
+```sh
+p=examples/integrations/multirate
+julia --startup-file=no --project="$p" "$p/profile.jl"
+julia --startup-file=no --project="$p" "$p/profile.jl" --proper
+julia --startup-file=no --project="$p/amdgpu" "$p/profile.jl" --amdgpu
+```
+
+Use `prepare_simulation(; trace_events=512, trace_frames=64)`, then call
+`Multirate.resource_profile(sim)` between steps. The schedule counts model
+actions and the prepared graphs count completed evaluations. The WFS closes
+20 times. Its optical rate is evaluated 59 times because both source changes
+and adopted commands affect the pupil. The graph counts therefore matter
+when estimating placement costs. With an enclosing rate graph, inspect
+`profiles.rates.trace` for both optical jobs. Nested children keep their
+own counts without extra probes. The host stages one transposed WFS input
+per close on the device path. The mirror command uses a fill on its target.
+Keep controller state on the host and detector accumulation with its optical
+products. Any proposed split must preserve those publication points.
+
+The CSV reports logical external port bytes per evaluation. Shared arrays
+and repeated use of a product do not imply a transfer. Submission and wait
+are host times. A HIP stream span can overlap both. The log reports setup,
+run duration, Julia allocation, retained Julia storage, process peak RSS
+and the HIP pool high-water mark when applicable. Both peaks include warmup.
+They cannot be attributed to a single owner. See the
+[graph diagnostics guide](../../../docs/runtime-dataflow.md#graph-diagnostics)
+for trace lifetime, failure semantics, DOT and timeline export.
+
 ## CPU thread budgets
 
 Start with one parallel layer. Choose threaded FFTW or BLAS, independent simulations,
@@ -571,13 +607,37 @@ an explicit collection. Both totals include input and plan validation,
 fresh setup, all snapshots and verification. `reference_ms`, `load_ms`,
 `select_ms` and `compile_ms` are components that can overlap.
 `attempts.csv` records run time, allocations, frame median and nearest-rank
-p95, verification and the first disagreement for each attempt.
-`search.csv` records fully confirmed candidates on misses. Require the
+p95, p99, maximum, verification and the first disagreement for each attempt.
+`search.csv` records fully confirmed candidates on misses.
+`decisions.csv` includes the other screened candidates and lookup outcome. Require the
 same digest throughout each paired comparison. Inspect serial counts,
 selection, attempts and retained bytes before interpreting timings.
 
 See the [phase 5.8 measurements and review](../../../MULTIRATE_SIMULATION_DESIGN.md#phase-58-revolt-reuse)
 for the build cost, paired controls and limitations.
+
+### Tracing a verified REVOLT loop
+
+With the workload preference and `measure_revolt` function above, first
+populate the records in a fresh directory. Measure enabled and disabled
+runs in separate processes. Alternate their order on repeated trials.
+
+```bash
+for case_name in classic copper; do
+    measure_revolt "$t/profile" "revolt-$case_name" workload 201326592 0
+    measure_revolt "$t/profile" "revolt-$case_name" workload 201326592 1
+    REVOLT_TRACE=1 measure_revolt "$t/profile" "revolt-$case_name" workload 201326592 2
+done
+```
+
+`REVOLT_TRACE=1` reserves one graph slot per exposure. After checking all
+four products, the application reduces the slots into `traces.csv`. The
+frame interval includes timestamp collection. The end-to-end time also
+includes trace reduction and excludes printing CSV. Node totals can overlap
+on separate workers. The trace covers the plant graph. The frame interval
+also covers the controller and snapshots. Model timestamps use exposure
+close in nanoseconds. For the paired controls and limits see
+[phase 5.9](../../../MULTIRATE_SIMULATION_DESIGN.md#phase-59-graph-diagnostics).
 
 ### Other CPU checks
 

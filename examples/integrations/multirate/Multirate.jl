@@ -60,9 +60,9 @@ end
 
 function prepare_loop(timing, seed, path, missing_sequence,
         target=Backends.HostComputeDevice(), resolution=DEFAULT_RESOLUTION,
-        branch_workers=1, branch_scheduling=:levels, branch_budget=nothing)
+        branch_workers=1, branch_scheduling=:levels, branch_budget=nothing; trace_frames=0)
     plant = prepare_plant(timing, seed, path, target, resolution, branch_workers,
-        branch_scheduling, nothing, branch_budget)
+        branch_scheduling, nothing, branch_budget; trace_frames)
     calibration = calibrate(timing, resolution)
     rtc = prepare_controller(calibration)
     return Loop(timing, UInt64(seed), path, missing_sequence,
@@ -72,6 +72,7 @@ end
 """
     prepare_simulation(timing=Timing(); horizon=ModelTimestamp(10_000_000),
                        limits=Limits(), seed=17, path=:native, missing_sequence=0,
+                       trace_events=0, trace_frames=0,
                        target=Backends.HostComputeDevice(), resolution=8,
                        branch_workers=1, branch_scheduling=:levels, branch_budget=nothing)
 
@@ -90,20 +91,53 @@ Alternatively, pass the result of `Multirate.tune_rate_budget` as `branch_budget
 and keep preparation, runs and resets inside `AlgorithmGraphs.with_graph_budget`.
 """
 function prepare_simulation(timing=Timing(); horizon=ModelTimestamp(10_000_000),
-        limits=Limits(), seed::Integer=17, path=:native, missing_sequence::Int=0,
+        limits=Limits(), trace_events::Int=0, trace_frames::Int=0,
+        seed::Integer=17, path=:native, missing_sequence::Int=0,
         target=Backends.HostComputeDevice(), resolution::Int=DEFAULT_RESOLUTION,
         branch_workers::Int=1, branch_scheduling::Symbol=:levels, branch_budget=nothing)
     path in (:native, :proper) || throw(ArgumentError("unknown science path"))
     missing_sequence >= 0 || throw(ArgumentError("negative missing sequence"))
     validate(timing, horizon, limits)
     owner = prepare_loop(timing, seed, path, missing_sequence, target, resolution,
-        branch_workers, branch_scheduling, branch_budget)
+        branch_workers, branch_scheduling, branch_budget; trace_frames)
     return Simulations.prepare_simulation(owner, operations(timing);
-        horizon, limits=schedule_limits(limits))
+        horizon, limits=schedule_limits(limits), trace_events)
 end
 
 plant_graphs(p) = (p.air, p.mirror, p.composition, p.pyramid, p.science.graph,
     p.wfs.detector, p.camera.detector)
+
+"""
+    Multirate.resource_profile(sim)
+
+Inspect the completed trajectory at a published boundary. A positive
+`trace_frames` reserves that many slots per top-level graph. A rate graph
+times each optical child at its own node, so the nested graphs have counts
+and no duplicate trace. Activation counts
+and logical external port payloads include the whole run. The trace describes
+its retained prefix. WFS pixels are staged to the host once per successful
+device read. Native scratch, status traffic and driver pools are excluded.
+"""
+function resource_profile(sim)
+    schedule = Simulations.simulation_profile(sim)
+    isnothing(simulation_failure(sim)) || error("resource profile needs a published boundary")
+    p = sim.owner.plant
+    graphs = (; p.air, p.mirror, p.composition, p.pyramid, science=p.science.graph,
+        wfs=p.wfs.detector, camera=p.camera.detector)
+    all_graphs = isnothing(p.rates) ? graphs : (; graphs..., p.rates)
+    profiles = map(all_graphs) do graph
+        report = AlgorithmGraphs.graph_execution_report(graph)
+        child = !isnothing(p.rates) && (graph === p.pyramid || graph === p.science.graph)
+        trace = iszero(p.trace_frames) || child ? nothing : AlgorithmGraphs.graph_trace(graph)
+        activations = graph_step_sequence(graph)
+        inputs = map(binding -> sizeof(binding.values), graph.inputs)
+        outputs = map(sizeof, graph.outputs)
+        return (; report, trace, activations, inputs, outputs)
+    end
+    host_copies = isnothing(p.staging) ? UInt64(0) : profiles.wfs.activations
+    return (; schedule, profiles, host_copies,
+        host_bytes=host_copies * sizeof(sim.owner.readout_frame))
+end
 
 function Simulations.simulation_workers(owner::Loop)
     plant = owner.plant
@@ -130,7 +164,8 @@ function Simulations.reset_simulation_state!(owner::Loop)
     scheduling = isnothing(policy) ? :levels : policy.scheduling
     cached = isnothing(policy) ? nothing : policy.profile
     plant = prepare_plant(owner.timing, owner.seed, owner.path, old.target, old.resolution,
-        isnothing(policy) ? 1 : policy.workers, scheduling, cached, old.branch_budget)
+        isnothing(policy) ? 1 : policy.workers, scheduling, cached, old.branch_budget;
+        trace_frames=old.trace_frames)
     rtc = prepare_controller(owner.calibration)
     owner.plant = plant
     owner.rtc = rtc

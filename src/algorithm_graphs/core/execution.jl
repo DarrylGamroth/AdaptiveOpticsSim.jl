@@ -1,3 +1,15 @@
+@inline function _trace_enqueue!(graph, nodes, trace::_GraphTrace,
+        execution::_PreparedStreamGraphExecution)
+    if iszero(trace.width) || trace.offset < 0
+        _enqueue_nodes!(values(nodes))
+    else
+        # A composed prefix, if present, already ran on its owner's path.
+        _trace_stream!(values(nodes), trace, length(graph.nodes) - length(nodes) + 1)
+    end
+    _commit_delayed_links!(graph.delayed_links, graph.state.delayed_values)
+    return nothing
+end
+
 @inline function _enqueue_node!(node::PreparedGraphNode)
     enqueue_graph_node!(node.owner)
     return nothing
@@ -104,6 +116,7 @@ function copyto_graph_input!(graph::PreparedAlgorithmGraph, name::Symbol, source
     try
         _with_prepared_device_execution_context(graph.context) do
             copyto!(destination, source)
+            _trace_copy!(graph.trace, destination)
         end
     catch
         state.failed = true
@@ -174,20 +187,19 @@ function _submit_graph_step!(graph::PreparedAlgorithmGraph, nodes::NamedTuple,
     _check_graph_submission(state)
     _reserve_graph_step!(state)
     try
+        _trace_begin!(graph.trace, state.submission_id)
         _preflight_prepared_graph_execution!(graph.execution, nodes)
         _with_prepared_device_execution_context(graph.context) do
+            _trace_device!(graph.trace, 1)
             enqueue_first!(graph.execution, graph.nodes)
-            _enqueue_prepared_graph_execution!(
-                graph.execution,
-                nodes,
-                graph.delayed_links,
-                state.delayed_values,
-                graph.context,
-            )
+            _trace_enqueue!(graph, nodes, graph.trace, graph.execution)
+            _trace_device!(graph.trace, 2)
+            _trace_submitted!(graph.trace)
         end
     catch
         state.failed = true
         _drain_failed_graph_submission!(graph)
+        _trace_end!(graph.trace, true)
         state.pending = false
         rethrow()
     end
@@ -230,18 +242,22 @@ function _finish_pending_graph_step!(graph::PreparedAlgorithmGraph, complete,
         _with_prepared_device_execution_context(graph.context) do
             # Status transfers may block on pageable host memory. Keep them
             # on the replay stream and defer them to the completion boundary.
+            _trace_wait!(graph.trace)
             _enqueue_prepared_graph_status!(graph.execution, graph.nodes, graph.context)
             synchronize(graph.execution, graph.context)
+            _trace_synchronized!(graph.trace)
         end
         _complete_prepared_graph_execution!(graph.execution, graph.nodes)
         complete === nothing || complete()
     catch
         state.failed = true
         _drain_failed_graph_submission!(graph)
+        _trace_end!(graph.trace, true)
         state.pending = false
         rethrow()
     end
     _commit_graph_step!(state)
+    _trace_end!(graph.trace, false)
     return nothing
 end
 

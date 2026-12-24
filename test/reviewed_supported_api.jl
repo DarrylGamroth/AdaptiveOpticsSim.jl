@@ -335,7 +335,8 @@ const REVIEWED_SUPPORTED_API = (
             :simulation_failure, :schedule_summary, :SimulationError,
         ),
         exported_integration = (),
-        public_advanced = (:PreparedSimulation, :SimulationEvent, :SimulationFailure),
+        public_advanced = (:PreparedSimulation, :SimulationEvent, :SimulationFailure,
+            :simulation_profile),
         public_extension = (:execute_event!, :finish_boundary!, :reset_simulation_state!,
             :simulation_workers),
     ),
@@ -388,6 +389,8 @@ const REVIEWED_SUPPORTED_API = (
         (
             :AbstractPreparedBorrowedFrameHILBoundary, :hil_frame_exposure_nanoseconds,
             :ThreadedNodeError, :profile_graph_costs, :graph_node_cost_key,
+            :GraphCPUDiagnostics, :graph_execution_report, :graph_trace, :reset_graph_trace!,
+            :graph_timeline, :write_graph_dot,
             :GraphCPUBudget, :tune_graph_cpu, :with_graph_budget, :replay_graph_cpu!,
             :copyto_graph_input!,
             :graph_input_contract, :graph_output_contract,

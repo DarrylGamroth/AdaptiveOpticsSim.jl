@@ -108,6 +108,22 @@ function check_branches(path, branch_scheduling)
     end
 end
 
+function check_branch_trace(; kwargs...)
+    sim = prepare_simulation(; trace_frames=64, trace_events=512, kwargs...)
+    run_until!(sim, STOP)
+    observed = products(sim)
+    profile = Multirate.resource_profile(sim)
+    rates = profile.profiles.rates
+    @test rates.activations == rates.trace.completed == 59
+    @test all(f -> length(f.nodes) == 2 && all(n -> n.published > 0, f.nodes),
+        rates.trace.frames)
+    @test profile.profiles.pyramid.activations == profile.profiles.science.activations == 59
+    @test isnothing(profile.profiles.pyramid.trace) && isnothing(profile.profiles.science.trace)
+    reset_simulation!(sim)
+    run_until!(sim, STOP)
+    @test products(sim) == observed
+end
+
 function check_budgets()
     @test_throws ArgumentError prepare_simulation(branch_workers=3)
     @test_throws ArgumentError prepare_simulation(branch_scheduling=:ready)
@@ -239,6 +255,12 @@ function main()
         else
             @testset "CPU optical branches" begin
                 check_budgets()
+                check_branch_trace(; branch_workers=2, branch_scheduling=:ranked)
+                fixed = Multirate.tune_rate_budget((AlgorithmGraphs.GraphCPUBudget(),);
+                    resolution=8, max_cores=1, max_graph_bytes=64 * 1024^2)
+                AlgorithmGraphs.with_graph_budget(fixed) do
+                    check_branch_trace(; branch_budget=fixed)
+                end
                 # The 256² Pyramid can change the tile owner type when
                 # the FFT team changes. Replay must bind the chosen layout.
                 check_rate_budget(:native, 256)
