@@ -45,27 +45,16 @@ Warmed allocation claims apply only to the concrete paths with allocation tests.
 They are not a promise for arbitrary user callbacks or every optional library.
 
 Optional native Proper optical trains and external-pupil intensity exposures
-have a separate CPU target, `test/proper`, checked on Julia 1.13.3 with registered
-Proper 0.4.0. Even propagation grids are required. The `zemax` selector checks
-bounded sequential inspection and paraxial preparation. These checks establish
-the software contracts in the [Proper integration guide](proper-integration-guide.md);
-they do not qualify instrument optical fidelity or deadlines. Separate
-`test/cuda_proper_optical_train.jl` and `test/cuda_proper_spectrum.jl` selectors
-qualify fixed scalar and polychromatic PROPER graph capture on an RTX 3080,
-Julia 1.13.3 and CUDA 6.4.2, including changing pupil inputs, CPU/stream/replay
-agreement, conservative spectral resampling and reset. The separate
-`test/amdgpu_proper_capture.jl` selector qualifies scalar and polychromatic HIP
-capture with registered Proper 0.4.1 and AMDGPU 2.9.2 in both precisions on a
-Radeon 680M with `HSA_OVERRIDE_GFX_VERSION=10.3.0`,
-including changing inputs, fixed output sampling, retained plans and reset.
-Scalar trains with runtime OPD steps and explicit entrance grids also run on
-the Radeon 680M. The HIP capture checks are in `test/amdgpu_proper_runtime_opd.jl`.
-These checks do not qualify an instrument's deadline performance.
+require Proper 0.4.7 or later in the 0.4 series and even propagation grids.
+Use `test/proper` for the CPU suite. The `zemax` selector checks bounded
+sequential inspection and paraxial preparation. See the
+[Proper integration guide](proper-integration-guide.md) for hardware checks
+of scalar and spectral capture, runtime OPD, sampling and reset.
 
 Scalar Proper trains also support planar-reference complex-field output. The
 matched-grid ideal pupil relay and field-input Pyramid preserve that amplitude
 and phase without applying a second aperture or source pointing. CPU and
-captured-CUDA checks use Proper 0.4.1, including rectangular axis/crop checks,
+captured-CUDA tests cover rectangular axes and crops,
 separated runtime OPD screens, photon scaling and replay. Spherical-reference
 conversion, interpolating relays and a measured instrument's downstream WFS
 prescription are outside this contract.
@@ -73,10 +62,8 @@ prescription are outside this contract.
 The streamed external-pupil owner also supports AMDGPU propagation, Float64
 exposure accumulation and post-exposure InGaAs response. The optional
 `test/amdgpu_external_pupil.jl` selector compares these against CPU outputs,
-including scalar/spectral trains and coverage/reset rejection, on Julia 1.13.3,
-AMDGPU 2.9.2 and KA 0.10.1 with scalar indexing disabled. This adds numerical
-backend coverage; it does not qualify capture, multiple-device hardware,
-physical instruments or acquisition rates.
+including scalar and spectral trains, coverage and reset rejection. Verify
+capture, device placement and acquisition rate separately.
 
 The CPU qualification environment (`test/cpu`) and CPU benchmark environment
 (`benchmarks`) accept KernelAbstractions 0.10.x starting at 0.10.1 and AOC
@@ -117,9 +104,9 @@ when qualifying a new resolution.
 
 CUDA.jl 6.6 or newer within major version 6 is required. CUDA is the throughput
 target. The Radeon 680M is the AMDGPU target for memory efficiency and
-portability. Its automated release checks use the local ROCm device. CUDA
-validation uses the local NVIDIA device. Both targets require the following
-guarantees.
+portability. The manually triggered validation workflows use local ROCm
+and NVIDIA devices respectively for AMDGPU and CUDA. Both targets require
+the following guarantees.
 
 - scalar indexing disabled
 - exact device residency for inputs, plans, state, workspace, and products,
@@ -132,8 +119,7 @@ Pyramid modulation FFT batches are fixed during preparation. CUDA uses measured
 choices for qualified FFT-size/point-count pairs with `ComplexF32` fields on
 sm86 devices with 5 MiB L2; other cases retain the existing divisor selection
 with a 32-point limit and 256 MiB field-stack budget. Physical sampling and
-modulation weights are unchanged. The [batch sweep and validation](../benchmarks/results/platform/2026-10-22-modulation-batches/README.md)
-record the qualified combinations, numerical differences and external reference.
+modulation weights are unchanged.
 The qualified fine `(FFT side, points)` pairs `(2880, 192)` and `(3072, 256)`
 use sixteen-point tiles and a 1536 MiB main field-stack bound. The 2880 case
 also retains transposed frequency planes between axis FFTs; its additional
@@ -141,14 +127,11 @@ transposed stack is outside that bound. FFT layout and tile size are selected
 at preparation. Resizing retains the prepared layout family and divisor.
 If the new grid cannot accommodate that batch, preparation throws
 `InvalidConfiguration` before replacing the live buffers. Prepare a new
-sensor to select a different batch. The [fine FFT investigation](../benchmarks/results/platform/2026-10-22-fft-layout/README.md)
-records timing, direct workspace storage, calibration and closed-loop parity.
+sensor to select a different batch.
 
-The [batch workspace report](../benchmarks/results/platform/2026-12-16-pyramid-workspace/README.md)
-counts the field stack, any transposed spectrum, pupil phase and operating
-weights once each. It lists packed input and intensity views separately.
-The total includes FFT work areas where the provider exposes them. It
-excludes the other sensor buffers and driver allocations.
+For workspace estimates, count the field stack, any transposed spectrum,
+pupil phase and operating weights once each. Packed views share storage.
+Allow additional space for FFT work areas, sensor buffers and the driver.
 
 Pyramid and Bi-O-edge store two complex vectors per tilt on CPU and GPU.
 For N samples per pupil axis and P modulation points this takes 2NP complex
@@ -169,7 +152,6 @@ Each anti-diagonal of the padded grid shares one complex coefficient.
 For centered, padded Float32 and Float64 CPU pupils the first forward FFT
 axis visits only active columns. The second axis and inverse cover the
 full plane, with a separate full forward plan available for LGS convolution.
-See the [CPU and Radeon measurements](../benchmarks/results/platform/2026-12-16-pyramid-traffic/README.md).
 
 On AMDGPU, a transposed Pyramid FFT packs the illuminated columns into the
 existing stack for the first axis transform. For padded Float32 batches with
@@ -187,11 +169,9 @@ a private final inverse axis writes normalized squared magnitudes into
 the consumed spectrum buffer. The usual reduction adds the real planes
 in modulation order. Explicit complex-field transforms retain their
 original inverse and output. Smaller stacks use the complex path.
-See the [Radeon graph comparison](../benchmarks/results/platform/2026-12-16-rocfft-mask/full/README.md).
+
 Float32 Shack–Hartmann Fourier integration can share an
 intensity sample across several pixel sums, each in its original order.
-The [Radeon replay measurements](../benchmarks/results/platform/2026-12-15-radeon-memory/README.md)
-also cover the prepared Proper phase and mask storage policies.
 
 `CapturedGraphExecution()` records a complete step, including delayed-link
 commits, as one CUDA or HIP graph. Every adapter must support fixed-address
@@ -225,8 +205,6 @@ workspace afterward. Preparation rejects allocation and free nodes in the native
 CUDA graph, including child graphs, before instantiation. Retained scalar
 coefficients alone do not establish fixed device storage. Ordinary stream
 execution does not allocate this capture workspace.
-The [local CUDA qualification](../benchmarks/results/platform/2026-10-21-cuda-capture-storage.toml)
-records capture-node inspection, replay correctness, and plant measurements.
 
 The explicit pixel-MTF operation and graph node enqueue on the prepared device
 and stream, with CUDA and AMDGPU capture supported. InGaAs graph capture is
@@ -254,7 +232,7 @@ scratch. Native ROC Gaussian generators write directly to ROC arrays.
 Saturation, quantization and full-frame writes with representable ADC
 codes run on device. Non-null readout corrections, cropped output and
 general output conversions retain a host mirror. Counting detectors have
-their own output policy. See the [detector transfer traces](../benchmarks/results/platform/2026-12-17-detector-residency/README.md).
+their own output policy.
 
 `GroupedStreamGraphExecution` is supported on the host, CUDA, and AMDGPU for an
 explicit sequence of complete dependency groups. Hardware fixtures compare a
@@ -294,9 +272,7 @@ and analytic Jacobians to the registered `AdaptiveOpticsCalibration.PhaseRetriev
 direct API on CPU, CUDA, and AMDGPU. AdaptiveOpticsCalibration owns all inverse
 policies, solves, products, and diagnostics. CPU explicit-workspace inverse
 execution remains zero allocated; direct GPU inverse execution allocates and
-synchronizes and is outside captured-graph replay. The [live integration
-profile](../benchmarks/results/platform/2026-09-22-lift-aoc-adapter-profile.toml)
-records these performance boundaries.
+synchronizes and is outside captured-graph replay.
 
 CUDA and AMDGPU hardware tests replay the two-node DM and
 composition graph with changed command contents. Prepared stochastic graph
@@ -355,7 +331,6 @@ and one outstanding frame.
 
 ## Explicitly Not Production-Supported
 
-- the retired `AdaptiveOpticsSim.Plant` event runtime
 - a general multi-rate or mid-frame event scheduler
 - wall-clock pacing, networking, PipeWire transport, or asynchronous RTC
   protocol handling
@@ -380,7 +355,3 @@ A new surface becomes supported only when all of these are present:
 6. applicable accelerator tests on real hardware
 7. scientific reference or instrument evidence appropriate to the claim
 8. an entry in [`model-validity-matrix.md`](model-validity-matrix.md)
-
-Historical benchmark artifacts remain evidence for the exact revision and
-implementation they record. They do not automatically qualify the current
-runtime after a breaking refactor.

@@ -100,9 +100,7 @@ workspace family on resize. Query the field's device during preparation.
 Keep the provider's work-area check separate from measured exceptions.
 In particular the 8 MiB intensity-store crossover and 512² split apply
 only to the measured Radeon device class. Other AMD GPUs can still use
-packed columns and mask callbacks when supported. The
-[paired policy benchmark](../benchmarks/results/platform/2026-12-17-hardware-policy/README.md)
-records the selected layout and actual batch storage.
+packed columns and mask callbacks when supported.
 
 ### Compiled-Path Source Layout
 
@@ -320,7 +318,7 @@ even when two different graphs exercise it.
 ### CPU FFTW workers
 
 Choose the worker implementation once at startup, before constructing
-optics, planning or starting other FFTW clients. Since 0.4.18 a dedicated
+optics, planning or starting other FFTW clients. A dedicated
 process can use the following setup on non-Apple hosts using FFTW.jl's
 FFTW provider. Set affinity before launching Julia.
 
@@ -398,8 +396,7 @@ The tiled CPU path transforms active pupil columns first. Each worker
 then gathers a block of frequencies into its private tile, transforms the
 second axis, applies the sampled mask and reverses that axis. The gather
 reads adjacent frequencies in pairs and handles short pupil edges.
-The [return transpose](../benchmarks/results/platform/2026-12-24-pyramid-simd/README.md)
-moves 8 × 8 blocks through SIMD registers. Each 64-bit lane holds one
+The return transpose moves 8 × 8 blocks through SIMD registers. Each 64-bit lane holds one
 ComplexF32 sample, preserving both components without conjugation.
 Once all blocks are back in the field,
 the final inverse writes into the same tile. The fixed path uses its
@@ -410,10 +407,6 @@ back into the field. This adds one
 measured FFTW plan per workspace without increasing the array budget.
 FFTW may choose a different factorization for a separate destination,
 so allow floating-point rounding when comparing to an in-place inverse.
-See the [paired CPU replays](../benchmarks/results/platform/2026-12-23-pyramid-axes/README.md).
-A [direct-output inverse](../benchmarks/results/platform/2026-12-24-pyramid-direct/README.md)
-removed the explicit scatter but increased all three replay medians.
-
 Workers share the input, pupil phase, mask and modulation tables. On
 tiled grids they first process separate modulation points through the
 masked second axis. After all fields are ready, each worker takes a
@@ -422,7 +415,6 @@ and adds intensities directly to the output in modulation order. No helper
 intensity images are needed when using only single-threaded FFT plans.
 For example, at 2048² each helper needs 32 MiB for its field and 1 MiB
 for its tile. The default budget fits seven helpers plus the caller.
-See the [paired CPU replays](../benchmarks/results/platform/2026-12-23-cpu-reprofile/README.md).
 
 Joint tuning with multiple FFT threads reserves the extra intensity
 plane for whole-axis candidates. A resized sensor whose tiles no longer
@@ -435,7 +427,7 @@ finishes before the next batch reuses its arrays.
 
 Keep one caller per stage, and use one worker when already distributing
 independent simulations. Compare whole-loop times and memory for your
-geometry. See [CPU Pyramid measurements](../benchmarks/results/platform/2026-12-22-pyramid-workers/README.md).
+geometry.
 
 #### Selecting the worker count during preparation
 
@@ -487,7 +479,7 @@ The log reports widths, medians and p95 in milliseconds. The modulation
 decision includes `final_width` in columns, or zero for whole-axis
 execution. Narrower inverses use a separate FFTW plan per participant
 and overwrite a view of the original tile. They require no additional
-optical arrays. See the [paired CPU results](../benchmarks/results/platform/2026-12-24-pyramid-inverse-width/README.md).
+optical arrays.
 
 #### Joint tuning of CPU FFTs and modulation
 
@@ -617,8 +609,7 @@ ordinary Proper surface operation.
 
 Use fresh processes to compare choices. FFTW may reuse wisdom after the
 scope exits, and different algorithms can change roundoff. For short runs
-the extra planning time may exceed the savings. See the
-[matched propagation benchmark](../benchmarks/results/cpu/fresnel.md).
+the extra planning time may exceed the savings.
 
 #### Reusing measured choices across runs
 
@@ -685,7 +676,6 @@ on axes (1, 2). Arbitrary views, single-axis transforms and transforms
 owned by Proper keep their existing planning. The chosen plan may retain
 a cuFFT work area and one transposed stack. Use a separate workspace
 for each concurrent writer and budget device memory before opting in.
-See the [plane benchmark](backend-validation-guide.md#standalone-cuda-plane-transforms).
 
 For resizable sensors, wrap construction **and** subsequent geometry
 changes or cloning in the scope to tune each new plan. Shack–Hartmann
@@ -694,7 +684,7 @@ Pyramid and Bi-O-edge share the standalone plane keys. Each workspace
 owns its own scratch. The enclosing plan type stays fixed when a resize
 selects the other layout. Replacement plans created outside the scope
 use native cuFFT. Kernel generation during laser guide star calibration
-keeps its existing planner. See the [sensor benchmark](backend-validation-guide.md#resizable-cuda-sensor-transforms).
+keeps its existing planner.
 
 For Pyramid modulation, the scope times one complete synthetic batch from
 pupil modulation through intensity reduction. Native and transposed FFTs
@@ -727,7 +717,7 @@ With a supported MathDx provider the masked axis uses one transform per
 block. Otherwise it requests fused cuFFT endpoints. Explicit tuning keeps
 the original eight-point search and its cache keys. The four-point
 default changes the grouping of intensity sums, so allow for Float32
-rounding. See the [paired measurements](../benchmarks/results/platform/2026-12-22-pyramid-2048/README.md).
+rounding.
 
 Loading `MathDx` 0.1.2 alongside CUDA adds cuFFTDx candidates to both
 tuning scopes on those same eligible grids. The remaining length limit
@@ -753,7 +743,7 @@ forward block descriptor before compiling non-power-of-two sides above
 transform length, it searches only the cuFFT layouts. This skips the
 expensive 960 and 1152 candidates while retaining 1000. A power of two
 remains eligible for timing. Other devices and provider versions retain
-the full search. See the [profile](backend-validation-guide.md#cufftdx-block-expansion).
+the full search.
 
 Screened grids use the existing cuFFT-only cache key. For eligible grids
 the cache distinguishes candidate sets and versions of MathDx, libMathDx
@@ -780,7 +770,7 @@ The Pyramid key includes the pupil width and total modulation point count
 alongside the device and actual stack shape. Older Pyramid decisions miss
 once. Older readers may reject new callback entries, so use separate
 files when alternating software versions. Untuned preparation retains
-the measured defaults. See the [Pyramid benchmark](backend-validation-guide.md#cuda-pyramid-modulation).
+the measured defaults.
 
 For a Fresnel pair, AOS checks the two outputs on an asymmetric synthetic
 field and phase transfer using private buffers. It then measures the
@@ -808,13 +798,12 @@ Use a trusted regular file in an existing directory with one writer. Join
 child tasks before leaving the scope. Matching entries skip timing and
 rebuild only the selected plans and private work areas. No optical arrays,
 pointers or graph bindings cross processes. Without a path each call
-measures eligible layouts. The [driver's compilation cache](backend-validation-guide.md#cuda-fft-compilation-cache)
-remains independent.
+measures eligible layouts. The driver's compilation cache remains independent.
 
 Persistence saves preparation time. Replay uses the captured layout without
 consulting the file. Tuning can speed up each step if it selects a faster
 layout than the default. Reading that same choice from disk gives the same
-execution path as a fresh search. See the [setup and replay measurements](backend-validation-guide.md#sharing-the-cuda-transfer-multiplication-across-fft-layouts).
+execution path as a fresh search.
 
 The key records a versioned operator, GPU UUID and capability, driver
 API and driver release when NVML is available, runtime, cuFFT, CUDA.jl,
@@ -895,8 +884,7 @@ only this graph's entries for the chosen budget after a successful final
 build. The default of zero extra trials preserves the original graph cache.
 Positive budgets use separate entries, so a previous sweep cannot suppress
 a wider search.
-Operator entries stay separate. See the [replay measurements](backend-validation-guide.md#whole-graph-cuda-fft-tuning)
-and [executable example](../benchmarks/cuda/graph_fft.jl).
+Operator entries stay separate. See the [executable example](../benchmarks/cuda/graph_fft.jl).
 
 #### Tuning a YAML instrument offline
 
@@ -935,8 +923,7 @@ end
 Use fresh offline graphs only. For evolving atmospheres, restore the
 same physical screens, commands and RNG state before each timed frame.
 The [REVOLT benchmark](../benchmarks/cuda/instruments/graph_fft.jl)
-shows this for YAML-derived production models with noise disabled. See
-the [measurements](backend-validation-guide.md#interacting-fft-layouts-in-revolt-graphs).
+shows this for YAML-derived production models with noise disabled.
 Do not wrap a running RTC or bind the trials to live transport.
 
 ### Using profiles to choose defaults
@@ -945,11 +932,11 @@ Start with an end-to-end baseline and a specific hypothesis. Separate
 configuration, compilation, FFT planning and capture from steady execution.
 Use the same inputs, thread settings, precision and completion boundary.
 
-| Target | First measurements | Example decision |
-| --- | --- | --- |
-| CPU | Sample a warmed call with Julia's profiler. Use `Profile.Allocs` and inspect inference at allocating call sites. Check strides, contiguous traversal, FFT threading and scratch reuse. | [Mixed train traversal](../benchmarks/results/platform/2026-12-16-pyramid-traffic/review.md#cpu-graph-measurements) removed allocations. Similar timing changes in the control left the speedup uncertain. |
-| CUDA | Trace a synchronized exposure with Nsight Systems. Distinguish submissions, device kernels, host waits and transfers. Use kernel counters where available to test a suspected bottleneck. | [Clocked replay](../benchmarks/results/platform/2026-12-14-clocked-replay/README.md) cut submissions from 42 to 8 with little change in median time. |
-| AMDGPU | Inspect the HIP graph and trace device work. Record queue occupancy across processes, clock variation, scratch capacity and host/device allocations. Separate driver refreshes from per-step costs. | [Radeon queue residency](../benchmarks/results/platform/2026-12-16-radeon-residency/README.md) isolated a slowdown caused by other resident queues. [Intensity stores](../benchmarks/results/platform/2026-12-16-pyramid-traffic/README.md#integrated-store) benefited large stacks but lost on small ones. |
+| Target | First measurements |
+| --- | --- |
+| CPU | Sample a warmed call with Julia’s profiler. Use `Profile.Allocs` to locate allocations. Check strides, FFT threading and scratch reuse. |
+| CUDA | Trace a synchronized exposure. Separate submissions, kernels, host waits and transfers. Verify a suspected bottleneck with kernel counters. |
+| AMDGPU | Trace the HIP graph. Record queue occupancy across processes, clock variation, scratch capacity and memory use. |
 
 Use an isolated operator to test the hypothesis, then alternate the ordinary
 and candidate implementations in representative graphs. Include small,
@@ -1110,8 +1097,9 @@ and fitted pixel MTF as two Algorithm declarations. Load Proper, FITSIO, YAML
 and FilterGraphAlgorithms with AdaptiveOpticsSim. Select this chain explicitly
 by preparing the in-memory definition.
 
-The graph extension supports FilterGraphs 0.10 and 0.11. For the current RTC
-graph-owner releases, use FilterGraphs 0.11.2 and FilterGraphAlgorithms 0.13.9.
+The package supports FilterGraphs 0.10.2 or later in 0.10, 0.11 and 0.12.
+The [RTC example](../examples/integrations/filter_graph_algorithms/README.md)
+pairs FilterGraphs 0.12 with FilterGraphAlgorithms 0.14.
 
 ```julia
 using AdaptiveOpticsSim, Proper, FITSIO, YAML, FilterGraphAlgorithms, FilterGraphs
