@@ -159,21 +159,35 @@ function _pyramid_masked_axis!(dest, src, mask, columns)
     return dest
 end
 
+function _pyramid_to_final_axis!(points, incident, ws)
+    columns = points.column_fft
+    field = points.focal_field
+    input = _pyramid_active_input!(field, incident, ws.phasor, columns.active)
+    execute_fft_plan!(input, columns.first_axis)
+    return _pyramid_masked_axis!(points.pupil_field, field, parent(ws.pyramid_mask), columns)
+end
+
 # The y pass has finished with the tile. Transform x into it so detection
 # reads a small, reused destination. Only diagnostics retain the scaled field.
-function _pyramid_detect_tiles!(out, field, tiles, reuse, initialize)
+function _pyramid_detect_block!(out, field, tiles, first_column, reuse, initialize)
     (; tile, final, scale) = tiles
     n, width = size(tile)
+    block = view(field, :, first_column:(first_column + width - 1))
+    mul!(tile, final, block)
+    offset = (first_column - 1) * n
+    @inbounds @simd for i in eachindex(tile)
+        value = scale * tile[i]
+        reuse || (block[i] = value)
+        intensity = abs2(value)
+        out[offset + i] = initialize ? intensity : out[offset + i] + intensity
+    end
+    return out
+end
+
+function _pyramid_detect_tiles!(out, field, tiles, reuse, initialize)
+    n, width = size(tiles.tile)
     for first_column in 1:width:n
-        block = view(field, :, first_column:(first_column + width - 1))
-        mul!(tile, final, block)
-        offset = (first_column - 1) * n
-        @inbounds @simd for i in eachindex(tile)
-            value = scale * tile[i]
-            reuse || (block[i] = value)
-            intensity = abs2(value)
-            out[offset + i] = initialize ? intensity : out[offset + i] + intensity
-        end
+        _pyramid_detect_block!(out, field, tiles, first_column, reuse, initialize)
     end
     return out
 end
@@ -187,20 +201,24 @@ function _pyramid_points!(incident::F, out, front_end, resolution, modulation) w
         1:modulation_point_count(modulation))
 end
 
+# A resized full sensor can retain its tiled layout even when the new
+# grid has an incomplete block. Use the same guard when preparing teams.
+function _pyramid_tiles_fit(points, out, active)
+    columns = points.column_fft
+    return !isnothing(columns) && !isnothing(columns.tiles) && columns.active == active &&
+        iszero(size(points.focal_field, 1) % _PYRAMID_MIN_TILE_WIDTH) &&
+        axes(out) == axes(points.pupil_field)
+end
+
 function _pyramid_range!(incident::F, out, ws, resolution, centered, indices,
         initialize=true) where {F}
     points = _pyramid_point_storage(ws)
     active = div(size(points.focal_field, 1) - resolution, 2) .+ (1:resolution)
     reuse = points.pupil_field === points.focal_field
     columns = points.column_fft
-    if !isnothing(columns) && !isnothing(columns.tiles) && columns.active == active &&
-            iszero(size(points.focal_field, 1) % _PYRAMID_MIN_TILE_WIDTH) &&
-            axes(out) == axes(points.pupil_field)
-        field = points.focal_field
+    if _pyramid_tiles_fit(points, out, active)
         for point in indices
-            input = _pyramid_active_input!(field, incident(point), ws.phasor, active)
-            execute_fft_plan!(input, columns.first_axis)
-            _pyramid_masked_axis!(points.pupil_field, field, parent(ws.pyramid_mask), columns)
+            _pyramid_to_final_axis!(points, incident(point), ws)
             # The first point fully overwrites the destination, including
             # a helper plane left dirty by an interrupted exposure.
             _pyramid_detect_tiles!(out, points.pupil_field, columns.tiles, reuse, initialize)

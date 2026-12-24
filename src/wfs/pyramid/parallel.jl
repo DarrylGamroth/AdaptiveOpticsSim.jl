@@ -53,6 +53,13 @@ end
 struct _PyramidPartition
     index::Int
     count::Int
+    initialize::Bool
+end
+
+# The caller and helpers publish complex fields in modulation order.
+# No helper intensity planes are needed for the tiled inverse.
+struct _PyramidTileBatch{F}
+    fields::F
 end
 
 # Keep the job on a separate stack frame so a parked task retains no scratch.
@@ -86,12 +93,12 @@ mutable struct _PyramidJob{W,F,I,P}
 end
 
 function _execute_pyramid_work!(job, point::Int)
-    return _pyramid_one_point!(job.workspace, job.front_end, job.input, point, true)
+    return _pyramid_one_point!(job.workspace, job.front_end, job.input, point, true, job.planes)
 end
 
 function _execute_pyramid_work!(job, part::_PyramidPartition)
-    out = pyramid_propagation_workspace(job.front_end).intensity
-    return _merge_pyramid_partition!(out, job.planes, part)
+    parent = pyramid_propagation_workspace(job.front_end)
+    return _finish_pyramid_partition!(job.workspace, parent, job.planes, part)
 end
 
 function _pyramid_worker(job)
@@ -103,23 +110,39 @@ end
 
 # The parent computes the phase once. Helpers only read it, the sampled mask,
 # the input and the modulation factors. Their FFT plans and writes are private.
-function _pyramid_one_point!(ws, front_end, input::PupilFunction, index, initialize)
+function _pyramid_one_point!(ws, front_end, input::PupilFunction, index, initialize, planes)
     phase = _pyramid_point_storage(pyramid_propagation_workspace(front_end)).field
     n = size(input.opd, 1)
     active = div(size(phase, 1) - n, 2) .+ (1:n)
     pupil = view(phase, active, active)
-    scale, _ = _pupil_scales(input, front_end.source, eltype(ws.intensity))
-    return _pyramid_range!(ws.intensity, ws, n, front_end.phase_mask.psf_centering,
-            index:index, initialize) do point
+    scale, _ = _pupil_scales(input, front_end.source, real(eltype(phase)))
+    return _pyramid_propagate_point!(planes, ws, n, front_end, index, initialize) do point
         _modulated_pupil_field(input.amplitude, pupil, front_end.modulation, point, scale)
     end
 end
 
-function _pyramid_one_point!(ws, front_end, input::ElectricField, index, initialize)
-    return _pyramid_range!(ws.intensity, ws, size(input.values, 1),
-            front_end.phase_mask.psf_centering, index:index, initialize) do point
+function _pyramid_one_point!(ws, front_end, input::ElectricField, index, initialize, planes)
+    n = size(input.values, 1)
+    return _pyramid_propagate_point!(planes, ws, n, front_end, index, initialize) do point
         _modulated_electric_field(input.values, front_end.modulation, point)
     end
+end
+
+function _pyramid_propagate_point!(incident::F, planes, ws, n, front_end, index, initialize) where {F}
+    return _pyramid_range!(incident, ws.intensity, ws, n, front_end.phase_mask.psf_centering,
+        index:index, initialize)
+end
+
+function _pyramid_propagate_point!(incident::F, ::_PyramidTileBatch, ws, n, front_end,
+        index, initialize) where {F}
+    return _pyramid_to_final_axis!(_pyramid_point_storage(ws), incident(index), ws)
+end
+
+function _pyramid_team_uses_tiles(ws, input)
+    points = _pyramid_point_storage(ws)
+    n = input.metadata.dimensions[1]
+    active = div(size(points.focal_field, 1) - n, 2) .+ (1:n)
+    return _pyramid_tiles_fit(points, ws.intensity, active)
 end
 
 function _prepare_pyramid_workers(front_end, input, ws)
@@ -134,7 +157,11 @@ function _prepare_pyramid_workers(front_end, input, ws)
     centered = front_end.phase_mask.psf_centering
     columns = storage.column_fft
     tile_bytes = isnothing(columns) || isnothing(columns.tiles) ? 0 : sizeof(columns.tiles.tile)
-    bytes = sizeof(ws.intensity) + (centered ? 1 : 2) * sizeof(field) + tile_bytes
+    # Joint tuning lends the same buffers to whole-axis threaded FFTs,
+    # which still need independent intensity images.
+    need_intensity = !_pyramid_team_uses_tiles(ws, input) || fft_limit > 1
+    bytes = (need_intensity ? sizeof(ws.intensity) : 0) +
+        (centered ? 1 : 2) * sizeof(field) + tile_bytes
     extra = min(limit - 1, div(policy.bytes, bytes))
     iszero(extra) && fft_limit == 1 && return nothing
 
@@ -143,7 +170,7 @@ function _prepare_pyramid_workers(front_end, input, ws)
         scratch = _pyramid_point_storage(field, front_end.propagation.plan, n, (n, 0),
             ws.pyramid_mask; reuse_spectrum=centered)
         PyramidRateWorkspace(scratch, ws.pyramid_mask, ws.phasor,
-            similar(ws.intensity), NoPyramidModulationBatchWorkspace(), true)
+            need_intensity ? similar(ws.intensity) : nothing, NoPyramidModulationBatchWorkspace(), true)
     end
     if policy.tune
         path = _pyramid_cache_path(policy, front_end, input, field, points, bytes)
@@ -154,9 +181,15 @@ function _prepare_pyramid_workers(front_end, input, ws)
 end
 
 function _pyramid_team(front_end, input, buffers, points)
-    # Share references only. The optical scratch budget is unchanged.
-    storage = map(ws -> ws.intensity, buffers)
-    planes = FixedSizeVectorDefault{eltype(storage)}(storage)
+    parent = pyramid_propagation_workspace(front_end)
+    planes = if _pyramid_team_uses_tiles(parent, input)
+        fields = map(ws -> ws.points.pupil_field, buffers)
+        pushfirst!(fields, _pyramid_point_storage(parent).pupil_field)
+        _PyramidTileBatch(FixedSizeVectorDefault{eltype(fields)}(fields))
+    else
+        storage = map(ws -> ws.intensity, buffers)
+        FixedSizeVectorDefault{eltype(storage)}(storage)
+    end
     helpers = map(buffers) do local_ws
         _pyramid_worker(_PyramidJob(local_ws, front_end, input, planes, 0))
     end
@@ -226,8 +259,41 @@ function _merge_pyramid_partition!(out, planes, part)
     return _merge_pyramid_points!(out, view(planes, 1:(part.count - 1)), first:last)
 end
 
-_pyramid_work(point::Int, i, count) = point + i
-_pyramid_work(::Nothing, i, count) = _PyramidPartition(i + 1, count + 1)
+function _finish_pyramid_partition!(ws, parent, planes, part)
+    return _merge_pyramid_partition!(parent.intensity, planes, part)
+end
+
+# All masked fields are complete. Assign whole output blocks to one
+# worker each and use its private tile and plan for every point. Preserve
+# the caller's normalized field when a diagnostic workspace is bound.
+function _finish_pyramid_partition!(ws, parent, batch::_PyramidTileBatch, part)
+    tiles = _pyramid_point_storage(ws).column_fft.tiles
+    points = _pyramid_point_storage(parent)
+    reuse = points.pupil_field === points.focal_field
+    n, width = size(tiles.tile)
+    blocks = n ÷ width
+    first = fld((part.index - 1) * blocks, part.count)
+    stop = fld(part.index * blocks, part.count)
+    for block in first:(stop - 1)
+        column = block * width + 1
+        for point in 1:part.count
+            _pyramid_detect_block!(parent.intensity, batch.fields[point], tiles, column,
+                point != 1 || reuse, point == 1 && part.initialize)
+        end
+    end
+    return parent.intensity
+end
+
+_pyramid_work(point::Int, i) = point + i
+_pyramid_work(part::_PyramidPartition, i) = _PyramidPartition(i + 1, part.count, part.initialize)
+
+function _pyramid_caller!(ws, front_end, input, planes, point::Int)
+    return _pyramid_one_point!(ws, front_end, input, point, point == 1, planes)
+end
+
+function _pyramid_caller!(ws, front_end, input, planes, part::_PyramidPartition)
+    return _finish_pyramid_partition!(ws, ws, planes, part)
+end
 
 # A batch is either a group of independent propagations or a group of
 # disjoint output partitions. Both must drain before any plane is reused.
@@ -235,19 +301,14 @@ function _pyramid_batch!(ws, front_end, input, helpers, planes, point)
     failure = try
         Base.disable_sigint() do
             for (i, helper) in enumerate(helpers)
-                helper.job.work = _pyramid_work(point, i, length(helpers))
+                helper.job.work = _pyramid_work(point, i)
                 signal = helper.signal
                 signal.job = helper.job
                 reset(signal.done)
                 notify(signal.start)
             end
         end
-        if isnothing(point)
-            part = _PyramidPartition(1, length(helpers) + 1)
-            _merge_pyramid_partition!(ws.intensity, planes, part)
-        else
-            _pyramid_one_point!(ws, front_end, input, point, point == 1)
-        end
+        _pyramid_caller!(ws, front_end, input, planes, point)
         _join_pyramid_workers!(helpers)
     catch
         # A second interrupt must not strand a reader during cleanup.
@@ -260,25 +321,35 @@ function _pyramid_batch!(ws, front_end, input, helpers, planes, point)
     return nothing
 end
 
+function _finish_pyramid_batch!(ws, front_end, input, helpers, planes, part)
+    isempty(helpers) && return nothing
+    # Keep small sums on the caller to avoid another round of wakeups.
+    if sizeof(ws.intensity) * length(helpers) >= 1024^2
+        _pyramid_batch!(ws, front_end, input, helpers, planes, part)
+    else
+        _merge_pyramid_points!(ws.intensity, view(planes, 1:length(helpers)))
+    end
+    return nothing
+end
+
+function _finish_pyramid_batch!(ws, front_end, input, helpers, planes::_PyramidTileBatch, part)
+    # Even a caller-only tail still needs its final inverse.
+    return _pyramid_batch!(ws, front_end, input, helpers, planes, part)
+end
+
 function _prepared_pyramid_rate!(workers, front_end, input, launch, execute_fft!)
     ws = pyramid_propagation_workspace(front_end)
     _prepare_pyramid_phase!(ws, front_end, input)
     # A partial sum per worker changes Float32 rounding. Even tiny differences
-    # can change digitized counts and subsequent commands. Return one plane per
-    # helper and add it in serial point order before reusing that plane.
+    # can change digitized counts and subsequent commands. Add each point
+    # in serial order before reusing the batch's fields or intensities.
     stride = length(workers.helpers) + 1
     for point in 1:stride:workers.points
         count = min(stride - 1, workers.points - point)
         helpers = view(workers.helpers, 1:count)
         _pyramid_batch!(ws, front_end, input, helpers, workers.planes, point)
-        iszero(count) && continue
-        # Keep small reductions on the caller. Below 1 MiB of helper
-        # samples a second round of wakeups can cost more than the sum.
-        if sizeof(ws.intensity) * count >= 1024^2
-            _pyramid_batch!(ws, front_end, input, helpers, workers.planes, nothing)
-        else
-            _merge_pyramid_points!(ws.intensity, view(workers.planes, 1:count))
-        end
+        part = _PyramidPartition(1, count + 1, point == 1)
+        _finish_pyramid_batch!(ws, front_end, input, helpers, workers.planes, part)
     end
     return ws.intensity
 end
