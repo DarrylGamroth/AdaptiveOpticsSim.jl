@@ -555,7 +555,8 @@ end
 @testset "Masked Pyramid axis consumes only active columns before each overwrite" begin
     if Backends._native_fftw()
         rng = Xoshiro(942)
-        for n in (512, 544)
+        # A 2048 × 64 tile leaves 32 rows after the last full 48-row strip.
+        for n in (512, 544, 2048)
             # Deliberately end in a partial group. NaNs outside the pupil expose
             # a gather that reads past the last active column.
             active = 138:370
@@ -566,7 +567,7 @@ end
             expected = n .* Backends.ifft(spectrum .* mask, (2,))
             storage = permutedims(mask)
             tiles = WavefrontSensors._pyramid_axis_tiles(field, transpose(storage))
-            @test size(tiles.tile) == (n, n == 512 ? 64 : 32)
+            @test size(tiles.tile) == (n, n == 544 ? 32 : 64)
             columns = (; active, tiles)
             for reuse in (false, true)
                 src = fill(ComplexF32(NaN), n, n)
