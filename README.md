@@ -10,6 +10,21 @@ directly in Julia or prepare a static graph for repeated CPU or GPU execution.
 An external real-time controller (RTC) can exchange complete commands and
 detector frames with the simulator.
 
+## New in 0.5.0
+
+[`AdaptiveOpticsSim.Simulations`](docs/runtime-dataflow.md#serial-multi-rate-simulations)
+coordinates graphs and callbacks on a common simulation clock. The
+[multi-rate example](examples/integrations/multirate/) runs a 4 kHz atmosphere,
+a 2 kHz control loop and a 100 Hz camera. Event dispatch stays serial. Inside
+a graph, independent CPU branches can run concurrently when explicitly enabled.
+The default graph executor stays serial.
+
+Applications with an `AdaptiveOpticsSim = "0.4"` compatibility bound must
+update it to adopt this release. Use `"0.5"` for applications that depend
+on the new API, or `"0.4, 0.5"` after testing both series. For joint
+environments use PipeWireAORTC 0.10.2 and AdaptiveOpticsSimPipeWireHIL 0.6.4
+or later compatible releases.
+
 ## Installation
 
 Use Julia 1.13 in an application environment. Add General and the project

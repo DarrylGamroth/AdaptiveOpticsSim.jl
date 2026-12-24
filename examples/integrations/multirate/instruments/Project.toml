@@ -20,12 +20,12 @@ YAML = "ddb6d928-2868-570f-bddf-ab3f9cf99eb6"
 AdaptiveOpticsSim = {path = "../../../.."}
 
 [compat]
-AdaptiveOpticsSim = "0.4.23"
+AdaptiveOpticsSim = "0.5"
 FFTW = "1.10"
 FITSIO = "0.17.5"
 FilterGraphAlgorithms = "0.14.1"
 FilterGraphs = "0.12.1"
-PipeWireAORTC = "0.10.1"
+PipeWireAORTC = "0.10.2"
 PrecompileTools = "1.4"
 Preferences = "1"
 YAML = "0.4.18"

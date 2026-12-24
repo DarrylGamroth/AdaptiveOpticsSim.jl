@@ -9,8 +9,8 @@ nanoseconds. One caller owns each run.
 
 ## Run from the AOS repository root
 
-Use this checkout for the local `Simulations` source. The phase 5.4
-measurements on AOS 0.4.22 also apply to the 0.4.23 release metadata update.
+The fixture uses this checkout of AOS. The public `Simulations` API
+is available starting with AOS 0.5.0.
 Use Julia 1.13 with DarrylGamrothRegistry configured, as in the
 [RTC fixture](../filter_graph_algorithms/README.md#running-the-fixture).
 

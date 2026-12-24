@@ -20,13 +20,13 @@ cuTile = "0dea8319-8c4a-4662-a73d-20234d115b9a"
 AdaptiveOpticsSim = {path = "../../.."}
 
 [compat]
-AdaptiveOpticsSim = "0.4"
-AdaptiveOpticsSimPipeWireHIL = "0.6.1"
+AdaptiveOpticsSim = "0.5"
+AdaptiveOpticsSimPipeWireHIL = "0.6.4"
 CUDA = "6.6"
 FFTW = "1"
 FITSIO = "0.17"
 MathDx = "0.1.1"
-PipeWireAORTC = "0.9"
+PipeWireAORTC = "0.10.2"
 Proper = "0.4.7"
 YAML = "0.4.17"
 cuTile = "1.2"
