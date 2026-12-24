@@ -161,18 +161,17 @@ function _pyramid_masked_axis!(dest, src, mask, columns)
     return dest
 end
 
-# The final x transform has exactly the same shape and strides as the
-# inverse y transform. Normalize and detect each block while it is hot.
+# The y pass has finished with the tile. Transform x into it so detection
+# reads a small, reused destination. Only diagnostics retain the scaled field.
 function _pyramid_detect_tiles!(out, field, tiles, reuse, initialize)
-    (; backward, scale) = tiles
-    n = size(field, 1)
-    width = _PYRAMID_TILE_WIDTH
+    (; tile, final, scale) = tiles
+    n, width = size(tile)
     for first_column in 1:width:n
         block = view(field, :, first_column:(first_column + width - 1))
-        execute_fft_plan!(block, backward)
+        mul!(tile, final, block)
         offset = (first_column - 1) * n
-        @inbounds @simd for i in eachindex(block)
-            value = scale * block[i]
+        @inbounds @simd for i in eachindex(tile)
+            value = scale * tile[i]
             reuse || (block[i] = value)
             intensity = abs2(value)
             out[offset + i] = initialize ? intensity : out[offset + i] + intensity

@@ -386,6 +386,17 @@ towards the cap. A single point, insufficient budget, a multithreaded plan
 or a provider other than native FFTW leaves the stage serial over points.
 Allow for multiple prepared stages when budgeting a bundle or sweep.
 
+The tiled CPU path transforms active pupil columns first. Each worker
+then gathers a block of frequencies into its private tile, transforms the
+second axis, applies the sampled mask and reverses that axis. Once all
+blocks are back in the field, the final inverse writes into the same
+tile. Detection reads it immediately. Only the full diagnostic path also
+writes normalized complex samples back into the field. This adds one
+measured FFTW plan per workspace without increasing the array budget.
+FFTW may choose a different factorization for a separate destination,
+so allow floating-point rounding when comparing to an in-place inverse.
+See the [paired CPU replays](../benchmarks/results/platform/2026-12-23-pyramid-axes/README.md).
+
 Workers share the input, pupil phase, mask and modulation tables. After each
 batch finishes, the team splits the output pixels into disjoint ranges if
 the completed helper planes contain at least 1 MiB of samples. The caller
