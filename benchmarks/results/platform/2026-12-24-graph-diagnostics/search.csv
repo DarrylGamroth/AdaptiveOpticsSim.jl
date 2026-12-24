@@ -1,0 +1,9 @@
+phase,series,name,build,limit,trial,round,workers,fftw_threads,median_ns,p95_ns,graph_bytes
+5.8,writer,revolt-classic,workload,201326592,0,0,1,1,9593052,9948632,395854060
+5.8,writer,revolt-classic,workload,201326592,0,0,1,4,9451258,10209339,395854060
+5.8,writer,revolt-copper,workload,201326592,0,0,1,1,159653872,161019514,415170754
+5.8,writer,revolt-copper,workload,201326592,0,0,1,4,114479500,116343504,414645986
+5.9,writer,revolt-classic,workload,201326592,0,0,1,1,9698333,10074546,395854100
+5.9,writer,revolt-classic,workload,201326592,0,0,1,2,9818728,10532443,395854100
+5.9,writer,revolt-copper,workload,201326592,0,0,1,1,157005323,159359083,415170794
+5.9,writer,revolt-copper,workload,201326592,0,0,1,4,112530565,121821710,414646026

@@ -1,5 +1,8 @@
 """Prepared direct-stream execution for an algorithm graph."""
-struct _PreparedStreamGraphExecution end
+struct _PreparedStreamGraphExecution{P<:StreamGraphExecution}
+    policy::P
+end
+_PreparedStreamGraphExecution() = _PreparedStreamGraphExecution(StreamGraphExecution())
 
 """Prepared bounded execution groups and their retained context lanes."""
 struct _PreparedGroupedStreamGraphExecution{
@@ -21,14 +24,14 @@ struct _PreparedCapturedGraphExecution{Captured}
 end
 
 @inline function _prepare_graph_execution(
-    ::StreamGraphExecution,
+    policy::StreamGraphExecution,
     nodes::Tuple,
     delayed_links::Tuple,
     delayed_values::Tuple,
     context,
     preparation::_GraphExecutionPreparation,
 )
-    return _PreparedStreamGraphExecution()
+    return _PreparedStreamGraphExecution(policy)
 end
 
 @inline _take_graph_execution_nodes(nodes::Tuple, ::Val{0}) = ()
@@ -185,8 +188,8 @@ end
 """Return the execution policy of a prepared graph."""
 @inline graph_execution_policy(graph::PreparedAlgorithmGraph) =
     _graph_execution_policy(graph.execution)
-@inline _graph_execution_policy(::_PreparedStreamGraphExecution) =
-    StreamGraphExecution()
+@inline _graph_execution_policy(execution::_PreparedStreamGraphExecution) =
+    execution.policy
 @inline _graph_execution_policy(
     execution::_PreparedGroupedStreamGraphExecution,
 ) = execution.policy
@@ -208,7 +211,8 @@ Return the number of captured execution nodes, or zero for uncaptured stream exe
 # On success all grouped lanes join the primary stream before publication.
 # After failure the grouped drain below must still visit every lane.
 @inline function _synchronize_graph!(
-        ::Union{_PreparedStreamGraphExecution,_PreparedGroupedStreamGraphExecution}, context)
+        ::Union{_PreparedStreamGraphExecution,_PreparedGroupedStreamGraphExecution,
+            _PreparedThreadedGraphExecution}, context)
     _synchronize_context!(context)
     return nothing
 end
@@ -219,7 +223,8 @@ end
 end
 
 @inline function _drain_graph_contexts!(
-        execution::Union{_PreparedStreamGraphExecution,_PreparedCapturedGraphExecution}, context)
+        execution::Union{_PreparedStreamGraphExecution,_PreparedCapturedGraphExecution,
+            _PreparedThreadedGraphExecution}, context)
     return _synchronize_graph!(execution, context)
 end
 
@@ -242,10 +247,10 @@ function _drain_graph_contexts!(
 end
 
 @inline function _preflight_prepared_graph_execution!(
-    ::_PreparedStreamGraphExecution,
+    execution::_PreparedStreamGraphExecution,
     nodes::NamedTuple,
 )
-    return nothing
+    return _check_graph_libraries(execution.policy)
 end
 
 @inline function _preflight_prepared_graph_execution!(
@@ -405,7 +410,7 @@ end
 end
 
 @inline function _complete_prepared_graph_execution!(
-    ::_PreparedStreamGraphExecution,
+    ::Union{_PreparedStreamGraphExecution,_PreparedThreadedGraphExecution},
     nodes::NamedTuple,
 )
     return nothing
@@ -466,7 +471,8 @@ end
 end
 
 @inline function _reset_prepared_graph_execution!(
-    ::Union{_PreparedStreamGraphExecution,_PreparedCapturedGraphExecution},
+    ::Union{_PreparedStreamGraphExecution,_PreparedCapturedGraphExecution,
+            _PreparedThreadedGraphExecution},
     nodes::NamedTuple,
     delayed_links::Tuple,
     delayed_values::Tuple,

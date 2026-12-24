@@ -44,6 +44,7 @@ vocabulary plus the modules themselves:
 | `Calibration` | simulated response acquisition, physical calibration observables, bases, fitting and identification; reusable inverse methods and products come from AdaptiveOpticsCalibration |
 | `Tomography` | guide-star geometry, atmospheric reconstruction, fitting, DM projection |
 | `AlgorithmGraphs` | static complete-frame graph composition and lockstep HIL exchange |
+| `Simulations` | bounded serial model-time scheduling across synchronous owners in Julia |
 
 Dense domain APIs belong to their owner module. Root exports are deliberately
 curated. Stable advanced seams are marked `public` in the owning module rather
@@ -94,6 +95,14 @@ plant and physical deformable-mirror response; the maintained in-process RTC
 composition is the FGA fixture at
 [`examples/integrations/filter_graph_algorithms/`](../examples/integrations/filter_graph_algorithms/).
 
+[`Simulations`](../src/simulations/simulations.jl) orders whole operations
+on periodic and captured clocks. It reuses graph time values and drivers.
+Each trajectory has one writer. Independent CPU trajectories can share a
+bounded Julia thread team at batch dispatch.
+The [multi-rate fixture](../examples/integrations/multirate/) owns physical
+cadences, optical recomputation, shutter integration, controller windows and
+command adoption. Keep these policies outside the shared scheduler.
+
 ## Algorithm Graphs
 
 `AlgorithmGraphs` is the public interface. Its internal
@@ -120,6 +129,24 @@ explicit one-frame delayed links. During preparation the scheduler
 - allocates and binds exact storage
 - prepares each concrete node owner
 - fixes the backend/device execution context
+
+The [threaded CPU policy](../src/algorithm_graphs/core/threaded_execution.jl)
+prepares fixed batches by default. Its optional
+[ready queue](../src/algorithm_graphs/core/ready_execution.jl) uses pending
+direct-link counts. FIFO preserves release order. With `:ranked` the
+[cost profiler](../src/algorithm_graphs/core/graph_costs.jl) measures a
+disposable graph and preparation freezes the longest remaining path per
+node. Only unclaimed jobs can change position. Workers publish completed
+writes and claim new jobs under one lock, then run numerical work outside it.
+All lanes join before
+the caller commits delayed links or reports failure. Model time, reset and
+frame publication remain single-writer operations.
+
+The optional [CPU budget search](../src/algorithm_graphs/core/cpu_budgets.jl)
+measures complete synchronous steps on new owners per candidate. It uses
+the same profile key and checks the chosen library counts at submission.
+The search and replay scopes exclude one another. The caller must exclude
+external library users. Never mutate global thread counts in a frame.
 
 `step_graph_async!` submits that order with one writer and a strict capacity of
 one in-flight frame. Its completion ticket retains ownership of every mutable
@@ -422,8 +449,9 @@ A static lane owns scratch through completion, even when a Julia task
 migrates. Join all lanes before publication, reset or reuse. The caller
 selects a positive limit within its inherited affinity, Julia pool and
 memory budget. Keep FFTW, BLAS and kernel workers at one when the outer
-team runs. For threaded transforms prepare fresh plans in isolation and
-restore the caller's settings before replay.
+team runs, except for a [measured graph budget](runtime-dataflow.md#measuring-a-cpu-budget).
+For threaded transforms prepare fresh plans in isolation and restore the
+caller's settings after replay.
 
 In chopped operation propagate a common prefix once only for equal
 inputs. The requested phase can change inside a pupil sample. Integrate

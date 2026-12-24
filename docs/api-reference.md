@@ -29,14 +29,16 @@ using AdaptiveOpticsSim
 The root exports:
 
 - canonical modules: `Backends`, `Optics`, `Atmospheres`, `Detectors`,
-  `WavefrontSensors`, `Calibration`, `Tomography`, and
-  `AlgorithmGraphs`
+  `WavefrontSensors`, `Calibration`, `Tomography`,
+  `AlgorithmGraphs`, and `Simulations`
 - shared structured errors
 - `ScientificProfile`, `FastProfile`, and `default_fidelity_profile`
 - `SplitMix64RNG`, `runtime_rng`, and `deterministic_reference_rng`
 
 Import `AdaptiveOpticsSim.AlgorithmGraphs` with `using` for graph definitions,
-execution, model time and lockstep HIL.
+execution, model time and lockstep HIL. Use
+[`AdaptiveOpticsSim.Simulations`](runtime-dataflow.md#serial-multi-rate-simulations)
+to coordinate graphs and other synchronous operations at different rates.
 
 The root does not forward each dense domain API.
 `runtime_timing` is an internal benchmark helper, not a supported package

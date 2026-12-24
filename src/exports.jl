@@ -9,7 +9,7 @@ export AbstractAdaptiveOpticsSimError, InvalidConfiguration, DimensionMismatchEr
 export UnsupportedAlgorithm, NumericalConditionError
 export Backends, Optics, Detectors, Atmospheres, WavefrontSensors, Calibration
 export Tomography
-export AlgorithmGraphs
+export AlgorithmGraphs, Simulations
 
 export AbstractFidelityProfile, ScientificProfile, FastProfile, default_fidelity_profile
 export SplitMix64RNG, runtime_rng, deterministic_reference_rng

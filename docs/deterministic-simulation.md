@@ -96,9 +96,23 @@ Use distinct explicit seeds for independent nodes. Graph declaration order must
 not be used as an implicit seed derivation rule. A graph file and its bound
 configuration are therefore sufficient to identify the intended streams.
 
-The current graph runtime is serial and single-writer. Accelerator array fills
-are addressed by a node-local draw sequence, random domain, element, and
-sub-draw. CPU detector draws advance their node-local SplitMix64 state.
+The default host graph runtime is serial. With `ThreadedGraphExecution`,
+each node retains its own writer and random stream. Record the worker budget
+and schedule (`:levels`, `:ready` or `:ranked`). For ranked runs also
+record `profile.node_ns`. Keep shared inputs read-only until the
+whole frame completes. Combine inputs in a fixed order even when independent
+branches finish in a different order.
+
+For deterministic reference runs use one graph worker and one thread in
+each numerical library. [CPU budget trials](runtime-dataflow.md#measuring-a-cpu-budget)
+use measured times, so a repeated search can select a different team.
+Record the candidates, chosen counts, Julia pool, affinity, FFTW policy,
+library providers and accuracy tolerances. Rebuild plans with the selected
+settings before replay. Threaded reductions may change rounding.
+
+Accelerator array fills are addressed by a node-local draw sequence, random
+domain, element, and sub-draw. CPU detector draws advance their node-local
+SplitMix64 state.
 If execution replicates or distributes a stochastic owner, it will also need a
 stable owner identity and explicit frame or event sequence.
 
@@ -145,6 +159,21 @@ least one, including tiny rates that previously returned −1 without advancing
 the stream. A nonempty device fill advances the counter once, independent of
 the pixel values. Device inversion is bounded at 96 draws. Higher means and
 the bounded fallback use a rounded, nonnegative normal approximation.
+
+## Captured simulation replay
+
+Use one strictly increasing capture collection per operation. Map every
+source to the same run origin and keep the source, acquisition ordinal and
+clock uncertainty with its record. `Simulations` orders by model timestamp.
+Uncertainty is metadata and never shifts a boundary. Ties between sources
+follow the [declared phases and dependencies](runtime-dataflow.md#serial-multi-rate-simulations).
+A command becoming effective between source samples can change both camera
+rates while the current atmosphere remains held.
+
+Reset the whole simulation before replay. Rebuild scheduled RTC owners whose
+ordinary reset retains clock fences. Compare the ordered command trace and
+copied frames to an independent run with the same inputs. Repeating the
+scheduler alone cannot check the physics or the external clock mapping.
 
 ## Testing
 

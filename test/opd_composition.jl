@@ -24,6 +24,11 @@ function check_opd_composition(Storage)
         for name in (:a, :b)
             @test AG.prepared_graph_node(g, name) isa AG._DeferredOPDSum
         end
+        if Storage === Array
+            report = AG.graph_execution_report(g)
+            @test all(e -> e.deferred && e.bytes == 4sizeof(T) && iszero(e.copied_bytes),
+                report.edges)
+        end
         if Storage !== Array
             @test captured_graph_node_count(g) == 3
         end

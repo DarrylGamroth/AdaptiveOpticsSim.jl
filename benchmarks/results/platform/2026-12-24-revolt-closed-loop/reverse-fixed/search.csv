@@ -1,0 +1,7 @@
+instrument,trial,position,policy,workers,fft,median_ns,p95_ns,graph_bytes,selected
+revolt-copper,0,1,selected,1,1,161018067,161495290,415170754,0
+revolt-copper,0,1,selected,2,1,158689033,159812153,415175970,1
+revolt-copper,1,2,selected,1,1,161273048,163269625,415170754,0
+revolt-copper,1,2,selected,2,1,160111643,160667120,415175970,1
+revolt-copper,2,1,selected,1,1,160923065,171112117,415170754,1
+revolt-copper,2,1,selected,2,1,161514849,163767744,415175970,0

@@ -3,7 +3,12 @@ export AlgorithmNodeDefinition, AlgorithmGraphDefinition
 export AlgorithmLink, DelayedAlgorithmLink
 export GraphInputDefinition, GraphOutputDefinition
 export PreparedAlgorithmGraph, GraphStepTicket
-export StreamGraphExecution, GroupedStreamGraphExecution
+export StreamGraphExecution, GroupedStreamGraphExecution, ThreadedGraphExecution
+public ThreadedNodeError
+public profile_graph_costs, graph_node_cost_key
+public GraphCPUDiagnostics, graph_execution_report, graph_trace, reset_graph_trace!
+public graph_timeline, write_graph_dot
+public GraphCPUBudget, tune_graph_cpu, with_graph_budget, replay_graph_cpu!
 export CapturedGraphExecution
 export PreparedGraphHILBoundary, PreparedGraphCalibrationBoundary
 public AbstractPreparedBorrowedFrameHILBoundary, hil_frame_exposure_nanoseconds

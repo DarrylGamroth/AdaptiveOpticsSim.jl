@@ -132,6 +132,256 @@ on that stream observes every lane. A failed partial submission drains
 all lanes before storage can be reset. The host executes the same grouping
 serially and creates no Julia worker tasks.
 
+For a fixed CPU worker count, give the graph a worker budget at preparation.
+Set both libraries to one thread **before** constructing optical plans.
+
+```julia
+using AdaptiveOpticsSim.AlgorithmGraphs
+using FFTW, LinearAlgebra
+FFTW.set_num_threads(1)
+BLAS.set_num_threads(1)
+graph = prepare_algorithm_graph(definition; execution=ThreadedGraphExecution(2))
+step_graph!(graph)
+```
+
+The caller and persistent helpers share the worker budget. Select scheduling
+when preparing the graph.
+
+- The default `scheduling=:levels` groups nodes by dependency depth.
+  Preparation splits wide levels in stable topological order. The caller
+  runs the first node in each batch. Every batch joins before the next starts.
+- Use `ThreadedGraphExecution(2; scheduling=:ready)` for uneven paths.
+  Each node runs once. Completing its last direct input puts it on a
+  bounded FIFO queue. For example, with A → C and independent B, C can
+  run while B is still active. A consumer of both B and C waits for both.
+  Concurrent completions can change the order of independent jobs.
+- Use `scheduling=:ranked` when more nodes are ready than workers and
+  starting the longer path late can hold up the frame. The scheduler
+  prioritizes the largest sum of measured node costs along a remaining
+  direct path. Ties use prepared order. Running nodes finish uninterrupted.
+
+Only `:ranked` requires profiling. In this example `make_definition()`
+builds a fresh equivalent graph with independent owners on every call.
+
+```julia
+definition = make_definition()
+profile = AlgorithmGraphs.profile_graph_costs(make_definition, definition; workers=2)
+execution = ThreadedGraphExecution(2; scheduling=:ranked, profile)
+graph = prepare_algorithm_graph(definition; execution)
+step_graph!(graph)
+```
+
+Inspect `profile.node_ns` for the warmed medians in nanoseconds. Pass
+`cached=profile` to `profile_graph_costs` on the next preparation to reuse
+matching costs or profile again on a miss. A stale profile passed directly
+to graph preparation is rejected. Discard profiles when representative
+data, hidden strategies or library settings change. An adapter whose
+configuration contains mutable state must implement
+`AlgorithmGraphs.graph_node_cost_key(Node, config)` with an immutable
+description of the scientific configuration and strategy.
+
+A delayed input reads the prior frame
+and adds no same-frame dependency. All workers join during submission,
+including for `step_graph_async!`, before delayed writes are committed.
+
+Choose this policy only for synchronous nodes with all dependencies declared.
+Share read-only parameters and inputs. Give each node private outputs, scratch,
+mutable state and RNG. Avoid nested parallel operators, externally threaded
+plans and concurrent calls on the same graph. The policy checks current FFTW
+and BLAS settings but cannot inspect prebuilt plans or hidden aliases.
+It checks the default Julia pool and, where Linux exposes CPU topology, the
+preparing thread's affinity. Reserve physical cores for the run yourself.
+
+On node failure, all claimed jobs finish. The ready queue stops issuing work
+when it records a failure. The earliest failed node in prepared order among
+the jobs that ran is reported as `AlgorithmGraphs.ThreadedNodeError` with
+its name and captured cause. Earlier mutations can survive. Reset the failed
+graph before reuse.
+
+### Measuring a CPU budget
+
+For a long run whose best worker count is unknown, compare explicit
+candidates once. Use an exclusive process. Start with one FFTW and BLAS
+thread and supply a factory with independent mutable state. In this
+example the inputs are constant, the graph is stateless and each output
+is an array. For a stateful graph, compare against the reference for
+the corresponding frame, including the warmup frames.
+
+```julia
+using AdaptiveOpticsSim.AlgorithmGraphs: GraphCPUBudget, tune_graph_cpu, with_graph_budget
+
+reference = prepare_algorithm_graph(make_definition())
+step_graph!(reference)
+expected = map(copy, reference.outputs)
+check(graph, budget) = all(map(isapprox, graph.outputs, expected))
+candidates = (GraphCPUBudget(), GraphCPUBudget(workers=2),
+    GraphCPUBudget(fftw_threads=2), GraphCPUBudget(blas_threads=2))
+choice = tune_graph_cpu(make_definition, make_definition(), candidates;
+    verify=check, max_cores=2, max_graph_bytes=128 * 1024^2)
+with_graph_budget(choice) do
+    graph = prepare_algorithm_graph(make_definition(); execution=choice)
+    for _ in 1:1000
+        step_graph!(graph)
+    end
+end
+```
+
+Inspect `choice.budget` and `choice.measurements`. Selection uses the
+median synchronous step time, with fewer reserved cores and then lower
+p95 breaking ties. A combined branch and library team needs both matching
+single-layer controls. It must improve the best single-layer median by at
+least 5% without increasing p95. A 2 × 2 trial needs four available cores
+and four default Julia threads. Combining graph workers with FFTs also
+requires `Backends.configure_fftw_threading!(:native)` at process startup.
+Use only synchronous nodes that run at most one numerical team at a time.
+
+Each scope temporarily sets global counts and restores both on exit.
+Exclude other FFTW and BLAS users, including concurrent simulations.
+Prepare fresh FFT plans in the scope and finish every submitted frame
+before returning. A changed count on submission stops the graph. Restore
+the settings and reset before reuse. The byte cap checks Julia storage
+reachable from each prepared graph before stepping and again after
+measurement. Budget transient construction, stacks, native plans and
+library buffers separately. Validate the chosen policy over an independent
+replay before using it for a latency-sensitive workload.
+
+For an opt-in staged search, pass `expected_frames` to `tune_graph_cpu` or
+`replay_graph_cpu!`. Count all the frames you expect to run with that choice.
+For example, ten identical 200-frame runs justify `expected_frames=2000`.
+Omit it to test every candidate. A short single run may cost less with
+an existing profile or a fixed policy.
+
+Staging measures serial execution first, then tries wider numerical teams
+before graph teams. It uses the measured critical path for graph workers
+and the median of the last three warmups for a pilot. A challenger needs
+enough projected savings over the horizon to cover the remaining trial
+steps. This estimate excludes future setup cost and can miss a faster
+team. A combined team also needs both separate controls to have completed
+confirmation. Only confirmed candidates enter the usual median and p95
+comparison. Use at least three warmups and keep the verifier valid for
+every frame, including pilots that stop early.
+
+### Reusing a validated CPU decision
+
+Use `AlgorithmGraphs.replay_graph_cpu!` when a repeatable private trajectory
+and a full serial reference are available. It can reuse a successful budget
+and ranked costs across Julia processes. The graph, controller and random
+state start fresh on every attempt. For the stateless example above,
+`check` can also check every frame of the run.
+
+```julia
+using AdaptiveOpticsSim.AlgorithmGraphs: replay_graph_cpu!
+
+result = replay_graph_cpu!(make_definition, make_definition(), candidates;
+        prepare_verify=() -> check, frames=1000, workload_key="constant-input-v1",
+        cache_dir=cache_directory, max_cores=2, max_graph_bytes=128 * 1024^2) do graph, budget
+    valid = true
+    for _ in 1:1000
+        step_graph!(graph)
+        valid &= check(graph, budget)
+    end
+    return valid
+end
+```
+
+Supply a trusted local `cache_directory` with one writer. The nonempty
+`workload_key` must identify data, calibration, implementation revisions,
+seeds, planning settings and reference policy beyond the adapter cost
+keys. Change it when these change. The cache also matches the graph,
+machine, Julia and library environment, affinity, ordered candidates,
+search settings, resource limits and frame count. It stores a candidate
+index and integer node times. Removing a record forces a search.
+For staged replay the expected total must cover at least this trajectory.
+A different `expected_frames` value starts a separate decision record.
+
+On a miss, `prepare_verify()` builds the short search verifier. On every
+attempt, the callback must execute all requested steps, check the
+corresponding serial history and return a Boolean. A numerical rejection
+of a nonserial team retries once with a fresh serial graph. Treat output
+as private until successful return. Construct a new controller in the
+callback and overwrite all results on retry. Exceptions, incomplete
+trajectories and a failed serial check abort the operation. Inspect
+`result.cache_hit`, `result.rejected` and the final `result.budget`.
+
+FFTW wisdom is separate process-wide state. Import the trusted planning
+data before preparing the reference, check its products and keep the
+worker policy and numerical libraries exclusive throughout. The
+[REVOLT example](../examples/integrations/multirate/instruments/replay.jl)
+compares the entire seeded feedback history, including scheduled
+detector inputs and constraint returns.
+
+For identical seeded inputs, the [restart example](../examples/integrations/multirate/instruments/restart.jl)
+can replace the in-memory serial history with per-exposure fingerprints.
+It restores serial and optimized planning data separately. The application
+owns the reference key and checks every scheduled output even when both
+caches match. Keep a direct serial generator for new inputs and diagnosis.
+Use an exclusive process because the example clears global FFTW wisdom.
+
+For multiple runs in that process, the [REVOLT application](../examples/integrations/multirate/README.md#reusing-a-verified-revolt-history)
+can retain one private history within a byte limit. A fresh reader first
+checks all fingerprints. Later runs compare the same four products byte
+for byte on every exposure. Each run rebuilds the plant and controller.
+The application also offers an opt-in precompile workload. Neither facility
+changes graph scheduling, thread admission or the validation contract.
+
+### Graph diagnostics
+
+The qualified `AlgorithmGraphs` API can inspect an idle graph. All collection
+and output below the loop are cold operations. Use the same single writer
+that submits and retires frames.
+
+```julia
+import AdaptiveOpticsSim.AlgorithmGraphs as AG
+
+graph = AG.prepare_algorithm_graph(definition; trace_frames=2)
+report = AG.graph_execution_report(graph)
+AG.step_graph!(graph)
+AG.step_graph!(graph)
+trace = AG.graph_trace(graph; model_ns=(2_000_000, 4_000_000))
+events = AG.graph_timeline(trace)
+open("graph.dot", "w") do io
+    AG.write_graph_dot(io, report)
+end
+AG.reset_graph_trace!(graph)
+```
+
+A report works with tracing disabled. It lists direct and one-frame delayed
+edges, their logical sizes, execution order, lane count, capture capability
+per owner, selected policy and any bound CPU budget. Node depth starts at
+one. Only direct dependencies constrain the same-frame critical path.
+A frozen profile supplies median costs in nanoseconds. Otherwise ranks
+count nodes. The parallelism bound is an upper bound from the longest chain.
+A capture-safe owner still needs a supported target and compatible peers.
+Julia-reachable storage excludes native plans and device pools.
+
+Pass a caller-owned `AG.GraphCPUDiagnostics()` as `diagnostics` to
+`AG.tune_graph_cpu` or `AG.replay_graph_cpu!`. Inspect `decisions` for
+each budget's screening reason, incumbent, estimate, pilot and confirmed
+measurement where available. The lookup distinguishes a hit, a missing
+key and an invalid record. It cannot infer which part of a missing
+identity changed. Check `rejected` and `selected` after replay. Supply
+`trace_frames` to trace only the replay, then snapshot inside the callback.
+
+A positive capacity reserves a fixed prefix of submissions, including
+failures. Excess submissions increment `dropped`. Trace reset preserves
+scientific state. Graph reset preserves trace history. CPU stream and
+threaded slots contain monotonic host nanoseconds. Ready means admission
+by the chosen policy, including batch barriers. Lane numbers identify
+logical workers. A zero timestamp marks an unreached stage. Grouped and
+device paths expose frame boundaries. `device_ns` is available for timed
+HIP stream events after the normal wait. It has no host timestamp origin.
+The optional model timestamps come from the caller, one per retained frame.
+Serialize `events` with a JSON writer for Perfetto outside the loop.
+Graphviz draws delayed links dashed.
+
+Edge totals count logical payloads of successfully published retained
+frames. Direct edges share or defer products. Delayed links copy into
+prior-state storage. Explicit `copyto_graph_input!` submissions count over
+the whole trace lifetime. None of these counters measures physical bus
+traffic or internal copies within an adapter.
+
+### Accelerator capture
+
 An accelerator application may separately select `CapturedGraphExecution()`.
 That policy records each complete graph step as one native CUDA Graph or HIP
 Graph executable. Every node owner must qualify, and the recorded operation
@@ -813,6 +1063,133 @@ row or row-group times needed to model moving turbulence. The detector state,
 its RNG, and the row integration are one stateful owner; no partial frame is
 published.
 
+## Serial multi-rate simulations
+
+Use `AdaptiveOpticsSim.Simulations` to schedule whole synchronous Julia
+operations on one trajectory. A single caller owns the prepared run. The
+application binds the optical products, validates units and storage, and
+implements the physical actions. Each graph still advances on its own local
+sequence. Keep shutter identities and delayed commands in the owner.
+
+~~~julia
+using AdaptiveOpticsSim.AlgorithmGraphs
+using AdaptiveOpticsSim.Simulations
+
+mutable struct CameraCounts
+    fast::Int
+    slow::Int
+end
+
+function Simulations.execute_event!(counts::CameraCounts, event)
+    if event.operation === :fast
+        counts.fast += 1
+    else
+        counts.slow += 1
+    end
+    return nothing
+end
+
+function Simulations.reset_simulation_state!(counts::CameraCounts)
+    counts.fast = counts.slow = 0
+    return nothing
+end
+
+fast = PeriodicSchedule(period_ns=500_000, phase_ns=500_000)
+slow = [CapturedModelTimestamp(ModelTimestamp(t), ModelDuration(20), i)
+    for (i, t) in enumerate((1_000_000, 1_999_900))]
+ops = (SimulationOperation(:fast, :finish, fast),
+    SimulationOperation(:slow, :finish, slow; after=(:fast,)))
+sim = prepare_simulation(CameraCounts(0, 0), ops; horizon=ModelTimestamp(2_000_000))
+run_until!(sim, ModelTimestamp(1_000_000))
+@assert (sim.owner.fast, sim.owner.slow) == (2, 1)
+@assert next_event_time(sim) == ModelTimestamp(1_500_000)
+reset_simulation!(sim)
+~~~
+
+Each `SimulationEvent` supplies `timestamp`, `phase`, `operation`, declaration
+`index`, one-based `occurrence` and `capture`. Periodic events have
+`capture === nothing`. Each recorded source gets a private
+`PreparedCapturedModelTimeDriver`. Read its original provenance and optional
+uncertainty through `model_time_provenance(event.capture)` and
+`model_time_uncertainty(event.capture)`. Align clocks before preparation.
+
+Preparation validates all declared dependencies. At each timestamp, run the
+earliest declared eligible operation in each phase. Only predecessors due
+at that timestamp can block it. If A, B, C are declared in that order and
+A follows C, a tie between A and B alone runs A then B. When all three
+coincide the order is B, C, A. Use `after` to name predecessors and `writes` to declare
+exclusive resources. Unknown predecessors, backward dependencies, cycles and
+multiple declared writers are rejected. The application must check aliasing,
+shutter overlap and capacity for delayed products. The coordinator cannot
+infer these from callbacks.
+
+| Phase | Typical owner action |
+| --- | --- |
+| `:finish` | Close shutters using the preceding interval. |
+| `:deliver` | Stage frames ready for the controller. |
+| `:decide` | Retire due acquisitions or expire missing inputs. |
+| `:apply` | Release and adopt effective commands. |
+| `:start` | Open new shutters and advance due source samples. |
+
+The optional `Simulations.finish_boundary!(owner, timestamp, final)` hook
+runs once after all actions, including at the origin and horizon. Use it to
+flush held rates before recomputing optical products. At the horizon `final`
+is true and `:start` is skipped. `step_event!` publishes one complete
+timestamp. `run_until!` includes its stop and leaves the next event pending.
+`simulation_time` starts at `nothing` and `next_event_time` returns `nothing`
+at exhaustion.
+
+Use `ScheduleLimits(entries=..., bytes=...)` to bound the retained schedule.
+`schedule_summary(sim)` reports entry count, cycle length in nanoseconds
+(zero for finite expansion), horizon, operation count and payload bytes.
+Payload includes operation records, occurrence counters, entries, captures,
+dependency pairs, due flags and finite boundary timestamps. Budget application
+products, temporary builders, object headers and private numerical storage separately. A cycle
+that overflows or exceeds capacity falls back to finite expansion. An
+oversized finite schedule fails preparation.
+
+On error, `SimulationError` carries the original `cause` and a `failure` record.
+Inspect `simulation_failure(sim)` for the timestamp, phase, operation, index
+and occurrence. A boundary hook can throw a `SimulationError` carrying
+the current timestamp, phase `:boundary`, index zero, and its own scientific
+operation and exposure or graph ordinal. Generic hook failures use occurrence
+zero. The last completed time remains valid. Owner state may be
+partially mutated. Discard borrowed products and call `reset_simulation!`
+before reuse. A failed reset keeps the run stopped.
+
+Use `Simulations.simulation_profile(sim)` for successful occurrence counts
+since reset. Rates divide these counts by elapsed model seconds, including
+any origin actions. Failed or zero-duration runs have no rate. Supply
+`trace_events` at preparation to retain a bounded prefix of actions and
+boundary hooks with host timestamps, model locations and failure flags.
+Overflow increments `dropped` while the occurrence counters continue.
+A successful simulation reset clears both. Inspect only between steps.
+
+### Independent CPU trajectories
+
+For a parameter sweep, prepare a vector of runs with the same owner type.
+Call `run_until!(runs, stop; workers=2)` with at least two Julia threads
+in the default pool. One task handles each lane of the batch. The returned
+timestamps follow input order. All workers join before a failure is reported.
+Check individual failures and completed times before resuming a partial batch.
+
+Give each case its own scientific state, buffers and FFT workspaces. Seed by
+case identity. The scheduler checks owner identity and stop ranges up front.
+It cannot detect shared buffers inside different owners. Preparation and
+batch dispatch can allocate. Each trajectory retains its serial hot path.
+
+Use one level of parallelism at a time. Choose independent cases, concurrent
+graph branches within a case, or threaded numerical libraries. Owners using
+branch teams must implement `Simulations.simulation_workers(owner)` to report
+their worker count including the caller. The default is one. A parallel
+batch rejects nested teams and multithreaded FFTW or BLAS before dispatch.
+Set FFTW threads before preparation. Scheduling never changes library counts.
+
+See the [closed loop and two-camera examples](../examples/integrations/multirate/)
+for physical shutter integration and replay. The [AMDGPU example](../examples/integrations/multirate/README.md#synchronous-amdgpu-plant)
+keeps scheduling and feedback on the host. The owner waits for each graph
+and any external device writes before another owner uses the product.
+
 ## Backend And Parallel Execution
 
 A prepared graph has one exact compute target. Core does not insert transfers or
@@ -820,10 +1197,9 @@ fall back to the CPU. CUDA and AMDGPU arrays are supported by graph nodes whose
 underlying algorithms support those backends. Host/device exchange belongs at
 an explicit boundary such as `PreparedGraphHILBoundary`.
 
-The graph executor is deliberately serial and single-writer. Parallelism should
-be coarse grained across independent sources, time steps, or parameter sweeps.
-Avoid nesting graph parallelism inside backend or BLAS parallelism. Deterministic
-runs should keep thread counts at one.
+Each prepared graph has one submitting caller. The default host path is
+serial. Use coarse independent branches or separate trajectories to share
+CPU work. Keep all thread counts at one for strict deterministic replay.
 
 ## Validation And Performance Evidence
 

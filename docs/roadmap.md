@@ -17,6 +17,21 @@ pacing, transport, PipeWire integration, or a general event calendar. The
 transport-neutral `PreparedGraphHILBoundary` exchanges one complete detector
 frame for one complete external-RTC command in lockstep.
 
+The [CPU coordinator](runtime-dataflow.md#serial-multi-rate-simulations)
+supports bounded periodic and captured timelines in direct Julia. It can
+run independent CPU trajectories on multiple threads. Within one trajectory,
+`ThreadedGraphExecution` can overlap independent optical branches using
+fixed batches, FIFO readiness or measured remaining-path priority.
+[Phases 5.5–5.7](../MULTIRATE_SIMULATION_DESIGN.md#phase-57-staged-search-and-reference-reuse)
+add explicit graph, FFTW and BLAS budget trials, validated decision
+reuse and optional staged search. The REVOLT example also caches
+scientific reference fingerprints across processes. [Phase 5.8](../MULTIRATE_SIMULATION_DESIGN.md#phase-58-revolt-reuse)
+adds bounded in-process verification and an optional Julia application
+build for repeated restarts. The
+[multi-rate example](../examples/integrations/multirate/) combines independent
+detector and source clocks with a scheduled RTC. Dynamic insertion, accelerator
+overlap and transport remain outside this interface.
+
 ## Implemented Foundations
 
 - Explicit params, run-immutable plans, persistent state, replaceable
@@ -76,6 +91,36 @@ replay, exposure metadata, rotating CPU loans and native accelerator capture.
 For SCC and LLOWFS, compare each optical output at its own completed
 exposure while AOS controls the shared DM command and model clock.
 
+### Graph processing priorities
+
+The [comparison with native PipeWire and SPECULA/ITERAS](../MULTIRATE_SIMULATION_DESIGN.md#graph-processing-review)
+separates three decisions. A simulation clock determines when work is due.
+The graph executor determines which ready node runs next. Placement
+determines where each computation and its data live. AOS can make the
+first two decisions from explicit contracts. Users still supply device
+boundaries and transfers. Use PipeWire's activation timing to guide
+diagnostics and the ITERAS cost model to guide placement experiments.
+
+1. **Qualify reuse for each workload.** Follow the
+   [phase 5.8 review](../MULTIRATE_SIMULATION_DESIGN.md#phase-58-review)
+   when choosing a reference budget and deciding whether enough launches
+   will amortize an application build. Keep instrument policy downstream.
+2. **Inspect real executions.** Use the [graph diagnostics](runtime-dataflow.md#graph-diagnostics)
+   to explain order, delays, ranks, resource limits and CPU decisions.
+   Pair bounded timing with actual multi-rate activation counts. Track
+   [CPU and device acceptance separately](../MULTIRATE_SIMULATION_DESIGN.md#definition-of-done).
+   Keep the local synchronous AMDGPU evidence separate from CUDA on rtc.
+3. **Evaluate placement before automating it.** Phase 6 should compare
+   explicit placements against a measured single-device baseline.
+   Account for memory, synchronization, transfers, command deadlines
+   in model time and one writer per state. Start with a report only.
+   Qualify CUDA separately on rtc. Keep transport, distributed workers
+   and changes to the version 1 file format separate decisions.
+
+If an instrument needs replay starting partway through a trajectory,
+first specify which recorded inputs, delayed values and scientific state
+reproduce the starting boundary. Output fingerprints alone cannot do this.
+
 ## Graph Scope
 
 YAML is the user-facing format for static graphs because it is readable,
@@ -91,8 +136,7 @@ paths, or coarse parallel execution across independent prepared owners.
 
 The version 1 graph-file contract remains intentionally limited to static,
 single-rate, complete-frame execution. Multi-rate and mid-frame device changes
-belong in explicit Julia composition until a concrete instrument requirement
-justifies a small, testable scheduler extension.
+use explicit Julia composition, including `Simulations` for fixed schedules.
 
 ## Deferred Work
 

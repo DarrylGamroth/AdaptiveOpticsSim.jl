@@ -1,0 +1,12 @@
+series,name,build,limit,trial,round,workers,fftw_threads,median_ns,p95_ns,graph_bytes
+setup,revolt-classic,script,0,0,0,1,1,9798628,10090242,395854060
+setup,revolt-classic,plain,0,1,0,1,1,9942047,10346572,395854060
+setup,revolt-classic,plain,0,1,0,1,4,9447363,10229424,395854060
+setup,revolt-copper,script,0,0,0,1,1,172513886,174743884,415170754
+setup,revolt-copper,script,0,0,0,1,4,121525980,124851224,414645986
+setup,revolt-copper,plain,0,1,0,1,1,164240596,164747864,415170754
+setup,revolt-copper,plain,0,1,0,1,4,120584814,125633530,414645986
+setup,revolt-classic,workload,201326592,0,0,1,1,9835566,10060368,395854060
+setup,revolt-classic,workload,201326592,0,0,1,2,9826680,10358446,395854060
+setup,revolt-copper,workload,201326592,0,0,1,1,163542452,165227786,415170754
+setup,revolt-copper,workload,201326592,0,0,1,4,114151815,119675668,414645986

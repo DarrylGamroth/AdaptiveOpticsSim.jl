@@ -4,12 +4,115 @@ struct AlgorithmGraphError <: AbstractAdaptiveOpticsSimError
 end
 
 """
+    GraphCPUBudget(; workers=1, fftw_threads=1, blas_threads=1)
+
+One candidate for [`tune_graph_cpu`](@ref). Reserve `workers` graph lanes
+including the caller and up to `max(fftw_threads, blas_threads)` cores
+per lane. A node may use one numerical team at a time. Do not nest
+other teams in these graphs.
+"""
+struct GraphCPUBudget
+    workers::Int
+    fftw_threads::Int
+    blas_threads::Int
+
+    function GraphCPUBudget(; workers::Int=1, fftw_threads::Int=1, blas_threads::Int=1)
+        min(workers, fftw_threads, blas_threads) >= 1 ||
+            throw(ArgumentError("graph and library thread counts must be positive"))
+        Base.Checked.checked_mul(workers, max(fftw_threads, blas_threads))
+        return new(workers, fftw_threads, blas_threads)
+    end
+end
+
+# Only the explicit whole-graph search and its selected replay bind a budget.
+struct _GraphCPUChoice{K,P,M<:Tuple}
+    budget::GraphCPUBudget
+    key::K
+    profile::P
+    max_graph_bytes::Int
+    measurements::M
+end
+
+"""
     StreamGraphExecution()
 
 Execute every algorithm node directly on the retained host or accelerator
 stream. This is the default unless a node requires graph capture.
 """
-struct StreamGraphExecution end
+struct StreamGraphExecution{A<:Union{Nothing,_GraphCPUChoice}}
+    allocation::A
+
+    StreamGraphExecution() = new{Nothing}(nothing)
+    function StreamGraphExecution(allocation::_GraphCPUChoice)
+        allocation.budget.workers == 1 ||
+            throw(ArgumentError("direct execution requires one graph worker"))
+        return new{typeof(allocation)}(allocation)
+    end
+end
+
+struct _GraphCostProfile{K<:NamedTuple,T<:NamedTuple}
+    key::K
+    node_ns::T
+    warmup::Int
+    samples::Int
+end
+
+"""
+    ThreadedGraphExecution(workers=2; scheduling=:levels, profile=nothing)
+
+Run independent nodes concurrently on the host with at most `workers`
+including the caller. The default `:levels` schedule groups nodes by direct
+dependency depth and joins each bounded batch. With `:ready`, a worker
+can start a node as soon as its direct predecessors finish and it reaches
+the front of the ready queue. With `:ranked`, supply a matching profile
+from [`profile_graph_costs`](@ref). Ready jobs with a longer estimated
+remaining path go first. Independent completion order may vary.
+All workers join before delayed-link commit or error reporting. Reset is
+serial. After a failure, reset before using any products or state.
+
+Use single-threaded FFTW and BLAS throughout preparation and execution. The
+caller must reserve the physical cores, keep all shared inputs and parameters
+read-only, and supply synchronous adapters with private state, scratch, RNGs
+and outputs. Declare every ordering constraint as a link. Hidden aliases,
+side effects and nested worker teams are outside this contract.
+"""
+struct ThreadedGraphExecution{P<:Union{Nothing,_GraphCostProfile},A<:Union{Nothing,_GraphCPUChoice}}
+    workers::Int
+    scheduling::Symbol
+    profile::P
+    allocation::A
+
+    function ThreadedGraphExecution(workers::Int=2; scheduling::Symbol=:levels,
+            profile::Union{Nothing,_GraphCostProfile}=nothing)
+        workers >= 2 || throw(ArgumentError("threaded execution needs at least two workers"))
+        scheduling in (:levels, :ready, :ranked) ||
+            throw(ArgumentError("threaded scheduling must be :levels, :ready or :ranked"))
+        (scheduling === :ranked) == !isnothing(profile) ||
+            throw(ArgumentError("supply a profile exactly when scheduling=:ranked"))
+        return new{typeof(profile),Nothing}(workers, scheduling, profile, nothing)
+    end
+
+    function ThreadedGraphExecution(allocation::_GraphCPUChoice)
+        allocation.budget.workers >= 2 ||
+            throw(ArgumentError("threaded execution requires at least two graph workers"))
+        profile = allocation.profile
+        scheduling = isnothing(profile) ? :ready : :ranked
+        return new{typeof(profile),typeof(allocation)}(
+            allocation.budget.workers, scheduling, profile, allocation)
+    end
+end
+
+"""First failed node in prepared order among the jobs that ran, with its captured exception."""
+struct ThreadedNodeError <: AbstractAdaptiveOpticsSimError
+    node::Symbol
+    cause::Base.CapturedException
+end
+
+function Base.showerror(io::IO, err::ThreadedNodeError)
+    print(io, "threaded graph node ", err.node, " failed (")
+    showerror(io, err.cause)
+    print(io, ')')
+end
 
 """One explicitly admitted group of same-step graph-node names."""
 struct _GraphExecutionGroup{Names} end

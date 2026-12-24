@@ -10,7 +10,7 @@ const REVIEWED_SUPPORTED_API = (
             :AbstractAdaptiveOpticsSimError, :AlgorithmGraphs, :Atmospheres, :Backends, :Calibration,
             :Detectors, :DimensionMismatchError, :FastProfile, :AbstractFidelityProfile,
             :InvalidConfiguration, :NumericalConditionError, :Optics, :ScientificProfile,
-            :SplitMix64RNG, :Tomography, :UnsupportedAlgorithm, :WavefrontSensors,
+            :Simulations, :SplitMix64RNG, :Tomography, :UnsupportedAlgorithm, :WavefrontSensors,
             :default_fidelity_profile, :deterministic_reference_rng, :runtime_rng,
         ),
         exported_integration =
@@ -329,6 +329,18 @@ const REVIEWED_SUPPORTED_API = (
         public_extension =
         (),
     ),
+    Simulations = (
+        exported_routine = (
+            :SimulationOperation, :ScheduleLimits, :prepare_simulation, :next_event_time,
+            :simulation_time, :step_event!, :run_until!, :reset_simulation!,
+            :simulation_failure, :schedule_summary, :SimulationError,
+        ),
+        exported_integration = (),
+        public_advanced = (:PreparedSimulation, :SimulationEvent, :SimulationFailure,
+            :simulation_profile),
+        public_extension = (:execute_event!, :finish_boundary!, :reset_simulation_state!,
+            :simulation_workers),
+    ),
     AlgorithmGraphs = (
         exported_routine =
         (
@@ -340,7 +352,7 @@ const REVIEWED_SUPPORTED_API = (
             :ModelDuration, :ModelTimestamp, :PeriodicSchedule, :PreparedAlgorithmGraph,
             :PreparedBoundaryModelTimeDriver, :PreparedCapturedModelTimeDriver,
             :PreparedGraphCalibrationBoundary, :PreparedGraphHILBoundary,
-            :StreamGraphExecution, :adopt_hil_command!,
+            :StreamGraphExecution, :ThreadedGraphExecution, :adopt_hil_command!,
             :advance_model_time!, :algorithm_graph, :algorithm_node,
             :builtin_graph_node_types, :capture_model_time_origin, :capture_model_timestamp,
             :captured_graph_node_count, :ccd_acquisition_node,
@@ -377,6 +389,10 @@ const REVIEWED_SUPPORTED_API = (
         public_advanced =
         (
             :AbstractPreparedBorrowedFrameHILBoundary, :hil_frame_exposure_nanoseconds,
+            :ThreadedNodeError, :profile_graph_costs, :graph_node_cost_key,
+            :GraphCPUDiagnostics, :graph_execution_report, :graph_trace, :reset_graph_trace!,
+            :graph_timeline, :write_graph_dot,
+            :GraphCPUBudget, :tune_graph_cpu, :with_graph_budget, :replay_graph_cpu!,
             :copyto_graph_input!,
             :graph_input_contract, :graph_output_contract,
             :CCDAcquisitionNode, :CCDAcquisitionNodeConfig,
@@ -426,6 +442,7 @@ const REVIEWED_SUPPORTED_API = (
     @test AdaptiveOpticsSim.Detectors === Detectors
     @test AdaptiveOpticsSim.Atmospheres === Atmospheres
     @test AdaptiveOpticsSim.AlgorithmGraphs === AlgorithmGraphs
+    @test AdaptiveOpticsSim.Simulations === Simulations
     for (owner, contract) in pairs(REVIEWED_SUPPORTED_API)
         mod = owner === :AdaptiveOpticsSim ? AdaptiveOpticsSim :
             getfield(AdaptiveOpticsSim, owner)

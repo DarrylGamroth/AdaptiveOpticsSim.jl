@@ -17,6 +17,8 @@ include(joinpath(@__DIR__, "impact_planner.jl"))
     glossary = plan_validation(("docs/glossary.md",))
     @test glossary.selectors == Set(("quality",))
 
+    @test plan_validation(("src/simulations/calendar.jl",)).selectors == Set(("algorithm-graphs",))
+
     cmos = plan_validation(("src/detectors/cmos.jl",))
     @test "detector-cmos" in cmos.selectors
     @test "detector-shared" in cmos.selectors
