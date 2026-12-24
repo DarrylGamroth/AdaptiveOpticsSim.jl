@@ -49,6 +49,53 @@ end
         mode.carrier_rate * (paths.ledger[step.output].passes[mode.gap] - 1)
 end
 
+# Apply the local product rule as source * sum(x[j] * multiplier[j]).
+# Only the sum can be shared between visits. A different incident field
+# reaches each surface, even when the derivative maps coincide.
+function _ghost_same_surface(plan, action, cached)
+    action == cached && return true
+    iszero(cached) && return false
+    face = plan.paths.actions[action].face
+    plan.paths.actions[cached].face == face || return false
+    a, b = mod1(action, 4), mod1(cached, 4)
+    for mode in plan.directions
+        mode.face == face || continue
+        mode.multipliers[a] === mode.multipliers[b] || return false
+    end
+    return true
+end
+
+function _ghost_add_surface!(t, combined, source, plan, x, action, cached)
+    if !_ghost_same_surface(plan, action, cached)
+        face = plan.paths.actions[action].face
+        port = mod1(action, 4)
+        count = first_index = 0
+        for (j, mode) in enumerate(plan.directions)
+            mode.face == face && !iszero(x[j]) || continue
+            count += 1
+            if count == 1
+                first_index = j
+            elseif count == 2
+                a = plan.directions[first_index].multipliers[port]
+                b = mode.multipliers[port]
+                @. combined = x[first_index] * a + x[j] * b
+            else
+                factor = mode.multipliers[port]
+                @. combined += x[j] * factor
+            end
+        end
+        # Avoid a scratch write for a single active direction.
+        iszero(count) && return cached
+        if count == 1
+            factor = plan.directions[first_index].multipliers[port]
+            @. t += x[first_index] * (source * factor)
+            return cached
+        end
+    end
+    @. t += source * combined
+    return action
+end
+
 function _ghost_pushforward!(y, A, x, checkpoints)
     plan, work = A.plan, A.workspace
     paths = plan.paths
@@ -59,6 +106,9 @@ function _ghost_pushforward!(y, A, x, checkpoints)
         input = mode.incident
         isnothing(input) || (@. tangents[1] += x[j] * input)
     end
+    # Column replay and checkpointed execution are mutually exclusive.
+    combined = first(work.fields)
+    cached = 0
     for i in plan.first_step:length(paths.steps)
         step = paths.steps[i]
         action = paths.actions[step.action]
@@ -66,11 +116,7 @@ function _ghost_pushforward!(y, A, x, checkpoints)
             plan.phasors[action.face])
         (; source, spectrum, exit) = checkpoints[i]
         if !isnothing(source)
-            for (j, mode) in enumerate(plan.directions)
-                mode.face == action.face && !iszero(x[j]) || continue
-                factor = mode.multipliers[mod1(step.action, 4)]
-                @. t += x[j] * (source * factor)
-            end
+            cached = _ghost_add_surface!(t, combined, source, plan, x, step.action, cached)
         end
         if step.gap != 0
             transfer = paths.transfers[step.gap]

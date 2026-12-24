@@ -271,7 +271,10 @@ variable excess delay. One tangent or reverse traversal then serves all
 coefficients. Both traversals skip fixed initial transmissions up to the first
 requested optical derivative or branch. An entrance shift requires the entire
 path. With checkpoints, more modes at the same locations cost no extra FFTs.
-Projection onto sampled direction maps still scales with the number of modes.
+For each input vector, the tangent can reuse the weighted sum of surface
+derivatives across visits with identical direction maps. Each visit still uses
+its own incident field. Projection onto sampled direction maps scales with the
+number of modes.
 
 `max_checkpoint_bytes` limits the combined payload of these saved planes
 (default 64 MiB per response). It excludes direction maps, the reference,
