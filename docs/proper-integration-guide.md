@@ -1228,6 +1228,54 @@ compares a compiled model against the original compiler's hash-bound products.
 Such agreement is a regression check between models with shared ancestry; it
 does not establish independent physical truth or convergence.
 
+### Tuning CPU propagation
+
+A single compiled node can use multiple cores for FFTs and matrix products.
+Omit the candidate tuple to tune both libraries on the complete graph.
+Use a dedicated process with at least `max_cores` physical cores and Julia
+threads. Choose the FFTW worker policy before creating plans. The search
+changes process-wide thread counts and restores them on exit.
+
+This example assumes a stateless Float32 YAML graph with the bindings above
+and one output named `intensity`. Supply representative input arrays and
+resolve the model path from the working directory. Each trial gets private
+input arrays. Set the storage cap and tolerance for your own model.
+
+```julia
+using AdaptiveOpticsSim.AlgorithmGraphs, Proper, FITSIO, YAML, FFTW, LinearAlgebra
+using AdaptiveOpticsSim.AlgorithmGraphs: tune_graph_cpu, with_graph_budget
+
+FFTW.set_num_threads(1)
+BLAS.set_num_threads(1)
+make_definition() = load_algorithm_graph("optics.yaml"; bindings=(
+    pupil_reference=copy(reference_amplitude), pupil_amplitude=copy(amplitude),
+    pupil_opd=copy(opd_m), dm_opd=copy(dm_opd_m)))
+
+expected = let graph = prepare_algorithm_graph(make_definition())
+    step_graph!(graph)
+    copy(graph_output(graph, :intensity))
+end
+verify(graph, budget) = isapprox(graph_output(graph, :intensity), expected; rtol=3e-5)
+choice = tune_graph_cpu(make_definition, make_definition();
+    verify, max_cores=4, max_graph_bytes=1024^3)
+image = with_graph_budget(choice) do
+    graph = prepare_algorithm_graph(make_definition(); execution=choice)
+    step_graph!(graph)
+    copy(graph_output(graph, :intensity))
+end
+```
+
+With four cores the default search runs 234 steps across nine FFTW and
+BLAS pairs. Inspect `choice.measurements` for median, p95 and retained
+Julia storage. Keep the production loop inside the budget scope so that
+plans and thread counts agree. For varying inputs, check each step
+against its own reference.
+
+For expensive steps, pass `expected_frames` to screen candidates using
+the anticipated run length. Screening can miss the fastest pair. For
+repeated runs, [validated CPU replay](runtime-dataflow.md#measuring-a-cpu-budget)
+can cache the choice and skip the search.
+
 ### Optional comparison with a fitted camera
 
 Ordinary tests use synthetic inputs. Run the cold-tool tests from the checkout

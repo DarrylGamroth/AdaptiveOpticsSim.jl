@@ -200,9 +200,9 @@ graph before reuse.
 
 ### Measuring a CPU budget
 
-For a long run whose best worker count is unknown, compare explicit
-candidates once. Use an exclusive process. Start with one FFTW and BLAS
-thread and supply a factory with independent mutable state. In this
+For a long run whose best worker count is unknown, measure complete
+steps in an exclusive process. Start with one FFTW and one BLAS thread
+and supply a factory with independent mutable state. In this
 example the inputs are constant, the graph is stateless and each output
 is an array. For a stateful graph, compare against the reference for
 the corresponding frame, including the warmup frames.
@@ -225,6 +225,15 @@ with_graph_budget(choice) do
     end
 end
 ```
+
+To tune just the numerical libraries, omit the `candidates` argument
+from `tune_graph_cpu` or `replay_graph_cpu!`. A single graph worker
+tries all pairs of FFTW and BLAS thread counts drawn from powers of two
+and the core limit. For example, `max_cores=6` gives 16 pairs from
+`(1, 2, 4, 6)`, including the serial baseline. The libraries must run
+in sequence, so each pair reserves the larger of the two counts.
+See the [compiled optics example](proper-integration-guide.md#tuning-cpu-propagation).
+Pass an explicit tuple for a smaller search or to include graph workers.
 
 Inspect `choice.budget` and `choice.measurements`. Selection uses the
 median synchronous step time, with fewer reserved cores and then lower

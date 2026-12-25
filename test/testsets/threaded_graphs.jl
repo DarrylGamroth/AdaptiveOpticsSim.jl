@@ -611,6 +611,32 @@ end
     end
 end
 
+@testset "One-worker FFTW and BLAS search" begin
+    counts() = (FFTW.get_num_threads(), BLAS.get_num_threads())
+    before = counts()
+    options = (; max_graph_bytes=2^24, verify=correct_frame)
+    for limit in (0, Threads.nthreads(:default) + 1)
+        @test_throws ArgumentError tune_graph_cpu(() -> error("unexpected trial"),
+            fixture(); max_cores=limit, options...)
+    end
+    for (limit, widths) in ((1, (1,)), (2, (1, 2)), (3, (1, 2, 3)), (5, (1, 2, 4, 5)))
+        Backends._cpu_worker_limit(limit) == limit || continue
+        choice = tune_graph_cpu(fixture, fixture(); max_cores=limit, options...)
+        expected = Tuple(GraphCPUBudget(; fftw_threads=f, blas_threads=b)
+            for f in widths for b in widths)
+        @test map(m -> m.budget, choice.measurements) == expected
+        @test choice.budget in expected
+        @test counts() == before
+    end
+    if Backends._cpu_worker_limit(2) == 2
+        # Fail only after both libraries have switched to two threads.
+        reject_joint(g, b) = correct_frame(g, b) && counts() != (2, 2)
+        @test_throws ArgumentError tune_graph_cpu(fixture, fixture();
+            options..., max_cores=2, verify=reject_joint)
+        @test counts() == before
+    end
+end
+
 @testset "Whole-graph CPU budget admission and selection" begin
     core = AlgorithmGraphs.GraphCore
     serial = GraphCPUBudget()
