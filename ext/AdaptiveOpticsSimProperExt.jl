@@ -4,6 +4,7 @@ using AdaptiveOpticsSim
 import Adapt
 import LinearAlgebra
 using Proper
+using SHA: sha256
 using PrecompileTools: @compile_workload
 using FFTW: fft, fftshift, ifftshift
 using FixedSizeArrays: FixedSizeMatrixDefault, FixedSizeVectorDefault, FixedSizeVector

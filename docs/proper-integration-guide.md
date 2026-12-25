@@ -1099,12 +1099,30 @@ instrument root. Live ports are `dm_opd` and `pupil_opd` in metres and
 into logical `[y,x]`; pitches and centers describe that permuted grid. Bilinear
 metric maps use zero OPD and zero full amplitude outside input support. Their
 input sample counts need not equal the compiled screen dimensions. The graph
-input adapter supports CPU stream execution and CUDA or AMDGPU stream or captured graph
-execution. Accelerator preparation retains the live grids, interpolation maps,
-reference amplitudes and ratio workspace on the selected device. Capture records
+input adapter supports serial and threaded CPU execution, plus stream or captured
+graph execution on CUDA and AMDGPU. Accelerator preparation retains the live
+grids, interpolation maps, reference amplitudes and ratio workspace on the
+selected device. Capture records
 only fixed-address work; input/support/ratio status is checked outside capture
 before the graph publishes a completed step. Reset preserves the captured storage.
 Other accelerator backends remain unsupported by this adapter.
+
+For [ranked CPU scheduling](runtime-dataflow.md#complete-frame-algorithm-graphs), build
+each profiling graph with independent inputs and the same optical model.
+The cost key includes the model path, the SHA-256 digest of the model YAML,
+precision, grids, output calibration, optical settings and, for
+`reference_ratio`, a digest of the reference amplitude at execution precision.
+Identical reference values in independent storage can reuse a profile.
+Profiling and budget checks read the descriptor and hash the reference during
+preparation. Ordinary frame execution does neither. Keep the referenced FITS
+files frozen and include the artifact revision and representative input
+conditions in the CPU replay `workload_key`. A graph with a single optical
+node has no independent nodes for the scheduler to run concurrently.
+
+For a single Float32 node without links or a pixel MTF, requesting only
+`fringed` or only `unfringed` selects that product in both serial and threaded
+CPU graphs. Profiling measures the same selection. An unfringed step still
+computes any reference fields needed by a shared propagation prefix.
 
 A sky model already contains its static pupil. `reference_ratio` therefore maps
 input and reference amplitudes first and applies only their ratio. Equal maps
