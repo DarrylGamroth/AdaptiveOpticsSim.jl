@@ -875,6 +875,13 @@ end
     return nothing
 end
 
+# Callers supply only packed arrays on this backend and isbits scalars.
+# Backends can track the complete argument set in one launch scope.
+@inline function _with_packed_arguments(f::F, args...) where {F}
+    f(args...)
+    return nothing
+end
+
 @kernel function _copy_packed_array_kernel!(destination, source, count::Int)
     index = @index(Global, Linear)
     if index <= count

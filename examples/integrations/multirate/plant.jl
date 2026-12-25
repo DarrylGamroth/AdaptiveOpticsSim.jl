@@ -126,6 +126,15 @@ function propagate_science!(science)
     return nothing
 end
 
+function advance_science!(plant)
+    if plant.placement.host_science
+        source = graph_output(plant.composition, Val(:opd))
+        host_frame!(opd_map(plant.science.pupil), source)
+    end
+    propagate_science!(plant.science)
+    return nothing
+end
+
 # One sticky flag per active shutter. Only a failed trajectory can set it.
 # Clear it at every start, before the first contributing interval.
 rate_status(::Backends.HostComputeDevice, rate) = nothing
@@ -150,10 +159,20 @@ function add_rate!(weighted, ::Nothing, rate, dt)
 end
 
 function add_rate!(weighted, status, rate, dt)
-    kernel! = integrate_rate!(KA.get_backend(rate), 128)
-    kernel!(weighted, status.device, rate, dt; ndrange=length(rate))
-    # Synchronous host copy also fences the accumulation before rate reuse.
-    copyto!(status.host, status.device)
+    context = Backends._current_device_execution_context(rate)
+    backend = KA.get_backend(rate)
+    n = length(rate)
+    if isnothing(context)
+        integrate_rate!(backend, 128)(weighted, status.device, rate, dt; ndrange=n)
+    else
+        # Pass the same group size at launch. A static KA kernel allocates
+        # on the CUDA prepared path even with packed device arguments.
+        Backends._with_packed_arguments(weighted, status.device, rate, dt) do args...
+            integrate_rate!(backend)(args...; ndrange=n, workgroupsize=128)
+        end
+    end
+    # Retain both arrays through the status transfer on the launching stream.
+    Backends._read_prepared_device_buffer!(context, status.host, status.device)
     iszero(only(status.host)) || error("invalid photon rate")
     return nothing
 end
@@ -254,12 +273,12 @@ function AlgorithmGraphs.graph_node_cost_key(::Type{RateBranch}, owner)
         diameter=DIAMETER, wavelength=WAVELENGTH, irradiance=IRRADIANCE)
 end
 
-function prepare_optics(opd, path; trace_frames=0)
+function prepare_optics(opd, path; trace_frames=0, science_opd=opd)
     pyramid = prepare_pyramid(opd; trace_frames)
     telescope = Telescope(; resolution=size(opd, 1), diameter=DIAMETER, T=Float32,
-        backend=backend(opd))
-    pupil = PupilFunction(telescope, opd)
-    synchronize_product!(opd)
+        backend=backend(science_opd))
+    pupil = PupilFunction(telescope, science_opd)
+    synchronize_product!(science_opd)
     return pyramid, prepare_science(pupil, Val(path); trace_frames)
 end
 
@@ -311,9 +330,34 @@ function prepare_rates(pyramid, science, workers, scheduling, path, resolution, 
     return prepare_algorithm_graph(definition; execution, trace_frames)
 end
 
+# Placement is explicit and fixed until the plant is rebuilt. The controller,
+# command clock, atmosphere, mirror and WFS never move between owners.
+struct RatePlacement
+    host_science::Bool
+    overlap::Bool
+    max_cut_bytes::Int
+    function RatePlacement(; host_science=false, overlap=false, max_cut_bytes=0)
+        max_cut_bytes >= 0 || throw(ArgumentError("negative cut storage limit"))
+        return new(host_science, overlap, max_cut_bytes)
+    end
+end
+
+function check_placement(placement, target, n)
+    if placement.host_science || placement.overlap
+        target == Backends.HostComputeDevice() &&
+            throw(ArgumentError("rate placement requires an accelerator plant"))
+    end
+    if placement.host_science
+        bytes = Base.Checked.checked_mul(Base.Checked.checked_mul(n, n), sizeof(Float32))
+        bytes <= placement.max_cut_bytes ||
+            throw(ArgumentError("the pupil transfer exceeds the cut storage limit"))
+    end
+    return nothing
+end
+
 function prepare_plant(t, seed, path, target=Backends.HostComputeDevice(),
         resolution=DEFAULT_RESOLUTION, branch_workers=1, branch_scheduling=:levels,
-        cached=nothing, branch_budget=nothing; trace_frames=0)
+        cached=nothing, branch_budget=nothing; trace_frames=0, placement=RatePlacement())
     if !isnothing(branch_budget)
         branch_workers == 1 && branch_scheduling === :levels ||
             throw(ArgumentError("the measured budget already determines branch scheduling"))
@@ -327,6 +371,7 @@ function prepare_plant(t, seed, path, target=Backends.HostComputeDevice(),
         throw(ArgumentError("parallel optical branches require a CPU plant"))
     resolution >= 8 && iseven(resolution) ||
         throw(ArgumentError("the two-sample Pyramid needs an even resolution of at least 8"))
+    check_placement(placement, target, resolution)
     air = prepare_atmosphere(t, seed, target, resolution; trace_frames)
     mirror = prepare_mirror(target, resolution; trace_frames)
     composition = prepare_pupil(air, mirror, target, resolution; trace_frames)
@@ -334,7 +379,9 @@ function prepare_plant(t, seed, path, target=Backends.HostComputeDevice(),
     # A rate graph already times both optical jobs. Keep its nested owner
     # types identical to those used by the cost profile and CPU search.
     nested = branch_workers > 1 || !isnothing(branch_budget)
-    pyramid, science = prepare_optics(opd, path; trace_frames=nested ? 0 : trace_frames)
+    science_opd = placement.host_science ? zeros(Float32, size(opd)) : opd
+    pyramid, science = prepare_optics(opd, path; science_opd,
+        trace_frames=nested ? 0 : trace_frames)
     rates = prepare_rates(pyramid, science, branch_workers, branch_scheduling,
         path, resolution, cached, branch_budget; trace_frames)
     wfs_rate = graph_output(pyramid, Val(:rate))
@@ -345,5 +392,5 @@ function prepare_plant(t, seed, path, target=Backends.HostComputeDevice(),
         rad2deg(WAVELENGTH / DIAMETER) * 3600; trace_frames)
     staging = target == Backends.HostComputeDevice() ? nothing : zeros(Float32, size(wfs_rate))
     return (; target, resolution, air, mirror, composition, pyramid, wfs_rate, science, rates,
-        wfs, camera, staging, branch_budget, trace_frames)
+        wfs, camera, staging, branch_budget, trace_frames, placement)
 end

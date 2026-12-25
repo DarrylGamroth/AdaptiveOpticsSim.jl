@@ -349,12 +349,20 @@ function Backends.launch_kernel_async!(
     args::Vararg{Any,N};
     ndrange,
 ) where {K<:_PackedGraphKernel,N}
+    return Backends._with_packed_arguments(destination, args...) do device_args...
+        Backends.launch_kernel_async!(style, kernel, device_args...; ndrange)
+    end
+end
+
+function Backends._with_packed_arguments(
+    f::F, destination::CUDA.CuArray, args::Vararg{Any,N},
+) where {F,N}
     tls, managed = CUDA.CUDACore.take_managed_buffer!()
     try
         GC.@preserve destination args begin
             device_args = map(arg -> CUDA.cudaconvert(arg, managed), (destination, args...))
             CUDA.CUDACore.with_ordered_managed(CUDA.CUDACore.locking_order!(managed)) do
-                Backends.launch_kernel_async!(style, kernel, device_args...; ndrange)
+                f(device_args...)
             end
         end
     finally
@@ -473,6 +481,26 @@ end
     )
     Backends.copyto_backend_async!(owner.pupil_opd, values)
     return nothing
+end
+
+# Mark the prepared stream only when a bounded frame trace was requested.
+# Completion has synchronized this stream before reading either event.
+struct _GraphTiming
+    markers::NTuple{2,CUDA.CuEvent}
+    stream::CUDA.CuStream
+end
+
+function AlgorithmGraphs.GraphCore._trace_events(context::CUDAPreparedDeviceExecutionContext)
+    return Backends._with_prepared_device_execution_context(context) do
+        _GraphTiming((CUDA.CuEvent(), CUDA.CuEvent()), context.stream)
+    end
+end
+function AlgorithmGraphs.GraphCore._trace_marker!(events::_GraphTiming, i)
+    CUDA.record(events.markers[i], events.stream)
+    return nothing
+end
+function AlgorithmGraphs.GraphCore._trace_elapsed(events::_GraphTiming)
+    return round(UInt64, CUDA.elapsed(events.markers...) * 1e9)
 end
 
 struct CUDAPreparedDeviceGraph{Graph,Executable,Workspace}

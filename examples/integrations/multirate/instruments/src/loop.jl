@@ -6,6 +6,7 @@ using FFTW, FITSIO, LinearAlgebra, SHA, YAML
 import FilterGraphs as FG
 import FilterGraphAlgorithms as FGA
 import PipeWireAORTC
+import PipeWireAO_jll
 
 const IC = PipeWireAORTC.InstrumentConfiguration
 const FEEDBACK = Symbol("constraint-feedback")
@@ -53,7 +54,8 @@ function prepare_rtc(spec)
     end
     @assert Set(first.(parameters)) == Set(keys(formats))
     FG.replace_parameters!(graph, parameters...)
-    config = PipeWireAORTC.DeploymentConfiguration.decode(spec.source, "/opt/pipewireao")
+    prefix = get(ENV, "PIPEWIREAO_PREFIX", PipeWireAO_jll.artifact_dir)
+    config = PipeWireAORTC.DeploymentConfiguration.decode(spec.source, prefix)
     law = only(n for n in config["filter.graph"]["nodes"]
         if n["label"] == "closed-loop-correction-f32")
     FG.replace_properties!(graph, law["name"] * ":closed" => true)
@@ -106,6 +108,12 @@ function exposure!(loop, i)
     step_graph!(plant)
     @assert graph_step_sequence(plant) == i
     pixels = graph_output(plant, port)
+    submit_pixels!(rtc, owner, command, spec, pixels, i)
+    return (; raw=rtc.inputs.raw, command, feedback=rtc.inputs[FEEDBACK],
+        pupil=graph_output(plant, :pupil_opd))
+end
+
+function submit_pixels!(rtc, owner, command, spec, pixels, i)
     @assert size(pixels) == spec.detector
     # The instrument arrays and controller share the row and column axes.
     rtc.inputs.raw .= round.(UInt16, pixels)
@@ -114,8 +122,7 @@ function exposure!(loop, i)
     @assert maximum(abs, rtc.outputs.demanded) <= 0.8f0
     copyto!(rtc.inputs[FEEDBACK], rtc.outputs[RETURNED])
     command .= spec.scale .* rtc.outputs.demanded
-    return (; raw=rtc.inputs.raw, command, feedback=rtc.inputs[FEEDBACK],
-        pupil=graph_output(plant, :pupil_opd))
+    return nothing
 end
 
 function trajectory!(plant, spec, port, scheduled; frames=12)
