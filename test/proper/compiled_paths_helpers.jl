@@ -296,9 +296,8 @@ function compiled_paths_yaml_fixture(directory;source_mode=false,
     write(path,YAML.write(metadata))
     return (;fixture,metadata,path,sha256=bytes2hex(sha256(read(path))))
 end
-function compiled_paths_test_graph(model;mode="log_attenuation",reference=nothing,
+function compiled_paths_test_definition(model;mode="log_attenuation",reference=nothing,
         dm=zeros(8,8),opd=zeros(8,8),amplitude=zeros(8,8),grid=nothing,
-        target=AdaptiveOpticsSim.Backends.compute_device(dm),execution=StreamGraphExecution(),
         output_sampling_calibration=nothing, products=(:fringed,:unfringed,:reference))
     if grid===nothing
         grid=(size=(8,8),axes=(1,2),sampling_m=(model.fixture.dx,model.fixture.dx),center_pixel=(5.0,5.0))
@@ -314,9 +313,15 @@ function compiled_paths_test_graph(model;mode="log_attenuation",reference=nothin
         bindings=(pupil_reference=reference,)
     end
     node=AlgorithmGraphs.compiled_optical_paths_node_factory(T=eltype(dm))(:optics,config,(;),bindings)
-    definition=algorithm_graph((node,);name=:compiled_paths,
+    return algorithm_graph((node,);name=:compiled_paths,
         inputs=(graph_input(:dm,:optics=>:dm_opd,dm),graph_input(:opd,:optics=>:pupil_opd,opd),
             graph_input(:amplitude,:optics=>:pupil_amplitude,amplitude)),
         outputs=map(product -> graph_output(product,:optics=>product),products))
-    return prepare_algorithm_graph(definition;target,execution)
+end
+
+function compiled_paths_test_graph(model; dm=zeros(8, 8),
+        target=AdaptiveOpticsSim.Backends.compute_device(dm),
+        execution=StreamGraphExecution(), kwargs...)
+    definition = compiled_paths_test_definition(model; dm, kwargs...)
+    return prepare_algorithm_graph(definition; target, execution)
 end

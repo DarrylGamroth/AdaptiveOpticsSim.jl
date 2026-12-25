@@ -15,6 +15,19 @@ struct CompiledPathsConfiguration{D,P,R,T,C}
     sampling_m::T
     output_sampling_calibration::C
 end
+
+# Only profiling and CPU budget selection need these digests. Recompute them
+# from the frozen model descriptor and the converted host snapshot so a reused
+# path or a changed reference cannot silently reuse an old profile.
+function AOG.graph_node_cost_key(::Type{CompiledPathsNode{T}},
+        c::CompiledPathsConfiguration) where {T}
+    reference_sha256 = isnothing(c.reference) ? nothing :
+        bytes2hex(sha256(reinterpret(UInt8, vec(c.reference))))
+    return (; precision=T, c.path, model_sha256=bytes2hex(open(sha256, c.path)),
+        c.dm_grid, c.pupil_grid, reference_sha256, c.schemas, c.mode, c.amplitude_mode,
+        c.summation, c.output_size, c.sampling_m, c.output_sampling_calibration)
+end
+
 function AOG._compiled_optical_paths_node(::Type{T},name,config,props,bindings) where {T<:Union{Float32,Float64}}
     AOG.graph_node_bindings(AOG.CompiledOpticalPathsNodeFactory{T}(),config)
     AOG._require_named_fields(props,(),(),"compiled optical paths props")
