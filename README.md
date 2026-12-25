@@ -346,6 +346,11 @@ The default `nothing` selects unsigned integers for 8, 16, 32 and 64 bits.
 Integer readout saturates at the destination limits. Frame precision still
 determines which intermediate ADC codes are distinguishable.
 
+For a moving scene on a CPU CMOS camera, use
+[`prepare_rolling_exposure`](docs/user-guide.md#rolling-shutters-and-sub-frame-optics).
+It samples the optics in time order and integrates overlapping row groups
+before a single readout.
+
 For stored references and regression fixtures, prefer
 `deterministic_reference_rng(seed)` to preserve the historical
 `MersenneTwister` stream. For new RTC/HIL runtime simulations and benchmarks,

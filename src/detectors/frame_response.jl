@@ -258,6 +258,10 @@ function fill_frame!(det::Detector,
         @. frame = sampled_rate * scale
         return frame
     end
+    return _bin_frame!(frame, bin_buffer, sampled_rate, sampling, binning, scale)
+end
+
+@inline function _bin_frame!(frame, bin_buffer, sampled_rate, sampling, binning, scale)
     if sampling > 1
         bin2d!(bin_buffer, sampled_rate, sampling)
         _scale_frame!(bin_buffer, scale)

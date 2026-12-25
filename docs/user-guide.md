@@ -566,14 +566,59 @@ against a clock without changing the graph's scientific timestamps.
 
 ## Rolling Shutters And Sub-Frame Optics
 
-A rolling-shutter detector still publishes one complete atomic frame. To model
-moving turbulence, direct Julia code or one atomic custom node evaluates the
-optical path at each row or row-group integration time, accumulates private
-detector state, and publishes only after every row is complete.
+Use `prepare_rolling_exposure` in direct Julia on the CPU when the scene
+changes during a CMOS exposure. This example sweeps an interference pattern
+across the detector by changing the relative phase of two pupil samples.
 
-Do not expose partially written frames. Mid-frame DM changes and multiple
-cadences are possible in direct Julia, but they are outside the version 1 static
-graph scheduler until an instrument requirement justifies a bounded extension.
+~~~julia
+using AdaptiveOpticsSim.Optics, AdaptiveOpticsSim.Detectors
+
+pupil = zeros(ComplexF64, 32, 32)
+metadata = OpticalPlaneMetadata(PupilPlane(), pupil;
+    coordinate_domain=MetricCoordinates(), sampling=(0.01, 0.01),
+    spectral=MonochromaticChannel(650e-9), normalization=PhotonRateNormalization(),
+    spatial_measure=CellIntegratedMeasure(), coherence=CoherentFieldCombination())
+field = ElectricField(metadata, pupil)
+camera = FraunhoferPropagation(field)
+image = IntensityMap(field, camera)
+shutter = RollingShutter(0.001; row_group_size=4)
+detector = Detector(; sensor=CMOSSensor(timing_model=shutter),
+    exposure_duration=0.004, qe=0.8, noise=NoiseNone(),
+    response_model=NullFrameResponse())
+acquisition = prepare_detector_acquisition(detector, image)
+exposure = prepare_rolling_exposure(acquisition; samples_per_interval=2)
+
+frame_start_s = 0.0
+pupil[16, 16] = 1000
+frame = capture!(exposure) do rate, offset_s
+    t = frame_start_s + offset_s
+    pupil[18, 19] = 1000 * cispi(2 * 80 * t)
+    propagate!(rate, field, camera)
+end
+~~~
+
+Group zero exposes over [0, 4) ms, group one over [1, 5) ms and the last
+over [7, 11) ms. With `exposure_mode=GlobalResetExposure()` all groups open
+at zero and keep those same closing times. Groups refer to rows after
+spatial sampling and binning, before any readout window.
+
+Each change in the exposed rows starts a new interval. The example evaluates
+the optical path twice per active interval at its subinterval midpoints.
+This takes 22 propagations for the frame. All open groups share each sample.
+Increase `samples_per_interval` until the measured signal converges. Short
+pulses or abrupt command changes can fall between midpoints. If the exact
+interval averages are known, supply them with `InPlaceExposureFrameSource`.
+The existing `InPlaceFrameSource` samples each group at its start.
+
+Write the complete instantaneous rate into the supplied matrix on each
+call. AOS applies spatial response before selecting rows, integrates with
+the prepared radiometry and draws noise once per frame. Offsets are seconds
+relative to the start of each capture. Advance a stateful optical model by
+the elapsed time between samples, including idle gaps, and supply the next
+frame's start time yourself. The returned frame is borrowed. Copy it before
+reusing the detector if you need to keep it. A failed optical callback leaves
+the previous frame intact, but the application must restore its own optics
+before retrying. Static YAML graphs continue to exchange complete frames.
 
 ## GPU Execution
 
