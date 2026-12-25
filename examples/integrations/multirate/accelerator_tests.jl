@@ -4,6 +4,8 @@ graphs(p) = M.plant_graphs(p)
 opd(p) = graph_output(p.composition, Val(:opd))
 frame(detector) = graph_output(detector, Val(:frame))
 
+include("screen_tests.jl")
+
 function check_storage(p, path)
     @test all(g -> compute_device(g) == TARGET, graphs(p))
     if path === :native

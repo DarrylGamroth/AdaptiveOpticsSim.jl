@@ -341,6 +341,10 @@ end
 
 @inline function enqueue_graph_node!(owner::_MultiLayerAtmosphereOPDOwner)
     epoch = advance_by!(owner.atmosphere, owner.atmosphere_step, owner.rng)
+    return _enqueue_atmosphere!(owner.target, owner, epoch)
+end
+
+@inline function _enqueue_atmosphere!(::AbstractComputeDevice, owner, epoch)
     if _has_drift(owner.layered)
         _enqueue_layered_pupil!(owner, (owner.atmosphere, owner.layered.contexts))
     else
@@ -350,7 +354,17 @@ end
     return nothing
 end
 
-@inline function enqueue_captured_graph_node!(owner::_MultiLayerAtmosphereOPDOwner)
+# Compute the native and coarse sampling origins on the same device in both
+# policies. Host rounding before subtracting the scaled displacement can move
+# a Float32 origin by one ulp. Streamed execution advances the host clock above,
+# while capture advances it on completion. Advance the device offsets just once.
+@inline _enqueue_atmosphere!(::AcceleratorComputeDevice, owner, epoch) =
+    _enqueue_atmosphere_replay!(owner)
+
+@inline enqueue_captured_graph_node!(owner::_MultiLayerAtmosphereOPDOwner) =
+    _enqueue_atmosphere_replay!(owner)
+
+@inline function _enqueue_atmosphere_replay!(owner)
     if _has_drift(owner.layered)
         Atmospheres._enqueue_screen_motion!(execution_style(owner.pupil.opd), owner.replay)
         _enqueue_layered_pupil!(owner, owner.replay)

@@ -237,6 +237,7 @@ function check_streams(folder, name, spec)
         record!(joinpath(folder, "differences.csv"),
             (; name, product, frame, different, max_delta))
     end
+    @assert history_digest(serial) == history_digest(captured)
 end
 
 function trace_instrument(folder, name, spec)
@@ -252,7 +253,7 @@ function trace_instrument(folder, name, spec)
         fence!()
         actual = history_digest(loop.history)
         record!(joinpath(folder, "checks.csv"), (; name, mode, actual, valid=actual == digest))
-        mode === :grouped || @assert actual == digest
+        @assert actual == digest
     end
 end
 
@@ -268,6 +269,9 @@ function benchmark_instrument(folder, name, spec, modes)
     accepted = Symbol[:whole]
     for mode in modes
         _, valid = trial!(folder, name, spec, mode, 0, expected)
+        if !valid && basename(folder) == "phase62"
+            error("$name $mode changed the reference history")
+        end
         valid && push!(accepted, mode)
     end
     for trial in 1:3
@@ -280,8 +284,8 @@ end
 
 function main(args)
     backend, root, directory, build = args
-    build in ("release", "candidate", "phase61", "trace", "streams") ||
-        error("choose release, candidate, phase61, trace or streams")
+    build in ("release", "candidate", "phase61", "phase62", "trace", "streams") ||
+        error("choose release, candidate, phase61, phase62, trace or streams")
     folder = joinpath(directory, backend, build)
     ispath(folder) && error("supply an unused results directory")
     mkpath(folder)
