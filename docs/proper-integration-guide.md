@@ -1119,6 +1119,11 @@ files frozen and include the artifact revision and representative input
 conditions in the CPU replay `workload_key`. A graph with a single optical
 node has no independent nodes for the scheduler to run concurrently.
 
+For a single Float32 node without links or a pixel MTF, requesting only
+`fringed` or only `unfringed` selects that product in both serial and threaded
+CPU graphs. Profiling measures the same selection. An unfringed step still
+computes any reference fields needed by a shared propagation prefix.
+
 A sky model already contains its static pupil. `reference_ratio` therefore maps
 input and reference amplitudes first and applies only their ratio. Equal maps
 add no attenuation, including reference-zero samples. Nonzero input at a

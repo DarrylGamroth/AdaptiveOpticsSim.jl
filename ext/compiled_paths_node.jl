@@ -151,10 +151,16 @@ function _native_scc_selection(owner, product, execution, target)
     return nothing
 end
 
-_native_scc_selection(owner, product, ::AOG.StreamGraphExecution, ::Backends.HostComputeDevice) =
-    (product, nothing)
+# The CPU profiler uses a ready queue. Measure and replay the same requested
+# product as a serial step, including any required reference checkpoints.
+function _native_scc_selection(owner, product,
+        ::Union{AOG.StreamGraphExecution,AOG.ThreadedGraphExecution},
+        ::Backends.HostComputeDevice)
+    return (product, nothing)
+end
 
-function _native_scc_selection(owner, product::Val{:unfringed}, ::AOG.StreamGraphExecution,
+function _native_scc_selection(owner, product::Val{:unfringed},
+        ::Union{AOG.StreamGraphExecution,AOG.ThreadedGraphExecution},
         ::Backends.HostComputeDevice)
     return (product, _compiled_paths_reference_sequences(owner.propagation.plan.shared_prefixes))
 end

@@ -1,3 +1,22 @@
+# Compare single-output CPU profiling and replay with the full Fresnel oracle.
+function check_compiled_profile_outputs(model, dm, opd, attenuation, expected)
+    for product in (:fringed, :unfringed)
+        make() = compiled_paths_test_definition(model;
+            dm=copy(dm), opd=copy(opd), amplitude=copy(attenuation), products=(product,))
+        profile = AlgorithmGraphs.profile_graph_costs(make, make(); warmup=1, samples=3)
+        ready = ThreadedGraphExecution(2; scheduling=:ready)
+        ranked = ThreadedGraphExecution(2; scheduling=:ranked, profile)
+        for execution in (ready, ranked)
+            graph = prepare_algorithm_graph(make(); execution)
+            owner = AlgorithmGraphs.prepared_graph_node(graph, :optics)
+            @test !isnothing(owner.selection) && first(owner.selection) === Val(product)
+            fill!(graph_output(graph, product), NaN32)
+            step_graph!(graph)
+            @test graph_output(graph, product) ≈ expected[product] rtol=40eps(Float32)
+        end
+    end
+end
+
 @testset "Compiled optical paths have content-sensitive CPU costs" begin
     mktempdir() do directory
         model = compiled_paths_yaml_fixture(directory)
@@ -41,6 +60,9 @@
                     step_graph!(graph)
                     for product in keys(expected)
                         @test graph_output(graph, product) ≈ expected[product] rtol=40eps(T)
+                    end
+                    if T === Float32
+                        check_compiled_profile_outputs(model, dm, opd, attenuation, expected)
                     end
                 finally
                     FFTW.set_num_threads(fft)
