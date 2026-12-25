@@ -14,6 +14,28 @@ function check_compiled_profile_outputs(model, dm, opd, attenuation, expected)
             step_graph!(graph)
             @test graph_output(graph, product) ≈ expected[product] rtol=40eps(Float32)
         end
+        mktempdir() do directory
+            verify(g, b) = isapprox(graph_output(g, product), expected[product];
+                rtol=40eps(Float32))
+            function replay!(graph, budget)
+                owner = AlgorithmGraphs.prepared_graph_node(graph, :optics)
+                @test first(owner.selection) === Val(product)
+                fill!(graph_output(graph, product), NaN32)
+                step_graph!(graph)
+                return verify(graph, budget)
+            end
+            options = (; frames=1, cache_dir=directory, workload_key=string(product),
+                max_cores=2, max_graph_bytes=2^26)
+            result = AlgorithmGraphs.replay_graph_cpu!(replay!, make, make();
+                options..., prepare_verify=() -> verify)
+            @test !result.cache_hit && isnothing(result.rejected)
+            @test length(result.measurements) == 4
+            # The generated grid and the equivalent explicit search share a cache key.
+            budgets = map(m -> m.budget, result.measurements)
+            hit = AlgorithmGraphs.replay_graph_cpu!(replay!, make, make(), budgets;
+                options..., prepare_verify=() -> error("unexpected search"))
+            @test hit.cache_hit && hit.budget == result.budget && isnothing(hit.rejected)
+        end
     end
 end
 

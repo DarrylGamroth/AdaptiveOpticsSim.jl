@@ -73,13 +73,14 @@ function _replay_decision(replay!, factory, definition, decision, frames, limit,
 end
 
 """
-    replay_graph_cpu!(replay!, factory, definition, candidates; prepare_verify,
+    replay_graph_cpu!(replay!, factory, definition[, candidates]; prepare_verify,
         frames, workload_key, cache_dir, max_cores, max_graph_bytes, warmup=5,
         samples=21, expected_frames=nothing, diagnostics=nothing, trace_frames=0)
 
 Run a private CPU trajectory with a validated, reusable budget. Supply the
 same independent factory, candidate controls and exclusive library access
-as for [`tune_graph_cpu`](@ref). On a miss `prepare_verify()` builds that
+as for [`tune_graph_cpu`](@ref). Omit `candidates` to use its one-worker
+FFTW and BLAS search. On a miss `prepare_verify()` builds that
 search's step verifier. A hit skips the search. Both paths prepare a new
 graph and call `replay!(graph, budget)` under the selected library counts.
 Set `expected_frames` to the total number of frames across planned uses
@@ -105,6 +106,12 @@ the candidate index and ranked node costs. Manage FFTW wisdom separately.
 The result reports the accepted `budget`, `cache_hit`, any `rejected` budget,
 `selection_ns` before replay and search `measurements` (empty on a hit).
 """
+function replay_graph_cpu!(replay!, factory, definition::AlgorithmGraphDefinition;
+        max_cores::Int, kwargs...)
+    return replay_graph_cpu!(replay!, factory, definition, _library_budgets(max_cores);
+        max_cores, kwargs...)
+end
+
 function replay_graph_cpu!(replay!, factory, definition::AlgorithmGraphDefinition,
         candidates::Tuple; prepare_verify, frames::Int, workload_key::AbstractString,
         cache_dir::AbstractString, max_cores::Int, max_graph_bytes::Int,

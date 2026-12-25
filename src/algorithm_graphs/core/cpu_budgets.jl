@@ -221,15 +221,35 @@ function _choose_budget(measurements)
     return winner
 end
 
+# FFTs and matrix products execute in sequence on a single graph lane.
+# Include the actual limit even when it is not a power of two.
+function _library_budgets(max_cores)
+    max_cores > 0 || throw(ArgumentError("positive CPU limit required"))
+    _check_cpu_workers(max_cores)
+    counts = Int[1]
+    while last(counts) <= max_cores ÷ 2
+        push!(counts, 2 * last(counts))
+    end
+    last(counts) == max_cores || push!(counts, max_cores)
+    return Tuple(GraphCPUBudget(; fftw_threads, blas_threads)
+        for fftw_threads in counts for blas_threads in counts)
+end
+
 """
-    tune_graph_cpu(factory, definition, candidates; verify, max_cores,
+    tune_graph_cpu(factory, definition[, candidates]; verify, max_cores,
                    max_graph_bytes, warmup=5, samples=21, expected_frames=nothing, diagnostics=nothing)
 
-Compare an explicit tuple of [`GraphCPUBudget`](@ref) values. Include
-the serial baseline and each combined team's separate branch and library
-controls. Give the tuner exclusive use of FFTW and BLAS. It changes their
+Omit `candidates` to tune FFTW and BLAS within one graph worker. Try every
+pair of thread counts from powers of two up to `max_cores` and the limit
+itself. This requires sequential use of the two libraries, without nested
+parallelism. For a narrower search or graph parallelism, pass a tuple of
+[`GraphCPUBudget`](@ref) values. Include the serial baseline and each
+combined team's separate branch and library controls.
+
+Give the tuner exclusive use of FFTW and BLAS. It changes their
 thread counts temporarily and restores both on all exits. It never selects
-a different FFTW worker implementation. Combined FFTs require `:native`.
+a different FFTW worker implementation. Only trials that combine multiple
+graph workers with multiple FFTW threads require `:native`.
 
 For each trial `factory()` must build a fresh, equivalent, privately owned
 definition. Nested owners may vary their storage with library settings
@@ -242,9 +262,9 @@ each prepared graph's Julia storage by `Base.summarysize`. Allow additional
 space for transient preparation, native plans, library buffers and stacks.
 
 The result exposes `budget` and `measurements` with median and p95 in
-nanoseconds. A combined candidate must improve the best single-layer
-median by 5% without increasing p95. Apply the result in this process
-with [`with_graph_budget`](@ref).
+nanoseconds. A trial combining multiple graph workers with a threaded
+library must improve the best single-layer median by 5% without increasing
+p95. Apply the result in this process with [`with_graph_budget`](@ref).
 
 By default measure every candidate. Supply a positive `expected_frames`
 across anticipated uses to screen challengers against the best confirmed
@@ -255,6 +275,12 @@ Pass [`GraphCPUDiagnostics`](@ref) to inspect intermediate screening decisions.
 Only fully measured candidates appear in `measurements` or can win.
 Screening is a heuristic and may miss the fastest team.
 """
+function tune_graph_cpu(factory, definition::AlgorithmGraphDefinition;
+        max_cores::Int, kwargs...)
+    return tune_graph_cpu(factory, definition, _library_budgets(max_cores);
+        max_cores, kwargs...)
+end
+
 function tune_graph_cpu(factory, definition::AlgorithmGraphDefinition, candidates::Tuple;
         verify, max_cores::Int, max_graph_bytes::Int, warmup::Int=5, samples::Int=21,
         expected_frames::Union{Nothing,Int}=nothing,

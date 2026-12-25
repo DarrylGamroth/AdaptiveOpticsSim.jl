@@ -229,6 +229,10 @@ using AdaptiveOpticsSim
 Backends.configure_fftw_threading!(:native)  # before constructing any plans
 ```
 
+For [compiled optical propagation](docs/proper-integration-guide.md#tuning-cpu-propagation),
+`AlgorithmGraphs.tune_graph_cpu` can select FFTW and BLAS thread counts
+jointly by timing complete steps under a core limit.
+
 For the [shared YAML simulation tools](https://github.com/DarrylGamroth/adaptive-optics-simulations#configuring-a-cpu-simulation-host),
 the corresponding host settings below also request four FFTW threads.
 Launch Julia with at least four default-pool threads.
