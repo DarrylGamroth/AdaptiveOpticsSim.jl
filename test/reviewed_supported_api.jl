@@ -214,7 +214,7 @@ const REVIEWED_SUPPORTED_API = (
             :apply_pixel_mtf!, :detector_mtf, :detector_ramp_cube, :detector_ramp_intercept,
             :detector_ramp_read_offsets_s, :detector_ramp_slope, :emccd_snr, :emccd_mean, :output_frame,
             :pixel_mtf_transfer, :prepare_detector_acquisition, :prepare_pixel_mtf,
-            :readout_ready, :reset_integration!, :thermal_model,
+            :prepare_rolling_exposure, :readout_ready, :reset_integration!, :thermal_model,
         ),
         exported_integration =
         (),
@@ -225,7 +225,7 @@ const REVIEWED_SUPPORTED_API = (
             :ConditionalGammaAvalancheMultiplication, :ConditionalGammaMultiplication,
             :DetectorAcquisitionPlan, :FrameWindow, :HgCdTeReadout, :MKIDArrayExportMetadata,
             :PixelMTFPlan, :PreparedDetectorAcquisition, :PreparedPixelMTF,
-            :StaticCMOSOutputPattern,
+            :PreparedRollingExposure, :StaticCMOSOutputPattern,
             :acquisition_detector, :acquisition_input,
             :acquisition_plan, :acquisition_products,
             :acquisition_state, :acquisition_workspace,

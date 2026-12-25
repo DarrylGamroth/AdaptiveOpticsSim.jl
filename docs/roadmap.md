@@ -72,8 +72,8 @@ overlap and transport remain outside this interface.
 7. Maintain deterministic explicit RNG ownership and compare scientific changes
    with cited external reference inputs, including OOPAO or instrument
    references when they provide the relevant validation provenance.
-8. Improve rolling-shutter models by evaluating the optical path at row or
-   row-group times while publishing one atomic completed frame.
+8. Validate [CPU rolling-shutter integration](user-guide.md#rolling-shutters-and-sub-frame-optics)
+   against instrument-specific row timing and measured motion when available.
 9. Close remaining production-surface gaps with local CPU, AMDGPU, CUDA, and
    aarch64 evidence as applicable.
 

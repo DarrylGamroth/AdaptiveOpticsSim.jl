@@ -34,7 +34,7 @@ export AbstractCountingDeadTimeModel, NoDeadTime, NonParalyzableDeadTime
 export ParalyzableDeadTime, DutyCycleGate, FirstOrderAfterpulseMeanResponse
 export NearestNeighborCountRedistribution, CompositeCountingMeanResponse
 export capture!, output_frame, channel_output, detector_export_metadata
-export prepare_detector_acquisition
+export prepare_detector_acquisition, prepare_rolling_exposure
 export pixel_mtf_transfer, prepare_pixel_mtf, apply_pixel_mtf!
 export detector_ramp_slope, detector_ramp_intercept
 export detector_ramp_cube, detector_ramp_read_offsets_s
@@ -52,6 +52,7 @@ public HgCdTeReadout
 public MKIDArrayExportMetadata
 public detector_ramp_acquisition
 public DetectorAcquisitionPlan, PreparedDetectorAcquisition
+public PreparedRollingExposure
 public PixelMTFPlan, PreparedPixelMTF
 public acquisition_detector, acquisition_input
 public acquisition_plan, acquisition_state

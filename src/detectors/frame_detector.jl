@@ -1,6 +1,7 @@
 include("frame_response.jl")
 include("frame_capture.jl")
 include("detector_acquisition.jl")
+include("rolling_exposure.jl")
 include("target_validation.jl")
 include("frame_batched.jl")
 include("frame_enqueue.jl")

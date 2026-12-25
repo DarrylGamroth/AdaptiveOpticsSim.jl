@@ -67,8 +67,10 @@ real remaining qualification gap.
   separately.
 - CPU and GPU results may differ within declared floating-point or statistical
   tolerances.
-- A rolling shutter may require several optical evaluations per completed
-  frame; partial row products are not graph outputs.
+- [Rolling-shutter integration](../test/testsets/rolling_exposure.jl) on the
+  CPU uses midpoint samples between shutter events. The two-aperture analytic
+  checks cover both exposure modes in Float32 and Float64. Check temporal
+  convergence for each optical model. Only complete frames are published.
 - MCAO and MOAO topology is supported by explicit Julia composition and
   underlying optical/control primitives, but a named instrument model needs its
   own calibration and validation evidence.

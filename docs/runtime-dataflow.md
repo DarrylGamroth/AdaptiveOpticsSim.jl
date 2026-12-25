@@ -1066,11 +1066,11 @@ conditional, or a model needs sub-frame sampling. The application owns that
 schedule explicitly and calls the same prepared scientific operations used by
 graph nodes.
 
-Rolling-shutter image formation is one example. A complete detector frame can
-remain the node output while application code evaluates the optical path at the
-row or row-group times needed to model moving turbulence. The detector state,
-its RNG, and the row integration are one stateful owner; no partial frame is
-published.
+For [rolling-shutter image formation](user-guide.md#rolling-shutters-and-sub-frame-optics),
+`prepare_rolling_exposure` schedules optical callbacks in increasing model
+time within a CPU frame. The application owns the evolution of the optical
+field. The detector integrates each sample over all exposed rows, retains
+its own RNG and publishes only the complete frame.
 
 ## Serial multi-rate simulations
 
