@@ -70,7 +70,7 @@ end
 
 function event_pair!(p)
     start = time_ns()
-    prefix = M.field_prefix(p.handoff, p.science, STOP)
+    prefix = M.field_prefix!(p.field_submit, STOP)
     M.with_pending_step!(p.pyramid, prefix) do
         M.advance_science!(p)
     end
@@ -254,4 +254,4 @@ function main(args)
     end
 end
 
-main(ARGS)
+abspath(PROGRAM_FILE) == (@__FILE__) && main(ARGS)

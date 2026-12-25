@@ -6,13 +6,14 @@
 Run-immutable physical and numerical contract for one pyramid detector-plane
 photon-arrival-rate map.
 """
-struct PyramidOpticsPlan{P,O,S,L<:AbstractPreparedFourPupilLGS} <:
+struct PyramidOpticsPlan{P,O,S,L<:AbstractPreparedFourPupilLGS,B} <:
         AbstractWFSOpticsPlan
     propagation::P
     operating_modulation::O
     source::S
     lgs_model::L
     propagation_revision::UInt
+    rate_binning::B
 end
 
 """Exact live owner for one prepared pyramid optics execution."""
@@ -171,8 +172,9 @@ function prepare_wfs_optics(front_end::PyramidOpticalFrontEnd,
     propagation = front_end.propagation
     propagation_plan = pyramid_propagation_plan(propagation)
     workspace = pyramid_propagation_workspace(propagation)
+    binning = _pyramid_rate_binning(workspace.intensity, output.values)
     plan = PyramidOpticsPlan(propagation_plan, front_end.modulation,
-        front_end.source, lgs_model, _pyramid_revision(workspace))
+        front_end.source, lgs_model, _pyramid_revision(workspace), binning)
     return PreparedPyramidOptics(plan, front_end, workspace, input, output,
         _pyramid_propagation_workspace_binding(workspace),
         input.metadata.backend, input.metadata.device,
@@ -302,7 +304,40 @@ function enqueue_wfs_optical_products!(
         plan.front_end,
         input.metadata.dimensions[1],
     )
-    return _enqueue_binned_rate!(output, native, factor)
+    return _enqueue_pyramid_rate!(plan.plan.rate_binning, output, native, factor)
+end
+
+_pyramid_rate_binning(native, out) = Val(:direct)
+_enqueue_pyramid_rate!(::Val{:direct}, output, native, factor) =
+    _enqueue_binned_rate!(output, native, factor)
+
+# Load one 64 × 64 intensity tile cooperatively. Only lane one folds the
+# tile, in the exact x-outer, y-inner order of bin2d_kernel!. A tree sum
+# would change the rates reaching the detector.
+@kernel function _pyramid_bin64_kernel!(out, input)
+    lane = @index(Local, Linear)
+    block = @index(Group, Linear)
+    tile = @localmem eltype(out) (4096,)
+    i = (block - 1) % size(out, 1)
+    j = (block - 1) ÷ size(out, 1)
+    @inbounds for k in (lane - 1):256:4095
+        tile[k + 1] = input[64i + k % 64 + 1, 64j + k ÷ 64 + 1]
+    end
+    @synchronize
+    if lane == 1
+        acc = zero(eltype(out))
+        @inbounds for x in 0:63, y in 0:63
+            acc += tile[64y + x + 1]
+        end
+        @inbounds out[block] = acc
+    end
+end
+
+function _enqueue_pyramid_rate!(::Val{:tile64}, output, native, factor)
+    out = output.values
+    style = execution_style(out)
+    _pyramid_bin64_kernel!(style.backend, 256)(out, native; ndrange=256 * length(out))
+    return output
 end
 
 function validate_wfs_optics_binding(output::IntensityMap,

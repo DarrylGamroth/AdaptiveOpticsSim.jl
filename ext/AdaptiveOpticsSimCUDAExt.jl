@@ -42,6 +42,17 @@ function Optics._optical_train_cache(
     return (; phases=side == 480 ? Val(:planes) : Val(:axes), masks=side <= 1024)
 end
 
+# The cooperative load was measured for this exact sampling and GPU family.
+# Resolve the strategy before capture. Other sizes keep the general kernel.
+function WavefrontSensors._pyramid_rate_binning(native::CUDA.CuMatrix{Float32},
+        out::CUDA.CuMatrix{Float32})
+    if size(native) == (256, 256) && size(out) == (4, 4) &&
+            _sm86_5mib(_device_facts(native))
+        return Val(:tile64)
+    end
+    return Val(:direct)
+end
+
 struct TransposedPyramidFFT end
 @enum DxPyramidFFT DxSingle DxFour
 @enum PackedForwardPyramidFFT begin

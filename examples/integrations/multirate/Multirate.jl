@@ -308,7 +308,7 @@ function Simulations.finish_boundary!(owner::Loop, stamp, final)
                 if p.placement.overlap
                     # Composition is complete. Both branches borrow the frozen
                     # pupil until the two private rate products have retired.
-                    prefix = field_prefix(p.handoff, p.science, stamp)
+                    prefix = field_prefix!(p.field_submit, stamp)
                     with_pending_step!(p.pyramid, prefix) do
                         science_id = graph_step_sequence(p.science.graph) + UInt64(1)
                         try

@@ -126,26 +126,45 @@ function propagate_science!(science)
     return nothing
 end
 
-field_prefix(::Nothing, science, stamp) = nothing
+# Prepare the two callbacks once. Capturing the entire optical owner in a
+# fresh closure at every refresh boxes its fields at the submission boundary.
+mutable struct FieldSubmission{S,H}
+    const science::S
+    const handoff::H
+    stamp::ModelTimestamp
+end
 
-function field_prefix(handoff, science, stamp)
-    # Reserve neither stream if the field is still in use by a previous frame.
-    # This loop has exactly one submitter.
-    id = graph_step_sequence(science.graph) + UInt64(1)
+struct WaitForField{H}
+    handoff::H
+end
+
+@inline function (submit::FieldSubmission)(execution, nodes)
+    science = submit.science
     try
-        AlgorithmGraphs.GraphCore._check_graph_submission(science.graph.state)
+        fill_electric_field_async!(science.field, science.pupil, science.formation)
+        signal_ready!(submit.handoff)
     catch cause
-        throw(science_failure(stamp, id, cause))
+        id = graph_step_sequence(science.graph) + UInt64(1)
+        throw(science_failure(submit.stamp, id, cause))
     end
-    return function enqueue_field!(execution, nodes)
-        try
-            fill_electric_field_async!(science.field, science.pupil, science.formation)
-            signal_ready!(handoff)
-        catch cause
-            throw(science_failure(stamp, id, cause))
-        end
-        return nothing
+    return nothing
+end
+
+@inline (wait::WaitForField)(execution, nodes) = await_ready!(wait.handoff)
+
+field_prefix!(::Nothing, stamp) = nothing
+
+function field_prefix!(submit::FieldSubmission, stamp)
+    # Only the submitting task sets the diagnostic stamp. It is read by
+    # the synchronous launch callback, never by an outstanding device kernel.
+    graph = submit.science.graph
+    try
+        AlgorithmGraphs.GraphCore._check_graph_submission(graph.state)
+    catch cause
+        throw(science_failure(stamp, graph_step_sequence(graph) + UInt64(1), cause))
     end
+    submit.stamp = stamp
+    return submit
 end
 
 function science_failure(stamp, id, cause)
@@ -156,9 +175,7 @@ end
 function advance_science!(plant)
     if !isnothing(plant.handoff)
         # Only the external field is shared. Each graph owns all its outputs.
-        ticket = submit_branch!(plant.science.graph) do execution, nodes
-            await_ready!(plant.handoff)
-        end
+        ticket = submit_branch!(plant.field_wait, plant.science.graph)
         wait_graph_step!(ticket)
         return nothing
     end
@@ -425,6 +442,9 @@ function prepare_plant(t, seed, path, target=Backends.HostComputeDevice(),
         trace_frames=nested ? 0 : trace_frames)
     handoff = placement.field_event ?
         StreamHandoff(pyramid.context, science.graph.context) : nothing
+    field_submit = isnothing(handoff) ? nothing :
+        FieldSubmission(science, handoff, ModelTimestamp(0))
+    field_wait = isnothing(handoff) ? nothing : WaitForField(handoff)
     rates = prepare_rates(pyramid, science, branch_workers, branch_scheduling,
         path, resolution, cached, branch_budget; trace_frames)
     wfs_rate = graph_output(pyramid, Val(:rate))
@@ -435,5 +455,5 @@ function prepare_plant(t, seed, path, target=Backends.HostComputeDevice(),
         rad2deg(WAVELENGTH / DIAMETER) * 3600; trace_frames)
     staging = target == Backends.HostComputeDevice() ? nothing : zeros(Float32, size(wfs_rate))
     return (; target, resolution, air, mirror, composition, pyramid, wfs_rate, science, rates,
-        wfs, camera, staging, branch_budget, trace_frames, placement, handoff)
+        wfs, camera, staging, branch_budget, trace_frames, placement, handoff, field_submit, field_wait)
 end
