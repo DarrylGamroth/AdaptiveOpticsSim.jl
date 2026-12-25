@@ -85,11 +85,12 @@ camera and CAL2 pupil output. The separate optical-validation configuration
 adds the Proper science relay. Prepare a graph with `prepare_algorithm_graph`
 and bind its command and camera ports with `prepare_graph_hil_boundary`.
 
-The optional FilterGraphs extension supports the Shack–Hartmann/CMOS camera
-and the fitted SCC and LLOWFS optical paths. For the camera, qualify seeded
-replay, exposure metadata, rotating CPU loans and native accelerator capture.
-For SCC and LLOWFS, compare each optical output at its own completed
-exposure while AOS controls the shared DM command and model clock.
+AOS runs the optical graph and controls the model clock. The
+[RTC integration](../examples/integrations/filter_graph_algorithms/README.md)
+uses FilterGraphs to run the controller. Check that each completed frame
+retains its sequence and timestamp through command publication. For
+[multiple cameras](../examples/integrations/multirate/README.md), verify
+each exposure against the shared mirror and atmosphere at its sampling times.
 
 ### Graph processing priorities
 

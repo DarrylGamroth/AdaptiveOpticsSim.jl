@@ -36,65 +36,6 @@ physical radiometry remain the caller's responsibility. Requires Proper.jl.
 """
 function propagate_compiled_optical_paths! end
 
-"""
-    fitted_scc_filter_graph(model_path)
-
-Construct an opt-in FilterGraphs definition and its Algorithm declarations for
-a fitted SCC optical model and a downstream pixel MTF. Inputs are the native
-DM and entrance OPD in metres and the entrance log-amplitude attenuation.
-Load Proper, FITSIO, YAML and FilterGraphAlgorithms before calling. Prepare
-the returned dictionary with FilterGraphs and select native capture on GPU.
-"""
-function fitted_scc_filter_graph end
-
-"""
-    llowfs_filter_graph(definition)
-
-Build a FilterGraphs description and its Algorithm declarations from a Float32
-AOS LLOWFS optical train followed by pixel integration. The graph accepts
-real pupil OPD, pupil amplitude and DM OPD, and exports real detector-grid
-intensity. Load Proper, FilterGraphs and FilterGraphAlgorithms before calling.
-"""
-function llowfs_filter_graph end
-
-"""
-    shack_hartmann_rate_filter_graph(definition)
-
-Return a FilterGraphs recipe for an AOS Float32 Shack–Hartmann optical-rate
-node. The graph accepts pupil OPD and produces the photon-rate mosaic.
-"""
-function shack_hartmann_rate_filter_graph end
-
-"""
-    cmos_filter_graph(definition)
-
-Return a FilterGraphs recipe for an AOS Float32 CMOS acquisition node.
-The graph accepts photon rate and produces the detector frame using the
-configured exposure and seeded noise model.
-"""
-function cmos_filter_graph end
-
-"""
-    shack_hartmann_camera_filter_graph(definition; frame_output=:frame)
-
-Build the Float32 Shack–Hartmann photon-rate, CMOS acquisition and UInt16
-frame-layout camera that produces the selected AOS output. The standalone
-FilterGraphs recipe accepts pupil OPD and publishes a complete raw frame.
-The CMOS uses its configured exposure. Supply the corresponding timestamp
-and exposure in input sample metadata.
-"""
-function shack_hartmann_camera_filter_graph end
-
-"""
-    with_filtergraphs_shack_hartmann_camera(definition; frame_output=:frame)
-
-Replace the selected Shack–Hartmann camera with FilterGraphAlgorithms
-nodes at their original AOS graph positions. Retain surrounding model-time
-execution, input and diagnostic routes, and DM command timing. Prepare
-with native capture on GPU.
-"""
-function with_filtergraphs_shack_hartmann_camera end
-
 # Backend policy hooks for cold preparation; other backends retain the ordinary
 # multiplier storage and BLAS arithmetic.
 _optical_train_cache(target, field) = nothing

@@ -443,8 +443,9 @@ transport and hardware deadlines require separate work.
 
 The CPU reference needs no new core dependency. Use the optional
 [Proper factory](src/algorithm_graphs/nodes/proper_node.jl) for prescriptions
-requiring it. The RTC fixture can call FilterGraphs directly. Loading the
-existing AOS FilterGraphs extension additionally requires FGA and Proper.
+requiring it. The [RTC fixture](examples/integrations/filter_graph_algorithms/README.md)
+depends directly on FilterGraphs and FilterGraphAlgorithms. AOS runs the
+plant and exchanges complete frames and commands with the RTC.
 
 For independent Monte Carlo runs, compare Julia workers using
 [Distributed.pmap](https://docs.julialang.org/en/v1/stdlib/Distributed/)
