@@ -10,16 +10,20 @@ directly in Julia or prepare a static graph for repeated CPU or GPU execution.
 An external real-time controller (RTC) can exchange complete commands and
 detector frames with the simulator.
 
-## New in 0.5
+## Upgrading to 0.6
 
-Version 0.5.2 adds [automatic FFTW and BLAS thread tuning](docs/proper-integration-guide.md#tuning-cpu-propagation)
-for CPU graphs. Omit the candidate tuple in `tune_graph_cpu` or
-`replay_graph_cpu!` to measure thread counts within a core limit using
-one graph worker. Validated replay can reuse the choice across runs.
+Version 0.6 removes the optional FilterGraphs optical adapters. Use
+[`AlgorithmGraphs` for cameras and optical paths](docs/extension-guide.md#calibration-rtc-composition-and-tomography).
+The [RTC integration](examples/integrations/filter_graph_algorithms/) still
+uses FilterGraphs and FilterGraphAlgorithms directly. It exchanges completed
+frames and commands with AOS.
 
-Version 0.5.1 adds ranked CPU profiling for [compiled optical paths](docs/proper-integration-guide.md#compiled-multi-path-models)
-with a reference pupil. Eligible single-output CPU graphs now compute the
-requested fringed or unfringed intensity in both serial and threaded execution.
+In an application project, set `AdaptiveOpticsSim = "0.6"` under `[compat]`
+after migrating any optical adapters. If the application also uses
+PipeWireAORTC or AdaptiveOpticsSimPipeWireHIL, select releases whose
+compatibility ranges include AOS 0.6.
+
+## Simulation and CPU execution
 
 [`AdaptiveOpticsSim.Simulations`](docs/runtime-dataflow.md#serial-multi-rate-simulations)
 coordinates graphs and callbacks on a common simulation clock. The
@@ -28,11 +32,12 @@ a 2 kHz control loop and a 100 Hz camera. Event dispatch stays serial. Inside
 a graph, independent CPU branches can run concurrently when explicitly enabled.
 The default graph executor stays serial.
 
-Applications with an `AdaptiveOpticsSim = "0.4"` compatibility bound must
-update it to adopt this release. Use `"0.5"` for applications that depend
-on the new API, or `"0.4, 0.5"` after testing both series. For joint
-environments use PipeWireAORTC 0.10.2 and AdaptiveOpticsSimPipeWireHIL 0.6.4
-or later compatible releases.
+For [compiled optical paths](docs/proper-integration-guide.md#compiled-multi-path-models),
+use ranked profiling to inspect CPU costs. Omit the candidate tuple in
+`tune_graph_cpu` or `replay_graph_cpu!` to measure
+[FFTW and BLAS thread counts](docs/proper-integration-guide.md#tuning-cpu-propagation)
+within a core limit using one graph worker. Validated replay can reuse the
+choice across runs.
 
 ## Installation
 
