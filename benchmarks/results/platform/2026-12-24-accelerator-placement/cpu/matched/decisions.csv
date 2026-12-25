@@ -1,0 +1,16 @@
+name,build,limit,trial,round,cache,workers,fftw_threads,blas_threads,reason,incumbent_ns,profile_ns,pilot_ns
+revolt-classic,plain,201326592,1,0,hit,1,1,1,bypassed,nothing,nothing,nothing
+revolt-classic,plain,201326592,1,0,hit,2,1,1,bypassed,nothing,nothing,nothing
+revolt-classic,plain,201326592,1,0,hit,1,2,1,bypassed,nothing,nothing,nothing
+revolt-classic,plain,201326592,1,0,hit,1,4,1,cached,nothing,nothing,nothing
+revolt-classic,plain,201326592,1,0,hit,2,2,1,bypassed,nothing,nothing,nothing
+revolt-classic,plain,201326592,1,1,hit,1,1,1,bypassed,nothing,nothing,nothing
+revolt-classic,plain,201326592,1,1,hit,2,1,1,bypassed,nothing,nothing,nothing
+revolt-classic,plain,201326592,1,1,hit,1,2,1,bypassed,nothing,nothing,nothing
+revolt-classic,plain,201326592,1,1,hit,1,4,1,cached,nothing,nothing,nothing
+revolt-classic,plain,201326592,1,1,hit,2,2,1,bypassed,nothing,nothing,nothing
+revolt-classic,plain,201326592,1,2,hit,1,1,1,bypassed,nothing,nothing,nothing
+revolt-classic,plain,201326592,1,2,hit,2,1,1,bypassed,nothing,nothing,nothing
+revolt-classic,plain,201326592,1,2,hit,1,2,1,bypassed,nothing,nothing,nothing
+revolt-classic,plain,201326592,1,2,hit,1,4,1,cached,nothing,nothing,nothing
+revolt-classic,plain,201326592,1,2,hit,2,2,1,bypassed,nothing,nothing,nothing

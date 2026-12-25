@@ -685,37 +685,41 @@ Omit `--benchmark` to skip the timed batch comparison. The second measures
 the scheduled and direct CPU loops. Its default library thread counts are
 one each. Override them with `AOS_FFT_THREADS` and `AOS_BLAS_THREADS`.
 
-## Synchronous AMDGPU plant
+## Explicit accelerator placement
 
-The default plant runs on the CPU. Use the separate [AMDGPU project](amdgpu/Project.toml)
-on a host with a working ROCm device. From the repository root run
+Use the separate [AMDGPU](amdgpu/Project.toml) or [CUDA](cuda/Project.toml)
+project on the corresponding host. Both have the same trajectory tests and
+a separate process for fault injection. The example defaults to a CPU plant.
+To run the accelerator tests from the repository root, choose the backend
+and keep that device current for the lifetime of the simulation.
 
 ```sh
-envdir=examples/integrations/multirate/amdgpu
+p=examples/integrations/multirate
+backend=amdgpu  # or cuda
+envdir="$p/$backend"
 julia --startup-file=no --project="$envdir" -e 'using Pkg; Pkg.instantiate()'
 JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
   julia --startup-file=no --project="$envdir" "$envdir/runtests.jl"
 JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
   julia --startup-file=no --project="$envdir" "$envdir/recovery.jl"
-JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
-  julia --startup-file=no --project="$envdir" "$envdir/benchmark.jl"
 ```
 
 For interactive use, load `AMDGPU` before the example, disable scalar indexing
-with `AMDGPU.allowscalar(false)`, then select the current device.
+with `AMDGPU.allowscalar(false)`, then select the current device. Load `Multirate.jl` as in the CPU example.
 
 ```julia
-using AdaptiveOpticsSim.Backends
+using AdaptiveOpticsSim.Backends, AdaptiveOpticsSim.AlgorithmGraphs
 target = compute_device(AMDGPU.ROCArray(zeros(Float32, 1)))
 sim = prepare_simulation(; target, path=:native)
 run_until!(sim, ModelTimestamp(10_000_000))
 image = Array(science_frame(sim))
 ```
 
-Keep that device current throughout preparation, execution and reset. The
-clock, calibration and FilterGraphs controller stay on the host. Both optical
+On CUDA use `CUDA.allowscalar(false)` and
+`compute_device(CUDA.CuArray(zeros(Float32, 1)))`. The clock, calibration
+and FilterGraphs controller stay on the host. By default both optical
 paths, the atmosphere, mirror, pupil, accumulated exposures and detector
-frames reside on the device. Native propagation uses HIP graph capture.
+frames reside on the device. Native propagation uses HIP or CUDA graph capture.
 Each graph completes before the next owner consumes its output. Writes
 outside a graph complete on the caller's stream before publication. Each
 WFS close copies a 4 × 4 frame to reusable host storage before transposition.
@@ -723,19 +727,84 @@ Only copy the borrowed science image to the host when needed.
 
 The [shared device tests](accelerator_tests.jl) check independent exposure
 counts, both adoption policies, physical IDs across cycle wrap, complete
-reset traces and pending tickets. The [Radeon selector](amdgpu/runtests.jl)
-also interrupts a captured consumer after submission and reuses the same
-input. Always run [the fault injection](amdgpu/recovery.jl) in a fresh Julia
-process. It specializes an internal completion method to simulate a persistent
-error after real HIP synchronization. The loop stays synchronous.
+reset traces and pending tickets. Both selectors also interrupt a captured
+consumer after submission and reuse the same input. Run `recovery.jl` in
+a fresh process. It specializes an internal completion method to simulate a
+persistent error after real device synchronization.
 
 Device accumulation checks every contributing cell while updating the
 Float64 sum. A reusable flag reports invalid rates to the host before the
 cursor advances. A bad interval can have partially changed the private sum.
 Reset the stopped run before reuse.
 
-See the [phase 5.1 measurements](../../../MULTIRATE_SIMULATION_DESIGN.md#phase-51-local-qualification)
-for numerical errors, costs and remaining qualification work.
+The following opt-in placement moves the entire science branch to the
+CPU. It reserves a 64 KiB pupil for a 128 × 128 grid. The Pyramid ticket
+can remain outstanding while the host copies the completed pupil and
+computes the science rate.
+
+```julia
+placement = Multirate.RatePlacement(host_science=true, overlap=true, max_cut_bytes=65536)
+sim = prepare_simulation(; target, resolution=128, placement)
+run_until!(sim, ModelTimestamp(10_000_000))
+profile = Multirate.resource_profile(sim)
+@show profile.pupil_copies profile.pupil_bytes profile.host_bytes
+```
+
+Use `host_science=false` to keep both readers on the same device and
+`overlap=false` to complete the Pyramid first. The coordinator retires
+all work at each boundary. The byte limit applies to the one additional
+pupil buffer. It excludes all other scientific products and scratch.
+`pupil_bytes` counts cumulative copies and `host_bytes` counts WFS readout.
+
+### Compare placement costs and full REVOLT trajectories
+
+[Placement probes](placement.jl) use disposable serial inputs and predict
+four costs before running a second seed. The separate traced pass records
+the intersection of device event intervals. Driver dependencies and idle
+time can contribute to both intervals. Use the untraced replays for latency.
+
+```sh
+results=$(mktemp -d)
+export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1
+julia --startup-file=no --threads=4,0 --gcthreads=1 --project="$envdir" \
+    "$p/placement.jl" "$backend" "$results"
+```
+
+For [REVOLT](instruments/accelerator.jl) use a second source directory
+with the v0.5.0 AOS package. Run the current driver against both packages.
+The following uses an archive so neither checkout needs to change revisions.
+It assumes the same instrument checkout as the CPU tests. Set
+`PIPEWIREAO_PREFIX` only to override the parser from `PipeWireAO_jll`.
+Run on an idle device using the same CPU affinity throughout.
+
+```sh
+release=$(mktemp -d)
+git archive v0.5.0 Project.toml src ext data/generated | tar -x -C "$release"
+mkdir -p "$release/$p"/{instruments,"$backend"}
+for part in instruments "$backend"; do
+    julia --startup-file=no --project="$p/$part" -e 'using Pkg; Pkg.instantiate()'
+    cp "$p/$part"/{Project,Manifest}.toml "$release/$p/$part/"
+done
+for build in release candidate; do
+    tree=$release
+    if [ "$build" = candidate ]; then tree=$PWD; fi
+    JULIA_LOAD_PATH="@:$tree/$envdir:@stdlib" \
+        julia --startup-file=no --threads=4,0 --gcthreads=1 \
+        --project="$tree/$p/instruments" "$p/instruments/accelerator.jl" \
+        "$backend" ../adaptive-optics-simulations "$results" "$build"
+done
+```
+
+Use Bash for brace expansion. Keep the two resolved environments identical
+apart from the AOS source. Check the AOS path with `pathof(AdaptiveOpticsSim)`
+after importing it. Each build needs an unused output directory below
+`$results/$backend`. The candidate checks its whole history against the release
+digest. It admits a split only if all 200 exposures match bit for bit.
+Trial zero includes first use. The three warm runs include the scheduled CPU
+controller and a diagnostic pupil readback at every exposure. The device
+pool counters exclude some native allocations. See the
+[phase 6 review](../../../MULTIRATE_SIMULATION_DESIGN.md#phase-6-explicit-placement-and-overlap)
+for measured costs and limits.
 
 ### Capture a warmed HIP trace
 
@@ -756,7 +825,23 @@ Filter the HIP and kernel CSVs by start time inside the `multirate` marker in
 `loop_marker_api_trace.csv`. Count `hipMemcpyWithStream`, `hipStreamSynchronize`,
 `hipMallocFromPoolAsync` and `hipGraphLaunch` calls. The marker excludes
 compilation, reconstruction and result comparisons. Use the unprofiled
-benchmark above for elapsed time.
+benchmark above for elapsed time. Append `--placement` to the trace command
+for the two 128 × 128 device cases with markers `serial` and `overlap`.
+Check dispatch timestamps on distinct queues within each marker.
+
+### Capture a warmed CUDA trace
+
+With the CUDA project active use the [CUPTI driver](cuda/trace.jl) in a
+fresh process. Supply a new directory for the two activity reports.
+
+```sh
+julia --startup-file=no --threads=4,0 --gcthreads=1 --project="$p/cuda" \
+    "$p/cuda/trace.jl" "$results/cupti"
+```
+
+The driver uses the same held-out 128 × 128 cases as the HIP trace.
+Filter `device` to entries with a non-null `grid`. Compare intervals
+from `start_ns` to `start_ns + duration_ns` on distinct streams.
 
 ## Captured clocks and a second topology
 

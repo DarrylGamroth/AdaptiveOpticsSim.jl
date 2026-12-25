@@ -1,0 +1,5 @@
+name,build,limit,trial,round,workers,fftw_threads,median_ns,p95_ns,graph_bytes
+revolt-classic,plain,201326592,0,0,1,1,5864827,5874456,395854103
+revolt-classic,plain,201326592,0,0,1,4,5135407,5690996,395854103
+revolt-copper,plain,201326592,0,0,1,1,86243103,86695653,415170797
+revolt-copper,plain,201326592,0,0,1,4,66169021,66702931,414646029

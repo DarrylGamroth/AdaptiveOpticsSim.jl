@@ -1,6 +1,6 @@
 # Multi-rate simulation with prepared AOS graphs
 
-**Design, CPU integration and AMDGPU validation · 2026-12-24 · AdaptiveOpticsSim.jl**
+**Design and validation on CPU, AMDGPU and CUDA · 2026-12-24 · AdaptiveOpticsSim.jl**
 
 The [serial CPU fixture](examples/integrations/multirate/README.md) now uses
 [`AdaptiveOpticsSim.Simulations`](docs/runtime-dataflow.md#serial-multi-rate-simulations).
@@ -29,7 +29,9 @@ compares these capabilities with native PipeWire and SPECULA/ITERAS and informs 
 history and the application build. [Phase 5.9](#phase-59-graph-diagnostics)
 makes scheduling decisions and execution costs inspectable. The
 [definition of done](#definition-of-done) separates the local CPU milestone,
-backend qualification and placement experiments. CUDA remains open for rtc.
+backend qualification and placement experiments.
+[Phase 6](#phase-6-explicit-placement-and-overlap) tests explicit placements
+on AMDGPU and CUDA against the released 0.5.0 tree.
 
 Give one Julia coordinator authority over model time for a single trajectory.
 It schedules whole prepared graphs, exposure intervals and command adoption.
@@ -437,7 +439,9 @@ transfer, synchronization and peak storage. Verify that order on held-out
 synchronized runs with the same command visibility and science products.
 Reject memory violations or any changed trajectory. Only consider automatic
 placement after this test succeeds. Distributed execution, a dynamic graph,
-transport and hardware deadlines require separate work.
+transport and hardware deadlines require separate work. The
+[phase 6 measurements](#phase-6-explicit-placement-and-overlap) report
+the two gates independently.
 
 ### Optional scaling
 
@@ -572,7 +576,7 @@ transfer completion and failure recovery before considering overlap.
 
 ### Phase 5 on AMDGPU
 
-The [device selector and benchmark](examples/integrations/multirate/README.md#synchronous-amdgpu-plant)
+The [device selector and benchmark](examples/integrations/multirate/README.md#explicit-accelerator-placement)
 use the phase 4.1 checkout with Julia 1.13.5, AMDGPU 2.13.1, ROCm_Runtime
 10.2.2, rocFFT 1.0.41 and KernelAbstractions 0.10.9. The CPU-only project
 resolved KernelAbstractions 0.10.10. Both use AOC 0.18.9 and the package
@@ -2869,7 +2873,7 @@ Julia arrays. No cross-runtime speed or real-time claim follows.
 | Who releases a successor? | Stream execution follows prepared order. Threaded levels join batches. The [ready queue](src/algorithm_graphs/core/ready_execution.jl) releases a successor on its final direct dependency, using FIFO or frozen remaining-path ranks. | For ordinary synchronous links, peers [decrement pending signals][pw-target] and signal a target at zero. A wakeup makes work eligible. Actual start depends on the assigned data loop. | [Simul][it-order] computes trigger levels separately from setup order. Per process each level checks inputs, triggers eligible objects, then runs post-processing and sends. Device work may still be in flight. |
 | What crosses an iteration? | [Delayed links](src/algorithm_graphs/core/execution.jl) expose initialized prior-step state and commit after success. The application models shutter integration, command adoption and held values separately. | [Feedback links][pw-links] affect scheduling direction. [Async links][pw-schedule] use alternating slots, generally adding a cycle with a driver-output exception. Neither defines optical exposure semantics. | [Connections][it-links] admit direct inputs or a one-step delay via trigger order. Objects such as [DelayLine][it-delay] implement physical delays and fractional-step averaging. |
 | What is optimized? | [Rank](src/algorithm_graphs/core/graph_costs.jl) orders ready CPU work. [Budget trials](src/algorithm_graphs/core/cpu_budgets.jl) measure *one team allocation per graph* under core and graph storage limits. | [Graph recalculation][pw-recalc] resolves runnable components and driver constraints. The dependency countdown itself has no measured critical-path priority. | The optional [allocator][it-allocator] estimates time per step for placements. [Memory-aware HEFT and local search][it-solver] group constrained objects, try placements and eligible splits, then move or swap groups. The trigger order remains fixed. |
-| Who owns movement and parallelism? | One target per graph. The caller owns explicit transfer boundaries. Independent CPU trajectories, branch workers, FFTW and BLAS have explicit budgets. [Grouped streams and whole-graph capture](src/algorithm_graphs/core/captured_execution.jl) are backend and adapter dependent. | Negotiated ports and buffers, shared activation state and data-loop scheduling support clients in separate processes. Link readiness alone does not guarantee parallel execution. | [Input acquisition][it-links] can use local references, device copies or MPI. The [accelerator][it-accel] captures eligible objects individually as CUDA graphs. Host readiness still runs, and objects can skip a trigger. |
+| Who owns movement and parallelism? | One target per graph. The caller owns explicit transfer boundaries. Independent CPU trajectories, branch workers, FFTW and BLAS have explicit budgets. [Grouped streams and whole-graph capture](src/algorithm_graphs/core/captured_execution.jl) are backend and adapter dependent. | Negotiated ports and buffers, shared activation state and data-loop scheduling support clients in separate processes. Link readiness alone does not guarantee parallel execution. | [Input acquisition][it-links] can use local references, device copies, staged MPI or CUDA-aware MPI. The [accelerator][it-accel] captures eligible objects individually as CUDA graphs. Host readiness still runs, and objects can skip a trigger. |
 | What can users inspect? | [Phase 5.9](#phase-59-graph-diagnostics) adds DOT, ranks, admission and cache decisions, bounded timelines, activation counts and device spans alongside [one-slot observations](src/algorithm_graphs/boundaries/output_snapshot.jl). Each reports its own loss. | [Signal, wake and finish times][pw-stamps] separate scheduling delay from processing. [Driver diagnostics][pw-xrun] expose incomplete cycles and xruns. | [Phase traces][it-trace], graph diagrams and [allocation reports][it-report] expose object work, placement and resource estimates. [Profiles][it-profile] include activity, device work and data sizes. |
 | What does replay mean? | Captured times reproduce event order. [Validated CPU replay](src/algorithm_graphs/core/cpu_replay.jl) reruns fresh state and verifies results. A fingerprint cannot supply a missing intermediate array. | Cycles, buffers and timestamps support transport. Reconstructing a seeded scientific trajectory requires an application recording contract. | [Targeted replay][it-replay] can replace stored outputs with data sources, retain needed producers, restore recorded seeds and [pre-roll][it-preroll] stateful dependencies. |
 
@@ -2883,6 +2887,27 @@ where that host work occurs. The same longest-path calculation therefore
 serves different purposes in AOS and ITERAS. AOS decides who goes next
 on fixed workers. ITERAS uses [upward rank][it-rank] to seed a placement
 search. Its rank includes communication cost as well as node work.
+
+**GPU-aware MPI changes the placement model.** The
+[SPECULA MPI guide](https://specula.readthedocs.io/en/latest/running_simulations.html#running-with-mpi)
+describes the opt-in `ITERAS_MPI_GPU_DIRECT=1` path. It requires a CUDA-aware
+MPI installation. The nonblocking path can send and receive device buffers.
+The [sender][it-send] still snapshots an evolving output on the GPU and
+waits for the stream before MPI reads it. Buffered sends use host storage.
+[Polling][it-progress] controls how MPI progresses during GPU waits.
+The [allocator][it-machine] checks `mpi_gpu_direct` on both GPU endpoints.
+On Leonardo the guide reports 2 MiB inter-node transfers of 0.11 ms
+versus 0.51 ms staged, and intra-node transfers of 0.04 versus 0.58 ms.
+These are measurements of those links. Passing a GPU buffer alone does
+not establish which physical transport an MPI implementation used.
+
+A future AOS distributed comparison should distinguish local shared
+products, explicit host staging and verified GPU-aware links. Include the
+snapshot, transfer, consumer wait, progress work and outstanding buffer
+lifetime in the edge cost. Check actual MPI support and round-trip
+correctness before admitting a direct path. Our phase 6 host cuts use
+CPU consumers, for which MPI device buffers would not remove the need
+to access the data on the host. The Radeon and GeForce runs are separate.
 
 The closest comparison to AOS model time is a fixed ITERAS loop with
 objects at several rates. For example, [windowed integration][it-window]
@@ -2944,6 +2969,9 @@ its output becomes available explicit in both designs.
 [it-rank]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/allocator/model.py#L160-L170
 [it-window]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/processing_objects/windowed_integration.py
 [it-cost]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/allocator/cost.py
+[it-send]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/base_processing_obj.py#L183-L202
+[it-progress]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/mpi_progress.py
+[it-machine]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/allocator/machine.py#L118-L167
 [it-profile]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/allocator/profiler.py
 [it-accel]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/accelerator.py
 [it-trace]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/tracing.py
@@ -3707,3 +3735,390 @@ overlap qualification. Gate C needs explicit alternative placements,
 measured cut costs and held-out validation of predicted ordering.
 The two REVOLT cases validate software controllers with private arrays.
 They establish neither hardware timing nor multi-device scaling.
+
+## Phase 6 explicit placement and overlap
+
+Start from the 0.5.0 tree `12ceaa9c` (tag `daab9390`, merged at
+`1b0fbeb3`). The pull was current. Implementation `0e897027` on
+`codex/phase-6-amdgpu` in the main AdaptiveOpticsSim.jl checkout
+preserves the two unrelated untracked benchmark
+directories for FFT pairs and propagation traffic. This phase tests the
+placement contract at application boundaries. Keep graph selection explicit,
+the serial default, one trajectory writer and the existing graph schemas.
+
+### 6a — Completion and failure
+
+Use the same six CPU/device trajectories, shutter checks and transfer
+oracles on each accelerator. Require capture of native optical trains.
+Record stream events only for traced frames and read them after the
+existing wait. A failed synchronization cannot report device time.
+Interrupt after submission, reject ticket reuse, inject a completion error
+and fail the first reset. No product is available from a failed simulation.
+Require a fresh serial trajectory after recovery. Keep device timestamps
+separate from host stamps and from the simulation clock.
+
+### 6b — Place the two rate branches
+
+Keep the atmosphere, mirror, composition, Pyramid, WFS integration and WFS
+detector on one exact device. Keep the controller and its command queue
+on the host. A successful composition freezes one pupil. Allow the science
+graph, shutter and detector to stay there or move together to the CPU.
+The latter reserves one additional n × n Float32 pupil before execution
+and copies it once per refresh. Reject a cut larger than its explicit
+byte budget. Integrate each old rate before replacing it.
+
+For each placement compare sequential execution with a Pyramid ticket
+held across the independent science work. Only the two readers can overlap.
+The submitting task joins in a finally block, including when the other
+branch fails. Both rates must retire before the next event. The published
+time, command and frame sequence must match the single-device reference.
+Require identical WFS pixels and commands, a relative science error below
+8 × 10⁻⁴ and exact same-placement reset. Test native and Proper paths.
+
+### 6c — Prediction and acceptance
+
+Measure the branch work, transfers, synchronization and storage on disposable
+inputs. Predict serial costs by addition and overlapped costs by the longer
+of the independent paths plus unavoidable launch and join work. Freeze the
+prediction before replaying held-out trajectories. Record actual ordering,
+including inversions. Treat event interval intersection as a bound on
+possible simultaneous kernel work. Evaluate synchronized total latency
+separately. Gate each device independently.
+
+For full REVOLT Classic and Copper runs retain the authored plant, the
+500 Hz command order and the scheduled CPU controller. Require all 200
+exposures on each accepted run to match the corresponding backend's 0.5.0
+control for raw pixels, command, constraint feedback and pupil OPD. Reject
+any changed history or memory violation. Report setup and first use
+separately. Use repeated unpaced runs with nearest-rank tails. A candidate
+must improve both median and p95 by at least 5% on held-out runs before
+recommending a change. Retain outliers. No automatic placement, feedback
+pipelining across exposures or hardware deadline claim follows from this test.
+
+### Reproduction and interpretation
+
+Use the [two isolated projects and commands](examples/integrations/multirate/README.md#compare-placement-costs-and-full-revolt-trajectories)
+with Julia 1.13.5. The 1.10.14 LTS line is outside the projects’ Julia 1.13
+compatibility range. The results use AOC 0.18.9, Proper 0.4.11,
+FilterGraphs 0.12.1, FGA 0.14.1, FFTW.jl 1.10.0, PipeWireAORTC 0.10.2
+and PipeWireAO_jll 4.0.13+0. The driver checks the pinned declarations
+and all ordered calibration inputs from `adaptive-optics-simulations`
+(`83c846f2` with existing local edits and `c9add75` on rtc). Neither
+instrument checkout was changed. The two source trees use the same
+driver, parser artifact, resolved manifests and fixtures on each host.
+The application runs on private arrays without starting a PipeWire
+service. The CPU fallback and device cases keep the same command scale
+of 10⁻⁶ m per µm OPD.
+
+| Host | CPU and affinity | Accelerator |
+| --- | --- | --- |
+| rtc-devel | Ryzen 7 6800H, 2/4/6/8 | Radeon 680M, gfx1030, HIP device 1, AMDGPU 2.13.1, ROCm_Runtime 10.2.2 |
+| rtc | Ryzen 9 9950X3D, 8/10/12/14 | GeForce RTX 3080 10 GiB, device 0, CUDA.jl 6.6.0, runtime 13.5.0, driver 620.70.10 |
+
+Use four Julia compute threads, no interactive pool, one GC thread and
+one FFTW and BLAS thread for device runs. Disable scalar indexing. Run
+one experiment per host at a time. No hard isolation, clock locking or
+cross-host speed comparison. Each process starts with the Classic case.
+First use includes remaining compiler work, while imports and fixture
+hashing precede measurement. Device pool high water is an absolute
+process counter with an 8 GiB rejection threshold. It can include earlier
+owners awaiting collection and excludes some native library storage.
+The threshold checks observed use after a trial. Only the configured
+pupil allocation limit is enforced before preparation.
+
+The [four-way experiment](examples/integrations/multirate/placement.jl)
+measures a 10 ms native trajectory at 128 × 128. For seed 17, use the
+median of seven complete serial runs at each location and 31 isolated
+refreshes after warmup. Each trajectory has 59 rate activations and 20
+WFS readouts (1,280 B). The CPU science option moves 3,866,624 B of OPD
+through one 65,536 B buffer. Freeze the two serial medians and these
+optimistic predictions before switching to seed 29.
+
+```text
+R = measured serial cycle − 59 × (submit + wait + pupil copy + science)
+predicted overlap = R + 59 × (submit + max(wait, pupil copy + science))
+```
+
+Only the observed post-submit wait can be hidden. The model assumes
+no contention and no extra join cost. Compare 20 untraced held-out runs
+per placement after trial zero, alternating order and preparing fresh
+state outside each timed region. Check readout, applied command, model
+time, counts and science image against the device control. A separate
+traced pass checks event order, science rates, camera publication and
+command identity at the boundaries. Compare only events on the same
+device clock. The host intervals include any time waiting on the driver.
+
+The [REVOLT driver](examples/integrations/multirate/instruments/accelerator.jl)
+retains the five-node plant and 277 command coordinates. `whole` captures
+it as one graph. `split` prepares separate atmosphere and mirror graphs
+and a captured composition, WFS and detector tail. The tail borrows both
+completed products. `overlap` defers the atmosphere wait across the mirror.
+`host_mirror` also moves the mirror to the CPU and stages its surface.
+Split setup includes the instrument loader building the original captured
+plant before extracting its definition. Treat setup and pool peaks as
+costs of this experiment.
+
+Frame time includes the 1,108 B command upload for a device mirror,
+detector download, rounding, scheduled controller, feedback, next command
+and diagnostic snapshots. Detector and pupil downloads together are
+726,016 B on Classic and 937,984 B on Copper. A separate pass over the
+snapshots compares each first attempt with the same backend’s whole
+control. The control must have the release SHA-256 for the concatenated
+history. Digest work follows the timing window. Each accepted case then
+runs three more times with fresh setup and alternating order. Report
+the median of the three run medians, p95s and p99s, plus the largest
+individual frame. All first frames count. Three runs can expose large
+effects but provide little precision for tails. These are explicit
+placements with no online tuning or cache lookup.
+
+### Full REVOLT results
+
+The [AMDGPU controls](benchmarks/results/platform/2026-12-24-accelerator-placement/amdgpu/release/runs.csv),
+[AMDGPU trials](benchmarks/results/platform/2026-12-24-accelerator-placement/amdgpu/candidate/runs.csv),
+[CUDA controls](benchmarks/results/platform/2026-12-24-accelerator-placement/cuda/release/runs.csv)
+and [CUDA trials](benchmarks/results/platform/2026-12-24-accelerator-placement/cuda/candidate/runs.csv)
+retain trial zero, rejections, Julia allocations and pool counters. Each
+adjacent `frames.csv` contains the individual unpaced exposures. Setup
+and 200-frame columns below are separate warm medians. Peak includes
+trial zero.
+
+| Device | Loop | Execution | Setup ms | 200 frames ms | Median ms | p95 ms | p99 ms | Max ms | Peak MiB |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| AMDGPU | Classic | 0.5.0 | 161.2 | 399.5 | 1.577 | 1.710 | 1.809 | 92.201 | 400 |
+| AMDGPU | Classic | whole | 155.9 | 398.8 | 1.530 | 1.699 | 1.727 | 91.683 | 400 |
+| AMDGPU | Classic | split | 272.3 | 411.5 | 1.571 | 1.714 | 1.734 | 92.990 | 777 |
+| AMDGPU | Classic | overlap | 360.4 | 314.3 | 1.542 | 1.700 | 1.733 | 3.698 | 777 |
+| AMDGPU | Copper | 0.5.0 | 361.4 | 10774.9 | 53.574 | 54.206 | 55.491 | 127.363 | 904 |
+| AMDGPU | Copper | whole | 327.2 | 10796.3 | 53.610 | 54.210 | 55.909 | 124.621 | 904 |
+| AMDGPU | Copper | split | 654.6 | 10688.1 | 53.293 | 54.050 | 55.318 | 134.463 | 1807 |
+| AMDGPU | Copper | overlap | 660.1 | 10723.8 | 53.495 | 54.106 | 55.531 | 57.348 | 1807 |
+| CUDA | Classic | 0.5.0 | 38.7 | 80.1 | 0.382 | 0.426 | 0.582 | 0.677 | 318 |
+| CUDA | Classic | whole | 37.2 | 76.9 | 0.380 | 0.423 | 0.428 | 0.591 | 318 |
+| CUDA | Classic | split | 45.1 | 78.4 | 0.390 | 0.395 | 0.405 | 0.636 | 614 |
+| CUDA | Classic | overlap | 45.1 | 76.2 | 0.379 | 0.383 | 0.390 | 0.600 | 614 |
+| CUDA | Copper | 0.5.0 | 81.7 | 1012.7 | 5.057 | 5.087 | 5.094 | 5.288 | 572 |
+| CUDA | Copper | whole | 63.6 | 1011.0 | 5.054 | 5.060 | 5.069 | 5.312 | 572 |
+| CUDA | Copper | split | 85.4 | 1014.0 | 5.068 | 5.075 | 5.097 | 5.325 | 1153 |
+| CUDA | Copper | overlap | 86.1 | 1012.9 | 5.059 | 5.086 | 5.099 | 5.333 | 1153 |
+
+**Release agreement.** All 64 accepted trajectories matched their
+backend’s release history, 12,800 exposures in total. The four CPU mirror
+trials completed 200 exposures apiece but failed the acceptance check.
+On AMDGPU the first changed product was pupil OPD at frame 2 on Classic
+and 3 on Copper. Both histories also failed numerical equality. On CUDA,
+OPD first differed at frames 2 and 9 respectively. The histories compared
+numerically equal but differed in signed zeros. A CPU mirror also changes
+the inbound payload from 1,108 B to 230,400 or 921,600 B per exposure.
+These trials combine a placement change with a deferred wait. They do
+not isolate a transfer penalty. No assumption of bitwise equivalence
+between GPU vendors or between CPU and GPU plants is required.
+
+**Setup and allocation.** On AMDGPU the first Classic whole setup and
+run took 54.58 and 5.97 s on 0.5.0 and 54.61 and 6.07 s on the candidate.
+The corresponding CUDA pairs were 45.92 and 3.56 s, then 46.08 and
+3.49 s. Copper ran second. Its whole candidate setup and run took
+16.54 and 13.86 s on AMDGPU and 8.93 and 2.94 s on CUDA. Later variants
+share compilation. Median warmed allocations per 200 frames were
+44,800 B for Classic and 44,896 B for Copper on AMDGPU, 51,200 B on CUDA
+for both. The extra split graph owners roughly doubled the observed
+pool peaks. No trial exceeded the pool limit.
+
+**Outliers and payoff.** The six warm AMDGPU Classic whole runs across
+both builds had first frames of 82.3–92.2 ms. No later frame exceeded
+2.34 ms. Julia recorded zero collection time in these runs. The cause
+of the first-frame delay remains open. All three warm overlap maxima
+were below 3.70 ms but trial zero reached 60.8 ms. The median of the
+paired setup plus run totals rose from 571 to 675 ms for Classic and
+from 11.13 to 11.39 s for Copper versus 0.5.0. On CUDA the corresponding
+totals rose from 119 to 121 ms and 1.094 to 1.098 s. Comparing the warm
+Classic overlap frames with 0.5.0 on CUDA, p95 fell 10.0% but the
+median fell just 0.6%. Neither instrument cleared both 5% thresholds on
+either host. Keep the whole graph. A 2 ms model step implies no claim
+about sustained delivery or a worst-case deadline on either machine.
+
+### Held-out placement results
+
+The [AMDGPU predictions](benchmarks/results/platform/2026-12-24-accelerator-placement/amdgpu/placement/predictions.csv)
+and [CUDA predictions](benchmarks/results/platform/2026-12-24-accelerator-placement/cuda/placement/predictions.csv)
+both ranked CPU science with a deferred wait first. The
+[AMDGPU runs](benchmarks/results/platform/2026-12-24-accelerator-placement/amdgpu/placement/replays.csv)
+and [CUDA runs](benchmarks/results/platform/2026-12-24-accelerator-placement/cuda/placement/replays.csv)
+ranked it last by median. The differences between the two CPU science
+modes were small, and both trailed the device-only paths. Setup and
+Julia allocation columns give medians across fresh held-out runs.
+
+| Device | Science | Pyramid wait | Predicted ms | Median ms | p95 ms | Max ms | Setup ms | Julia B/run |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| AMDGPU | device | immediate | 48.849 | 39.275 | 40.960 | 41.116 | 61.244 | 11,552 |
+| AMDGPU | device | deferred | 44.908 | 39.980 | 41.312 | 41.464 | 61.396 | 11,552 |
+| AMDGPU | CPU | immediate | 46.603 | 47.689 | 49.993 | 50.951 | 53.183 | 11,392 |
+| AMDGPU | CPU | deferred | 35.330 | 47.721 | 48.895 | 50.574 | 53.041 | 11,392 |
+| CUDA | device | immediate | 14.206 | 14.398 | 14.605 | 14.616 | 22.062 | 128,960 |
+| CUDA | device | deferred | 13.085 | 13.917 | 14.032 | 14.048 | 22.101 | 104,976 |
+| CUDA | CPU | immediate | 19.536 | 19.551 | 19.811 | 19.853 | 21.870 | 115,440 |
+| CUDA | CPU | deferred | 12.628 | 19.583 | 19.677 | 19.819 | 21.898 | 126,480 |
+
+The worst relative science image errors with CPU science were
+1.85 × 10⁻⁹ on AMDGPU and 1.45 × 10⁻⁷ on CUDA. Both device-only modes
+reproduced the image exactly. The largest observed pool readings,
+including preparation and probing, were 101.71 and 89.42 MiB.
+The original device control already missed its AMDGPU prediction by
+9.57 ms. The probes measured resets and isolated stages while the paired
+runs started with fresh calibration. Additional seeds and paired probes
+would be needed to separate lifecycle and run-to-run effects.
+
+The [HIP intervals](benchmarks/results/platform/2026-12-24-accelerator-placement/amdgpu/placement/intervals.csv)
+and [CUDA intervals](benchmarks/results/platform/2026-12-24-accelerator-placement/cuda/placement/intervals.csv)
+show zero intersection between the two device graphs on all 59 refreshes
+with either wait policy. Deferral reduced the summed final Pyramid wait
+from 26.187 to 0.033 ms on AMDGPU and from 8.805 to 0.016 ms on CUDA.
+Between submission and that wait the coordinator spent 39.305 and
+10.105 ms respectively. This window includes preparing the science field
+on the caller stream and fencing it before the captured science graph.
+With CPU science on CUDA the same window lasted 15.843 ms for just
+2.729 ms inside the science graph. An isolated 10.45 µs pupil copy
+does not predict the cost of accessing a borrowed device buffer while
+another graph is in flight. The timestamps alone cannot identify the
+individual wait causing the discrepancy.
+
+### Independent kernel traces
+
+A separate warmed replay with graph timing off checked actual dispatch
+timestamps. Run [rocprofv3 with the two ranges](examples/integrations/multirate/README.md#capture-a-warmed-hip-trace)
+and the [CUPTI activity trace](examples/integrations/multirate/README.md#capture-a-warmed-cuda-trace).
+For each case sort the kernels by start time and intersect positive-duration
+intervals on distinct streams. The
+[activity counts](benchmarks/results/platform/2026-12-24-accelerator-placement/dispatches.csv)
+exclude setup, reset and host-side API durations.
+
+- On the 680M both cases recorded 1,529 dispatches from eight streams
+  on a single reported queue. Each range included 59 `hipGraphLaunch`
+  calls, 201 `hipMemcpyWithStream` calls and 1,129 `hipStreamSynchronize`
+  calls. API counts alone cannot identify blocking duration.
+- On the RTX 3080 both cases recorded 1,287 kernels from eight streams.
+  The device-to-host activity included 118 four-byte transfers and
+  twenty 64-byte readouts. Counting only the WFS payload misses the
+  small per-interval status traffic.
+- No kernel pair on distinct streams intersected in any of these four
+  traces. This finding covers the two device-only rate graphs in the
+  measured application. It does not rule out concurrency on other
+  workloads, including the separate REVOLT root graphs. Profiling also
+  perturbs execution, so only the unprofiled measurements inform the
+  performance decision.
+
+### CPU control and tuning on rtc
+
+This supplementary [release](benchmarks/results/platform/2026-12-24-accelerator-placement/cpu/release/runs.csv)
+and [candidate](benchmarks/results/platform/2026-12-24-accelerator-placement/cpu/dev/runs.csv)
+comparison used the same instrument driver with the 0.5.0 or phase 6
+package source. Use [session.jl](examples/integrations/multirate/instruments/session.jl)
+with the plain build, a 201,326,592 B retention limit, fresh directories
+and two warm rounds. Trial zero includes serial reference generation,
+a search, verification and any retry. First wall time includes process
+launch and imports. The two reuse columns are complete in-process times.
+These runs use the CPU graph and its own serial reference. They should
+not be used to estimate a GPU speedup.
+
+| Loop | Build | Reference s | Select s | First wall s | Reuse 1 s | Reuse 2 s |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Classic | 0.5.0 | 27.38 | 6.57 | 46.84 | 2.322 | 2.417 |
+| Classic | Phase 6 | 27.44 | 6.56 | 46.91 | 2.294 | 2.365 |
+| Copper | 0.5.0 | 44.68 | 16.01 | 121.76 | 19.343 | 18.555 |
+| Copper | Phase 6 | 44.61 | 16.13 | 122.78 | 19.783 | 21.985 |
+
+**Classic planning control.** Both selections used four FFTW threads.
+Each verified against its own 200-frame serial reference, but the two
+independently planned serial histories had different digests. Use the
+[paired control](benchmarks/results/platform/2026-12-24-graph-diagnostics/paired.jl)
+with the release cache in the script’s `p58` slot. Transferring the
+release serial and optimized FFTW wisdom to the candidate reproduced
+the release digest and verified the four-thread result. No history
+or generated optical products were transferred. Compare only these
+[matched runs](benchmarks/results/platform/2026-12-24-accelerator-placement/cpu/matched/runs.csv)
+with the release when requiring the same trajectory. Their two warm
+frame medians averaged 5.457 ms against 5.393 ms for the release. The
+corresponding p95s averaged 5.917 and 5.919 ms.
+
+**Copper fallback.** Both fresh searches tried four FFTW threads and
+rejected the first attempt at exposure 140 for changed raw pixels and
+command. Both recovered with a new serial plant and stored the serial
+decision. The release and candidate serial digests agree. Each first
+reuse verified with hashes and the next used retained bytes. The
+[release attempts](benchmarks/results/platform/2026-12-24-accelerator-placement/cpu/release/attempts.csv)
+and [candidate attempts](benchmarks/results/platform/2026-12-24-accelerator-placement/cpu/dev/attempts.csv)
+keep the rejected timings separate. Trial zero’s 21.985 s warm
+candidate result warranted a reversed-order check. Reopen the same
+decisions in fresh processes, candidate first, with one warm round
+each (trial one). No new serial reference was generated. Warm medians
+were 85.649 ms on the candidate and 86.035 ms on the release. Whole
+verified reuse took 18.554 and 18.648 s. The slower sample did not
+repeat. Its cause is unresolved and the observations do not establish a
+CPU speedup or a persistent regression.
+
+### Phase 6 review
+
+- **MR-58 · high, confirmed and corrected.** Source review found that
+  a rejected Pyramid submission could be reported as a science failure
+  because it set neither the failed flag nor a ticket. The boundary now
+  records science errors inside that operation using its own ordinal.
+  Exhausting a submission identifier exercises the early rejection.
+  The submitting task drains the Pyramid even on science failure.
+  If both operations throw, the failed wait takes precedence so the
+  failed stream must be recovered. Products stay unavailable through
+  failed reset. The injected completion error follows real backend
+  synchronization and cannot simulate every hardware fault.
+- **MR-59 · high, confirmed and corrected.** Independent review identified
+  an uninitialized CPU mirror staging buffer in the REVOLT driver.
+  [Capture warmup](src/algorithm_graphs/core/captured_execution.jl)
+  executes the tail before frame one. The driver now zeroes and fences
+  the entire surface first. The other cut inputs are reset by the
+  atmosphere and mirror owners. The reported CPU mirror rejections
+  persisted with initialized storage.
+- **MR-60 · high, observed and corrected.** The initial numerical
+  comparison would have timed both CUDA CPU mirror cases as valid.
+  Independent history digests differed. The driver now checks each
+  product with `isequal`, checks the digest and records the first
+  different product and frame. No rejected history enters the warm set.
+- **MR-61 · medium, observed and corrected.** The original CUDA shutter
+  check allocated 576 B in a warmed interval. Raw launch and status
+  readback probes both allocated. Reusing the backend’s packed argument
+  tracking and prepared stream readback removed the status overhead.
+  Passing 128 as a static kernel parameter still allocated 144 B in
+  the regression. Passing the same size at launch on CUDA restored zero
+  bytes for 4, 8 and 128 grids. Keep the existing HIP launch. The
+  zero-allocation claim covers the interval check only.
+- **MR-62 · gate B passed for the tested paths.** The six CPU/device
+  trajectories on each host included native and Proper optics. Worst
+  absolute applied tilt and OPD errors across both hosts were
+  1.43 × 10⁻¹⁴ m and 2.14 × 10⁻¹⁴ m or less. Relative WFS and
+  science errors stayed below 2.16 × 10⁻⁷ and 1.13 × 10⁻⁷.
+  The [common checks](examples/integrations/multirate/accelerator_tests.jl)
+  and [placement checks](examples/integrations/multirate/placement_tests.jl)
+  cover transfer order, ownership, interrupted submission, stale
+  tickets, exact replay, held commands and a one-byte cut budget miss.
+- **MR-63 · gate C failed on both devices.** The explicit placements
+  are useful experiments. Neither the order prediction nor the REVOLT
+  payoff supports changing defaults. Before considering an allocator,
+  measure staging and field preparation with the producer ticket
+  pending, including array ownership waits. Compare an explicit,
+  event-ordered field preparation on a private stream with the current
+  fenced path. Repeat the held-out ranking and full closed loops before
+  promoting any placement. Keep distributed GPU-aware MPI and hardware
+  transport as separate experiments.
+
+### Verification
+
+- Both device projects passed 10,518 assertions in `runtests.jl` and
+  1,212 in a separate `recovery.jl` process (606 per wait policy).
+  The CUDA synchronous kernel completion and prepared context selectors
+  passed another 37 checks. Each real-device run disabled scalar indexing.
+- The CPU multi-rate `runtests.jl` passed 806 checks and
+  `branches.jl --native` passed 275. The instrument `runtests.jl`
+  passed 14 and `test_reference_cache.jl` with the instrument root passed
+  116. These focused suites cover the changed ownership boundaries.
+- Recomputed run medians, nearest-rank tails and maxima from the frame
+  CSVs. Checked every 200-frame sequence, all release digests, rejection
+  labels and pool limits. Each placement has 20 warm samples plus trial
+  zero and 59 traced refreshes on each backend. The exercise covers
+  software simulation on two individual hosts. No hardware-in-the-loop,
+  MPI or cross-host latency measurement was made.
