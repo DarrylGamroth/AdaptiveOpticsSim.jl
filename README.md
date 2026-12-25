@@ -10,7 +10,11 @@ directly in Julia or prepare a static graph for repeated CPU or GPU execution.
 An external real-time controller (RTC) can exchange complete commands and
 detector frames with the simulator.
 
-## New in 0.5.0
+## New in 0.5
+
+Version 0.5.1 adds ranked CPU profiling for [compiled optical paths](docs/proper-integration-guide.md#compiled-multi-path-models)
+with a reference pupil. Eligible single-output CPU graphs now compute the
+requested fringed or unfringed intensity in both serial and threaded execution.
 
 [`AdaptiveOpticsSim.Simulations`](docs/runtime-dataflow.md#serial-multi-rate-simulations)
 coordinates graphs and callbacks on a common simulation clock. The
