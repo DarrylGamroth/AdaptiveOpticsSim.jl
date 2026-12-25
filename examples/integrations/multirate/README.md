@@ -864,6 +864,85 @@ exposure per product relative to capture. A change in any of the four
 history products rejects the policy even if it also occurs with one stream.
 See the [phase 6.1 results](../../../MULTIRATE_SIMULATION_DESIGN.md#phase-61-event-ordered-field-formation).
 
+### Compare against phase 6.1
+
+The [qualification run](qualify.jl) trains on a separate seed and writes
+predictions before it times the held-out runs. Use an idle CUDA device.
+Run from the repository root on rtc with the pinned instrument checkout
+next to AOS. Adapt the CPU list to the available affinity on another host.
+Keep the two sets of dependencies identical except for AOS. Inspect
+`Pkg.status()` after resolving. The archived tree needs the measuring
+driver and a guard around the old script entry point.
+
+```bash
+p=examples/integrations/multirate
+backend=cuda
+envdir=$p/cuda
+base=$(mktemp -d)
+results=$(mktemp -d)
+export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1
+jl=(taskset --cpu-list 8,10,12,14 julia --startup-file=no --threads=4,0 --gcthreads=1)
+git archive fe1f3d75 Project.toml src ext data/generated examples/integrations | tar -x -C "$base"
+for part in cuda instruments; do
+    "${jl[@]}" --project="$base/$p/$part" -e 'using Pkg; Pkg.instantiate(); Pkg.status()'
+    cp -n "$base/$p/$part/Manifest.toml" "$p/$part/"
+    "${jl[@]}" --project="$p/$part" -e 'using Pkg; Pkg.resolve(); Pkg.instantiate(); Pkg.status()'
+done
+cp "$p"/{qualify,rate_costs}.jl "$base/$p/"
+sed -i 's/^main(ARGS)$/abspath(PROGRAM_FILE) == (@__FILE__) \&\& main(ARGS)/' "$base/$p/placement.jl"
+qualify_rates() {
+    "${jl[@]}" --project="$1/$envdir" "$1/$p/qualify.jl" cuda "$results/$2" "$3"
+}
+qualify_rates "$base" phase61 1
+qualify_rates "$PWD" phase62 1
+qualify_rates "$PWD" phase62 2
+qualify_rates "$base" phase61 2
+```
+
+Run each instrument revision in its own process. Supply the recorded
+control digests only on the same fixtures and platform. As above,
+establish a local baseline in `release` mode for a different platform.
+Keep rejected control attempts separate from accepted timings.
+
+```bash
+ref=benchmarks/results/platform/2026-12-24-event-handoff/cuda/phase61/runs.csv
+mkdir -p "$results/cuda/release" "$results/repeat/cuda"
+for inst in revolt-classic revolt-copper; do
+    awk -F, -v name="$inst" '$1==name && $2=="whole" && $3==0 { printf "%s", $4 }' "$ref" \
+        > "$results/cuda/release/$inst.sha256"
+done
+cp -r "$results/cuda/release" "$results/repeat/cuda/"
+revolt_run() {
+    local tree=$1 build=$2 folder=${3:-$results}
+    JULIA_LOAD_PATH="@:$tree/$envdir:@stdlib" "${jl[@]}" \
+        --project="$tree/$p/instruments" "$tree/$p/instruments/accelerator.jl" \
+        cuda ../adaptive-optics-simulations "$folder" "$build"
+}
+revolt_run "$base" phase61
+revolt_run "$PWD" phase62
+revolt_run "$PWD" streams
+revolt_run "$PWD" trace
+revolt_run "$PWD" phase62 "$results/repeat"
+revolt_run "$base" phase61 "$results/repeat"
+"${jl[@]}" --project="$envdir" "$envdir/binning.jl"
+"${jl[@]}" --project="$envdir" "$envdir/waits.jl" cuda "$results/waits"
+"${jl[@]}" --project="$envdir" "$envdir/trace.jl" "$results/cupti"
+python3 benchmarks/summarize_multirate_activity.py cuda "$results/activity" \
+    "$results/cupti" "$results/cuda/trace"
+```
+
+Run [wait instrumentation](cuda/waits.jl) in a disposable process.
+It specializes the captured science wait and counts polling, yields and
+time spent waiting. The uninstrumented qualification driver provides
+the latency comparison. For the allocation diagnostic, load
+`placement.jl` with `cuda` as the first argument and run
+`trajectory!(sim)` on `prepare_case(mode, 29)` for each of
+`:device_overlap` and `:event`. On `sim.owner.plant` use
+`probe_pending!` and `event_pair!` respectively. Warm five calls, profile
+ten with `Profile.Allocs.@profile sample_rate=1.0`, then measure a
+single unprofiled call with `@allocated`. The [CUDA review](../../../MULTIRATE_SIMULATION_DESIGN.md#phase-62-cuda-correctness-and-latency)
+explains the first-use costs, sample counts and remaining limits.
+
 ### Capture a warmed HIP trace
 
 Use the same ROCm installation as AMDGPU. With the artifact runtime and

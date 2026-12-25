@@ -34,6 +34,9 @@ backend qualification and placement experiments.
 on AMDGPU and CUDA against the released 0.5.0 tree.
 [Phase 6.1](#phase-61-event-ordered-field-formation) tests field ordering
 and measures actual concurrent kernel execution against phase 6.
+[Phase 6.2](#phase-62-cuda-correctness-and-latency) closes the Classic
+history discrepancy, qualifies CUDA placement costs and measures both
+REVOLT loops again. AMDGPU remains a portability target.
 
 Give one Julia coordinator authority over model time for a single trajectory.
 It schedules whole prepared graphs, exposure intervals and command adoption.
@@ -4452,3 +4455,304 @@ including the rejected CUDA Classic case. An independent sweep of
 kernel start and stop times reproduced busy and concurrent durations
 for all 18 traces. The interval calculation also passed 1,000 generated
 cases including same-stream and multiway intersections.
+
+## Phase 6.2 CUDA correctness and latency
+
+The phase 6.1 control was `fe1f3d75` on
+`codex/phase-6.1`. The pull found divergent histories. Merge
+`fc234386` brought in upstream `fd43180e` (AOS 0.5.1, including
+single-worker FFTW and BLAS tuning) on `codex/phase-6.2` in
+`~/workspaces/codex/AdaptiveOpticsSim.jl`. The untracked FFT pairs
+and propagation traffic result directories present at entry stayed
+untouched. Tests and timings used disposable source copies.
+
+Use [the same pinned REVOLT fixtures](examples/integrations/multirate/instruments/src/loop.jl)
+as phase 6.1. The [commands](examples/integrations/multirate/README.md#compare-against-phase-61)
+use Julia 1.13.5, CUDA.jl 6.6.0 and one RTX 3080 on rtc, four Julia
+threads on CPUs 8, 10, 12 and 14, one GC thread and one thread per
+numerical library. Both revision builds used AOC 0.18.9, FilterGraphs
+0.12.1 and FilterGraphAlgorithms 0.14.1. The placement project used
+Proper 0.4.11 and KernelAbstractions 0.10.9. The instrument project
+used PipeWireAORTC 0.10.2 and PipeWireAO_jll 4.0.13+0. Julia 1.10.14
+LTS is outside the projects' Julia 1.13 bounds. Check for other CUDA
+users before each session and serialize the workloads. CPU load and GPU
+clocks varied. These are unpaced software runs on a shared host.
+
+### 6.2a Moving screens
+
+The [6.1 rerun](benchmarks/results/platform/2026-12-24-cuda-qualification/phase61/runs.csv)
+reproduced MR-65. Grouped Classic failed at exposure 52 with the same
+history digest as the earlier one-stream failure. The prior diagnostic
+localized the first difference to the 5 km layer's coarse y origin.
+Separate Float32 scaling and subtraction gave 634.9214 pixels where
+a fused operation gave 634.92145. The diagnostic substitution restored
+the history. A one-count detector change here feeds the next command.
+
+Use the [existing device motion and renderer](src/algorithm_graphs/nodes/atmosphere.jl)
+for both ordinary accelerator submissions and capture. Both advance
+the native and coarse offsets exactly once on device. The host clock
+still advances on submission for ordinary steps and on completion for
+capture. Reset restores both states. CPU rendering, epoch selection,
+feedback and detector rounding are unchanged. This intentionally
+changes some previously streamed accelerator results. Whole capture
+remains the numerical reference.
+
+The [moving-screen checks](examples/integrations/multirate/screen_tests.jl)
+compare every OPD through the failing step, midpoint sampling with
+an off-axis source, integrated displacements, independent CPU rendering
+and reset. On [archived 6.1](benchmarks/results/platform/2026-12-24-cuda-qualification/phase61/screen_mismatches.csv)
+the isolated single-layer endpoint case differed on step 52 alone
+(44,677 pixels, maximum 1.30 × 10⁻¹¹ m). The midpoint case differed on
+12 of 17 steps. Both matched exactly on every 6.2 step. The
+[single-stream control](benchmarks/results/platform/2026-12-24-cuda-qualification/streams/runs.csv) now requires
+the same byte-exact history as capture and grouping. The instrument
+benchmark fails on a rejected phase 6.2 trial, including trial zero.
+The [profiled executions](benchmarks/results/platform/2026-12-24-cuda-qualification/activity/checks.csv) must also match.
+
+### 6.2b Placement costs
+
+The [qualification driver](examples/integrations/multirate/qualify.jl)
+compares complete trajectories. The older isolated branch estimator
+remains a diagnostic. It omits setup, reset and waits elsewhere in the loop.
+Keep each trial's timings together in the [cost model](examples/integrations/multirate/rate_costs.jl).
+
+```text
+Tᵢ(N) = prepareᵢ + freshᵢ + (N − 1) × (resetᵢ + reuseᵢ)
+amortized cost = (medianᵢ Tᵢ(N) + search) / N
+```
+
+Each run covers 10 ms of model time and 59 rate refreshes at 128 × 128.
+Measure all five policies in alternating order. Use the same seed,
+check the final feedback state, require identical native science images
+and bound CPU science relative error by 8 × 10⁻⁴. Each policy must also
+replay exactly after reset. Fence before returning. Save comparisons,
+bytes, GC and scheduling diagnostics outside the trajectory timer.
+Keep GC enabled and collect between sets of four trials.
+
+In each process measure 40 paired training blocks at seed 17, freeze
+the predictions, then test on 100 new blocks at seed 29. Save the
+first use of each policy on each seed separately as trial zero.
+Repeat with reversed process order (6.1, 6.2, 6.2, 6.1) and invert
+the starting policy order. The table pools 200 held-out trials per
+cell across the two processes per revision. Values are median / nearest-rank
+p95 in **ms per complete trajectory**, excluding setup and reset.
+
+| Policy | 6.1 fresh | 6.2 fresh | 6.1 after reset | 6.2 after reset |
+| --- | ---: | ---: | ---: | ---: |
+| Serial device | 13.487 / 14.513 | 7.336 / 7.454 | 13.325 / 14.336 | 7.213 / 7.289 |
+| Deferred device | 13.049 / 14.107 | 7.125 / 7.225 | 13.018 / 13.939 | 7.010 / 7.077 |
+| Field event | 12.487 / 13.466 | 6.357 / 6.499 | 12.404 / 13.343 | 6.230 / 6.303 |
+| CPU science | 18.667 / 19.889 | 12.794 / 13.053 | 18.479 / 19.587 | 12.641 / 12.813 |
+| CPU science deferred | 18.679 / 19.829 | 12.766 / 13.010 | 18.528 / 19.501 | 12.640 / 12.783 |
+
+Across the [control](benchmarks/results/platform/2026-12-24-cuda-qualification/phase61/placement)
+and [candidate](benchmarks/results/platform/2026-12-24-cuda-qualification/phase62/placement) runs,
+CPU science error stayed below 1.46 × 10⁻⁷. Peak reported pool use
+was 124.1 MiB against an 8 GiB ceiling. Native library allocations can
+fall outside this counter. Across the ten policy/process combinations
+in 6.2, the largest absolute prediction errors relative to held-out
+values were 0.86% for run medians and 4.04% for p95 (rounded up).
+Median preparation and reset errors reached 3.02% and 20.23%.
+The held-out event medians for preparation and reset were 22.363
+and 2.477 ms. Training ranked the event, deferred device and serial
+device correctly in all four fresh/reuse comparisons. The two slower
+CPU science choices exchanged order twice on held-out inputs. Treat
+differences this small as ties. Retain separate setup measurements.
+
+Require a 5% reduction in both median and p95 for the relevant run
+(fresh for N = 1, reused otherwise), no fresh p95 regression, a lower
+amortized cost and positive lower-quartile paired savings after search.
+Compare each alternative with untuned serial execution, then with the
+best admitted policy, charging search only once. Prefer the earlier
+policy in close comparisons. Quartiles describe observed spread.
+They provide no population confidence bound.
+
+The full 6.2 calibration cost 43.03 and 41.01 s, including disposable
+first uses, residual compilation, validation, data recording and GC.
+Timing starts after driver loading and stops before ranking. Charging
+this full amount against a warmed serial control is conservative.
+Shared first-use compilation also benefits serial execution. Both
+forecasts kept serial for 1, 20, 200 and 2,000 trajectories. Rescoring
+with search already paid chose the event for 20, 200 and 2,000
+trajectories in both processes. They disagreed for one fresh run.
+There is no persistent GPU cache or runtime retuning. The driver
+reports a recommendation only.
+
+### 6.2c CUDA execution and latency
+
+[Prepare the field submission and wait callbacks once](examples/integrations/multirate/plant.jl).
+The single submitter updates the diagnostic timestamp before launch.
+The existing reservation, producer signal, consumer wait, failure
+drain and reset still own the execution sequence. Allocation profiles
+of ten warmed refreshes showed a 544 B callback and a 32 B allocation
+at the pending-step call in the old event path. Both disappeared.
+The isolated warmed event and deferred probes went from 1,856 and
+1,280 B to 1,392 B each. CUDA argument handling and the tiled kernel
+launch still allocate. Across whole fresh trajectories the median
+event allocation fell from 162,960 to 140,608 B. Serial and deferred
+allocations grew from 128,960 and 104,976 B to 140,192 and 140,384 B.
+These trajectory counts include activity outside the refresh probes.
+
+The [earlier profile](benchmarks/results/platform/2026-12-24-event-handoff/cuda/activity/durations.csv)
+showed a long serial summation per output. For Float32 sampling from
+256 × 256 to 4 × 4 only, on CUDA compute capability 8.6 with 5 MiB L2,
+[choose a tile at preparation](ext/AdaptiveOpticsSimCUDAExt.jl).
+[Each group](src/wfs/pyramid/stages.jl) loads 4,096 values into 16 KiB
+of shared memory using 256 lanes. One lane folds in the original order
+so reassociation cannot change detector inputs. Other geometries,
+backends and the synchronous operator keep the original implementation.
+The [poisoned-output test](examples/integrations/multirate/cuda/binning.jl)
+checks a host fold that distinguishes the two possible iteration orders.
+
+Six alternating [device timing pairs](benchmarks/results/platform/2026-12-24-cuda-qualification/binning.csv) of 200 calls per
+implementation gave median times of 127.60 µs direct and 13.78 µs tiled.
+The [CUPTI durations](benchmarks/results/platform/2026-12-24-cuda-qualification/activity/durations.csv) show 59 calls in the
+event trajectory, with median kernel duration falling from 133.825 to
+13.344 µs. The [event trace](benchmarks/results/platform/2026-12-24-cuda-qualification/activity/pairs.csv) had 262 intersecting
+kernel pairs, particularly binning with the science FFT and intensity
+kernels. Two or more streams were active for 498.044 µs of 3,036.348 µs
+busy (16.40%). In 6.1 they overlapped for 510.123 µs (5.11%). Most of
+the change in percentage came from the shorter total busy time. Serial
+and deferred traces still had no concurrent kernels.
+
+Within 6.2 the event reduced fresh median and p95 by **10.8% and
+10.0%** relative to deferred submission. Both processes cleared 5%
+on both statistics. The larger reductions of 49.1% and 51.7% against
+the 6.1 event include the shared optical and motion changes. Fresh
+event p99 and maximum were 6.610 and 7.171 ms, compared with 13.622
+and 13.874 ms in 6.1. Neither revision recorded any GC time in these
+event runs. The largest 6.2 event run-queue delay was 38.42 µs on
+the submitting thread. That counter excludes waits inside the device
+and driver.
+
+#### Science completion waits
+
+Use a separate process to compare blocking synchronization, yielding
+after each unsuccessful poll and yielding after 16 unsuccessful polls.
+Both polling paths retain GC safepoints and a final synchronization.
+Alternate order across 200 reset runs per policy. Each run checks 59
+captured science completions and the numerical reference. The extra
+counters and reused plant change the measurement conditions.
+
+The [first diagnostic](benchmarks/results/platform/2026-12-24-cuda-qualification/waits.csv) had a common slow interval.
+All policies exceeded 10 ms for trials 1–46 and cooperative polling
+also exceeded 10 ms on trial 47. Median latency was 5.79 ms for all
+three, with p95 between 29.49 and 29.71 ms. No run recorded GC and
+the largest measured run-queue delay was 98.1 µs. The captured waits
+accounted for at most 5.25 ms in any single run. Changing that wait alone
+cannot explain the slowdown. No concurrent clock or contention log
+was available for that interval.
+
+The [repeat](benchmarks/results/platform/2026-12-24-cuda-qualification/repeat/waits.csv)
+had no comparable slow interval. Median / p95 were 5.763 / 6.235 ms
+cooperative, 5.763 / 6.224 ms bounded and 5.782 / 6.238 ms blocking.
+The [one-second samples](benchmarks/results/platform/2026-12-24-cuda-qualification/repeat/wait_monitor.csv)
+saw one compute process during the timed blocks. They cannot exclude
+shorter disturbances or establish the cause of the earlier cluster.
+Bounded polling reduced median yields from 1,368 to 308 at the cost
+of increasing polls from 1,427 to 5,509. No wait change cleared the
+5% threshold. Retain blocking completion for capture.
+
+### 6.2d Full REVOLT loops
+
+Run both revisions twice on rtc, reversing revision order for the
+[second pair](benchmarks/results/platform/2026-12-24-cuda-qualification/repeat). In each process discard trial zero only
+from the warm statistics, then prepare a fresh plant for each of
+three alternating policy passes. Each history includes all 200
+exposures. Include the 1,108 B command upload, detector and diagnostic
+pupil downloads (726,016 B Classic, 937,984 B Copper), scheduled
+controller, constraint feedback and command application. Verify the
+recorded phase 6.1 whole digest including the sign of zero. Neither
+instrument has the two-rate science branch. No placement search or
+transport runs in these loops.
+
+The [first control](benchmarks/results/platform/2026-12-24-cuda-qualification/phase61/runs.csv) and
+[first candidate](benchmarks/results/platform/2026-12-24-cuda-qualification/phase62/runs.csv) include trial-zero setup and
+first-use costs. The second pair used new Julia processes with the same
+bindings and affinity. Report the median of six warm run medians and
+the median of their nearest-rank p95s in **ms per exposure**. Setup
+and elapsed loop time are separate six-run medians in **ms per 200
+exposures**. No imputation for rejected histories.
+
+| Loop | Policy | 6.1 median / p95 | 6.1 setup / run | 6.2 median / p95 | 6.2 setup / run |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Classic | Whole | 0.382 / 0.420 | 38.27 / 77.64 | 0.400 / 0.422 | 38.74 / 80.82 |
+| Classic | Deferred | 0.382 / 0.424 | 48.09 / 78.20 | 0.400 / 0.421 | 47.14 / 80.83 |
+| Classic | Grouped | rejected | — | 0.455 / 0.477 | 43.74 / 92.43 |
+| Copper | Whole | 5.070 / 5.101 | 67.52 / 1015.13 | 5.058 / 5.093 | 77.42 / 1013.11 |
+| Copper | Deferred | 5.066 / 5.098 | 91.53 / 1014.49 | 5.060 / 5.094 | 99.03 / 1013.30 |
+| Copper | Grouped | 5.117 / 5.161 | 84.15 / 1025.08 | 5.103 / 5.152 | 90.78 / 1022.50 |
+
+Classic whole capture slowed from 0.384 / 0.424 to 0.415 / 0.452 ms
+in the first pair. The reverse-order comparison was 0.382 / 0.420
+versus 0.385 / 0.420 ms. The larger slowdown did not repeat. The
+aggregate still favors 6.1 on Classic. The Copper whole p95 difference
+also changed sign between pairs. These runs establish no repeatable
+end-to-end speedup for either instrument.
+
+Classic whole capture ran first in each process. First setup took
+48.23–49.27 s for 6.1 and 47.44–48.61 s for 6.2, including compilation.
+First Copper setup followed Classic and took 9.25–9.37 s and
+8.99–9.73 s respectively. Warm whole and deferred runs allocated
+51,200 B per loop. Grouped Classic allocated 1,226,624 B in 6.2
+and grouped Copper rose from 916,224 to 1,156,224 B. No warm run
+recorded GC. Peak reported device pool usage reached 1,153 MiB
+in the Copper split. All runs stayed within budget.
+
+CUPTI covered exposures 9–20 after eight warm frames, then the runs
+finished and verified the digest again. The [kernel intervals](benchmarks/results/platform/2026-12-24-cuda-qualification/activity/activity.csv)
+showed zero intersection for both whole captures. Classic overlapped
+166.43 µs (9.61% of busy time) with the deferred split and 120.86 µs
+(6.05%) grouped. Copper overlapped 171.42 µs (0.29%) and 118.59 µs
+(0.20%). The [split Copper tail](benchmarks/results/platform/2026-12-24-cuda-qualification/activity/streams.csv) alone
+ran 58.56 ms of kernels over 12 exposures. Its modulation and FFT work
+dominates. Copper retains the general binning kernel. The two-rate
+tile result does not extrapolate to this sampling.
+
+### Phase 6.2 review
+
+- **MR-68 · correctness, closed.** Both 6.1 grouped Classic attempts
+  failed on raw frame 52. All 48 phase 6.2 attempts matched the same
+  four-product reference for every exposure. An independent review
+  identified padded layered Fresnel as another affected path. Added
+  checks of moving OPD, amplitude and replay after reset on both GPUs.
+- **MR-69 · cost selection, addressed.** Independent review found that
+  a fast reused path could hide a large first-run latency regression.
+  Added a separate fresh p95 guard and a counterexample. Recomputed
+  the 80 archived forecast rows with the final guard. Every selection,
+  verdict, amortized cost and paired quartile was unchanged.
+- **MR-70 · latency, scoped.** The cooperative load preserves the
+  addition order and benefits the measured geometry. Event callbacks
+  retain one submitting task and the same drain obligations. Track
+  remaining launch allocations and the shared wait outliers. Keep
+  the existing completion policy and the measured tile restriction.
+- **MR-71 · gate C remains open.** The event is useful for repeated
+  two-rate runs with an established placement. Calibration is expensive,
+  CPU science ranking remains uncertain and neither REVOLT alternative
+  cleared both 5% thresholds. Keep whole capture for REVOLT and explicit
+  placement for the two-rate example. Profile the Copper optical tail
+  before investing in further root overlap. A smaller reusable search
+  would need separate validation of reset cost and cache validity.
+  This work makes no transport, deadline or distributed execution claim.
+
+#### Verification
+
+The implementation commits are `cac2090b` and `a33f80d5`. The CUDA
+sources on rtc matched the committed Julia files. The CUDA selector
+passed 12,006 checks, including 291 moving-screen checks. The Radeon
+680M with AMDGPU.jl 2.13.1 passed the original 11,715 device checks
+plus the same 291 screen checks, including a separate rerun for
+padded Fresnel. Each GPU passed 1,818 isolated recovery checks with
+scalar indexing disabled. The CUDA operator passed 19 checks.
+The local CPU passed the atmosphere (397) and Pyramid/Bi-O-edge
+(719) selectors, the multi-rate fixture (806), native branches (275)
+and final standalone cost tests (15). AMDGPU served as a portability
+check only. No broad package or hardware-in-the-loop suite ran.
+
+Recomputed the median, nearest-rank p95 and p99 and maximum for all
+96 recorded 200-exposure attempts, including six diagnostic runs comparing capture,
+one stream and grouping across both instruments and two rejected 6.1 attempts.
+Checked every valid digest against the stored control. An independent
+sweep of the nine CUPTI traces reproduced all busy and concurrent
+interval unions. Retain [the measured samples and trace summaries](benchmarks/results/platform/2026-12-24-cuda-qualification)
+alongside the reproduction commands.
