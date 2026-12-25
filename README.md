@@ -12,6 +12,11 @@ detector frames with the simulator.
 
 ## New in 0.5
 
+Version 0.5.2 adds [automatic FFTW and BLAS thread tuning](docs/proper-integration-guide.md#tuning-cpu-propagation)
+for CPU graphs. Omit the candidate tuple in `tune_graph_cpu` or
+`replay_graph_cpu!` to measure thread counts within a core limit using
+one graph worker. Validated replay can reuse the choice across runs.
+
 Version 0.5.1 adds ranked CPU profiling for [compiled optical paths](docs/proper-integration-guide.md#compiled-multi-path-models)
 with a reference pupil. Eligible single-output CPU graphs now compute the
 requested fringed or unfringed intensity in both serial and threaded execution.
