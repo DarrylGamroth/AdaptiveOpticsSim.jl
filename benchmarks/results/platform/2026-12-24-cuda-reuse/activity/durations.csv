@@ -1,0 +1,57 @@
+case,stream,kernel,count,min_ns,median_ns,max_ns
+intensity,19,entrypoint_nx1024_ny1_prec0_trp14_lyt0_twd0_eptx16_1_1_bpb1_mincta11,24,581443,878196.5,1178759
+intensity,19,gpu__add_detector_poisson_rate_kernel_,12,1792,1840.0,1920
+intensity,19,gpu__add_detector_readout_noise_kernel_,12,1824,1824.0,1856
+intensity,19,gpu__advance_random_draw_kernel_,36,1152,1184.0,1344
+intensity,19,gpu__clamp_enqueued_detector_frame_kernel_,12,1184,1216.0,1216
+intensity,19,gpu__copy_packed_array_kernel_,36,1343,2367.0,3489
+intensity,19,gpu__fill_grid_dm_command_kernel_,12,1632,1664.0,1696
+intensity,19,gpu__sample_detector_photons_kernel_,12,7264,7488.0,7744
+intensity,19,gpu__write_detector_frame_kernel_,12,1247,1248.0,1280
+intensity,19,gpu_advance_moving_screen_replay_kernel_,12,2496,2528.0,2560
+intensity,19,gpu_bin2d_kernel_,12,40544,40912.0,41408
+intensity,19,gpu_dm_separable_left_kernel_,12,2656,2704.5,2784
+intensity,19,gpu_dm_separable_right_pupil_kernel_,12,7551,7600.0,7744
+intensity,19,gpu_moving_layer_replay_kernel_,36,8256,13024.0,13280
+intensity,19,gpu_pyramid_modulation_batch_intensity_kernel_,12,201089,201425.0,201858
+intensity,19,gpu_pyramid_modulation_batch_kernel_,12,425026,425826.5,426530
+intensity,19,gpu_pyramid_pupil_phase_kernel_,12,2976,3008.0,3072
+intensity,19,"void regular_fft<1024u, EPT<16u>, 8u, 2u, (padding_t)14, (twiddle_t)0, (loadstore_modifier_t)2,",24,803429,808740.0,815876
+mask,17,entrypoint_nx1024_ny1_prec0_trp14_lyt0_twd0_eptx16_1_1_bpb1_mincta11,12,1171334,1173751.0,1177478
+mask,17,gpu__add_detector_poisson_rate_kernel_,12,1792,1824.0,1888
+mask,17,gpu__add_detector_readout_noise_kernel_,12,1824,1856.0,1857
+mask,17,gpu__advance_random_draw_kernel_,36,1151,1184.0,1408
+mask,17,gpu__clamp_enqueued_detector_frame_kernel_,12,1184,1184.5,1216
+mask,17,gpu__copy_packed_array_kernel_,36,1280,2368.0,3520
+mask,17,gpu__fill_grid_dm_command_kernel_,12,1728,1760.0,1856
+mask,17,gpu__sample_detector_photons_kernel_,12,7168,7439.5,7744
+mask,17,gpu__write_detector_frame_kernel_,12,1247,1248.0,1280
+mask,17,gpu_advance_moving_screen_replay_kernel_,12,2528,2528.0,2592
+mask,17,gpu_bin2d_kernel_,12,40640,41040.0,41345
+mask,17,gpu_dm_separable_left_kernel_,12,2656,2688.5,2785
+mask,17,gpu_dm_separable_right_pupil_kernel_,12,7551,7632.0,7744
+mask,17,gpu_moving_layer_replay_kernel_,36,8256,13072.0,13248
+mask,17,gpu_pyramid_modulation_batch_intensity_kernel_,12,388610,389122.0,389378
+mask,17,gpu_pyramid_modulation_batch_kernel_,12,422370,423218.0,424002
+mask,17,gpu_pyramid_pupil_phase_kernel_,12,2976,3024.5,3040
+mask,17,"void regular_fft<1024u, EPT<16u>, 8u, 2u, (padding_t)14, (twiddle_t)0, (loadstore_modifier_t)2,",24,802501,806596.5,810181
+mask,17,"void vector_fft<1024u, EPT<16u>, 1u, 11u, (padding_t)70, (twiddle_t)0, (loadstore_modifier_t)2,",12,783141,784132.5,786052
+whole,15,gpu__add_detector_poisson_rate_kernel_,12,1824,1824.5,1889
+whole,15,gpu__add_detector_readout_noise_kernel_,12,1792,1824.0,1825
+whole,15,gpu__advance_random_draw_kernel_,36,1152,1184.0,1408
+whole,15,gpu__clamp_enqueued_detector_frame_kernel_,12,1184,1216.0,1216
+whole,15,gpu__copy_packed_array_kernel_,36,1311,2336.0,3520
+whole,15,gpu__fill_grid_dm_command_kernel_,12,1632,1664.0,1888
+whole,15,gpu__sample_detector_photons_kernel_,12,7232,7488.0,7808
+whole,15,gpu__write_detector_frame_kernel_,12,1248,1248.0,1249
+whole,15,gpu_advance_moving_screen_replay_kernel_,12,2528,2560.0,2592
+whole,15,gpu_bin2d_kernel_,12,40257,40625.0,41376
+whole,15,gpu_dm_separable_left_kernel_,12,2720,2752.5,2848
+whole,15,gpu_dm_separable_right_pupil_kernel_,12,7553,7648.0,7712
+whole,15,gpu_moving_layer_replay_kernel_,36,8256,13088.0,13248
+whole,15,gpu_pyramid_modulation_batch_intensity_kernel_,12,388898,389218.0,389858
+whole,15,gpu_pyramid_modulation_batch_kernel_,12,424578,425202.0,426147
+whole,15,gpu_pyramid_modulation_batch_mask_kernel_,12,823301,827045.0,830468
+whole,15,gpu_pyramid_pupil_phase_kernel_,12,2976,3008.0,3040
+whole,15,"void regular_fft<1024u, EPT<16u>, 8u, 2u, (padding_t)14, (twiddle_t)0, (loadstore_modifier_t)2,",24,803428,806788.5,810053
+whole,15,"void vector_fft<1024u, EPT<16u>, 1u, 11u, (padding_t)70, (twiddle_t)0, (loadstore_modifier_t)2,",24,782948,785268.5,787396

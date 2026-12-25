@@ -943,6 +943,123 @@ ten with `Profile.Allocs.@profile sample_rate=1.0`, then measure a
 single unprofiled call with `@allocated`. The [CUDA review](../../../MULTIRATE_SIMULATION_DESIGN.md#phase-62-cuda-correctness-and-latency)
 explains the first-use costs, sample counts and remaining limits.
 
+### Compare against phase 6.2
+
+Use a separate process per scenario on an idle CUDA device. The scripts
+expect the pinned fixtures, the same numerical environment and a trusted
+single-writer cache. A miss can run several complete trajectories. Keep
+the cache between restarts and use a new results directory for every run.
+The main package never starts a search. This experiment keeps the full
+camera, 277 commands, noise, feedback and all 200 exposures.
+
+Run from the repository root on rtc. Resolve the two trees with the same
+dependencies except AOS and check both environment listings. The control
+uses the 6.2 plant and controller with a shared measurement wrapper.
+
+```bash
+p=examples/integrations/multirate
+base=$(mktemp -d)
+results=$(mktemp -d)
+root=$(realpath ../adaptive-optics-simulations)
+export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1
+jl=(taskset --cpu-list 8,10,12,14 julia --startup-file=no --threads=4,0 --gcthreads=1)
+git archive 727378f1 Project.toml src ext data/generated examples/integrations | tar -x -C "$base"
+for part in cuda instruments; do
+    "${jl[@]}" --project="$base/$p/$part" -e 'using Pkg; Pkg.instantiate(); Pkg.status()'
+    cp -n "$base/$p/$part/Manifest.toml" "$p/$part/"
+    "${jl[@]}" --project="$p/$part" -e 'using Pkg; Pkg.resolve(); Pkg.instantiate(); Pkg.status()'
+done
+cp "$p/decision_cache.jl" "$base/$p/"
+cp "$p/instruments/"{cuda_reuse,cuda_strategies,device_history}.jl "$base/$p/instruments/"
+sed -i 's/^main(ARGS)$/abspath(PROGRAM_FILE) == (@__FILE__) \&\& main(ARGS)/' "$base/$p/instruments/accelerator.jl"
+refs=$results/references
+mkdir "$refs"
+ref=benchmarks/results/platform/2026-12-24-cuda-qualification/phase62/runs.csv
+for name in revolt-classic revolt-copper; do
+    awk -F, -v name="$name" '$1==name && $2=="whole" && $3==0 {printf "%s",$4}' "$ref" \
+        > "$refs/$name.sha256"
+done
+```
+
+The references apply only to the qualified platform. On another platform
+first run the archived `accelerator.jl` in `release` mode and check its
+products. No other CUDA workloads should be active during a measurement.
+The staged two-rate fixture accepts an expected trajectory count. It
+measures 100 resets per attempt regardless of that count. In the second
+process change the horizon while preserving the calibration and serial
+products, then try an empty cache in that same process.
+
+```bash
+"${jl[@]}" --project="$p/cuda" "$p/cuda/staged.jl" cuda \
+    "$results/miss" "$results/resident-cache" 20000
+"${jl[@]}" --project="$p/cuda" -e '
+    include(popfirst!(ARGS))
+    staged(ARGS)
+    backend, folder, cache, _ = ARGS
+    staged((backend, folder * "-short", cache, "20"))
+    staged((backend, folder * "-retune", cache, "20001"))
+    staged((backend, folder * "-empty", cache * "-empty", "20000"))
+' "$p/cuda/staged.jl" cuda "$results/restart" "$results/resident-cache" 20000
+```
+
+The [layout sweep](instruments/cuda_strategies.jl) retains the first
+differing product and exposure. The [native callback check](cuda/native_mask.jl)
+also compares photon rates and records CUPTI activity. Run each separately
+from the [unprofiled measurements](instruments/cuda_reuse.jl).
+
+```bash
+run_instrument() {
+    local tree=$1 driver=$2
+    shift 2
+    JULIA_LOAD_PATH="@:$tree/$p/cuda:@stdlib" "${jl[@]}" \
+        --project="$tree/$p/instruments" "$tree/$p/$driver.jl" cuda "$root" "$@"
+}
+run_instrument "$PWD" instruments/cuda_strategies "$results/screen" "$refs"
+for scenario in fresh-copper fresh-classic control-classic control-copper hit-classic hit-copper; do
+    tree=$PWD
+    build=candidate
+    if [[ $scenario == control-* ]]; then
+        tree=$base
+        build=control
+    fi
+    run_instrument "$tree" instruments/cuda_reuse "revolt-${scenario#*-}" \
+        "$results/$scenario" "$results/revolt-cache" "$refs" "$build"
+done
+run_instrument "$PWD" cuda/native_mask "$results/trace" "$refs"
+python3 benchmarks/summarize_multirate_activity.py cuda "$results/activity" "$results/trace"
+```
+
+To test application precompilation, set the local preference in a disposable
+checkout. The workload exercises both host controllers without opening a
+CUDA context. Measure the import separately. The ordinary script and the
+application can use the same placement record. For a separate experiment
+allow up to 192 MiB per process for a private copy of a verified history.
+On a fresh process the initial comparison always uses SHA-256. A zero or
+insufficient retention budget keeps that verifier throughout.
+
+```bash
+"${jl[@]}" --project="$p/instruments" -e '
+    using Preferences
+    set_preferences!(Base.active_project(), "REVOLTReplay",
+        "device_workload_root"=>ARGS[1]; force=true)' "$root"
+time "${jl[@]}" --project="$p/instruments" -e 'using REVOLTReplay'
+(
+    export REVOLT_DEVICE_APPLICATION=package
+    for name in copper classic; do
+        run_instrument "$PWD" instruments/cuda_reuse "revolt-$name" \
+            "$results/app-$name" "$results/revolt-cache" "$refs" candidate
+    done
+    export REVOLT_DEVICE_REFERENCE_BYTES=201326592
+    for scenario in fresh-copper fresh-classic hit-classic hit-copper; do
+        run_instrument "$PWD" instruments/cuda_reuse "revolt-${scenario#*-}" \
+            "$results/bytes-$scenario" "$results/bytes-cache" "$refs" candidate
+    done
+)
+```
+
+See the [phase 6.3 results and review](../../../MULTIRATE_SIMULATION_DESIGN.md#phase-63-cuda-placement-reuse-and-native-modulation)
+for timing boundaries, exactness checks and limits.
+
 ### Capture a warmed HIP trace
 
 Use the same ROCm installation as AMDGPU. With the artifact runtime and

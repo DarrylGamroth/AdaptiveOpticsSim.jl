@@ -1,0 +1,4 @@
+case,kernels,streams,hip_queues,kernel_ns,busy_ns,overlap_ns,pairs,longest_ns
+intensity,312,1,,49437231,49431312,0,0,0
+mask,312,1,,54013124,54002982,0,0,0
+whole,324,1,,59309266,59302289,0,0,0
