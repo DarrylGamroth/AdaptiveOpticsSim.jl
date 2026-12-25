@@ -756,12 +756,26 @@ all work at each boundary. The byte limit applies to the one additional
 pupil buffer. It excludes all other scientific products and scratch.
 `pupil_bytes` counts cumulative copies and `host_bytes` counts WFS readout.
 
+For native science on the same GPU, an opt-in event hands off the field
+from the Pyramid stream to the captured science graph. Prepare this mode
+with one submitting task. Both graphs must retire before the next refresh.
+This option adds no pupil copy. It requires overlap and excludes Proper and
+host science.
+
+```julia
+placement = Multirate.RatePlacement(overlap=true, field_event=true)
+sim = prepare_simulation(; target, path=:native, resolution=128, placement)
+run_until!(sim, ModelTimestamp(10_000_000))
+```
+
 ### Compare placement costs and full REVOLT trajectories
 
-[Placement probes](placement.jl) use disposable serial inputs and predict
-four costs before running a second seed. The separate traced pass records
-the intersection of device event intervals. Driver dependencies and idle
-time can contribute to both intervals. Use the untraced replays for latency.
+[Placement probes](placement.jl) time isolated and paired refreshes on
+disposable inputs before running five placements with a second seed.
+`pending.csv` separates field formation and staging with Pyramid in flight.
+`pairs.csv` uses complete refresh costs. The separate traced pass records
+the intersection of device event intervals, which can include dependencies
+and idle time. Use the untraced replays for latency.
 
 ```sh
 results=$(mktemp -d)
@@ -806,6 +820,50 @@ pool counters exclude some native allocations. See the
 [phase 6 review](../../../MULTIRATE_SIMULATION_DESIGN.md#phase-6-explicit-placement-and-overlap)
 for measured costs and limits.
 
+### Compare against phase 6
+
+Run the following from the repository root with the two projects instantiated
+as above. Use a fresh results directory. The archived driver runs the original
+placements. Supply the recorded phase 6 whole-graph digests for the same
+fixtures and devices. If changing hardware or software, first establish a
+local reference by running the archived driver in `release` mode instead of
+copying digests. Check the results against the recorded reference separately.
+
+```bash
+results=$(mktemp -d)
+base=$(mktemp -d)
+git archive 97028f82 Project.toml src ext data/generated examples/integrations | tar -x -C "$base"
+for part in instruments "$backend"; do
+    cp "$p/$part/Manifest.toml" "$base/$p/$part/"
+done
+ref=benchmarks/results/platform/2026-12-24-accelerator-placement/$backend/candidate/runs.csv
+mkdir -p "$results/$backend/release"
+for inst in revolt-classic revolt-copper; do
+    awk -F, -v name="$inst" '$1==name && $2=="whole" && $3==0 { printf "%s", $4 }' "$ref" \
+        > "$results/$backend/release/$inst.sha256"
+done
+jl=(julia --startup-file=no --threads=4,0 --gcthreads=1)
+revolt_run() {
+    local tree=$1 build=$2
+    shift 2
+    JULIA_LOAD_PATH="@:$tree/$envdir:@stdlib" "$@" "${jl[@]}" \
+        --project="$tree/$p/instruments" "$tree/$p/instruments/accelerator.jl" \
+        "$backend" ../adaptive-optics-simulations "$results" "$build"
+}
+revolt_run "$base" candidate
+revolt_run "$PWD" phase61
+revolt_run "$PWD" streams
+"${jl[@]}" --project="$base/$envdir" "$base/$p/placement.jl" "$backend" "$results/control"
+"${jl[@]}" --project="$envdir" "$p/placement.jl" "$backend" "$results"
+```
+
+`phase61` compares whole capture, split capture with a deferred wait and
+a grouped atmosphere and mirror. `streams` checks ordinary node execution
+on one stream against the grouped version. It reports the first changed
+exposure per product relative to capture. A change in any of the four
+history products rejects the policy even if it also occurs with one stream.
+See the [phase 6.1 results](../../../MULTIRATE_SIMULATION_DESIGN.md#phase-61-event-ordered-field-formation).
+
 ### Capture a warmed HIP trace
 
 Use the same ROCm installation as AMDGPU. With the artifact runtime and
@@ -826,13 +884,21 @@ Filter the HIP and kernel CSVs by start time inside the `multirate` marker in
 `hipMallocFromPoolAsync` and `hipGraphLaunch` calls. The marker excludes
 compilation, reconstruction and result comparisons. Use the unprofiled
 benchmark above for elapsed time. Append `--placement` to the trace command
-for the two 128 × 128 device cases with markers `serial` and `overlap`.
-Check dispatch timestamps on distinct queues within each marker.
+for the 128 × 128 cases with markers `serial`, `overlap` and `event`.
+For a paired REVOLT trace, use the function and reference above after
+recording these three markers.
+
+```bash
+revtrace=$(mktemp -d)
+LD_PRELOAD="$rocm/lib/librocprofiler-sdk-roctx.so" revolt_run "$PWD" trace \
+    "$rocm/bin/rocprofv3" --marker-trace --kernel-trace -f csv -d "$revtrace" -o loop --
+python3 benchmarks/summarize_multirate_activity.py amdgpu "$results/activity" "$trace" "$revtrace"
+```
 
 ### Capture a warmed CUDA trace
 
 With the CUDA project active use the [CUPTI driver](cuda/trace.jl) in a
-fresh process. Supply a new directory for the two activity reports.
+fresh process. Supply a new directory for the three activity reports.
 
 ```sh
 julia --startup-file=no --threads=4,0 --gcthreads=1 --project="$p/cuda" \
@@ -840,8 +906,23 @@ julia --startup-file=no --threads=4,0 --gcthreads=1 --project="$p/cuda" \
 ```
 
 The driver uses the same held-out 128 × 128 cases as the HIP trace.
-Filter `device` to entries with a non-null `grid`. Compare intervals
-from `start_ns` to `start_ns + duration_ns` on distinct streams.
+For REVOLT use the function and reference above.
+
+```bash
+revolt_run "$PWD" trace
+python3 benchmarks/summarize_multirate_activity.py cuda "$results/activity" \
+    "$results/cupti" "$results/cuda/trace"
+```
+
+Both backends trace exposures 9–20 and check the full 200-exposure digest
+in `trace/checks.csv`. Inspect this file before interpreting any speedup.
+The Python script measures the union of kernel intervals on at least two
+distinct streams. It excludes memory transfer records, API calls and
+same-stream pairs. Kernel launches that implement a copy still count.
+Inspect `durations.csv` for slowdowns inside intersecting intervals.
+Names are abbreviated for display and grouping after interval analysis.
+The pair counts and summed durations in `pairs.csv` can include more than
+one pair at a time. Use `activity.csv` for the total concurrent duration.
 
 ## Captured clocks and a second topology
 

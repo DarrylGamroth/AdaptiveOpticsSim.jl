@@ -64,6 +64,39 @@ function submit!(plant::WholePlant, command, i)
     return nothing
 end
 
+# Use the existing grouped executor for the two independent roots. It
+# already joins the two lanes before pupil composition. Only the upload
+# precedes the first group, so explicitly order lane 2 after that copy.
+struct GroupedPlant{G,H}
+    graph::G
+    uploaded::H
+end
+
+function grouped_plant(system)
+    d = system.definition
+    names = CORE._node_names(d.nodes)
+    @assert length(names) == 5 && names[1:3] == (:atmosphere, :pdm, :pupil_opd_composition)
+    @assert CORE._node_name(only(d.inputs).destination) == :pdm
+    @assert isempty(d.delayed_links)
+    execution = GroupedStreamGraphExecution(names[1:2], map(n -> (n,), names[3:end])...)
+    graph = prepare_algorithm_graph(d; target=TARGET, execution)
+    uploaded = StreamHandoff(graph.context, graph.execution.contexts[2])
+    return GroupedPlant(graph, uploaded)
+end
+
+function submit!(plant::GroupedPlant, command, i)
+    (; graph, uploaded) = plant
+    AlgorithmGraphs.copyto_graph_input!(graph, :pdm_command, command)
+    ticket = submit_branch!(graph) do execution, nodes
+        signal_ready!(uploaded)
+        Backends._with_prepared_device_execution_context(uploaded.consumer) do
+            await_ready!(uploaded)
+        end
+    end
+    wait_graph_step!(ticket)
+    return nothing
+end
+
 function submit!(plant, command, i)
     (; air, mirror, graph) = plant
     AlgorithmGraphs.copyto_graph_input!(mirror, :pdm_command, command)
@@ -88,8 +121,16 @@ function prepare_device_loop(spec, mode)
     @assert system.frame_period_s == 0.002f0
     @assert graph_execution_policy(system.graph) isa CapturedGraphExecution
     port = Symbol(system.declaration.document["hil"]["frame_output"])
-    plant = mode === :whole ? WholePlant(system.graph) :
+    plant = if mode === :whole
+        WholePlant(system.graph)
+    elseif mode === :grouped
+        grouped_plant(system)
+    elseif mode === :stream
+        WholePlant(prepare_algorithm_graph(system.definition; target=TARGET,
+            execution=StreamGraphExecution()))
+    else
         separate_roots(system, mode === :host_mirror, mode !== :split)
+    end
     pixels = graph_output(plant.graph, port)
     detector = Array{eltype(pixels)}(undef, size(pixels))
     command = zeros(Float32, 277)
@@ -103,10 +144,10 @@ function prepare_device_loop(spec, mode)
     return (; plant, spec, rtc, owner, command, pixels, detector, pupil, history, stamps)
 end
 
-function device_frames!(loop)
+function device_frames!(loop, frames=eachindex(loop.history))
     (; plant, spec, rtc, owner, command, pixels, detector, pupil, history, stamps) = loop
-    stamps[1] = time_ns()
-    for i in eachindex(history)
+    stamps[first(frames)] = time_ns()
+    for i in frames
         submit!(plant, command, i)
         @assert graph_step_sequence(plant.graph) == i
         copyto!(detector, pixels)
@@ -174,14 +215,55 @@ function trial!(folder, name, spec, mode, trial, expected)
     return history, iszero(check.mismatch)
 end
 
+function control_digest(folder, name)
+    return read(joinpath(dirname(folder), "release", name * ".sha256"), String)
+end
+
+# The grouped executor also changes from captured to ordinary node execution.
+# Test that difference separately with the same nodes on just one stream.
+function check_streams(folder, name, spec)
+    captured, _ = trial!(folder, name, spec, :whole, 0, nothing)
+    @assert history_digest(captured) == control_digest(folder, name)
+    serial, _ = trial!(folder, name, spec, :stream, 0, captured)
+    grouped, _ = trial!(folder, name, spec, :grouped, 0, captured)
+    @assert history_digest(grouped) == history_digest(serial)
+    for product in keys(first(serial))
+        frame = findfirst(i -> !isequal(serial[i][product], captured[i][product]),
+            eachindex(serial))
+        isnothing(frame) && continue
+        a, b = serial[frame][product], captured[frame][product]
+        different = count(!, isequal.(a, b))
+        max_delta = maximum(abs, Float64.(a) .- Float64.(b))
+        record!(joinpath(folder, "differences.csv"),
+            (; name, product, frame, different, max_delta))
+    end
+end
+
+function trace_instrument(folder, name, spec)
+    digest = control_digest(folder, name)
+    for mode in (:whole, :overlap, :grouped)
+        loop = prepare_device_loop(spec, mode)
+        device_frames!(loop, 1:8)
+        label = name * "-" * string(mode)
+        profile_range!(folder, label) do
+            device_frames!(loop, 9:20)
+        end
+        device_frames!(loop, 21:FRAMES)
+        fence!()
+        actual = history_digest(loop.history)
+        record!(joinpath(folder, "checks.csv"), (; name, mode, actual, valid=actual == digest))
+        mode === :grouped || @assert actual == digest
+    end
+end
+
 function benchmark_instrument(folder, name, spec, modes)
     expected, _ = trial!(folder, name, spec, :whole, 0, nothing)
     control = joinpath(dirname(folder), "release", name * ".sha256")
     if basename(folder) == "release"
         write(control, history_digest(expected))
     else
-        read(control, String) == history_digest(expected) ||
-            error("whole-graph history differs from the 0.5.0 baseline")
+        control_digest(folder, name) == history_digest(expected) ||
+            error("whole-graph history differs from the reference")
     end
     accepted = Symbol[:whole]
     for mode in modes
@@ -198,14 +280,22 @@ end
 
 function main(args)
     backend, root, directory, build = args
-    build in ("release", "candidate") || error("choose release or candidate")
+    build in ("release", "candidate", "phase61", "trace", "streams") ||
+        error("choose release, candidate, phase61, trace or streams")
     folder = joinpath(directory, backend, build)
     ispath(folder) && error("supply an unused results directory")
     mkpath(folder)
-    modes = build == "release" ? () : (:split, :overlap, :host_mirror)
+    modes = build == "release" ? () :
+        build == "candidate" ? (:split, :overlap, :host_mirror) : (:overlap, :grouped)
     for (name, digest) in CASES
         spec = inputs_for(joinpath(root, name), digest)
-        benchmark_instrument(folder, name, spec, modes)
+        if build == "trace"
+            trace_instrument(folder, name, spec)
+        elseif build == "streams"
+            check_streams(folder, name, spec)
+        else
+            benchmark_instrument(folder, name, spec, modes)
+        end
     end
 end
 

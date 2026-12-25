@@ -126,7 +126,42 @@ function propagate_science!(science)
     return nothing
 end
 
+field_prefix(::Nothing, science, stamp) = nothing
+
+function field_prefix(handoff, science, stamp)
+    # Reserve neither stream if the field is still in use by a previous frame.
+    # This loop has exactly one submitter.
+    id = graph_step_sequence(science.graph) + UInt64(1)
+    try
+        AlgorithmGraphs.GraphCore._check_graph_submission(science.graph.state)
+    catch cause
+        throw(science_failure(stamp, id, cause))
+    end
+    return function enqueue_field!(execution, nodes)
+        try
+            fill_electric_field_async!(science.field, science.pupil, science.formation)
+            signal_ready!(handoff)
+        catch cause
+            throw(science_failure(stamp, id, cause))
+        end
+        return nothing
+    end
+end
+
+function science_failure(stamp, id, cause)
+    failure = Simulations.SimulationFailure(stamp, :boundary, :science_rate, 0, id)
+    return SimulationError(failure, cause)
+end
+
 function advance_science!(plant)
+    if !isnothing(plant.handoff)
+        # Only the external field is shared. Each graph owns all its outputs.
+        ticket = submit_branch!(plant.science.graph) do execution, nodes
+            await_ready!(plant.handoff)
+        end
+        wait_graph_step!(ticket)
+        return nothing
+    end
     if plant.placement.host_science
         source = graph_output(plant.composition, Val(:opd))
         host_frame!(opd_map(plant.science.pupil), source)
@@ -335,10 +370,14 @@ end
 struct RatePlacement
     host_science::Bool
     overlap::Bool
+    field_event::Bool
     max_cut_bytes::Int
-    function RatePlacement(; host_science=false, overlap=false, max_cut_bytes=0)
+    function RatePlacement(; host_science=false, overlap=false, field_event=false,
+            max_cut_bytes=0)
+        field_event && (!overlap || host_science) &&
+            throw(ArgumentError("field events require two overlapping device branches"))
         max_cut_bytes >= 0 || throw(ArgumentError("negative cut storage limit"))
-        return new(host_science, overlap, max_cut_bytes)
+        return new(host_science, overlap, field_event, max_cut_bytes)
     end
 end
 
@@ -372,6 +411,8 @@ function prepare_plant(t, seed, path, target=Backends.HostComputeDevice(),
     resolution >= 8 && iseven(resolution) ||
         throw(ArgumentError("the two-sample Pyramid needs an even resolution of at least 8"))
     check_placement(placement, target, resolution)
+    placement.field_event && path !== :native &&
+        throw(ArgumentError("only native science has a separate field formation step"))
     air = prepare_atmosphere(t, seed, target, resolution; trace_frames)
     mirror = prepare_mirror(target, resolution; trace_frames)
     composition = prepare_pupil(air, mirror, target, resolution; trace_frames)
@@ -382,6 +423,8 @@ function prepare_plant(t, seed, path, target=Backends.HostComputeDevice(),
     science_opd = placement.host_science ? zeros(Float32, size(opd)) : opd
     pyramid, science = prepare_optics(opd, path; science_opd,
         trace_frames=nested ? 0 : trace_frames)
+    handoff = placement.field_event ?
+        StreamHandoff(pyramid.context, science.graph.context) : nothing
     rates = prepare_rates(pyramid, science, branch_workers, branch_scheduling,
         path, resolution, cached, branch_budget; trace_frames)
     wfs_rate = graph_output(pyramid, Val(:rate))
@@ -392,5 +435,5 @@ function prepare_plant(t, seed, path, target=Backends.HostComputeDevice(),
         rad2deg(WAVELENGTH / DIAMETER) * 3600; trace_frames)
     staging = target == Backends.HostComputeDevice() ? nothing : zeros(Float32, size(wfs_rate))
     return (; target, resolution, air, mirror, composition, pyramid, wfs_rate, science, rates,
-        wfs, camera, staging, branch_budget, trace_frames, placement)
+        wfs, camera, staging, branch_budget, trace_frames, placement, handoff)
 end

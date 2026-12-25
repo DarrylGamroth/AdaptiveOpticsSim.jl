@@ -95,7 +95,10 @@ and keep preparation, runs and resets inside `AlgorithmGraphs.with_graph_budget`
 On an accelerator, `RatePlacement(overlap=true)` defers the Pyramid wait until
 the independent science work finishes. `host_science=true` moves the complete
 science branch and its shutter to the CPU. Supply `max_cut_bytes` for one
-Float32 pupil in that case. No submission survives a model-time boundary.
+Float32 pupil in that case. For native device science with overlap,
+`field_event=true` enqueues field formation ahead of the Pyramid on its
+private stream and orders the science graph with a reusable device event.
+No submission survives a model-time boundary.
 """
 function prepare_simulation(timing=Timing(); horizon=ModelTimestamp(10_000_000),
         limits=Limits(), trace_events::Int=0, trace_frames::Int=0,
@@ -305,14 +308,13 @@ function Simulations.finish_boundary!(owner::Loop, stamp, final)
                 if p.placement.overlap
                     # Composition is complete. Both branches borrow the frozen
                     # pupil until the two private rate products have retired.
-                    with_pending_step!(p.pyramid) do
+                    prefix = field_prefix(p.handoff, p.science, stamp)
+                    with_pending_step!(p.pyramid, prefix) do
                         science_id = graph_step_sequence(p.science.graph) + UInt64(1)
                         try
                             advance_science!(p)
                         catch cause
-                            failure = Simulations.SimulationFailure(stamp, :boundary,
-                                :science_rate, 0, science_id)
-                            throw(SimulationError(failure, cause))
+                            throw(science_failure(stamp, science_id, cause))
                         end
                     end
                 else

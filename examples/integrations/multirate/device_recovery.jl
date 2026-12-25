@@ -1,6 +1,7 @@
-@testset "Science failure and failed reset with overlap=$overlap" for overlap in (false, true)
+@testset "Science failure and failed reset with $mode" for mode in (:serial, :overlap, :event)
     sim = prepare_simulation(; target=TARGET, trace_frames=64, trace_events=512,
-        placement=Multirate.RatePlacement(; overlap))
+        placement=Multirate.RatePlacement(; overlap=mode !== :serial,
+            field_event=mode === :event))
     reference = prepare_simulation(; target=TARGET)
     run_until!(sim, ModelTimestamp(650_000))
     p = sim.owner.plant

@@ -17,6 +17,14 @@ if first(ARGS) == "amdgpu"
     mark!(event, stream) = HIP.record(event)
     await_marker!(event) = HIP.synchronize(event)
     seconds(a, b) = HIP.elapsed(a, b)
+    function profile_range!(run!::F, folder, label) where {F}
+        ccall((:roctxRangePushA, "librocprofiler-sdk-roctx.so"), Cint, (Cstring,), label)
+        try
+            run!()
+        finally
+            ccall((:roctxRangePop, "librocprofiler-sdk-roctx.so"), Cint, ())
+        end
+    end
     @show AMDGPU.device() Base.pkgversion(AMDGPU)
 elseif first(ARGS) == "cuda"
     using CUDA
@@ -32,6 +40,8 @@ elseif first(ARGS) == "cuda"
     mark!(event, stream) = CUDA.record(event, stream)
     await_marker!(event) = CUDA.synchronize(event)
     seconds(a, b) = CUDA.elapsed(a, b)
+    # Expand CUDA's macro only in the CUDA project.
+    include("cuda/activity.jl")
     @show CUDA.name(CUDA.device()) Base.pkgversion(CUDA)
 else
     error("select amdgpu or cuda")

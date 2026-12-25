@@ -26,14 +26,15 @@ end
 
 target = compute_device(ROCArray(zeros(Float32, 1)))
 if "--placement" in ARGS
-    # Profile the same held-out trajectory twice, without the timing events.
-    function trace_case(overlap, label)
-        placement = Multirate.RatePlacement(; overlap)
+    # Profile each held-out trajectory after warmup, without graph timing markers.
+    function trace_case(overlap, label; field_event=false)
+        placement = Multirate.RatePlacement(; overlap, field_event)
         sim = prepare_simulation(; target, seed=29, resolution=128, placement)
         return trace_trajectory!(sim, label)
     end
     expected = trace_case(false, "serial")
     @assert trace_case(true, "overlap") == expected
+    @assert trace_case(true, "event"; field_event=true) == expected
 else
     trace_trajectory!(prepare_simulation(; target), "multirate")
 end

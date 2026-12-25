@@ -159,6 +159,14 @@ function step_graph_async!(graph::PreparedAlgorithmGraph)
     return GraphStepTicket(graph, graph.state.submission_id)
 end
 
+# Application-owned work on the retained stream must participate in the
+# same reservation, failure drain and ticket lifetime as the complete frame.
+# The prefix never replaces a node or publishes an intermediate graph output.
+function _step_graph_with_prefix_async!(enqueue!::F, graph::PreparedAlgorithmGraph) where {F}
+    _submit_graph_step!(graph, graph.nodes, enqueue!)
+    return GraphStepTicket(graph, graph.state.submission_id)
+end
+
 _submit_graph_step!(graph::PreparedAlgorithmGraph) =
     _submit_graph_step!(graph, graph.nodes, Returns(nothing))
 
