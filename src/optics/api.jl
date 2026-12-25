@@ -96,9 +96,6 @@ public ghost_path_metrics!
 public GhostPerturbation, GhostResponse, prepare_ghost_response, ghost_field
 public PreparedSpectralSynthesis, prepare_spectral_synthesis, synthesize_spectrum!
 public prepare_compiled_optical_paths, propagate_compiled_optical_paths!
-public fitted_scc_filter_graph, llowfs_filter_graph
-public shack_hartmann_rate_filter_graph, cmos_filter_graph
-public shack_hartmann_camera_filter_graph, with_filtergraphs_shack_hartmann_camera
 public AbstractTelescopeDefinition, TelescopeDefinition, prepare_telescope
 public validate_telescope_target
 public AbstractPropagationModel, AbstractPropagationPlan

@@ -8,6 +8,6 @@ AdaptiveOpticsSim = {path = "../.."}
 
 [compat]
 AdaptiveOpticsCalibration = "0.18.9"
-AdaptiveOpticsSim = "0.5"
+AdaptiveOpticsSim = "0.6"
 KernelAbstractions = "0.10.1"
 julia = "1.13"

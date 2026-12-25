@@ -1019,10 +1019,23 @@ reconstruction, controller state, frame delay, and VDM/PDM routing. Tomography
 owns atmospheric reconstruction geometry and DM projection. Keep large
 prepared arrays in plans or parameter owners and mutable histories in state.
 
-An in-process RTC composes with the AOS plant at an explicit package boundary;
-it is not an AOS algorithm-graph node. An external RTC connects through
-`PreparedGraphHILBoundary`. Downstream applications own either composition and
-its system-level timing and acceptance evidence.
+Build the optical path with `AdaptiveOpticsSim.AlgorithmGraphs`. For a
+Shack–Hartmann camera, connect `shack_hartmann_rate_node` to
+`cmos_acquisition_node`. For a
+[compiled optical model](proper-integration-guide.md#compiled-multi-path-models),
+use `compiled_optical_paths_node_factory`. Add `pixel_mtf_node` if the
+detector model specifies a pixel transfer function. For a low-order
+wavefront sensor, connect the optical train to `pixel_integration_node`. Use
+[`prepare_external_pupil`](proper-integration-guide.md#external-pupil-observations)
+to share a pupil across observations with different exposure durations.
+
+Declare FilterGraphs and FilterGraphAlgorithms in the application that
+runs the RTC. The
+[in-process example](../examples/integrations/filter_graph_algorithms/README.md)
+passes each completed detector frame to the RTC and adopts the returned
+command for the next frame. An external RTC connects through
+`PreparedGraphHILBoundary`. Downstream applications own system timing and
+acceptance tests for either composition.
 
 ### Matrix-free reconstruction in an optical study
 
@@ -1089,83 +1102,3 @@ same ownership, metadata, reset, backend, and allocation contracts. See
 - applicable AMDGPU/CUDA paths run with scalar indexing disabled
 - graph adapters have direct Julia and YAML tests when both surfaces are public
 - new public terminology is added to [`glossary.md`](glossary.md)
-
-## Fitted SCC on FilterGraphs
-
-The optional FilterGraphAlgorithms extension exposes the fitted SCC propagator
-and fitted pixel MTF as two Algorithm declarations. Load Proper, FITSIO, YAML
-and FilterGraphAlgorithms with AdaptiveOpticsSim. Select this chain explicitly
-by preparing the in-memory definition.
-
-The package supports FilterGraphs 0.10.2 or later in 0.10, 0.11 and 0.12.
-The [RTC example](../examples/integrations/filter_graph_algorithms/README.md)
-pairs FilterGraphs 0.12 with FilterGraphAlgorithms 0.14.
-
-```julia
-using AdaptiveOpticsSim, Proper, FITSIO, YAML, FilterGraphAlgorithms, FilterGraphs
-
-pilot = AdaptiveOpticsSim.Optics.fitted_scc_filter_graph(model_path)
-graph = FilterGraphs.prepare_graph(pilot.document; algorithms=pilot.algorithms)
-```
-
-The inputs are `dm_opd`, `pupil_opd` and `attenuation` on the compiled model's
-native grids. OPD is in metres. Attenuation is the additional log-amplitude
-value in `exp(-attenuation)`. The three raw optical products are `fringed`,
-`unfringed` and `reference`. The `detector` product applies the fitted
-pixel MTF to `fringed`. All ports use Float32. Exposure integration, detector
-noise and model time are handled by the application around this chain.
-
-On the CPU, call `FilterGraphAlgorithms.process!` with caller-owned outputs.
-On GPU, call `FilterGraphs.prepare_captured_graph(graph, device)` and then
-`FilterGraphs.process_device!` to consume completed device products.
-GPU preparation requires native capture for the complete chain.
-
-## Optical train and pixel integration on FilterGraphs
-
-Use `description = AdaptiveOpticsSim.Optics.llowfs_filter_graph(definition)`
-for a Float32 optical train followed by pixel integration. Pass
-`description.document` and `description.algorithms` to
-`FilterGraphs.prepare_graph`. The inputs are pupil OPD, pupil amplitude and
-DM OPD. The output is detector-grid intensity.
-
-For multiple optical observations use `AlgorithmGraphs.prepare_external_pupil`.
-Supply matching named tuples of graphs, exposure durations and observations.
-Each observation selects its output and can configure its own chopping and
-detector response. The application chooses the names and optical layout.
-
-## Shack–Hartmann and CMOS camera adapters
-
-The standalone `Optics.shack_hartmann_rate_filter_graph(definition)` and
-`Optics.cmos_filter_graph(definition)` recipes expose the prepared AOS
-Float32 Shack–Hartmann optical-rate and global-shutter CMOS acquisition
-nodes through FilterGraphAlgorithms. Their one-node graphs retain the
-authored pupil and detector port contracts. The detector's configured
-exposure and random state stay with the AOS model. Select a supported
-device and use native capture for the accelerator path. The focused
-selectors are `test/filtergraphs_shack_hartmann.jl` and
-`test/filtergraphs_cmos.jl`.
-
-For a complete Shack–Hartmann camera with global-shutter CMOS acquisition
-and a UInt16 frame layout, select the authored raw-frame output.
-
-~~~julia
-recipe = O.shack_hartmann_camera_filter_graph(aos_definition; frame_output=:wfs_frame)
-camera = FilterGraphs.prepare_graph(recipe.document; algorithms=recipe.algorithms)
-metadata = (; opd=sample_metadata)
-result = FilterGraphs.process!((; frame), camera, (; opd), metadata)
-
-bound_definition = O.with_filtergraphs_shack_hartmann_camera(
-    aos_definition; frame_output=:wfs_frame)
-~~~
-
-The recipe exposes pupil OPD and the completed raw frame. The AOS-bound
-definition keeps the original inputs, links, outputs and diagnostic arrays.
-AOS retains model-time stepping and upstream DM behavior. The CMOS integrates
-for its configured exposure duration and propagates the supplied sample
-metadata. Match that duration when describing the sample. Prepare one native
-captured graph for GPU execution.
-
-CPU loan pools can bind the monochromatic Shack–Hartmann input slots directly
-and share the prepared optical scratch. The internal CMOS node retains one
-seeded random stream across the slots. Reset restores that stream for replay.
-Keep the owner single-writer while selecting input and raw-frame output slots.

@@ -15,7 +15,7 @@ AdaptiveOpticsSim = {path = "../../.."}
 
 [compat]
 AdaptiveOpticsCalibration = "0.18.9"
-AdaptiveOpticsSim = "0.5"
+AdaptiveOpticsSim = "0.6"
 FFTW = "1.10"
 FilterGraphAlgorithms = "0.14.1"
 FilterGraphs = "0.12.1"

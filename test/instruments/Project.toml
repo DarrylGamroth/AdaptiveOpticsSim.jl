@@ -12,7 +12,7 @@ YAML = "ddb6d928-2868-570f-bddf-ab3f9cf99eb6"
 AdaptiveOpticsSim = {path = "../.."}
 
 [compat]
-AdaptiveOpticsSim = "0.5"
+AdaptiveOpticsSim = "0.6"
 CUDA = "6.6"
 PipeWireAORTC = "0.10.2"
 Proper = "0.4.7"
