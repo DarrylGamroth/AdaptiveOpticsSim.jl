@@ -2,6 +2,8 @@
 using Test
 include("restart.jl")
 include("src/session.jl")
+import REVOLTReplay
+include("device_history.jl")
 
 @testset "REVOLT reference and planning records" begin
     Backends.configure_fftw_threading!(:native)
@@ -125,6 +127,27 @@ end
     late = deepcopy(original)
     late[end].feedback[1] = -0.0f0
     @test compare_bytes(late, original, n) == (n, "feedback")
+
+    @testset "Device snapshots survive overwrites of the measured loop" begin
+        digest = history_digest(original)
+        withenv("REVOLT_DEVICE_APPLICATION" => "package",
+                "REVOLT_DEVICE_REFERENCE_BYTES" => string(bytes)) do
+            check = history_check(digest)
+            @test verify_history!(check, late).retained == 0
+            mutable_history = deepcopy(original)
+            saved = verify_history!(check, mutable_history)
+            @test saved == (; actual=digest, verifier=:sha256, retained=bytes)
+            mutable_history[end].feedback[1] = -0.0f0
+            @test verify_history!(check, mutable_history).actual != digest
+            @test verify_history!(check, original) ==
+                (; actual=digest, verifier=:bytes, retained=bytes)
+            withenv("REVOLT_DEVICE_REFERENCE_BYTES" => string(bytes - 1)) do
+                small = history_check(digest)
+                @test verify_history!(small, original).retained == 0
+                @test verify_history!(small, original).verifier == :sha256
+            end
+        end
+    end
 
     session = ReplaySession(bytes)
     function attempt(check, history)

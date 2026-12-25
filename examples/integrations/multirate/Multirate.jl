@@ -62,10 +62,10 @@ end
 function prepare_loop(timing, seed, path, missing_sequence,
         target=Backends.HostComputeDevice(), resolution=DEFAULT_RESOLUTION,
         branch_workers=1, branch_scheduling=:levels, branch_budget=nothing;
-        trace_frames=0, placement=RatePlacement())
+        trace_frames=0, placement=RatePlacement(), calibration=nothing)
     plant = prepare_plant(timing, seed, path, target, resolution, branch_workers,
         branch_scheduling, nothing, branch_budget; trace_frames, placement)
-    calibration = calibrate(timing, resolution)
+    isnothing(calibration) && (calibration = calibrate(timing, resolution))
     rtc = prepare_controller(calibration)
     return Loop(timing, UInt64(seed), path, missing_sequence,
         calibration, State(), plant, rtc, zeros(Float32, 4, 4))

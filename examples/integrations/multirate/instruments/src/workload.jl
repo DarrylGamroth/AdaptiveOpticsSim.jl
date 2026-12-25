@@ -43,3 +43,20 @@ function compile_replay(root)
     end
     return nothing
 end
+
+# The opt-in workload compiles CPU setup, control and the typed CUDA
+# preparation call. Do not create device state inside package generation.
+function compile_device_hosts(root)
+    target = Backends.AcceleratorComputeDevice(Backends.CUDABackend(), 0)
+    for (name, digest) in CASES
+        spec = inputs_for(joinpath(root, name), digest)
+        precompile(prepare_device_system, (typeof(spec), typeof(target))) ||
+            error("could not precompile CUDA preparation")
+        rtc = prepare_rtc(spec)
+        owner = FG.prepare_scheduled_inputs(rtc.graph; buffer_depth=2)
+        pixels = ones(Float32, spec.detector)
+        command = zeros(Float32, 277)
+        submit_pixels!(rtc, owner, command, spec, pixels, 1)
+    end
+    return nothing
+end

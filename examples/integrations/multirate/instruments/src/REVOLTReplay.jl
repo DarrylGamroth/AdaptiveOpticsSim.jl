@@ -13,7 +13,9 @@ include("session.jl")
 # can opt in to a local CPU build against the two pinned instrument fixtures.
 include("workload.jl")
 const WORKLOAD_ENABLED = !isempty(@load_preference("workload_root", ""))
+const DEVICE_ROOT = @load_preference("device_workload_root", "")
 @compile_workload begin
+    isempty(DEVICE_ROOT) || compile_device_hosts(DEVICE_ROOT)
     WORKLOAD_ENABLED && compile_replay(@load_preference("workload_root"))
 end
 

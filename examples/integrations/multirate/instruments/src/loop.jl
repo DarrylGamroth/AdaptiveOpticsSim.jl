@@ -38,6 +38,10 @@ function inputs_for(directory, digest)
         scale=Float32(mirror["command_scale_m"]))
 end
 
+# Specialize the host preparation entry point without retaining a live
+# accelerator, capture or FFT plan in the application package.
+prepare_device_system(spec, target) = IC.prepare_system(spec.declaration; target)
+
 function prepare_rtc(spec)
     graph = FG.prepare_graph(spec.source; algorithms=FGA.algorithms())
     formats = FG.parameter_formats(graph)

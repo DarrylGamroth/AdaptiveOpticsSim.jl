@@ -11,6 +11,8 @@ include("../filter_graph_algorithms/s4_pyramid.jl")
 include("sample_times.jl")
 include("rate_costs.jl")
 include("cost_tests.jl")
+include("decision_cache.jl")
+include("decision_tests.jl")
 
 BLAS.set_num_threads(1)
 FFTW.set_num_threads(1)

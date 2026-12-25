@@ -2,6 +2,58 @@
 # the orientation of its mask are candidates for measurement.
 struct TunedPyramidFFT end
 
+# Retain the native 2-D cuFFT order. Fuse the mask only at the final
+# store, leaving the physical axes and the point accumulation unchanged.
+struct NativeCallbackUnavailable <: Exception end
+
+struct NativeMaskWorkspace{M,I}
+    store::M
+    intensity::I
+end
+
+function WavefrontSensors._prepare_pyramid_modulation_fft(policy::NativeMaskFFT,
+        stack, points, width)
+    n, _, count = size(stack)
+    forward = _pyramid_plan(Backends.plan_repeated_fft_backend!(stack, (1, 2)))
+    backward = _pyramid_plan(Backends.plan_repeated_bfft_backend!(stack, (1, 2)))
+    spec = _pyramid_precision(eltype(stack))
+    store = _pyramid_callback(forward, spec, similar(stack, n, n), _pyramid_mask_source(n),
+        "pyramid_store", spec.store, Cint[n, n], count)
+    isnothing(store) && throw(NativeCallbackUnavailable())
+    intensity = policy.intensity ? _pyramid_intensity_store(stack, backward) : nothing
+    policy.intensity && isnothing(intensity) && throw(NativeCallbackUnavailable())
+    return forward, backward, NativeMaskWorkspace(store, intensity)
+end
+
+# A new grid needs a new eligibility decision before any old bindings change.
+WavefrontSensors._resize_pyramid_modulation_fft(::NativeMaskWorkspace, stack) =
+    throw(ArgumentError("prepare a fresh sensor for a new native callback grid"))
+WavefrontSensors._pyramid_mask_layout(ws::NativeMaskWorkspace, storage) = ws.store.data
+WavefrontSensors._pyramid_fft_input(::NativeMaskWorkspace, stack) = stack
+WavefrontSensors._pyramid_modulation_fft_workspace_binding(ws::NativeMaskWorkspace) = ws
+WavefrontSensors._pyramid_fft_storage(ws::NativeMaskWorkspace) =
+    (; layout=:native, spectrum_bytes=0, packed_bytes=0, intensity_bytes=0,
+        callback_bytes=isnothing(ws.intensity) ? 0 : sizeof(ws.intensity.data),
+        callbacks=isnothing(ws.intensity) ? :mask : :mask_intensity, plans=())
+
+function WavefrontSensors._require_exact_pyramid_modulation_fft_target(
+        ws::NativeMaskWorkspace, target)
+    WavefrontSensors._require_exact_wfs_storage_target(ws.store.data, target,
+        :wfs_optics, "Pyramid cuFFT mask")
+    if !isnothing(ws.intensity)
+        WavefrontSensors._require_exact_wfs_storage_target(ws.intensity.data, target,
+            :wfs_optics, "Pyramid cuFFT intensity")
+    end
+    return nothing
+end
+
+@inline function WavefrontSensors._pyramid_intensity_input!(ws::NativeMaskWorkspace,
+        batch, mask, style, launch::L, execute_fft!::F) where {L,F}
+    mask === ws.store.data || throw(ArgumentError("changed Pyramid callback mask"))
+    _enqueue_pyramid_callback!(batch.field_stack, ws.store, CUDA.cuFFT.CUFFT_FORWARD)
+    return _pyramid_inverse!(ws, batch, execute_fft!)
+end
+
 function WavefrontSensors._pyramid_fft_layout(
         policy::Union{Backends.AcceleratorStyle{CUDA.CUDABackend},TransposedPyramidFFT,
             PackedForwardPyramidFFT},
@@ -215,10 +267,10 @@ end
         launch(style, WavefrontSensors.pyramid_modulation_batch_mask_kernel!,
             stack, transpose(mask), size(mask, 1), batch.batch_size; ndrange=size(mask))
     end
-    return _packed_inverse!(ws, batch, execute_fft!)
+    return _pyramid_inverse!(ws, batch, execute_fft!)
 end
 
-@inline function _packed_inverse!(ws, batch, execute_fft!::F) where {F}
+@inline function _pyramid_inverse!(ws, batch, execute_fft!::F) where {F}
     stack = batch.field_stack
     inverse = ws.intensity
     if !isnothing(inverse)
@@ -318,5 +370,5 @@ end
         transform(spectrum, transpose(mask), ws.columns, ws.padding)
     end
     Backends._transpose_fft_planes!(style, batch.field_stack, spectrum, launch)
-    return _packed_inverse!(ws, batch, execute_fft!)
+    return _pyramid_inverse!(ws, batch, execute_fft!)
 end

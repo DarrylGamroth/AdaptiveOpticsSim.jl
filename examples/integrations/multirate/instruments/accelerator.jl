@@ -1,6 +1,12 @@
 # Use the same driver with the 0.5.0 package and with the checkout under test.
 # No transport. The device plant and the CPU controller share a frame boundary.
-include("src/loop.jl")
+if get(ENV, "REVOLT_DEVICE_APPLICATION", "script") == "package"
+    using AdaptiveOpticsSim.AlgorithmGraphs
+    import REVOLTReplay: IC, FG, CASES, FEEDBACK, FRAMES, inputs_for, prepare_rtc,
+        prepare_device_system, submit_pixels!, history_digest, YAML
+else
+    include("src/loop.jl")
+end
 include("../join.jl")
 include("../device_metrics.jl")
 
@@ -117,7 +123,7 @@ function submit!(plant, command, i)
 end
 
 function prepare_device_loop(spec, mode)
-    system = IC.prepare_system(spec.declaration; target=TARGET)
+    system = prepare_device_system(spec, TARGET)
     @assert system.frame_period_s == 0.002f0
     @assert graph_execution_policy(system.graph) isa CapturedGraphExecution
     port = Symbol(system.declaration.document["hil"]["frame_output"])
@@ -303,4 +309,4 @@ function main(args)
     end
 end
 
-main(ARGS)
+abspath(PROGRAM_FILE) == (@__FILE__) && main(ARGS)
