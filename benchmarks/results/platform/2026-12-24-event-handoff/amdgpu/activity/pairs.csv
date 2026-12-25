@@ -1,0 +1,16 @@
+case,first_stream,first_kernel,second_stream,second_kernel,pairs,summed_ns
+event,41,gpu_bin2d_kernel_,42,gpu_fraunhofer_phase_copy_kernel_,59,18879828
+revolt-classic-overlap,5,gpu_moving_layer_replay_kernel_,6,gpu__copy_packed_array_kernel_,22,96581
+revolt-classic-overlap,6,gpu_dm_separable_right_pupil_kernel_,5,gpu_moving_layer_replay_kernel_,12,234037
+revolt-classic-overlap,5,gpu_moving_layer_replay_kernel_,6,gpu__fill_grid_dm_command_kernel_,10,30498
+revolt-classic-overlap,5,gpu_moving_layer_replay_kernel_,6,gpu_dm_separable_right_pupil_kernel_,10,154608
+revolt-classic-overlap,6,gpu_dm_separable_left_kernel_,5,gpu_moving_layer_replay_kernel_,9,41357
+revolt-classic-overlap,5,gpu_moving_layer_replay_kernel_,6,gpu_dm_separable_left_kernel_,7,58069
+revolt-classic-overlap,6,gpu__fill_grid_dm_command_kernel_,5,gpu_moving_layer_replay_kernel_,2,6171
+revolt-classic-overlap,6,gpu__copy_packed_array_kernel_,5,gpu_moving_layer_replay_kernel_,2,61034
+revolt-copper-overlap,13,gpu_moving_layer_replay_kernel_,14,gpu__copy_packed_array_kernel_,24,589540
+revolt-copper-overlap,13,gpu_moving_layer_replay_kernel_,14,gpu__fill_grid_dm_command_kernel_,12,65560
+revolt-copper-overlap,13,gpu_moving_layer_replay_kernel_,14,gpu_dm_separable_left_kernel_,12,261689
+revolt-copper-overlap,13,gpu_moving_layer_replay_kernel_,14,gpu_dm_separable_right_pupil_kernel_,12,986767
+revolt-copper-overlap,14,gpu_dm_separable_right_pupil_kernel_,13,gpu_moving_layer_replay_kernel_,12,1311172
+revolt-copper-overlap,14,gpu__copy_packed_array_kernel_,13,gpu_moving_layer_replay_kernel_,12,378388

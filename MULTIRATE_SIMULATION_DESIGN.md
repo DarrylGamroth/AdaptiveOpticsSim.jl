@@ -32,6 +32,8 @@ makes scheduling decisions and execution costs inspectable. The
 backend qualification and placement experiments.
 [Phase 6](#phase-6-explicit-placement-and-overlap) tests explicit placements
 on AMDGPU and CUDA against the released 0.5.0 tree.
+[Phase 6.1](#phase-61-event-ordered-field-formation) tests field ordering
+and measures actual concurrent kernel execution against phase 6.
 
 Give one Julia coordinator authority over model time for a single trajectory.
 It schedules whole prepared graphs, exposure intervals and command adoption.
@@ -4122,3 +4124,331 @@ CPU speedup or a persistent regression.
   zero and 59 traced refreshes on each backend. The exercise covers
   software simulation on two individual hosts. No hardware-in-the-loop,
   MPI or cross-host latency measurement was made.
+
+## Phase 6.1 event-ordered field formation
+
+### Hypothesis and contract
+
+MR-63 found that two pending graph submissions could spend nearly all
+their time executing in sequence. In phase 6 the Pyramid acquired the
+pupil before the caller requested it for field formation. The caller
+also waited for the field before submitting the science graph. Check
+whether moving field formation ahead of the Pyramid kernels and
+releasing the science graph with a stream event permits concurrent work.
+
+Keep `RatePlacement()` unchanged. The opt-in
+`RatePlacement(overlap=true, field_event=true)` admits native device
+science with a single submitting task. Proper has its own formation
+path. CPU science still requires a host-visible pupil. Reject either
+combination with the field event. Preserve the exposure calculation,
+control epochs, physical units, one outstanding step per graph and one
+writer per mutable product.
+
+1. Complete pupil composition and preflight the science owner before
+   touching its input. A pending or stopped consumer still owns its
+   bound field. A rejected submission must not overwrite it.
+2. Reserve the Pyramid frame. In its private stream enqueue the existing
+   asynchronous field formation kernel, record a prepared event and
+   continue with the Pyramid kernels. Both operations read the same
+   completed pupil. The field is an application-owned input to science.
+   No Pyramid graph output is consumed before publication.
+3. Reserve the science frame. Wait for the field event on the science
+   stream and launch the native captured optical train. The event adds
+   no caller-stream fence, host copy or extra pupil. Both prefixes share
+   GraphCore’s normal preflight, enqueue failure drain and ticket
+   lifecycle. No new public scheduler API is needed.
+4. Retire science and join Pyramid even on failure. Do not reuse an
+   event generation, field or pupil until both branches retire. A failed
+   producer or consumer stops publication. Reset drains failed owners
+   before releasing their bindings and prepares a fresh event.
+
+### Experimental protocol
+
+The phase 6 control was `97028f82`. The pull fetched `21c7bba1`,
+including compiled-optics CPU profiling changes. The two histories
+had diverged. Merge `093c18aa` joined them on `codex/phase-6.1` in
+the main AdaptiveOpticsSim.jl checkout. The two pre-existing untracked
+FFT and propagation benchmark directories stayed untouched.
+The [reproduction commands](examples/integrations/multirate/README.md#compare-against-phase-6)
+use the same pinned fixtures, hosts, CPU affinity, single-thread
+numerical libraries and device projects as phase 6. Julia 1.13.5 ran on
+both hosts. The examples exclude Julia 1.10.14 LTS. Use the Radeon
+primarily for portability and the RTX 3080 on rtc for CUDA. Evaluate
+each change within its own host.
+
+Run the original phase 6 controls again. For native science repeat
+the seed 17 serial and branch probes and measure 31 refreshes with
+the Pyramid ticket pending at each placement. Time the actual CPU
+staging or device formation call and subsequent fence separately.
+The device formation call itself includes synchronization in the
+original path. The probes include host submission and driver waits.
+Replace the isolated refresh with a complete pair on the same frozen
+input. Use medians for each measured term. Keep the original optimistic
+estimate for comparison. An event replaces the serial device pair.
+
+```text
+predicted trajectory = serial trajectory + 59 × (paired refresh − serial refresh)
+```
+
+Freeze all predictions before timing 20 fresh seed 29 trajectories
+per mode after first use. Each covers 10 ms of model time. Reverse
+the order on alternating trials. Include
+all waits and leave tracing off. Compare to the original branch modes
+again in the same process. Require unchanged WFS readout and command,
+exact native device rates and image, and the existing CPU science
+tolerance. Keep the 8 GiB pool limit and report setup separately.
+
+REVOLT has an atmosphere and a mirror feeding composition, followed
+by one WFS and detector. It has no independent science camera. Compare
+the original whole capture, the phase 6 split with a deferred atmosphere
+wait, and the existing grouped stream executor. Submit the independent
+roots to two lanes. An event after the command upload orders the second
+lane before the mirror reads it. The grouped executor joins the roots
+before composition. Preserve one complete scheduled decision and the
+explicit detector and diagnostic pupil downloads per exposure. Reject
+any change in the 200-exposure history against the corresponding
+phase 6 whole digest, including the sign of zero. Retain rejected
+attempts outside the warm comparison. Require at least 5% improvement
+in both median and p95 before proposing a change of default.
+
+Use ROCprofiler and CUPTI on separate warmed executions. For REVOLT
+run 8 warm exposures, trace exposures 9–20, finish the trajectory and
+verify the full history again. For the two-rate case trace the complete
+second trajectory after reset. Graph event intervals include work and
+waits in prefixes. A marker
+intersection is insufficient to claim concurrent kernels. For each
+trace intersect actual kernel intervals on distinct streams using a
+single device clock. Count the union of positive intersections once,
+including when three kernels coincide. Exclude transfer records and
+same-stream intersections. Retain stream identities and durations
+separately from unprofiled latency.
+
+### Measured refresh costs
+
+The [Radeon probes](benchmarks/results/platform/2026-12-24-event-handoff/amdgpu/phase61/placement)
+and [RTX probes](benchmarks/results/platform/2026-12-24-event-handoff/cuda/phase61/placement)
+show where the old deferred wait reappears. All entries are medians in
+µs. The isolated device column includes **all** science work. With
+Pyramid pending, the next two columns measure just the formation call
+and the explicit fence that follows it. Host columns measure the full
+pupil staging operation, including synchronization.
+
+| Device | Isolated device science | Pending formation | Following fence | Isolated host copy | Pending host copy |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Radeon | 69.11 | 451.20 | 0.40 | 28.72 | 426.20 |
+| RTX | 19.16 | 145.50 | 0.31 | 10.72 | 153.52 |
+
+Most of the extra host time was inside formation or staging. These
+measurements do not separate buffer ownership, queue delay and execution
+inside those calls. The no-copy device probe's staging column in
+`pending.csv` contains only the conditional and timestamp overhead.
+
+### Held-out two-rate results
+
+Times are ms per complete trajectory. Each observed entry gives median
+and nearest-rank p95 across 20 fresh runs. Phase 6 uses the original
+driver. Phase 6.1 includes the same controls in the event process.
+Predictions below use phase 6.1 probes and the paired estimator, with
+measured serial medians for the two sequential modes.
+
+| Backend | Placement | Phase 6 | Predicted | Phase 6.1 |
+| --- | --- | ---: | ---: | ---: |
+| AMDGPU | Device serial | 39.038 / 39.946 | 48.029 | 39.175 / 40.349 |
+| AMDGPU | Device deferred | 39.603 / 40.195 | 46.373 | 39.304 / 40.587 |
+| AMDGPU | Field event | — | 45.654 | 38.492 / 39.694 |
+| AMDGPU | CPU science serial | 49.414 / 50.504 | 45.626 | 47.789 / 49.373 |
+| AMDGPU | CPU science deferred | 47.753 / 49.499 | 45.224 | 48.666 / 51.342 |
+| CUDA | Device serial | 14.568 / 14.755 | 14.401 | 14.487 / 16.789 |
+| CUDA | Device deferred | 14.025 / 14.115 | 14.050 | 14.045 / 18.269 |
+| CUDA | Field event | — | 13.342 | 13.484 / 18.271 |
+| CUDA | CPU science serial | 20.215 / 20.597 | 19.663 | 20.238 / 25.784 |
+| CUDA | CPU science deferred | 20.093 / 20.455 | 19.719 | 20.204 / 20.533 |
+
+The optimistic model picked CPU science with a deferred wait on both
+devices (34.528 and 12.619 ms). Pairing correctly picked the CUDA event
+and separated CPU science from the three faster placements. It reversed
+the two CPU placements, whose medians differed by 0.034 ms. On AMDGPU
+it still picked CPU science. The reset-based device serial probe alone
+overstated fresh trajectory time by 8.85 ms.
+
+Against the same-process deferred control the event won 18 of 20 paired
+trials on each GPU. The median reduction was 2.1% on AMDGPU and 4.0% on
+CUDA. Median event setup was 61.79 and 23.13 ms respectively. The
+replay still allocated host memory. Median bytes per trajectory rose
+from 11,552 to 50,256 on AMDGPU and from 104,976 to 162,960 on CUDA.
+There was no additional pupil transfer. The highest recorded placement
+pool readings including probes were 101.71 and 89.42 MiB. Native
+science reproduced the serial image numerically on every replay.
+CPU science relative error stayed below 1.46 × 10⁻⁷.
+
+CUDA latency varied between processes. The [pilot](benchmarks/results/platform/2026-12-24-event-handoff/cuda/pilot/replays.csv)
+preceded the paired predictor. It measured 13.592 / 13.824 ms with the
+event and 14.186 / 14.303 ms with a deferred wait. In the primary run
+trials 14 and 15 slowed together across several modes. A [fresh repeat](benchmarks/results/platform/2026-12-24-event-handoff/cuda/repeat)
+measured 13.572 / 15.020 ms with the event, 14.078 / 14.280 ms deferred
+and 14.697 / 15.748 ms serial. Other CPU jobs ran on rtc. GPU checks
+sampled only our process during active runs and an idle GPU before and
+after the repeat. Neither those samples nor the zero reported GC time
+establish the cause. Keep all trials. Only the median advantage over serial repeated consistently.
+
+### Full REVOLT comparison
+
+The [AMDGPU](benchmarks/results/platform/2026-12-24-event-handoff/amdgpu) and [CUDA](benchmarks/results/platform/2026-12-24-event-handoff/cuda) records
+include raw frame latency, first use, setup, bytes, history digests and
+rejection details. The `phase6` directory contains the rerun of the
+original four policies. The table compares whole capture, split capture
+with deferred wait (`overlap`) and the new grouped experiment. There is
+no field event in this single-camera instrument topology.
+
+Each entry is median / p95 in **ms per exposure**, taking the median
+of three per-run statistics. Each run prepares a new plant then executes
+all 200 exposures, with forward, reverse, forward policy order. Include
+the first exposure. The diagnostic downloads cost 726,016 B per Classic
+exposure and 937,984 B per Copper exposure including the detector.
+The command upload is 1,108 B. No autotuning runs in the timed loop.
+
+| Device | Loop | 6 whole | 6 overlap | 6.1 whole | 6.1 overlap | 6.1 grouped |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Radeon | Classic | 1.533 / 1.678 | 1.527 / 1.681 | 1.535 / 1.680 | 1.517 / 1.685 | 2.121 / 2.410 |
+| Radeon | Copper | 53.570 / 54.715 | 53.518 / 54.288 | 53.558 / 54.681 | 53.203 / 53.794 | 53.772 / 55.012 |
+| RTX | Classic | 0.381 / 0.418 | 0.379 / 0.386 | 0.388 / 0.399 | 0.388 / 0.433 | Rejected at 52 |
+| RTX | Copper | 5.117 / 5.163 | 5.098 / 5.190 | 5.116 / 5.179 | 5.104 / 5.168 | 5.167 / 5.261 |
+
+The following medians in **ms per run** separate warm preparation and
+complete loop time. First-use columns are **seconds** for whole capture,
+including remaining compilation. Copper follows Classic in each process.
+Trial zero for the grouped mode also includes its first specialization.
+
+| Device | Loop | 6 whole setup / run | 6.1 whole setup / run | 6.1 grouped setup / run | 6 first setup / run (s) | 6.1 first setup / run (s) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Radeon | Classic | 155 / 396 | 157 / 399 | 236 / 517 | 54.09 / 5.95 | 54.27 / 6.09 |
+| Radeon | Copper | 328 / 10,817 | 315 / 10,812 | 569 / 10,766 | 16.35 / 13.90 | 15.67 / 13.89 |
+| RTX | Classic | 36.9 / 77.3 | 38.1 / 77.9 | Rejected | 50.32 / 3.64 | 52.59 / 3.90 |
+| RTX | Copper | 81.7 / 1,024 | 85.1 / 1,025 | 92.7 / 1,036 | 9.35 / 3.01 | 9.97 / 3.18 |
+
+All 21 Radeon warm frames over 70 ms occurred at exposure 1, including
+the 136.41 ms maximum. The corresponding maximum on CUDA was 5.74 ms.
+No warm run reported GC time. The first-frame cost can reverse an
+ordering based on medians. For example grouped Radeon Copper had a
+slightly shorter total and a slower median than whole capture. CUDA
+Copper's grouped warm execution allocated 916,224 host bytes at the
+median compared with 51,200 for capture. Across measured placements
+device pool peaks stayed below 1,808 MiB on AMDGPU and 1,153 MiB on
+CUDA. These are process pool counters with the same exclusions as phase 6.
+
+### Device kernel overlap
+
+The [analysis script](benchmarks/summarize_multirate_activity.py)
+uses [ROCprofiler dispatches](benchmarks/results/platform/2026-12-24-event-handoff/amdgpu/activity)
+and [CUPTI activity](benchmarks/results/platform/2026-12-24-event-handoff/cuda/activity).
+The tables use the union of all measured kernel intervals as the busy
+time. An intersection means that two profiled kernel lifetimes overlapped.
+These traces do not measure simultaneous instruction issue, occupancy
+or time saved. Kernel traces, graph markers and latency measurements
+came from three separate runs.
+
+Both the serial and deferred two-rate policies recorded **zero**
+cross-stream kernel intersection on both devices. Adding the event
+produced a graph marker intersection on 59 of 59 refreshes per backend.
+The independent kernel traces located it in the following operations.
+
+- **CUDA.** Each case recorded 1,287 kernels. Streams 58 and 59 in the
+  event case ran 590 and 236 kernels respectively. There were 255
+  positive intersections, totaling 510.123 µs of 9,982.488 µs busy
+  (5.11%). Pyramid binning overlapped science FFTs and intensity,
+  and Pyramid intensity overlapped the science phase copy. The longest
+  single intersection lasted 5.09 µs. The distinct graph-marker pass
+  measured 797.841 µs total.
+- **AMDGPU.** Each case recorded 1,529 dispatches across eight streams
+  on one reported queue. All 59 intersections were between Pyramid
+  binning on stream 41 and the science phase copy on stream 42.
+  They covered 18.880 ms of 25.807 ms busy (73.16%). The [individual
+  durations](benchmarks/results/platform/2026-12-24-event-handoff/amdgpu/activity/durations.csv) show why this
+  percentage needs care. The phase copy grew from 3.17 µs deferred to
+  314.91 µs with the event at the median, nearly as long as binning
+  at 321.44 µs. A separate graph-marker pass recorded only 3.741 ms
+  total intersection. The high share of overlapping intervals under
+  ROCprofiler does not establish equivalent progress on both streams.
+
+For REVOLT the original deferred split already ran atmospheric motion
+and mirror kernels concurrently on both GPUs. Whole capture had no
+cross-stream intersections in any of these four traces. The table
+gives total concurrent µs across 12 exposures and the fraction of
+kernel-active time for each policy. All policies were traced in the
+phase 6.1 build to keep the profiler and driver fixed.
+
+| Device | Loop | Deferred split | Grouped |
+| --- | --- | ---: | ---: |
+| Radeon | Classic | 682.36 µs (4.70%) | 0 |
+| Radeon | Copper | 3,593.12 µs (0.56%) | 0 |
+| RTX | Classic | 156.48 µs (9.07%) | 104.74 µs (4.97%, rejected) |
+| RTX | Copper | 190.53 µs (0.32%) | 140.64 µs (0.24%) |
+
+CUDA Copper's captured tail alone accounted for 58.76 ms of summed
+kernel time in the 12-exposure split trace. Its two roots could hide
+little of the full cost. The Radeon grouped runs used separate streams
+but showed no overlapping kernel intervals in this window.
+
+### Phase 6.1 review
+
+- **MR-64 · ownership and failure, passed on both devices.**
+  The [submission helper](src/algorithm_graphs/core/execution.jl)
+  keeps both prefixes inside the existing graph reservation, preflight
+  and failure drain. The [placement tests](examples/integrations/multirate/placement_tests.jl)
+  poison the input field, compare the formed field and rates at every
+  boundary, preserve a busy consumer's input and interrupt submission
+  immediately after recording the event. The [failure suite](examples/integrations/multirate/device_recovery.jl)
+  checks synchronization failure, failed reset and complete recovery.
+  The contract still assumes one submitting task.
+- **MR-65 · high, confirmed and excluded.** CUDA Classic grouped
+  execution failed the bitwise admission test. A separate
+  [one-stream experiment](benchmarks/results/platform/2026-12-24-event-handoff/cuda/streams/differences.csv)
+  reproduced the grouped digest over all 200 exposures using ordinary
+  node execution. At exposure 52, pupil OPD differed by up to
+  2.96 × 10⁻¹² m, two raw pixels by one count each and the returned
+  command by up to 4.79 × 10⁻¹¹ m. Constraint feedback stayed identical.
+  The new command affects the next exposure. The discrepancy therefore
+  exists upstream of that command and needs no parallelism to reproduce.
+  Both ordinary modes use different execution paths from capture for
+  [atmosphere motion](src/algorithm_graphs/nodes/atmosphere.jl) and
+  [detector acquisition](src/algorithm_graphs/nodes/detectors.jl).
+  This comparison cannot identify a particular kernel or rounding
+  operation. Keep grouped execution experimental. Before any promotion,
+  compare atmospheric motion and pre-detector rates with a fixed command
+  sequence around exposure 52.
+- **MR-66 · measurement limits, addressed.** The independent review
+  identified the distinction between policy timing and isolated event
+  overhead. Grouped execution also changes node implementations. Treat
+  the full-loop measurements as policy comparisons. Check device
+  activity separately from marker intersections. Preserve the
+  distinction between numerical equality for native science and
+  byte-exact histories for REVOLT.
+- **MR-67 · gate C remains open.** Keep both the event and grouped
+  paths opt-in. Pairing improves the CUDA ranking but reverses the CPU
+  science choices in the primary run and still misses the fastest
+  placement on AMDGPU. No eligible REVOLT policy cleared the 5% median
+  and p95 threshold. Preserve whole capture for these loops. For further
+  CUDA tuning, measure host allocations and wait time on the event path
+  under controlled load. Continue using AMDGPU for portability and
+  numerical checks. No automatic placement, transport, hardware timing
+  or multi-GPU claim follows from these software runs.
+
+### Verification
+
+Implementation commit `66654d0f` passed 11,715
+assertions in `runtests.jl` and 1,818 in isolated `recovery.jl` runs
+on each GPU with scalar indexing disabled. On rtc, the CPU multi-rate and native
+threaded branch selectors passed 806 and 275 checks. The resolved
+instrument and backend environments were byte-identical between
+revisions on each host. The extra `streams` diagnostic ran on CUDA
+to investigate the rejection.
+
+Recomputed medians, nearest-rank tails and maxima from every sequence
+of 200 frame times. Checked all 97 comparison runs, including trial zero
+and rejected histories, plus six CUDA diagnostic runs. All 69
+warm histories matched the backend-specific phase 6 references. All
+12 profiled histories matched their corresponding unprofiled attempts,
+including the rejected CUDA Classic case. An independent sweep of
+kernel start and stop times reproduced busy and concurrent durations
+for all 18 traces. The interval calculation also passed 1,000 generated
+cases including same-stream and multiway intersections.

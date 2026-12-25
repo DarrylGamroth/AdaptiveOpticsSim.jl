@@ -1,0 +1,10 @@
+case,kernels,streams,hip_queues,kernel_ns,busy_ns,overlap_ns,pairs,longest_ns
+event,1287,8,,10492611,9982488,510123,255,5089
+overlap,1287,8,,10320399,10320399,0,0,0
+serial,1287,8,,10346129,10346129,0,0,0
+revolt-classic-grouped,432,2,,2214056,2109320,104736,67,4032
+revolt-classic-overlap,288,3,,1884572,1725277,156479,82,4512
+revolt-classic-whole,288,1,,1821356,1817130,0,0,0
+revolt-copper-grouped,408,2,,59722654,59582012,140642,70,3136
+revolt-copper-overlap,324,3,,59458868,59258802,190531,82,5537
+revolt-copper-whole,324,1,,59297072,59286897,0,0,0
