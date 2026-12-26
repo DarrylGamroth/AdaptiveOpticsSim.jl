@@ -1279,18 +1279,30 @@ execution and verification, and `frames.csv` for frame quantiles.
 The second lookup in each process builds a fresh owner. The three
 resets after each selection reuse that owner.
 
+### Compare against phase 6.6
+
+Follow the [phase 6.5 comparison](#compare-against-phase-65) with
+`388ed855` as base and the phase 6.7 checkout as candidate. Give
+each revision a fresh decision directory. Run the same script in
+each tree, with the placement workload disabled. The 6.7 import in
+`placement.jl` changes the conservative source fingerprint used for
+instrument profiles and host images. Rebuild an optional image before
+using it. A one-loop request with a 6.6 decision directory should
+take the short whole-capture path in 6.7. Verify this separately from
+restart hits within each revision.
+
 ### Placement holdouts
 
-[The offline planner](placement/Placement.jl) consumes ordered, prepared
-regions and reports their assignments, resource requirements and admission
-reasons. It has no execution hooks. Phase 6.6 measures the control
-and short optical prefixes on the requested grid, path and cadence.
-The 18 cases cover seven grids on each of two science paths, plus
-two camera and two wavefront-sensor configurations. Each case tests
-an exact-fit and a one-byte-short transfer budget.
-Use new destination directories. An optional fourth argument repeats
-the matrix with new owners in the same process. Use the local machine's
-CPU affinity for AMDGPU.
+[The offline planner](placement/Placement.jl) consumes ordered,
+prepared regions and reports assignments, resource requirements and
+admission reasons. It has no execution hooks. The 22 cases cover nine
+grids on each of two science paths, two camera and two wavefront-sensor
+configurations. Each tests an exact-fit and a one-byte-short transfer
+budget. Use new destinations. The fourth argument repeats the matrix
+with new owners in the same process.
+
+Run the combined audit without a persistent cache on either backend.
+Substitute the local machine's CPU affinity for AMDGPU.
 
 ```bash
 julia --startup-file=no "$p/placement/runtests.jl"
@@ -1302,43 +1314,65 @@ On a shared single-GPU CUDA host, substitute
 [`placement/idle_cuda.jl`](placement/idle_cuda.jl) for `placement/gate_d.jl`.
 Start with an idle device. The helper requires `sh` and `nvidia-smi`.
 It samples other compute PIDs once per second in a separate process,
-discards an entire physical case if it observed another context, then
-repeats that case. It cannot exclude shorter jobs or CPU contention.
-It does not reserve the GPU or stop other processes.
+discards an interrupted case before publishing its profile, then
+repeats it. It does not reserve the GPU or stop other processes.
+Its waits are included in matrix time.
 
-Inspect `calibration.csv` for seed-17 complete controls and prefix
-timings. Trial zero warms each owner. Nine alternating prefix blocks
-use one control per trial, with a paired difference per challenger.
-The 20 complete controls follow those blocks. Additional reader
-cases use complete controls and isolated probes. The
-`calibration_s` column in `coverage.csv` includes the probes, resets,
-their checks, compilation within that interval and reporting.
-`saved_s` is the observed oracle duration minus calibration and
-shortlist durations. First-use costs differ between the two passes.
-Compare the repeated matrix separately.
+### Matched placement processes
 
-Inspect `forecasts.csv` for the frozen choices. The `shortlist/` pass
-uses the union of the choices and the control across both cut limits.
-The separate exhaustive pass supplies the oracle. Inspect `checks.csv`
-for regret, reversals, confirmation and prediction errors. Each physical
-case in `coverage.csv` must pass for gate D. A successful script exit
-only establishes completion of the correctness checks. Wall times of
-the two passes include compilation, reset, event comparisons and I/O.
-The count of distinct full placements measures pruning independently
-of those costs. AMDGPU results only cover portability.
-
-To recompute the paired errors on exactly the same held-out runs,
-use the archived 6.4 training samples for the old 6.5 estimator. The
-new planner runs independently of that archive. The following
-offline check reconstructs the forecasts and counts each physical
-placement once across the two budgets.
+For the CUDA timing comparison, prepare the standalone host workload
+once. Keep the application and measurement host fixed. Run one
+process at a time with an idle GPU and external polling for other
+compute PIDs. Record clocks and load. Reject interrupted runs and
+roll back their probe directory using an independent disposable copy.
+Use a fresh, trusted, single-writer directory for each campaign.
 
 ```bash
-for run in gate repeat; do
-    python3 benchmarks/compare_shape_calibration.py cuda "$results/$run" > "$results/$run/comparison.csv"
-done
-python3 benchmarks/compare_shape_calibration.py amdgpu "$results/portability" > "$results/portability/comparison.csv"
+(
+    set -e
+    w=$p/placement/compiled
+    "${jl[@]}" --project="$w" -e 'using Pkg; Pkg.instantiate(;allow_autoprecomp=false)'
+    time "${jl[@]}" --project="$w" -e 'using PlacementWorkload'
+    time "${jl[@]}" --project="$w" -e 'using PlacementWorkload'
+    export AOS_PLACEMENT_WORKLOAD=1 AOS_GATE_CACHE="$results/profiles"
+    for trial in 1 2 3; do
+        export AOS_GATE_ROTATION=$((7 * (trial - 1)))
+        runs=(oracle plan)
+        if (( trial == 2 )); then runs=(plan oracle); fi
+        for role in "${runs[@]}"; do
+            test -z "$(nvidia-smi --query-compute-apps=pid --format=csv,noheader)"
+            out=$results/$role$trial
+            AOS_GATE_RUN=$role "${jl[@]}" --project="$w" "$p/placement/gate_d.jl" \
+                cuda "$out" 40 "$out-warm"
+        done
+        for suffix in "" "-warm"; do
+            python3 benchmarks/audit_placement.py "$results/plan$trial$suffix" \
+                "$results/oracle$trial$suffix" "$results/audit$trial$suffix"
+        done
+    done
+)
 ```
+
+The cache is optional and limited to the CUDA fixture. A hit loads
+relative costs, dispersion and peak storage. It cannot bypass a fresh
+control and independent qualification. Rebuild the campaign after a
+change to local path dependencies, hardware or compiler settings.
+`costs.csv` records evidence used on hits as well as misses.
+`calibration.csv` separates the initial trajectory, bounded warmup
+and the 20 independent seed-17 measurements. Misses also require
+nine alternating prefix blocks or isolated reader and transfer probes.
+
+Compare `matrix.csv` across matched processes. It charges physical
+calibration, compilation within the matrix, profiles, setup, reset,
+checks and reporting. Record build, imports and process lifetime
+separately. Inspect `selection.csv` for control stabilization,
+eligibility, confirmation and cost breakdown. The shortlist uses
+the union of the control and selected alternatives across both cuts.
+Inspect the offline `checks.csv` and `coverage.csv` for ranking,
+regret, promotion, accuracy and pruning. A successful script exit
+means the audit completed. All cases must pass for qualification.
+The [phase 6.6 comparison](../../../benchmarks/compare_shape_calibration.py)
+applies to the original archived format only.
 
 ### Capture a warmed HIP trace
 

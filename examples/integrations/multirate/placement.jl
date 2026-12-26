@@ -2,7 +2,11 @@
 # instrumented replay. No decisions are made on an executing trajectory.
 using AdaptiveOpticsSim.AlgorithmGraphs
 include("device_metrics.jl")
-include("Multirate.jl")
+if get(ENV, "AOS_PLACEMENT_WORKLOAD", "0") == "1"
+    using PlacementWorkload: Multirate
+else
+    include("Multirate.jl")
+end
 using .Multirate
 const M = Multirate
 const STOP = ModelTimestamp(10_000_000)

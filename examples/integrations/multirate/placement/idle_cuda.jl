@@ -39,20 +39,21 @@ function idle_case(f, folder)
             done = joinpath(batch, "done")
             output = mkpath(joinpath(batch, "results"))
             worker = run(`sh -c $script monitor $(getpid()) $marker $done`; wait=false)
+            pending = nothing
             try
                 sleep(2)
                 process_running(worker) || error("CUDA monitor stopped")
-                isfile(marker) || f(output)
+                isfile(marker) || (pending = f(output))
             finally
                 touch(done)
                 wait(worker)
             end
             success(worker) || error("CUDA monitor failed")
-            isfile(marker) && return false
+            isfile(marker) && return nothing
             append_case(folder, output)
-            return true
+            return Some(pending)
         end
-        accepted && return
+        isnothing(accepted) || return something(accepted)
         println("Competing CUDA context, waiting before repeating this case")
         flush(stdout)
         sleep(10)

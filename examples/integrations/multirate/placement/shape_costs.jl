@@ -17,9 +17,11 @@ function shape_estimate(controls, baseline, alternative, prefix_count, count)
     for samples in (controls, baseline, alternative)
         all(t -> isfinite(t) && t > 0, samples) || throw(ArgumentError("invalid timing"))
     end
-    reference = quantiles(Float64.(controls))
-    paired = Float64.(alternative) .- Float64.(baseline)
-    delta = quantiles(paired).median_ns / prefix_count
+    delta = quantiles(Float64.(alternative) .- Float64.(baseline)).median_ns / prefix_count
+    return shape_estimate(quantiles(Float64.(controls)), delta, count)
+end
+
+function shape_estimate(reference, delta, count)
     median_ns = reference.median_ns + count * delta
     p95_ns = median_ns * (reference.p95_ns / reference.median_ns)
     0 < median_ns <= p95_ns < Inf || throw(ArgumentError("unusable shape calibration"))

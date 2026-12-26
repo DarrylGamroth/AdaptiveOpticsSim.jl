@@ -1,4 +1,5 @@
 include("shape_costs.jl")
+include("profiles.jl")
 
 const PREFIX_END = ModelTimestamp(1_999_999)
 const PREFIX_TRIALS = 9
@@ -15,12 +16,14 @@ function calibration_run!(sim, stop)
     return nothing
 end
 
-function measure_calibration!(folder, tag, sim, mode, trial, stop, count)
+function measure_calibration!(folder, tag, sim, mode, trial, stop, count;
+        phase=:prefix, reset=!iszero(trial))
     reset_peak!()
     setup = @timed begin
-        iszero(trial) || reset_simulation!(sim)
+        reset && reset_simulation!(sim)
         fence!()
     end
+    start = time()
     run = @timed calibration_run!(sim, stop)
     plant = sim.owner.plant
     @assert graph_step_sequence(plant.pyramid) == graph_step_sequence(plant.science.graph) == count
@@ -31,26 +34,40 @@ function measure_calibration!(folder, tag, sim, mode, trial, stop, count)
     ns = round(Int, run.time * 1e9)
     record!(joinpath(folder, "calibration.csv"), (; tag..., seed=17, mode, trial,
         stop_ns=M.model_nanoseconds(stop), count, ns, run.bytes, run.gctime,
-        reset_ns=round(Int, setup.time * 1e9), peak, host_peak))
+        reset_ns=round(Int, setup.time * 1e9), peak, host_peak, phase, start,
+        compile_s=run.compile_time, reset_compile_s=setup.compile_time))
     return (; ns, peak)
 end
 
 # Control timing includes every shutter and command of the forecast schedule.
 # None of its scientific state is passed into held-out qualification.
-function control_samples(folder, tag, timing, calibration)
-    sim = gate_owner(:device, timing, tag.grid, tag.path, 17, calibration)
+function control_samples(folder, tag, sim; reset=false)
     count = refresh_count(tag.period)
-    warm = measure_calibration!(folder, tag, sim, :device, 0, STOP, count)
+    warm = measure_calibration!(folder, tag, sim, :device, 0, STOP, count;
+        phase=:initial, reset)
     expected = snapshot(sim)
     peak = warm.peak
+    blocks = Int[]
+    for trial in 1:WARM_LIMIT
+        result = measure_calibration!(folder, tag, sim, :device, trial, STOP, count;
+            phase=:warm)
+        @assert isequal(snapshot(sim), expected)
+        peak = max(peak, result.peak)
+        push!(blocks, result.ns)
+        steady_control(blocks) && break
+    end
+    # On failure, retain the same measurement window for diagnosis.
+    # The caller must keep the explicit control and reject publication.
+    stable = steady_control(blocks)
     samples = Vector{Int}(undef, CONTROL_TRIALS)
     for trial in eachindex(samples)
-        result = measure_calibration!(folder, tag, sim, :device, trial, STOP, count)
+        result = measure_calibration!(folder, tag, sim, :device, trial, STOP, count;
+            phase=:control)
         @assert isequal(snapshot(sim), expected)
         peak = max(peak, result.peak)
         samples[trial] = result.ns
     end
-    return (; sim, samples, peak)
+    return (; sim, stats=quantiles(samples), peak, stable, warm=length(blocks))
 end
 
 function prefix_snapshot(sim)
@@ -84,26 +101,37 @@ function prefix_samples(folder, tag, modes, timing, calibration)
             peaks[i] = max(peaks[i], result.peak)
         end
     end
-    return (; samples, peaks, count)
+    costs = map(eachindex(modes)) do i
+        delta = (view(samples, :, i) .- view(samples, :, 1)) ./ count
+        probe_cost(delta, peaks[i])
+    end
+    return first(owners), costs
 end
 
-function optical_regions(folder, tag, timing, calibration, modes)
+function optical_regions(folder, tag, timing, calibration, modes, cached)
     count = refresh_count(tag.period)
     bytes = tag.grid^2 * sizeof(Float32)
     first(modes) === :device || throw(ArgumentError("missing device control"))
-    # Measure the full control after the prefix blocks, without an
-    # intervening pool purge that could interrupt steady execution.
     begin_pool!()
-    probes = prefix_samples(folder, tag, modes, timing, calibration)
-    control = control_samples(folder, tag, timing, calibration)
-    options = map(modes, Tuple(eachindex(modes))) do mode, i
-        estimate = shape_estimate(control.samples, view(probes.samples, :, 1),
-            view(probes.samples, :, i), probes.count, count)
+    sim, costs = if isnothing(cached)
+        prefix_samples(folder, tag, modes, timing, calibration)
+    else
+        gate_owner(:device, timing, tag.grid, tag.path, 17, calibration), cached
+    end
+    # Reset the prefix control in place. The physical reset contract
+    # retires the old graphs and rebuilds the plant from the original seed.
+    control = control_samples(folder, tag, sim; reset=isnothing(cached))
+    usable = usable_deltas(control.stats, costs, count)
+    options = map(modes, Tuple(costs)) do mode, cost
+        # An incompatible calibration may yield negative estimates. Keep
+        # only control timings for diagnostics and fail qualification.
+        estimate = shape_estimate(control.stats, usable ? cost.median_ns : 0.0, count)
         host = mode in (:host_science, :host_overlap)
         P.Option(; name=mode, target=:device, estimate.median_ns, estimate.p95_ns,
-            device_bytes=max(control.peak, probes.peaks[i]), host_bytes=FEEDBACK_RESERVE,
+            device_bytes=max(control.peak, cost.peak), host_bytes=FEEDBACK_RESERVE,
             internal_bytes=host ? bytes : 0, transfers=host ? count : 0)
     end
-    return (P.Region(; id=:feedback, pinned=:device,
+    regions = (P.Region(; id=:feedback, pinned=:device,
         writes=(:atmosphere, :mirror, :controller, :wfs, :science), options),)
+    return (; regions, costs, control.stable, control.warm, usable)
 end

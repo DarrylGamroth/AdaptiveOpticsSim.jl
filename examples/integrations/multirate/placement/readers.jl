@@ -93,20 +93,19 @@ function sample_probe!(action!::F, folder, tag, name, target, n) where {F}
         record!(joinpath(folder, "probes.csv"), (; tag..., name, target, trial, ns))
         ns
     end
-    return quantiles(samples)
+    return samples
 end
 
-function probe_region(folder, tag, opd, staging, spec, name, n)
+function reader_costs(folder, tag, opd, staging, spec, name, n)
     kind, duration = spec
     changes = union(0:PERIOD:9_999_999, 700_000:500_000:9_700_000)
     times = [(t, t in changes) for t in sort!(union(changes, 0:duration:10_000_000))]
     @assert count(last, times) == REFRESHES
-    options = map((:device, :host)) do target
+    return map((:device, :host)) do target
         input = target === :host ? staging : opd
-        reader_probe!(reader(input, kind, duration), times)
         start = begin_pool!()
         prepared = reader(input, kind, duration)
-        stats = sample_probe!(folder, tag, name, target, n) do
+        samples = sample_probe!(folder, tag, name, target, n) do
             reader_probe!(prepared, times)
         end
         # A reset pool high-water mark can stay zero on a host-only probe.
@@ -117,32 +116,48 @@ function probe_region(folder, tag, opd, staging, spec, name, n)
         record!(joinpath(folder, "probe_storage.csv"),
             (; tag..., name, target, start, high, current, peak, host_peak))
         @assert peak <= POOL_LIMIT && host_peak <= HOST_LIMIT
-        P.Option(; name=target, target, stats.median_ns, stats.p95_ns,
-            device_bytes=Int(peak - start), host_bytes=READER_RESERVE)
+        probe_cost(samples, Int(peak - start))
     end
-    return P.Region(; id=name, options, reads=(:feedback,), writes=(name,))
 end
 
-function reader_regions(folder, tag, calibration, timing, n)
-    begin_pool!()
-    control = control_samples(folder, tag, timing, calibration)
-    opd = graph_output(control.sim.owner.plant.composition, Val(:opd))
+function reader_probes(folder, tag, sim, n)
+    opd = graph_output(sim.owner.plant.composition, Val(:opd))
     staging = zeros(Float32, size(opd))
-    costs = sample_probe!(folder, tag, :opd, :host, n) do
+    samples = sample_probe!(folder, tag, :opd, :host, n) do
         for _ in 1:REFRESHES
             M.host_frame!(staging, opd)
         end
     end
-    product = P.Product(; bytes=sizeof(staging), count=REFRESHES,
-        median_ns=costs.median_ns / REFRESHES, p95_ns=costs.p95_ns / REFRESHES)
-    stats = quantiles(control.samples)
+    a, b = reader_specs(tag.topology)
+    fast = reader_costs(folder, tag, opd, staging, a, :fast, n)
+    slow = reader_costs(folder, tag, opd, staging, b, :slow, n)
+    return [probe_cost(samples, 0), fast..., slow...]
+end
+
+function reader_branch(name, device, host)
+    options = map((:device, :host), (device, host)) do target, cost
+        P.Option(; name=target, target, cost.median_ns, cost.p95_ns,
+            device_bytes=cost.peak, host_bytes=READER_RESERVE)
+    end
+    return P.Region(; id=name, options, reads=(:feedback,), writes=(name,))
+end
+
+function reader_regions(folder, tag, timing, calibration, n, cached)
+    begin_pool!()
+    sim = gate_owner(:device, timing, tag.grid, :native, 17, calibration)
+    control = control_samples(folder, tag, sim)
+    costs = isnothing(cached) ? reader_probes(folder, tag, sim, n) : cached
+    copy_cost = first(costs)
+    product = P.Product(; bytes=tag.grid^2 * sizeof(Float32), count=REFRESHES,
+        median_ns=copy_cost.median_ns / REFRESHES, p95_ns=copy_cost.p95_ns / REFRESHES)
+    stats = control.stats
     base = P.Option(; name=:device, target=:device, stats.median_ns, stats.p95_ns,
         device_bytes=control.peak, host_bytes=FEEDBACK_RESERVE)
     driver = P.Region(; id=:feedback, pinned=:device, product, options=(base,),
         writes=(:atmosphere, :mirror, :controller, :wfs, :science))
-    a, b = reader_specs(tag.topology)
-    return (driver, probe_region(folder, tag, opd, staging, a, :fast, n),
-        probe_region(folder, tag, opd, staging, b, :slow, n))
+    regions = (driver, reader_branch(:fast, costs[2], costs[3]),
+        reader_branch(:slow, costs[4], costs[5]))
+    return (; regions, costs, control.stable, control.warm, usable=true)
 end
 
 function reader_snapshot(owner)
@@ -225,24 +240,4 @@ function reader_audit(folder, tag, timing, calibration, modes, targets, n)
         end
     end
     return Dict(mode => quantiles(view(samples, :, j)) for (j, mode) in enumerate(modes))
-end
-
-function qualify_readers(folder, topology, grid, n)
-    tag = (; topology, grid, path=:native, period=PERIOD)
-    timing = gate_timing(grid, tag.period)
-    calibration = M.calibrate(timing, grid)
-    modes = (:device, :host_fast, :host_slow, :host_both)
-    targets = ((:device, :device), (:host, :device), (:device, :host), (:host, :host))
-    setup = @timed begin
-        regions = reader_regions(folder, tag, calibration, timing, n)
-        forecast_cases(folder, tag, regions, modes)
-    end
-    forecasts = setup.value
-    for (mode, placement) in zip(modes, targets)
-        @assert Base.tail(first(forecasts).predicted[mode].choices) == placement
-    end
-    audit_cases(folder, tag, forecasts, modes, setup.time) do destination, choices
-        bindings = map(m -> targets[findfirst(==(m), modes)], choices)
-        reader_audit(destination, tag, timing, calibration, choices, bindings, n)
-    end
 end

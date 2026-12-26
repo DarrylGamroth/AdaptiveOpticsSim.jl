@@ -76,3 +76,60 @@ end
     @test_throws ArgumentError shape_estimate(controls, base, candidate, 60, 60)
     @test_throws ArgumentError shape_estimate(controls, fill(1999, 3), fill(1, 3), 10, 60)
 end
+
+include("../decision_cache.jl")
+include("profiles.jl")
+
+@testset "Independent control warmup" begin
+    @test !steady_control(fill(100, 5))
+    @test !steady_control(fill(100, 11))
+    @test steady_control([fill(100, 5); fill(102, 5)])
+    @test !steady_control([fill(100, 5); fill(103, 5)])
+    @test !steady_control(repeat([fill(100, 5); fill(120, 5)], 3))
+    @test steady_control([fill(90, 20); fill(120, 9); 10000])
+    @test !steady_control(fill(120, 35))
+    @test refresh_count(160_000) == length(union(0:160_000:9_999_999, 700_000:500_000:9_700_000))
+    @test refresh_count(160_000, 2_000_000) == length(union(0:160_000:1_999_999,
+        700_000:500_000:1_999_999))
+end
+
+@testset "Local probe evidence" begin
+    names = (:device, :event)
+    costs = [probe_cost(zeros(9), 3), probe_cost([-4.0, -3, -2, -1, 12], 7)]
+    @test costs[2] == ProbeCost(-2, 12, 1, 7)
+    @test shape_estimate((; median_ns=1000, p95_ns=1200), costs[2].median_ns, 60) ==
+        (; median_ns=880.0, p95_ns=1056.0, delta=-2.0)
+    mktempdir() do dir
+        path = joinpath(dir, "costs")
+        @test isnothing(load_profile(path, "a", names, 7))
+        save_profile(path, "a", names, costs, 7)
+        @test load_profile(path, "a", names, 7) == costs
+        @test isnothing(load_profile(path, "b", names, 7))
+        @test isnothing(load_profile(path, "a", reverse(names), 7))
+        @test isnothing(load_profile(path, "a", names, 6))
+        @test_throws ArgumentError save_profile(path, "a", names, reverse(costs), 7)
+        @test_throws ArgumentError save_profile(path, "a", READER_COSTS, fill(costs[2], 5), 7)
+        @test_throws ArgumentError save_profile(path, "a", names,
+            [costs[1], ProbeCost(NaN, 1, 0, 1)], 7)
+        @test load_profile(path, "a", names, 7) == costs
+        link = joinpath(dir, "link")
+        symlink(path, link)
+        @test !regular_destination(link)
+        @test !regular_destination(dir)
+        @test isnothing(load_profile(link, "a", names, 7))
+        @test_throws ArgumentError save_profile(link, "a", names, costs, 7)
+        write(path, replace(read(path, String), "event" => "device"))
+        @test isnothing(load_profile(path, "a", names, 7))
+        write(path, repeat("a", PROFILE_LIMIT + 1))
+        @test isnothing(load_profile(path, "a", names, 7))
+        positive = fill(ProbeCost(10, 20, 2, 3), length(READER_COSTS))
+        save_profile(path, "b", READER_COSTS, positive, 7)
+        @test load_profile(path, "b", READER_COSTS, 7) == positive
+        @test check_profile!(() -> true, path)
+        @test isfile(path)
+        @test_throws ErrorException check_profile!(() -> error("reset failed"), path)
+        @test !isfile(path)
+        @test usable_deltas((; median_ns=1000, p95_ns=1200), costs, 60)
+        @test !usable_deltas((; median_ns=100, p95_ns=120), costs, 60)
+    end
+end
