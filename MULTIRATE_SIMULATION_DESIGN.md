@@ -452,6 +452,28 @@ transport and hardware deadlines require separate work. The
 [phase 6 measurements](#phase-6-explicit-placement-and-overlap) report
 the two gates independently.
 
+**D. CUDA placement qualification.** Apply the [gate D requirements](#65d-gate-d)
+to each case and budget, with independent fresh and warmed processes.
+A safe fallback is a functional success and a missed qualification.
+Require calibration plus shortlist time below matched exhaustive time.
+Target at least 25% less elapsed time on warmed reuse. Require the
+verified Classic and Copper frame median and p95 to stay within 5%
+of the previous application. Test stale and corrupt records and owner
+recovery. A warm-only pass cannot close this gate.
+
+**E. Supported integration.** After D passes, expose an opt-in,
+preparation-time placement policy with documented resource bounds,
+cache behavior, diagnostics and explicit fallback. Review, test and
+release it. If the bounded phase 6.7 qualification fails, stop this
+series with explicit placement and an advisory offline planner.
+Record the failed criteria. Reopening automatic placement requires
+a new proposal with evidence for addressing the failures.
+
+**Scope decision.** MPI, GPU-direct transport, multi-GPU scheduling,
+distributed execution, dynamic graph migration and hard real-time
+guarantees should be separate projects with their own requirements.
+They are unnecessary to complete this scheduler.
+
 ### Optional scaling
 
 The CPU reference needs no new core dependency. Use the optional
@@ -6543,3 +6565,352 @@ numbers, refresh counts and forecast p95 values. The archive contains
 the measured CSVs and derived comparisons. No full package suite,
 host image rebuild, distributed execution or hardware-in-the-loop
 test ran for this integration-only change.
+
+## Phase 6.7 Bounded control calibration and CUDA qualification
+
+### Frozen qualification protocol
+
+Test whether training-only stabilization and reuse of relative costs
+reduce first-use error and elapsed time on the RTX 3080. Keep
+phase 6.6's exposures, command visibility, resource bounds, admission
+rules and [gate D limits](#65d-gate-d). Run the 18 existing cases and
+reserve native and Proper on 88² and 104² grids at 160,000 ns for
+qualification. Each case has two transfer budgets. Freeze the protocol
+and code before qualifying. Keep all outcomes.
+
+Use three independent fresh Julia processes and a warm repeat in
+each. Start the first with an empty local profile directory, then
+test paid restarts. Compare with separate exhaustive processes with
+the same order, host configuration, seed-29 workloads and 40 measured
+trajectories per placement plus trial zero. Compare elapsed case
+work including setup, compilation, reset, validation and reporting.
+Show startup separately. Count every training block and cache miss.
+No exhaustive timings may influence selection or profile construction.
+Preserve exact restart histories on both 200-exposure REVOLT loops.
+Keep AMDGPU for portability.
+
+### 6.7a Control stabilization
+
+Each case uses a disposable seed-17 control. Run trial zero, then
+collect consecutive blocks of five complete synchronized trajectories.
+Stop after the first two adjacent block medians a and b satisfying
+`abs(b - a) ≤ 0.02a`. Cap warmup at 30 trajectories. Keep a separate
+20-trajectory series for the median and nearest-rank p95, even on
+failure for diagnosis. An unstable control forces device-only
+qualification, fails the case and cannot publish a profile. Compare
+the snapshot after every reset and check the number of optical
+refreshes and outstanding tickets. No times from seed 29 participate
+in constructing the forecasts.
+
+Check for an idle GPU and sample other compute contexts, GPU clock,
+temperature and utilization, CPU 8 frequency and Julia main-thread
+context switches approximately once per second. The CPU sample
+covers only one of four allowed CPUs. The samples can identify
+sustained interference but cannot isolate the cause of a single slow
+trajectory. Keep device synchronization inside the trajectory timer
+and reset outside. Charge both to matrix elapsed time.
+
+### 6.7b Preparation
+
+A separate `--trace-compile-timing` diagnostic on `388ed855` used
+64² native and Proper twice each. The first physical CPU calibration
+took 11.869 s, including 11.697 s reported as compilation. The native
+placement measurement took 21.463 s including 19.530 s of compilation.
+The first Proper measurement took 6.339 s including 5.514 s of
+compilation. The trace included compilation of the prefix loop,
+atmosphere, pyramid preparation and the calibration graph. Treat the
+trace as a diagnostic outside the timing matrix.
+
+The optional [PlacementWorkload](examples/integrations/multirate/placement/compiled/src/PlacementWorkload.jl)
+uses PrecompileTools 1.4.0 to exercise a small deterministic host
+calibration, native and Proper simulations and reset. Precompile the
+CUDA host preparation signature without running GPU kernels at package
+build time. There is no new core dependency. Once installed, loading
+the application in a fresh process took 3.051 s. The initial load
+including precompilation took 47.727 s. Count this cost separately
+when deciding whether enough launches will reuse it.
+
+A [paired preparation check](benchmarks/results/platform/2026-12-26-calibration-reuse/preparation.csv)
+used one fresh 6.7 process per setting of `AOS_PLACEMENT_WORKLOAD`
+(0 then 1) with the compiled project. Run native twice and then
+Proper twice on 64² at 200 µs. Driver import took 3.831 and 3.629 s.
+The first physical CPU calibration (`c.time`) fell from 11.143 to
+0.207 s. The first optical calibration (`firstuse.time`) fell from
+20.782 to 18.308 s for native and from 6.361 to 3.938 s for Proper.
+Compilation still accounted for 16.331 and 3.117 s respectively.
+Second optical measurements took 0.624–0.678 s. The forecast
+(`fc.time`) is separate. These timings in seconds exclude the
+one-time build and do not establish a speedup on every grid.
+
+Reuse the prefix control owner through the ordinary physical reset,
+and warm the actual prepared reader used for measurement. The reset
+still rebuilds mutable plant state and graphs. No calibration owner
+can publish scientific products or supply the held-out trajectory.
+
+### 6.7c Reuse and failure behavior
+
+Use a trusted, local, single-writer profile directory. Keep the
+[bounded data records](examples/integrations/multirate/placement/profiles.jl)
+under 4 KiB. Store signed paired changes per refresh for feedback
+and total time per trajectory for reader and copy probes. Each
+record includes median, p95, median absolute deviation and device
+pool evidence. Feedback predictions still use the complete control's
+relative tail. The dispersion and prefix tails are diagnostics.
+The checksum detects accidental corruption. It does not authenticate
+another writer.
+
+The key includes source and project fingerprints, the active
+manifest and local preferences, Julia image content and compiler
+settings, device and library identity, affinity, thread counts,
+optical path, grid, timing, reader topology, limits and trial count.
+Changing a mutable dependency outside the hashed sources calls for
+a new directory. Keep AMDGPU on the fresh-probe path.
+
+Use a new complete control even on a hit. A miss also measures the
+alternating prefix blocks or isolated reader and transfer probes.
+Record costs and freeze the shortlist for both budgets. Check the
+control and every retained challenger independently on seed 29.
+Publish via a checked temporary file and rename only after successful
+shortlist confirmation, allocation and reduction checks. Confirmation
+applies to the shortlist. The exhaustive audit has no write access to
+the cost profile. A hit cannot authorize execution.
+
+- **MR-93 · Cache recovery.** A bounded, finite signed change could
+  imply a negative latency against a different control. Reject that
+  forecast, retain only the device choice, mark the case failed
+  and retire the profile. Ignore nonregular destinations. A failed
+  reset or scientific check invalidates the hit and propagates the
+  error. Injected failures, corruption, reordered names, an invalid
+  destination, impossible latency and the warmup cap are tested.
+- **MR-94 · Upgrade boundary.** Selecting the precompiled module
+  changes `placement.jl`, included in the conservative source key
+  for REVOLT decisions and optional host images. This causes a
+  one-time invalidation. Keep the full fingerprint and account for
+  the cost of requalification. The application operators and policy
+  thresholds are unchanged. In an [upgrade test](benchmarks/results/platform/2026-12-26-calibration-reuse/upgrade)
+  using the 6.6 decision directory and a one-loop horizon, both
+  instruments rejected the old decision and used whole capture.
+  Neither ran a search. First verified selection took 41.749 s for
+  Classic and 40.057 s for Copper. All 16 additional histories
+  matched, bringing the total to 92 histories and 18,400 frames.
+  This test used package mode. Host image invalidation follows
+  from the source key and was not exercised.
+- **MR-95 · Accounting.** Count the union of admitted modes under
+  the two transfer budgets. Charge discovery, fingerprinting, physical
+  calibration, compilation inside each matrix, all warmups, reporting,
+  setup, reset, checks and profile publication. Per-case calibration
+  time excludes physical CPU calibration and shared matrix setup.
+  Keep package load, process launch, external monitoring and teardown
+  separate. The [offline auditor](benchmarks/audit_placement.py)
+  checks the two processes after completion. The planner cannot read
+  the exhaustive observations during selection.
+
+### Reproduction and scope
+
+The implementation is `01afbcdc` on `codex/phase-6.7` in
+`~/workspaces/codex/AdaptiveOpticsSim.jl`. The pull from `origin/main`
+was already current at the start. The only pre-existing changes were
+two untracked result directories for FFT pairs and propagation
+traffic. Use isolated archives of `388ed855` and the candidate, with
+the [same instrument inputs](examples/integrations/multirate/README.md#compare-against-phase-66)
+and [matched matrix protocol](examples/integrations/multirate/README.md#matched-placement-processes).
+The first independent exhaustive process began while tightening
+cache failure handling in the planner. It ran the same exhaustive
+code and inputs as the subsequent processes. It never used the cache.
+
+- Julia 1.13.5 with `--startup-file=no --threads=4,0 --gcthreads=1`.
+  Julia 1.10.14 LTS is outside the project's 1.13 bound. Use one
+  FFTW, BLAS and OpenMP thread and disable scalar GPU indexing.
+  AOS from source, AOC 0.18.10, FilterGraphs 0.12.1,
+  FilterGraphAlgorithms 0.14.1, Proper 0.4.11, FFTW 1.10.0,
+  PipeWireAORTC 0.10.3 and the instrument checkout
+  `adaptive-optics-simulations` `c9add750`.
+- On `rtc` use the Ryzen 9 9950X3D with CPUs 8,10,12,14, RTX 3080,
+  driver 620.70.10 and CUDA.jl 6.6.0. The local portability run
+  uses a Ryzen 7 6800H, CPUs 2,4,6,8, integrated Radeon 680M,
+  AMDGPU.jl 2.13.1 and a 1 GiB Julia heap hint.
+- A fresh process uses installed packages and normal file and driver
+  caches. A warm repeat has new owners in the same process. Matrix
+  pairs rotate the 22 cases by 0, 7 and 14 positions. Run the
+  exhaustive process first in pairs one and three. Start the
+  planner with an empty directory in pair one and reuse that
+  directory across the other five passes. The initial 6.6
+  calibration trace used separate disposable seed-17 owners.
+
+### Full REVOLT regression on rtc
+
+Compare [6.6](benchmarks/results/platform/2026-12-26-calibration-reuse/phase66) with [6.7](benchmarks/results/platform/2026-12-26-calibration-reuse/phase67) in package mode
+with a 192 MiB verifier budget. Prime each application before its
+measurements. Reverse instrument order between versions. Start each
+revision with its own fresh directory and a horizon of 1,000 loops.
+Search time excludes the independent control. Fresh and restart
+time run from script entry through the first verified selection.
+The [process measurements](benchmarks/results/platform/2026-12-26-calibration-reuse/wall.csv) include the second
+lookup, all six verified resets, reporting and shutdown. Times in
+this table are seconds.
+
+| Instrument | Phase | First control | Search | Fresh | Restart | Process fresh / restart |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Classic | 6.6 | 34.128 | 2.927 | 46.584 | 43.719 | 50.323 / 48.312 |
+| Classic | 6.7 | 33.076 | 2.770 | 45.491 | 41.802 | 50.318 / 46.288 |
+| Copper | 6.6 | 31.831 | 7.422 | 50.041 | 40.689 | 58.391 / 50.327 |
+| Copper | 6.7 | 32.435 | 7.313 | 50.443 | 39.837 | 58.390 / 48.302 |
+
+Each revision chose whole capture for Classic and native load/store
+endpoints for Copper. In the [6.7 Copper qualification](benchmarks/results/platform/2026-12-26-calibration-reuse/phase67/fresh-copper/profile.csv),
+the full pairs saved 167.50 and 282.02 ms per 200-frame loop.
+The smaller saving would repay this search in 44 loops. All
+within-revision restart searches cost zero.
+
+Frame columns below are medians of the six warmed per-run quantiles
+from a cached restart. Worst is the largest single interval. The
+reset column is the median of setup, execution and verification
+summed per loop. Times are milliseconds.
+
+| Instrument | Phase | Median / p95 / p99 frame | Worst | Verified reset |
+| --- | --- | ---: | ---: | ---: |
+| Classic | 6.6 | 0.3809 / 0.3845 / 0.4004 | 0.5634 | 96.13 |
+| Classic | 6.7 | 0.3797 / 0.3835 / 0.3947 | 0.5549 | 95.89 |
+| Copper | 6.6 | 3.6671 / 3.6932 / 3.7293 | 3.9185 | 770.24 |
+| Copper | 6.7 | 3.6682 / 3.6746 / 3.6986 | 3.9065 | 769.87 |
+
+All 76 histories matched the pinned phase 6.2 references. Recomputed
+each quantile from the 15,200 ordered intervals and checked the
+screening, paired savings and retention limits. The peak reported
+device pool use was 2,085.58 MiB. All 24 Classic reset runs and 22
+of 24 Copper reset runs allocated 51,200 Julia heap bytes during
+execution. One Copper run per revision allocated 51,488 B. No reset
+reported GC time. The two instruments meet the 5% median and p95
+regression limits. The estimator is offline. With one process per
+condition these small changes do not establish a speedup in the
+unchanged application code.
+
+### Portability and regression checks
+
+All 22 [AMDGPU cases](benchmarks/results/platform/2026-12-26-calibration-reuse/amdgpu/coverage.csv) completed. The
+shortlist retained 36 of 97 placements. Seven cases met all
+performance criteria. Native feedback at 64² and 120² reached
+the 30-trajectory cap without stabilizing. Both cases retained
+only the control and failed qualification. The actual AMD
+fallback was checked against the [warmup series](benchmarks/results/platform/2026-12-26-calibration-reuse/amdgpu/calibration.csv)
+and shortlist records. Worst relative image error was 1.47 × 10⁻⁷,
+peak pool use 513,689,052 B and peak process RSS 6,873,485,312 B.
+The first local run preceded the cache review and passed six cases.
+The archive retains the complete run after those changes. Use these
+results only for portability.
+
+The local CPU multi-rate selector passed 903 checks. The placement
+selector passed 74 checks. CUDA and AMDGPU each passed 12,006
+multi-rate and 1,818 recovery checks. A simulated competing CUDA
+context verified that the monitor discards an interrupted attempt
+and returns only the accepted receipt. These were focused software
+tests. The full package suite and hardware in the loop were outside
+this qualification. A separate audit of all 146 admissible
+comparisons on AMDGPU matched the Julia recorded verdicts. The
+independent auditor rejected ten injected inconsistencies covering
+training seed, refresh and trial counts, dispersion, p95, selection,
+stability, confirmation, missing trials and transfer bytes.
+
+### 6.7d CUDA gate D decision
+
+**Gate D remains open. Stop this series at advisory placement.**
+Every matrix was faster than its matched exhaustive process.
+The fresh starts passed 21, 20 and 16 of 22 cases. Only the first
+warm repeat passed all 22. Five of six passes missed the absolute
+median requirement. Two had p95 ranking inversions outside the
+allowed margin. Keep explicit placements, including the gate C
+configurations, and the untuned control available. Do not start
+gate E or change package defaults.
+
+The [six passes](benchmarks/results/platform/2026-12-26-calibration-reuse/matrix.csv) use 97 distinct placements and 146
+admitted comparisons per pass. Errors and regret in the following
+table are the worst percentages across both budgets. Each link
+leads to the case-level evidence. All 24 evaluations of the newly
+held-out 88² and 104² cases passed.
+
+| Pair | Process | Cases | Median error | p95 error | Regret | Significant p95 inversions |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | [Empty cache](benchmarks/results/platform/2026-12-26-calibration-reuse/audit1/coverage.csv) | 21/22 | 10.23 | 13.61 | 3.45 | 0 |
+| 1 | [Warm](benchmarks/results/platform/2026-12-26-calibration-reuse/audit1-warm/coverage.csv) | 22/22 | 9.85 | 14.00 | 3.21 | 0 |
+| 2 | [Disk hit](benchmarks/results/platform/2026-12-26-calibration-reuse/audit2/coverage.csv) | 20/22 | 10.43 | 12.20 | 3.19 | 1 |
+| 2 | [Warm](benchmarks/results/platform/2026-12-26-calibration-reuse/audit2-warm/coverage.csv) | 20/22 | 10.11 | 14.02 | 3.30 | 0 |
+| 3 | [Disk hit](benchmarks/results/platform/2026-12-26-calibration-reuse/audit3/coverage.csv) | 16/22 | 11.96 | 13.86 | 3.24 | 4 |
+| 3 | [Warm](benchmarks/results/platform/2026-12-26-calibration-reuse/audit3-warm/coverage.csv) | 19/22 | 11.01 | 13.82 | 3.26 | 0 |
+
+- **MR-96 · Control stability, qualified for this matrix.** All
+  132 controls stabilized. Of those, 129 used ten warmups, two
+  used fifteen and one used twenty. The first five and last five
+  independent measurement medians differed by 0.38% to 1.00%
+  on average across the 18 feedback cases per pass. Mean absolute
+  error for the feedback control was 0.96%, 1.88% and 2.24% across
+  fresh processes. Restricted to the original 14 feedback cases,
+  these errors were 1.15%, 1.74% and 2.74% compared with 7.22%
+  on first use in 6.6. Order and the measurement protocol changed.
+  The measurements support this procedure on the tested host but
+  do not isolate a clock or compilation effect.
+- **MR-97 · Camera prediction, failed.** The 128² camera pair
+  failed the 10% median limit in five passes. In the first
+  [forecast](benchmarks/results/platform/2026-12-26-calibration-reuse/plan1/forecasts.csv), the device estimate was
+  13.240 ms, made up of a 7.069 ms feedback control and 6.171 ms
+  of isolated camera costs. The same placement measured 13.456 ms
+  on the [shortlist](benchmarks/results/platform/2026-12-26-calibration-reuse/plan1/shortlist/readers.csv) and 14.748 ms
+  in the [independent exhaustive process](benchmarks/results/platform/2026-12-26-calibration-reuse/oracle1/readers.csv).
+  Across the six passes the shortlist measured 13.344–13.520 ms,
+  the exhaustive process 14.633–14.755 ms. Different co-resident
+  alternatives and different replay order are plausible contributors.
+  This experiment cannot attribute the difference to either.
+  Preserve the independent comparison and the failed verdicts.
+- **MR-98 · Ordering, failed.** In [pair two](benchmarks/results/platform/2026-12-26-calibration-reuse/audit2/checks.csv)
+  with the exact-fit cut at 64² native, host overlap was predicted
+  to have lower p95 than host science alone, 7.704 versus 7.766 ms.
+  The actual p95 values were 8.406 and 7.780 ms. The event path
+  won and had zero median regret. In [pair three](benchmarks/results/platform/2026-12-26-calibration-reuse/audit3/checks.csv)
+  there were three significant p95 inversions at 64² native and
+  one at 64² with two additional sensors. No pass reversed a
+  significant median pair. All 120 promoted budget choices met the
+  5% median and p95 margins in both qualification and exhaustive
+  runs. Neither low regret nor accurate individual p95 forecasts
+  replaces the ranking check.
+
+### Cost of the CUDA decision
+
+All six passes retained 33 of 97 placements, a 66.0% reduction
+with at least 50% fewer in every case. Each pass measured 1,353
+shortlist trajectories versus 3,977 exhaustive, including trial
+zero. Charge 682–692 additional complete training trajectories
+per pass. The initial calibration also measured 810 optical
+prefixes including warmups, and 800 reader and copy samples plus
+their warmups. All 110 hits matched the persisted probe evidence.
+They skipped both types of short probe, kept fresh controls and
+verified the shortlist. No cached owner or control latency was used.
+
+Times below are seconds. Calibration and shortlist are individual
+components of total matrix time. The [process totals](benchmarks/results/platform/2026-12-26-calibration-reuse/processes.csv)
+combine both passes with launch, imports and shutdown. Each
+exhaustive process is separate from its matched planner process.
+
+| Pair | Start | Calibration | Shortlist | Total matrix | Exhaustive | Saving |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | Empty | 49.339 | 25.468 | 80.905 | 109.188 | 25.9% |
+| 1 | Warm | 12.835 | 23.497 | 37.699 | 75.779 | 50.3% |
+| 2 | Disk | 32.628 | 25.943 | 64.618 | 105.643 | 38.8% |
+| 2 | Warm | 12.262 | 22.321 | 35.919 | 73.313 | 51.0% |
+| 3 | Disk | 32.656 | 25.911 | 64.619 | 105.626 | 38.8% |
+| 3 | Warm | 12.344 | 22.331 | 36.018 | 73.903 | 51.3% |
+
+**MR-99 · Cost, partial.** The 25% warm saving target passed.
+The target of less than 30 seconds for initial calibration did
+not. On just the original 18 cases in pair one, calibration took
+45.062 s on first use and 10.164 s on reuse, compared with
+49.612 and 19.553 s in 6.6. The two fresh restarts still spent
+about 19 s each in compilation within calibration. Compare the
+expected total execution savings with the setup cost across the
+intended campaign. Both matched processes used the optional workload.
+The common one-time build is outside the savings calculation.
+
+All six passes reported zero warmed clock-only heap bytes.
+Maximum recorded device pool use was 667.94 MiB, process RSS
+2,781,466,048 B and relative image error 3.55 × 10⁻⁷. The limits
+remain 8 GiB each and 8 × 10⁻⁴. Pool counters exclude some native
+allocations. The process monitor saw no competing CUDA PID. These
+measurements concern unpaced, single-host software replay.
