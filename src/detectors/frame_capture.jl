@@ -536,7 +536,11 @@ function capture_temporal_signal!(det::Detector, source::AbstractTemporalFrameSo
         @views det.state.accum_buffer[row_lo:row_hi, :] .= det.products.frame[row_lo:row_hi, :]
     end
 
-    det.products.frame .= det.state.accum_buffer
+    return _finish_rolling_signal!(det, det.state.accum_buffer, rng, exposure_duration)
+end
+
+function _finish_rolling_signal!(det, charge, rng, exposure_duration)
+    det.products.frame .= charge
     apply_signal_defects!(det.params.defect_model, det, exposure_duration)
     apply_sensor_persistence!(det.params.sensor, det, exposure_duration)
     photon_noise_enabled(det) && poisson_noise_frame!(det, rng, det.products.frame)

@@ -147,7 +147,7 @@ const TEST_SUITE_SPECS = (
     ),
     TestSuiteSpec(
         "detector-cmos",
-        "testsets/detector_cmos.jl";
+        "testsets/detector_cmos.jl", "testsets/rolling_exposure.jl";
         fixtures=("detector_test_fixtures.jl",),
     ),
     TestSuiteSpec(
