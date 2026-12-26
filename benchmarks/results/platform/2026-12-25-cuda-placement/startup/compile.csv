@@ -1,0 +1,10 @@
+first_matching_category,statements,total_ms,largest_ms
+other,527,4719.4,717.6
+CUDA,78,1358.5,341.6
+AOS other,84,2055.9,269.5
+graphs,175,10899.5,1940.3
+driver,18,3866.9,2104.5
+YAML,27,803.6,524.4
+instrument,256,3890.6,346.6
+atmosphere,45,3823.7,2168.1
+sensors,37,3860.5,2656.7

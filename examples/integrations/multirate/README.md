@@ -945,6 +945,9 @@ explains the first-use costs, sample counts and remaining limits.
 
 ### Compare against phase 6.2
 
+Use revision `8448148e` for the historical protocol below. For the
+current campaign driver, follow [the phase 6.4 protocol](#compare-against-phase-63).
+
 Use a separate process per scenario on an idle CUDA device. The scripts
 expect the pinned fixtures, the same numerical environment and a trusted
 single-writer cache. A miss can run several complete trajectories. Keep
@@ -1059,6 +1062,141 @@ time "${jl[@]}" --project="$p/instruments" -e 'using REVOLTReplay'
 
 See the [phase 6.3 results and review](../../../MULTIRATE_SIMULATION_DESIGN.md#phase-63-cuda-placement-reuse-and-native-modulation)
 for timing boundaries, exactness checks and limits.
+
+### Compare against phase 6.3
+
+Use two disposable trees on rtc and an unused result directory. Run
+one process at a time on an idle GPU. Start with the variables, thread
+settings, environment resolution and `refs` extraction from
+[the previous comparison](#compare-against-phase-62). Change the
+archive revision to `8448148e`. **Skip all source copies and sed edits**.
+Keep each tree's own driver. Copy the two resolved manifests only to
+initialize the candidate dependencies. Inspect the versions after
+resolution. Keep manifests, local preferences and images out of git.
+Use `adaptive-optics-simulations` at `c9add750`. The reference digests
+belong to this platform and these exact input files.
+
+```bash
+export REVOLT_DEVICE_APPLICATION=package REVOLT_DEVICE_REFERENCE_BYTES=201326592
+export REVOLT_EXPECTED_LOOPS=1000
+for tree in "$base" "$PWD"; do
+    "${jl[@]}" --project="$tree/$p/instruments" -e '
+        using Preferences
+        set_preferences!(Base.active_project(), "REVOLTReplay",
+            "device_workload_root"=>ARGS[1]; force=true)' "$root"
+    time "${jl[@]}" --project="$tree/$p/instruments" -e 'using REVOLTReplay'
+    JULIA_LOAD_PATH="@:$tree/$p/cuda:@stdlib" "${jl[@]}" \
+        --project="$tree/$p/instruments" -e '
+            using REVOLTReplay, CUDA
+            @assert REVOLTReplay.DEVICE_ROOT == ARGS[1] && CUDA.functional()' "$root"
+done
+function measure_revolt() {
+    local tree=$1 series=$2 scenario=$3
+    shift 3
+    test -z "$(nvidia-smi --query-compute-apps=pid --format=csv,noheader)" || return 1
+    JULIA_LOAD_PATH="@:$tree/$p/cuda:@stdlib" "${jl[@]}" "$@" \
+        --project="$tree/$p/instruments" "$tree/$p/instruments/cuda_reuse.jl" \
+        cuda "$root" "revolt-${scenario#*-}" "$results/$series/$scenario" \
+        "$results/$series-cache" "$refs" candidate
+}
+for scenario in fresh-classic fresh-copper hit-copper hit-classic; do
+    measure_revolt "$base" phase63 "$scenario"
+    measure_revolt "$PWD" phase64 "$scenario"
+done
+REVOLT_EXPECTED_LOOPS=1 measure_revolt "$PWD" short short-copper
+```
+
+Each process records a new preparation, three resets, a second
+lookup and fresh preparation, then three further resets. Expected loops
+is the campaign length used to price a search. Below 120, a cold cache
+runs whole capture. An existing verified optimization can still be used.
+A short invocation without a prior decision never saves a performance
+claim. Phase 6.3 ignores the horizon. Use a local single-writer cache.
+Compare `since_entry_s` for process restarts and `total_ns` for the second
+lookup through verification. Neither counts the subsequent three resets.
+Use `runs.csv` for preparation, validation, peak device pool and reuse.
+Only `prefix.csv` has partial trajectories.
+
+To distinguish Julia first use from a warm search, use fresh caches
+within one process. Only `search_ns` is relative to the current search.
+`since_entry_s` is cumulative in this diagnostic. For the separate
+two-rate fixture use a different horizon in the second call to force
+a fresh search with the serial reference already cached.
+
+```bash
+JULIA_LOAD_PATH="@:$PWD/$p/cuda:@stdlib" "${jl[@]}" --project="$p/instruments" -e '
+    include(popfirst!(ARGS))
+    backend, root, dir, refs = ARGS
+    for n in ("copper", "classic"), pass in ("first", "second")
+        begin_pool!()
+        @assert REVOLTReplay.DEVICE_ROOT == root
+        key = pass * "-" * n
+        instrument_reuse((backend, root, "revolt-" * n, joinpath(dir, key),
+            joinpath(dir * "-cache", key), refs, "candidate"))
+    end' "$p/instruments/cuda_reuse.jl" cuda "$root" "$results/retune" "$refs"
+"${jl[@]}" --project="$p/cuda" -e '
+    include(popfirst!(ARGS))
+    backend, dir = ARGS
+    cache = dir * "-cache"
+    staged((backend, joinpath(dir, "fresh"), cache, "20000"))
+    staged((backend, joinpath(dir, "warm"), cache, "20001"))
+    ' "$p/cuda/staged.jl" cuda "$results/resident"
+```
+
+Collect the optional compilation trace and CUPTI profile in their own
+processes. To include the cuFFTDx probe, set `REVOLT_MATHDX=1` and
+append a separate project containing MathDx 0.1.2 before `@stdlib` in
+the load path for `endpoints.jl` only.
+
+```bash
+export JULIA_LOAD_PATH="@:$PWD/$p/cuda:@stdlib"
+"${jl[@]}" --project="$p/instruments" --trace-compile="$results/trace.jl" \
+    --trace-compile-timing "$p/cuda/startup.jl" cuda "$root" "$results/startup" "$refs"
+for script in endpoints native_mask; do
+    "${jl[@]}" --project="$p/instruments" "$p/cuda/$script.jl" cuda \
+        "$root" "$results/$script" "$refs"
+done
+python3 benchmarks/summarize_multirate_activity.py cuda "$results/activity" "$results/native_mask"
+unset JULIA_LOAD_PATH
+"${jl[@]}" --project="$p/cuda" "$p/placement_gate.jl" cuda "$results/gate" 40
+```
+
+Run `placement_gate.jl amdgpu "$results/portability" 20` in the AMDGPU
+project on the portability host. Choose cores within inherited affinity.
+Inspect **all** rows of `checks.csv`. The driver preserves failed
+performance predictions for analysis. A successful exit alone does
+not establish gate C. Invalid physics, resets or memory use abort.
+
+For an optional native host sysimage, use a trusted local trace from the
+same checkout. Keep the application, extension versions, preferences,
+CPU and Julia build fixed. The image embeds REVOLTReplay. Allow CUDA
+to load its device extensions at runtime. A combined image failed to
+load on rtc because it referenced a device-only symbol. Rebuild after a
+change even if the runtime project still resolves. Charge image build,
+size and first CUDA package compilation separately. Compare against the
+same selected strategy in fresh processes.
+
+```bash
+"${jl[@]}" --project="$results/compiler" -e '
+    using Pkg; Pkg.add(PackageSpec(name="PackageCompiler", version=v"2.4.7"))'
+"${jl[@]}" --project="$results/build" -e '
+    using Pkg
+    Pkg.develop([PackageSpec(path=pwd()), PackageSpec(path=abspath(ARGS[1]))])
+    Pkg.add([PackageSpec(name="CUDA", version=v"6.6.0"), PackageSpec(name="Preferences")])
+    using Preferences
+    set_preferences!(Base.active_project(), "REVOLTReplay",
+        "device_workload_root"=>ARGS[2]; force=true)' "$p/instruments" "$root"
+JULIA_IMAGE_THREADS=3 "${jl[@]}" --project="$results/compiler" \
+    "$p/instruments/build_image.jl" "$results/build" "$results/trace.jl" "$results/revolt.so"
+JULIA_LOAD_PATH="@:$PWD/$p/cuda:@stdlib" "${jl[@]}" --project="$p/instruments" \
+    -J"$results/revolt.so" -e 'using REVOLTReplay, CUDA; @assert CUDA.functional()'
+for name in classic copper; do
+    measure_revolt "$PWD" phase64 "image-$name" -J"$results/revolt.so"
+done
+```
+
+See the [phase 6.4 measurements and gate review](../../../MULTIRATE_SIMULATION_DESIGN.md#phase-64-cuda-startup-and-heterogeneous-placement)
+for the platform, rejected layouts and the scope of reuse.
 
 ### Capture a warmed HIP trace
 

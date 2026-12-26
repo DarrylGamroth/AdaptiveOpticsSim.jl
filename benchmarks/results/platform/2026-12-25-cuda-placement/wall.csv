@@ -1,0 +1,16 @@
+series,scenario,process_wall_s_including_resets_and_polling
+phase63,fresh-classic,50.348
+phase63,hit-classic,48.315
+phase63,hit-copper,50.34
+phase63,fresh-copper,68.464
+without-workload,fresh-copper,80.519
+without-workload,fresh-classic,68.424
+without-workload,hit-classic,64.399
+without-workload,hit-copper,62.389
+phase64,fresh-copper,64.423
+phase64,fresh-classic,50.312
+phase64,hit-classic,46.293
+phase64,hit-copper,48.317
+short,short-copper,50.327
+phase64,image-classic,28.176
+phase64,image-copper,30.197
