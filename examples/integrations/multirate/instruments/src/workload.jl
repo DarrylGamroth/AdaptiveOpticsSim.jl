@@ -52,6 +52,7 @@ function compile_device_hosts(root)
         spec = inputs_for(joinpath(root, name), digest)
         precompile(prepare_device_system, (typeof(spec), typeof(target))) ||
             error("could not precompile CUDA preparation")
+        precompile(prepare_captured_loop, (typeof(spec), typeof(target))) || error("could not precompile device host preparation")
         rtc = prepare_rtc(spec)
         owner = FG.prepare_scheduled_inputs(rtc.graph; buffer_depth=2)
         pixels = ones(Float32, spec.detector)

@@ -64,34 +64,87 @@ end
 module QualificationTests
 using Test
 include("decision_cache.jl")
-include("sample_times.jl")
 include("campaign_costs.jl")
+include("campaign_profiles.jl")
 include("instruments/screen.jl")
+include("instruments/image_cache.jl")
+include("instruments/device_session.jl")
 
 const calls = Tuple{String,Int}[]
-peak_used() = 1
 function measure_loop(folder, name, spec, strategy, phase, trial, reference; previous)
     push!(calls, (strategy, trial))
     ns = spec.cost
-    return (; valid=trial < spec.failure, peak=ns, stats=(; median_ns=ns, p95_ns=ns),
+    return (; valid=trial != spec.failure, peak=ns, stats=(; median_ns=ns, p95_ns=ns),
         total_ns=Float64(ns))
 end
 
-@testset "A late mismatch leaves other candidates eligible" begin
-    strategies = ("whole", "omitted", "slower", "fastest")
+@testset "Bounded campaign evidence and late failures" begin
+    strategies = ("whole", "fast", "slower")
     reference = (; digest=repeat("0", 64))
-    spec(ns, failure=3) = (; loop=(; spec=(; cost=ns, failure)))
-    plants = (spec(100), nothing, spec(80), spec(70, 2))
-    ranked = map(plants) do plant
-        isnothing(plant) && return nothing
-        ns = plant.loop.spec.cost
-        return (; median_ns=ns, p95_ns=ns)
+    plant(ns, failure=0) = (; loop=(; spec=(; cost=ns, failure)), prepare_ns=10)
+    run(mode, p, trial) = qualify_candidate("", "", reference, mode, p, plant(100).loop,
+        1, trial)
+    bad = run("fast", plant(70, 2), 1)
+    @test bad.reason === :history
+    good = run("slower", plant(80), 3)
+    @test good.reason === :qualified && good.peak == 100
+    @test calls == [("whole", 1), ("fast", 1), ("fast", 2), ("whole", 2),
+        ("whole", 3), ("slower", 3), ("slower", 4), ("whole", 4)]
+    control = CampaignObservation("whole", :control, 100, 100, 0, 0, 1, 0)
+    rows = [control, bad, good]
+    profile = CampaignProfile(120, 2400, rows)
+    @test campaign_choice(profile, 120) == "whole"
+    @test campaign_choice(profile, 121) == "slower"
+    @test campaign_choice(CampaignProfile(121, 2400, rows), 1) == "slower"
+    @test campaign_order(strategies, profile) == ["slower", "fast"]
+    mktempdir() do dir
+        path = joinpath(dir, "profile")
+        publish_campaign(path, "k", strategies, profile)
+        @test read_campaign(path, "k", strategies).rows == rows
+        @test isnothing(read_campaign(path, "changed", strategies))
+        @test isnothing(read_campaign(path, "k", ("whole", "unrelated", "fast")))
+        for data in ("", read(path, String) * "x", repeat("x", RECORD_LIMIT + 1))
+            write(path, data)
+            @test isnothing(read_campaign(path, "k", strategies))
+        end
+        @test_throws ErrorException publish_campaign(path, "k", strategies,
+            CampaignProfile(120, 50, [control, bad]))
+        @test isnothing(parse_observation("fast,qualified,NaN,2,1,1,1,0", strategies))
+        @test isnothing(parse_observation("fast,qualified,1,2,0,1,1,0", strategies))
+        @test isnothing(parse_observation("fast,qualified,1,2,1,1,999999999999,0", strategies))
+        image = joinpath(dir, "host.so")
+        trace = joinpath(dir, "trace.jl")
+        for name in ("src", "ext", "examples/integrations/multirate")
+            mkpath(joinpath(dir, name))
+        end
+        write(joinpath(dir, "Project.toml"), "")
+        write(trace, "a")
+        fingerprint() = image_key(dir, trace, 1; root=dir)
+        key = fingerprint()
+        write(image, "test")
+        write(image * ".sha256", image_record(image, key))
+        @test cached_image(image, key)
+        @test !cached_image(image, image_key(dir, trace, 1; root=dir, cpu="other"))
+        write(trace, "b")
+        @test !cached_image(image, fingerprint())
+        write(image, "bad")
+        @test !cached_image(image, key)
     end
-    decision = qualify_campaign!("", "", reference, strategies, plants, ranked,
-        typemax(Int), time_ns())
-    @test decision.strategy == "slower"
-    @test decision.peak == 100
-    @test calls == [("whole", 1), ("fastest", 1), ("fastest", 2), ("whole", 2),
-        ("slower", 1), ("slower", 2)]
+    truth = [(; pupil=[0f0]), (; pupil=[1f0])]
+    history = deepcopy(truth)
+    history[1].pupil[1] = -0f0
+    @test prefix_matches(history, truth, 2:2)
+    @test !prefix_matches(history, truth, 1:2)
+    session = DeviceSession(0)
+    for n in (3, 2)
+        replay_campaign!(session, reference, n) do loop, _
+            (; loop=loop + 1, valid=true, reference.digest)
+        end
+    end
+    @test session.loop == 5
+    @test_throws ErrorException replay_campaign!(session, reference, 1) do loop, _
+        (; loop, valid=true, digest="changed")
+    end
+    @test isnothing(session.loop)
 end
 end

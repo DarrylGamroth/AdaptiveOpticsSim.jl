@@ -8,6 +8,7 @@ include("policies.jl")
 include("../reference_cache.jl")
 include("staged.jl")
 include("session.jl")
+include("device.jl")
 
 # No checkout is needed for an ordinary package build. The application owner
 # can opt in to a local CPU build against the two pinned instrument fixtures.

@@ -4,14 +4,13 @@ const SCRIPT_ENTRY = time()
 include("cuda_strategies.jl")
 include("../decision_cache.jl")
 include("device_history.jl")
-include("device_session.jl")
-include("../campaign_costs.jl")
+include("../campaign_profiles.jl")
 include("screen.jl")
 
 function loop_strategies(spec)
     components = values(YAML.load_file(spec.declaration)["components"])
     pyramid = any(node -> get(node, "template", "") == "pyramid", components)
-    return pyramid ? ("whole", "overlap", "mask", "intensity", "endpoints") : ("whole", "overlap")
+    return pyramid ? ("whole", "endpoints", "intensity", "mask", "overlap") : ("whole", "overlap")
 end
 
 function build_loop(spec, strategy)
@@ -27,23 +26,6 @@ function build_loop(spec, strategy)
         return result
     end
     return prepare_device_loop(spec, Symbol(strategy))
-end
-
-function reset_loop(loop)
-    (; plant, spec) = loop
-    if hasproperty(plant, :air)
-        reset_graph!(plant.air)
-        reset_graph!(plant.mirror)
-    end
-    reset_graph!(plant.graph)
-    fill!(loop.command, 0f0)
-    rtc = loop.rtc
-    FG.reset!(rtc.graph)
-    foreach(values(rtc.inputs)) do buffer
-        fill!(buffer, zero(eltype(buffer)))
-    end
-    owner = FG.prepare_scheduled_inputs(rtc.graph; buffer_depth=2)
-    return (; loop..., owner)
 end
 
 function measure_loop(folder, name, spec, strategy, phase, trial, reference; previous=nothing)
@@ -86,27 +68,22 @@ end
 function run_campaign(folder, name, spec, identity, reference, cache, baseline, attempt, expected)
     started = time_ns()
     strategies = baseline ? ("whole",) : loop_strategies(spec)
-    key = decision_key(:closed_loop_v2, identity, device_identity(), reference.digest,
+    key = decision_key(:campaign_v3, identity, device_identity(), reference.digest,
         strategies, FRAMES, DEVICE_LIMIT)
-    # A paid optimization can be reused at any horizon. A decision to
-    # keep whole capture can depend on its amortization horizon.
     path = joinpath(cache, key)
-    cached = baseline ? nothing : load_decision(path, key, strategies)
-    whole_key = decision_key(key, :whole, expected)
-    if !baseline && isnothing(cached)
-        cached = load_decision(joinpath(cache, whole_key), whole_key, ("whole",))
-    end
-    hit = !isnothing(cached) && cached.reference == reference.digest
+    prior = baseline ? nothing : read_campaign(path, key, strategies)
+    refresh = get(ENV, "REVOLT_REFRESH_PROFILE", "0") == "1" && attempt == 1
+    status = baseline ? :control : !isnothing(prior) && !refresh ? :hit :
+        search_campaign(expected) ? :miss : :short
     lookup_ns = time_ns() - started
-    status = baseline ? :control : hit ? :hit : search_campaign(expected) ? :miss : :short
-    decision = status === :miss ?
-        tune_loop(folder, name, spec, strategies, reference, expected) : cached
-    strategy = status in (:control, :short) ? "whole" : decision.strategy
-    if strategy == "whole"
-        key = whole_key
-        path = joinpath(cache, key)
+    profile = status === :miss ?
+        tune_loop(folder, name, spec, strategies, reference, expected, prior) : prior
+    strategy = status in (:control, :short) ? "whole" : campaign_choice(profile, expected)
+    if status === :hit && campaign_choice(profile, profile.expected) != strategy
+        profile = CampaignProfile(expected, profile.search_ns, profile.rows)
+        status = :rescored
     end
-    search_ns = status == :miss ? decision.search_ns : 0
+    search_ns = status === :miss ? profile.search_ns : 0
     selected, retry = verified_replay(path, strategy, "whole", reference.digest) do mode
         try
             measure_loop(folder, name, spec, mode, :selected, attempt, reference)
@@ -123,20 +100,24 @@ function run_campaign(folder, name, spec, identity, reference, cache, baseline, 
     end
     total_ns = time_ns() - started
     elapsed_s = time() - SCRIPT_ENTRY
-    verify_reuse(path, key, status === :miss ? decision : nothing) do
-        session = DeviceSession(selected.loop)
-        try
-            for trial in 1:3
-                with_device_loop!(session) do loop
-                    result = measure_loop(folder, name, spec, strategy, :reuse,
-                        (attempt - 1) * 3 + trial, reference; previous=loop)
-                    result.valid || error("reset failed history verification")
-                    return result
-                end
+    session = DeviceSession(selected.loop)
+    try
+        verify_reuse(path, key, nothing) do
+            replay_campaign!(session, reference, 3) do loop, trial
+                measure_loop(folder, name, spec, strategy, :reuse,
+                    (attempt - 1) * 3 + trial, reference; previous=loop)
             end
-        finally
-            close(session)
         end
+        if status in (:miss, :rescored)
+            publish_campaign(path, key, strategies, profile)
+            for r in profile.rows
+                record!(joinpath(folder, "profile.csv"), (; attempt, r.strategy,
+                    r.reason, r.median_ns, r.p95_ns, r.lower_ns, r.upper_ns,
+                    r.peak, r.prepare_ns))
+            end
+        end
+    finally
+        close(session)
     end
     row = (; name, attempt, expected, status, requested, strategy, retry, lookup_ns, search_ns, total_ns,
         since_entry_s=elapsed_s, digest=selected.digest)

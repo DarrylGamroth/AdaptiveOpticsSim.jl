@@ -4,10 +4,17 @@
 # Arguments are the application build project, a trusted local trace from
 # cuda/startup.jl and an unused destination. Never load an untrusted trace.
 using PackageCompiler
+include("image_cache.jl")
 
 function build_image(project, trace, output)
-    ispath(output) && error("use an unused sysimage path")
     isfile(joinpath(project, "Manifest.toml")) || error("instantiate the build environment")
+    key = image_key(project, trace, pkgversion(PackageCompiler))
+    if cached_image(output, key)
+        println("Using verified application image ", key)
+        return output
+    end
+    any(p -> ispath(p) || islink(p), (output, output * ".sha256")) &&
+        error("image is stale or incomplete, use a fresh destination")
     mktempdir() do dir
         statements = joinpath(dir, "statements.jl")
         count = 0
@@ -30,6 +37,8 @@ function build_image(project, trace, output)
         @show elapsed filesize(output)
         run(`$(Base.julia_cmd()) --startup-file=no --project=$project -J$output -e 'using REVOLTReplay'`)
     end
+    write(output * ".sha256", image_record(output, key))
+    return output
 end
 
 build_image(ARGS...)

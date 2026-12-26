@@ -35,3 +35,18 @@ function with_device_loop!(run!, session::DeviceSession)
         session.busy = false
     end
 end
+
+# A campaign owns a fixed number of complete resets. The application can
+# submit another campaign to the same session until it closes or fails.
+function replay_campaign!(measure!, session::DeviceSession, reference, loops)
+    loops > 0 || throw(ArgumentError("expected a positive replay count"))
+    for trial in 1:loops
+        with_device_loop!(session) do loop
+            result = measure!(loop, trial)
+            result.valid && result.digest == reference.digest ||
+                error("reset failed history verification")
+            return result
+        end
+    end
+    return nothing
+end
