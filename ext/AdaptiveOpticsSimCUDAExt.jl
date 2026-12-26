@@ -4,6 +4,7 @@ import AdaptiveOpticsSim
 import AdaptiveOpticsSim: AlgorithmGraphs, Backends, Calibration, Detectors, WavefrontSensors, Optics
 import AbstractFFTs
 using CUDA
+using KernelAbstractions: @kernel, @index
 using LinearAlgebra
 
 Backends.gpu_backend_loaded(::Type{Backends.CUDABackendTag}) = true
@@ -71,6 +72,7 @@ const _pyramid_trial_limit = Backends.ScopedValue(typemax(Int))
 const _pyramid_native_store = Backends.ScopedValue(:none)
 struct NativeMaskFFT
     intensity::Bool
+    load::Bool
 end
 
 function WavefrontSensors._pyramid_batch_policy(
@@ -80,11 +82,12 @@ function WavefrontSensors._pyramid_batch_policy(
     n == m || return WavefrontSensors._default_pyramid_policy(style)
     facts = _device_facts(field)
     trial = _pyramid_native_store[]
-    if trial in (:mask, :intensity) && (n, resolution, points) == (1024, 480, 32) &&
+    if trial in (:mask, :intensity, :endpoints) && (n, resolution, points) == (1024, 480, 32) &&
             _sm86_5mib(facts) && CUDA.math_mode() == CUDA.DEFAULT_MATH &&
             isnothing(_tune_ffts[]) && _can_fuse_pyramid(field)
         policy = WavefrontSensors._default_pyramid_policy(style)
-        return (; policy..., fft=NativeMaskFFT(trial === :intensity), reason=:native_mask)
+        return (; policy..., fft=NativeMaskFFT(trial !== :mask, trial === :endpoints),
+            reason=:native_mask)
     end
     # Four split-axis planes plus their spectrum fit in the original eight
     # native planes. Explicit searches retain their existing batch and keys.

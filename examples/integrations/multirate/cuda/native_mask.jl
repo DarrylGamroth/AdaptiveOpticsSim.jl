@@ -52,7 +52,7 @@ end
     spec = inputs_for(joinpath(root, name), pin)
     digest = read(joinpath(refs, name * ".sha256"), String)
     reference = check_native_loop(folder, "whole", spec, digest, nothing)
-    for strategy in ("mask", "intensity")
+    for strategy in ("mask", "intensity", "endpoints")
         check_native_loop(folder, strategy, spec, digest, reference)
     end
 end

@@ -4,15 +4,18 @@ const SCRIPT_ENTRY = time()
 include("cuda_strategies.jl")
 include("../decision_cache.jl")
 include("device_history.jl")
+include("device_session.jl")
+include("../campaign_costs.jl")
+include("screen.jl")
 
 function loop_strategies(spec)
     components = values(YAML.load_file(spec.declaration)["components"])
     pyramid = any(node -> get(node, "template", "") == "pyramid", components)
-    return pyramid ? ("whole", "overlap", "mask", "intensity") : ("whole", "overlap")
+    return pyramid ? ("whole", "overlap", "mask", "intensity", "endpoints") : ("whole", "overlap")
 end
 
 function build_loop(spec, strategy)
-    if strategy in ("mask", "intensity")
+    if strategy in ("mask", "intensity", "endpoints")
         result = Backends.with(CU._pyramid_native_store => Symbol(strategy)) do
             prepare_device_loop(spec, :whole)
         end
@@ -20,6 +23,7 @@ function build_loop(spec, strategy)
         ws = sensor.prepared.workspace.modulation_batch.fft_workspace
         ws isa CU.NativeMaskWorkspace || throw(CU.NativeCallbackUnavailable())
         isnothing(ws.intensity) == (strategy == "mask") || error("wrong callback layout")
+        isnothing(ws.pupil) == (strategy != "endpoints") || error("wrong load layout")
         return result
     end
     return prepare_device_loop(spec, Symbol(strategy))
@@ -33,20 +37,19 @@ function reset_loop(loop)
     end
     reset_graph!(plant.graph)
     fill!(loop.command, 0f0)
-    rtc = prepare_rtc(spec)
+    rtc = loop.rtc
+    FG.reset!(rtc.graph)
+    foreach(values(rtc.inputs)) do buffer
+        fill!(buffer, zero(eltype(buffer)))
+    end
     owner = FG.prepare_scheduled_inputs(rtc.graph; buffer_depth=2)
-    return (; loop..., rtc, owner)
+    return (; loop..., owner)
 end
 
 function measure_loop(folder, name, spec, strategy, phase, trial, reference; previous=nothing)
-    # Reclaim old candidate plants before comparing memory peaks. A live
-    # lookup or reuse must never force a full process-wide collection.
-    if phase in (:screen, :train)
-        begin_pool!()
-    else
-        fence!()
-        reset_peak!()
-    end
+    # Do not force a full collection on a live lookup or reset.
+    fence!()
+    reset_peak!()
     setup = @timed begin
         loop = isnothing(previous) ? build_loop(spec, strategy) : reset_loop(previous)
         fence!()
@@ -76,69 +79,33 @@ function measure_loop(folder, name, spec, strategy, phase, trial, reference; pre
     end
     println(row)
     flush(stdout)
-    return (; loop, digest=actual, valid, peak, stats)
+    total_ns = 1e9 * (setup.time + result.time + check.time)
+    return (; loop, digest=actual, valid, peak, stats, total_ns)
 end
 
-function tune_loop(folder, name, spec, strategies, reference)
-    # Reject a changed history even for a provisional screen. Screen once
-    # on private owners before timing the survivors in alternating order.
-    measure(strategy, phase, trial) =
-        measure_loop(folder, name, spec, strategy, phase, trial, reference)
-    measure("whole", :first, 0).valid || error("reference changed")
-    start = time_ns()
-    control = measure("whole", :screen, 0)
-    control.valid || error("unstable reference")
-    active = ["whole"]
-    for strategy in Base.tail(strategies)
-        test = try
-            measure(strategy, :screen, 0)
-        catch err
-            err isa CU.NativeCallbackUnavailable || rethrow()
-            continue
-        end
-        test.valid && test.stats.median_ns <= 0.95 * control.stats.median_ns &&
-            push!(active, strategy)
-    end
-    if length(active) == 1
-        return PlacementDecision("whole", reference.digest, control.stats.median_ns,
-            control.stats.p95_ns, control.peak, Int(time_ns() - start))
-    end
-    medians = Dict(s => Float64[] for s in active)
-    tails = Dict(s => Float64[] for s in active)
-    peaks = Dict(s => 0 for s in active)
-    for trial in 1:3
-        for strategy in (isodd(trial) ? active : reverse(active))
-            test = measure(strategy, :train, trial)
-            test.valid || error("unstable candidate history")
-            push!(medians[strategy], test.stats.median_ns)
-            push!(tails[strategy], test.stats.p95_ns)
-            peaks[strategy] = max(peaks[strategy], test.peak)
-        end
-    end
-    middle(d, s) = quantiles(d[s]).median_ns
-    best = "whole"
-    for strategy in active[2:end]
-        if middle(medians, strategy) <= 0.95 * middle(medians, best) &&
-                middle(tails, strategy) <= 0.95 * middle(tails, best)
-            best = strategy
-        end
-    end
-    return PlacementDecision(best, reference.digest, middle(medians, best), middle(tails, best),
-        peaks[best], Int(time_ns() - start))
-end
-
-function run_campaign(folder, name, spec, identity, reference, cache, baseline, attempt)
+function run_campaign(folder, name, spec, identity, reference, cache, baseline, attempt, expected)
     started = time_ns()
     strategies = baseline ? ("whole",) : loop_strategies(spec)
-    key = decision_key(:closed_loop_v1, identity, device_identity(), reference.digest,
+    key = decision_key(:closed_loop_v2, identity, device_identity(), reference.digest,
         strategies, FRAMES, DEVICE_LIMIT)
+    # A paid optimization can be reused at any horizon. A decision to
+    # keep whole capture can depend on its amortization horizon.
     path = joinpath(cache, key)
     cached = baseline ? nothing : load_decision(path, key, strategies)
+    whole_key = decision_key(key, :whole, expected)
+    if !baseline && isnothing(cached)
+        cached = load_decision(joinpath(cache, whole_key), whole_key, ("whole",))
+    end
     hit = !isnothing(cached) && cached.reference == reference.digest
     lookup_ns = time_ns() - started
-    status = baseline ? :control : hit ? :hit : :miss
-    decision = baseline || hit ? cached : tune_loop(folder, name, spec, strategies, reference)
-    strategy = baseline ? "whole" : decision.strategy
+    status = baseline ? :control : hit ? :hit : search_campaign(expected) ? :miss : :short
+    decision = status === :miss ?
+        tune_loop(folder, name, spec, strategies, reference, expected) : cached
+    strategy = status in (:control, :short) ? "whole" : decision.strategy
+    if strategy == "whole"
+        key = whole_key
+        path = joinpath(cache, key)
+    end
     search_ns = status == :miss ? decision.search_ns : 0
     selected, retry = verified_replay(path, strategy, "whole", reference.digest) do mode
         try
@@ -157,15 +124,21 @@ function run_campaign(folder, name, spec, identity, reference, cache, baseline, 
     total_ns = time_ns() - started
     elapsed_s = time() - SCRIPT_ENTRY
     verify_reuse(path, key, status === :miss ? decision : nothing) do
-        loop = selected.loop
-        for trial in 1:3
-            result = measure_loop(folder, name, spec, strategy, :reuse,
-                (attempt - 1) * 3 + trial, reference; previous=loop)
-            result.valid || error("reset failed history verification")
-            loop = result.loop
+        session = DeviceSession(selected.loop)
+        try
+            for trial in 1:3
+                with_device_loop!(session) do loop
+                    result = measure_loop(folder, name, spec, strategy, :reuse,
+                        (attempt - 1) * 3 + trial, reference; previous=loop)
+                    result.valid || error("reset failed history verification")
+                    return result
+                end
+            end
+        finally
+            close(session)
         end
     end
-    row = (; name, attempt, status, requested, strategy, retry, lookup_ns, search_ns, total_ns,
+    row = (; name, attempt, expected, status, requested, strategy, retry, lookup_ns, search_ns, total_ns,
         since_entry_s=elapsed_s, digest=selected.digest)
     record!(joinpath(folder, "sessions.csv"), row)
     println(row)
@@ -178,6 +151,8 @@ function instrument_reuse(args)
     ispath(folder) && error("supply an unused output directory")
     mkpath(folder)
     mkpath(cache)
+    expected = parse(Int, get(ENV, "REVOLT_EXPECTED_LOOPS", "1"))
+    search_campaign(expected) # Validate even for a saved choice.
     load_s = time() - SCRIPT_ENTRY
     _, pinned = only(filter(pair -> first(pair) == name, CASES))
     spec = inputs_for(joinpath(root, name), pinned)
@@ -190,7 +165,7 @@ function instrument_reuse(args)
     record!(joinpath(folder, "startup.csv"), (; name, load_s, source_s=keys.time,
         ready_s=time() - SCRIPT_ENTRY))
     for attempt in 1:2
-        run_campaign(folder, name, spec, keys.value, reference, cache, baseline, attempt)
+        run_campaign(folder, name, spec, keys.value, reference, cache, baseline, attempt, expected)
     end
 end
 

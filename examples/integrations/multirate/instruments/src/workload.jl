@@ -57,6 +57,14 @@ function compile_device_hosts(root)
         pixels = ones(Float32, spec.detector)
         command = zeros(Float32, 277)
         submit_pixels!(rtc, owner, command, spec, pixels, 1)
+        # Exercise the same reset and snapshot types used by a prepared
+        # session. No optical products or live owners survive this build.
+        FG.reset!(rtc.graph)
+        history = [(; raw=copy(rtc.inputs.raw), command=copy(command),
+            feedback=copy(rtc.inputs[FEEDBACK]), pupil=zeros(Float32, 2, 2))]
+        @assert length(history_digest(history)) == 64
+        saved = deepcopy(retain(history, 1024^2))
+        @assert compare_bytes(history, saved.history, 1) == (0, "")
     end
     return nothing
 end

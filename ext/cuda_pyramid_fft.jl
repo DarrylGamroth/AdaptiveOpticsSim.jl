@@ -6,8 +6,9 @@ struct TunedPyramidFFT end
 # store, leaving the physical axes and the point accumulation unchanged.
 struct NativeCallbackUnavailable <: Exception end
 
-struct NativeMaskWorkspace{M,I}
+struct NativeMaskWorkspace{M,I,P}
     store::M
+    pupil::P
     intensity::I
 end
 
@@ -17,12 +18,14 @@ function WavefrontSensors._prepare_pyramid_modulation_fft(policy::NativeMaskFFT,
     forward = _pyramid_plan(Backends.plan_repeated_fft_backend!(stack, (1, 2)))
     backward = _pyramid_plan(Backends.plan_repeated_bfft_backend!(stack, (1, 2)))
     spec = _pyramid_precision(eltype(stack))
+    pupil = policy.load ? (; data=similar(stack, width, width, count),
+        source=_compact_pupil_source(n, width)) : nothing
     store = _pyramid_callback(forward, spec, similar(stack, n, n), _pyramid_mask_source(n),
-        "pyramid_store", spec.store, Cint[n, n], count)
+        "pyramid_store", spec.store, Cint[n, n], count; pupil)
     isnothing(store) && throw(NativeCallbackUnavailable())
     intensity = policy.intensity ? _pyramid_intensity_store(stack, backward) : nothing
     policy.intensity && isnothing(intensity) && throw(NativeCallbackUnavailable())
-    return forward, backward, NativeMaskWorkspace(store, intensity)
+    return forward, backward, NativeMaskWorkspace(store, isnothing(pupil) ? nothing : pupil.data, intensity)
 end
 
 # A new grid needs a new eligibility decision before any old bindings change.
@@ -33,18 +36,48 @@ WavefrontSensors._pyramid_fft_input(::NativeMaskWorkspace, stack) = stack
 WavefrontSensors._pyramid_modulation_fft_workspace_binding(ws::NativeMaskWorkspace) = ws
 WavefrontSensors._pyramid_fft_storage(ws::NativeMaskWorkspace) =
     (; layout=:native, spectrum_bytes=0, packed_bytes=0, intensity_bytes=0,
-        callback_bytes=isnothing(ws.intensity) ? 0 : sizeof(ws.intensity.data),
-        callbacks=isnothing(ws.intensity) ? :mask : :mask_intensity, plans=())
+        callback_bytes=(isnothing(ws.pupil) ? 0 : sizeof(ws.pupil)) +
+            (isnothing(ws.intensity) ? 0 : sizeof(ws.intensity.data)),
+        callbacks=!isnothing(ws.pupil) ? :load_mask_intensity :
+            isnothing(ws.intensity) ? :mask : :mask_intensity, plans=())
 
 function WavefrontSensors._require_exact_pyramid_modulation_fft_target(
         ws::NativeMaskWorkspace, target)
     WavefrontSensors._require_exact_wfs_storage_target(ws.store.data, target,
         :wfs_optics, "Pyramid cuFFT mask")
+    if !isnothing(ws.pupil)
+        WavefrontSensors._require_exact_wfs_storage_target(ws.pupil, target,
+            :wfs_optics, "Pyramid compact pupil")
+    end
     if !isnothing(ws.intensity)
         WavefrontSensors._require_exact_wfs_storage_target(ws.intensity.data, target,
             :wfs_optics, "Pyramid cuFFT intensity")
     end
     return nothing
+end
+
+# Compute the physical product with the same Julia operations as the
+# reference. Moving those operations into NVRTC changed detector counts.
+@kernel function _compact_modulation_kernel!(pupil, input, phases, weights, phasor,
+        offset, first_point)
+    x, y, k = @index(Global, NTuple)
+    point = first_point + k - 1
+    tilt = Optics._modulation_phase(phases, x, y, point)
+    @inbounds pupil[x, y, k] = WavefrontSensors._pyramid_modulated_sample(
+        input, x, y, weights[point], tilt) * phasor[x + offset, y + offset]
+end
+
+@inline function WavefrontSensors._pyramid_modulated_planes!(ws::NativeMaskWorkspace,
+        batch, args, mask, style, launch::L, execute_fft!::F) where {L,F}
+    if isnothing(ws.pupil)
+        return WavefrontSensors._pyramid_separate_modulation!(ws, batch, args, mask,
+            style, launch, execute_fft!)
+    end
+    launch(style, _compact_modulation_kernel!, ws.pupil, args.input, args.phases,
+        batch.operating_weights, args.phasor, args.offset, args.first_point;
+        ndrange=size(ws.pupil))
+    return WavefrontSensors._pyramid_intensity_input!(ws, batch, mask, style,
+        launch, execute_fft!)
 end
 
 @inline function WavefrontSensors._pyramid_intensity_input!(ws::NativeMaskWorkspace,
