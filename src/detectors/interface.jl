@@ -1466,6 +1466,19 @@ struct ScalarQuantumEfficiency{T<:AbstractFloat} <: AbstractQuantumEfficiencyMod
     end
 end
 
+"""
+    Detectors.SampledQuantumEfficiency(wavelengths, values; out_of_band=0.0, T=Float64)
+
+Specify detector quantum efficiency at two or more strictly increasing,
+finite positive wavelengths in metres. Efficiencies and the out-of-band
+value are fractions in [0, 1]. The model owns copies of the samples.
+
+Pass the model as `qe` to [`Detector`](@ref). A monochromatic acquisition
+interpolates linearly between adjacent samples and uses `out_of_band`
+outside their closed interval. An integrated spectral channel needs an
+effective scalar efficiency. A bare matrix without a wavelength uses
+the peak sampled efficiency.
+"""
 struct SampledQuantumEfficiency{T<:AbstractFloat,V<:AbstractVector{T}} <: AbstractQuantumEfficiencyModel
     wavelengths::V
     values::V
@@ -1480,8 +1493,8 @@ struct SampledQuantumEfficiency{T<:AbstractFloat,V<:AbstractVector{T}} <: Abstra
         zero(T) <= out_of_band <= one(T) ||
             throw(InvalidConfiguration("SampledQuantumEfficiency out_of_band must lie in [0, 1]"))
         @inbounds for i in eachindex(wavelengths)
-            wavelengths[i] > zero(T) ||
-                throw(InvalidConfiguration("SampledQuantumEfficiency wavelengths must be > 0"))
+            isfinite(wavelengths[i]) && wavelengths[i] > zero(T) ||
+                throw(InvalidConfiguration("SampledQuantumEfficiency wavelengths must be finite and > 0"))
             zero(T) <= values[i] <= one(T) ||
                 throw(InvalidConfiguration("SampledQuantumEfficiency values must lie in [0, 1]"))
             if i > firstindex(wavelengths)

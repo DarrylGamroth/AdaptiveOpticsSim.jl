@@ -63,6 +63,26 @@ end
     @test first(times) == 0.3 / 2
 end
 
+@testset "Monochromatic response and global reset" begin
+    curve = Detectors.SampledQuantumEfficiency
+    @test_throws InvalidConfiguration curve([500e-9, Inf], [0.1, 0.6])
+    @test_throws InvalidConfiguration curve([500e-9, 500e-9], [0.1, 0.6])
+    for T in (Float32, Float64)
+        qe = curve([500e-9, 600e-9], [0.2, 0.8]; out_of_band=0.05, T)
+        for (nm, efficiency) in ((490, 0.05), (500, 0.2), (525, 0.35), (600, 0.8), (610, 0.05))
+            det = rolling_test_detector(GlobalResetExposure(); qe, T)
+            image = detector_test_intensity_map(zeros(T, 3, 1);
+                spectral=MonochromaticChannel(nm / 1e9))
+            exposure = prepare_rolling_exposure(prepare_detector_acquisition(det, image))
+            frame = capture!(exposure) do values, t
+                fill!(values, 8)
+            end
+            # Eight photons/s for 1/4 s in the first pair and 3/8 s in row 3.
+            @test vec(frame) ≈ efficiency .* [2, 2, 3] rtol=16eps(T)
+        end
+    end
+end
+
 @testset "Response precedes row selection and output windowing" begin
     det = rolling_test_detector(; qe=0.5, psf_sampling=2, binning=2,
         readout_window=Detectors.FrameWindow(2:5, 1:2))

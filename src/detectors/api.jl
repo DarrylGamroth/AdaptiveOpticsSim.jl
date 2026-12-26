@@ -53,6 +53,7 @@ public MKIDArrayExportMetadata
 public detector_ramp_acquisition
 public DetectorAcquisitionPlan, PreparedDetectorAcquisition
 public PreparedRollingExposure
+public SampledQuantumEfficiency
 public PixelMTFPlan, PreparedPixelMTF
 public acquisition_detector, acquisition_input
 public acquisition_plan, acquisition_state

@@ -150,8 +150,8 @@ function validate_quantum_efficiency_model(model::SampledQuantumEfficiency)
     zero(model.out_of_band) <= model.out_of_band <= one(model.out_of_band) ||
         throw(InvalidConfiguration("SampledQuantumEfficiency out_of_band must lie in [0, 1]"))
     @inbounds for i in eachindex(model.wavelengths)
-        model.wavelengths[i] > zero(model.wavelengths[i]) ||
-            throw(InvalidConfiguration("SampledQuantumEfficiency wavelengths must be > 0"))
+        isfinite(model.wavelengths[i]) && model.wavelengths[i] > zero(model.wavelengths[i]) ||
+            throw(InvalidConfiguration("SampledQuantumEfficiency wavelengths must be finite and > 0"))
         zero(model.values[i]) <= model.values[i] <= one(model.values[i]) ||
             throw(InvalidConfiguration("SampledQuantumEfficiency values must lie in [0, 1]"))
         if i > firstindex(model.wavelengths)
