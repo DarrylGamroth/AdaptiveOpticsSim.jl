@@ -129,7 +129,9 @@ function audit_cases(measure, folder, tag, forecasts, modes)
         accepted, passed=accepted && iszero(bytes) && reduction >= 0.50))
 end
 
-function gate_d(args)
+direct_case(f, folder) = f(folder)
+
+function gate_d(args; run_case=direct_case)
     backend, folder, trials = args
     n = parse(Int, trials)
     n >= 20 || throw(ArgumentError("need 20 samples for nearest-rank p95"))
@@ -140,14 +142,18 @@ function gate_d(args)
         tag = (; topology=:feedback, grid, path, period=PERIOD)
         regions = optical_regions(data, grid, path)
         modes = map(o -> o.name, only(regions).options)
-        forecasts = forecast_cases(folder, tag, regions, modes)
         calibration = M.calibrate(Timing(), grid)
-        audit_cases(folder, tag, forecasts, modes) do destination, choices
-            gate_samples(destination, grid, path, choices, PERIOD, calibration, true, n)
+        run_case(folder) do output
+            forecasts = forecast_cases(output, tag, regions, modes)
+            audit_cases(output, tag, forecasts, modes) do destination, choices
+                gate_samples(destination, grid, path, choices, PERIOD, calibration, true, n)
+            end
         end
     end
     for topology in (:cameras, :sensors), grid in (64, 128)
-        qualify_readers(folder, data, topology, grid, n)
+        run_case(folder) do output
+            qualify_readers(output, data, topology, grid, n)
+        end
     end
 end
 
