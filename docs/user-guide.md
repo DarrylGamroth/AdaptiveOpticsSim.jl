@@ -582,8 +582,9 @@ field = ElectricField(metadata, pupil)
 camera = FraunhoferPropagation(field)
 image = IntensityMap(field, camera)
 shutter = RollingShutter(0.001; row_group_size=4)
+qe = Detectors.SampledQuantumEfficiency([600e-9, 700e-9], [0.9, 0.7])
 detector = Detector(; sensor=CMOSSensor(timing_model=shutter),
-    exposure_duration=0.004, qe=0.8, noise=NoiseNone(),
+    exposure_duration=0.004, qe, noise=NoiseNone(),
     response_model=NullFrameResponse())
 acquisition = prepare_detector_acquisition(detector, image)
 exposure = prepare_rolling_exposure(acquisition; samples_per_interval=2)
@@ -596,6 +597,11 @@ frame = capture!(exposure) do rate, offset_s
     propagate!(rate, field, camera)
 end
 ~~~
+
+The illustrative efficiency curve gives 0.8 at 650 nm by linear
+interpolation. Supply wavelengths in metres. Beyond the sampled range
+the efficiency defaults to zero. For light already integrated over a
+band, supply a scalar efficiency weighted for that spectrum instead.
 
 Group zero exposes over [0, 4) ms, group one over [1, 5) ms and the last
 over [7, 11) ms. With `exposure_mode=GlobalResetExposure()` all groups open

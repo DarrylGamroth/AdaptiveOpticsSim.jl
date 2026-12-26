@@ -225,7 +225,7 @@ const REVIEWED_SUPPORTED_API = (
             :ConditionalGammaAvalancheMultiplication, :ConditionalGammaMultiplication,
             :DetectorAcquisitionPlan, :FrameWindow, :HgCdTeReadout, :MKIDArrayExportMetadata,
             :PixelMTFPlan, :PreparedDetectorAcquisition, :PreparedPixelMTF,
-            :PreparedRollingExposure, :StaticCMOSOutputPattern,
+            :PreparedRollingExposure, :SampledQuantumEfficiency, :StaticCMOSOutputPattern,
             :acquisition_detector, :acquisition_input,
             :acquisition_plan, :acquisition_products,
             :acquisition_state, :acquisition_workspace,
