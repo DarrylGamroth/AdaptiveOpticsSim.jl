@@ -1,0 +1,3 @@
+attempt,strategy,reason,median_ns,p95_ns,lower_ns,upper_ns,peak,prepare_ns
+1,whole,control,5.061128e6,5.138194e6,0.0,0.0,595905072,60896651
+1,endpoints,qualified,3.6717295e6,3.688872e6,1.6783923400000012e8,2.77093819e8,1397778724,1593893651

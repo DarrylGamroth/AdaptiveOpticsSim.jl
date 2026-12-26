@@ -1,0 +1,3 @@
+name,strategy,setup_s,setup_bytes,compile_s,reset
+revolt-copper,whole,0.060896651,171864,0.058826621,true
+revolt-copper,endpoints,1.593893651,450609640,0.939206321,false

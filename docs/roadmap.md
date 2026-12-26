@@ -112,13 +112,16 @@ diagnostics and the ITERAS cost model to guide placement experiments.
    [CPU and device acceptance separately](../MULTIRATE_SIMULATION_DESIGN.md#definition-of-done).
    Keep the local synchronous AMDGPU evidence separate from CUDA on rtc.
 3. **Evaluate placement before automating it.** Gate C qualified
-   explicit placements on one two-rate CUDA fixture. The [phase 6.5
+   explicit placements on one two-rate CUDA fixture. The [phase 6.6
    planner](../examples/integrations/multirate/README.md#placement-holdouts)
-   reports whole-region choices for new resolutions, camera branches
-   and shared-pupil wavefront sensors. Require held-out prediction,
+   uses short optical probes and complete controls on the requested
+   grid. It reports whole-region choices for the feedback loop, camera
+   branches and shared-pupil wavefront sensors. Require held-out prediction,
    memory, order, state, latency and trial-count targets together
-   before automating any choice. [Gate D remains open](../MULTIRATE_SIMULATION_DESIGN.md#cuda-gate-d-verdict).
-   Check shape-specific costs before interpolating across grids.
+   before automating any choice. [Gate D remains open](../MULTIRATE_SIMULATION_DESIGN.md#phase-66-cuda-gate-d-verdict).
+   The warm CUDA repeat passed all 18 cases. Five first-pass cases
+   missed the median error limit. Test control stability and the cost
+   of calibration across fresh processes before expanding placement.
    Keep transport, distributed workers and changes to the version 1
    file format separate decisions.
 
