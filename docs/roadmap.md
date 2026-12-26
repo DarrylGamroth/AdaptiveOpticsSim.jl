@@ -111,12 +111,16 @@ diagnostics and the ITERAS cost model to guide placement experiments.
    Pair bounded timing with actual multi-rate activation counts. Track
    [CPU and device acceptance separately](../MULTIRATE_SIMULATION_DESIGN.md#definition-of-done).
    Keep the local synchronous AMDGPU evidence separate from CUDA on rtc.
-3. **Evaluate placement before automating it.** Phase 6 should compare
-   explicit placements against a measured single-device baseline.
-   Account for memory, synchronization, transfers, command deadlines
-   in model time and one writer per state. Start with a report only.
-   Qualify CUDA separately on rtc. Keep transport, distributed workers
-   and changes to the version 1 file format separate decisions.
+3. **Evaluate placement before automating it.** Gate C qualified
+   explicit placements on one two-rate CUDA fixture. The [phase 6.5
+   planner](../examples/integrations/multirate/README.md#placement-holdouts)
+   reports whole-region choices for new resolutions, camera branches
+   and shared-pupil wavefront sensors. Require held-out prediction,
+   memory, order, state, latency and trial-count targets together
+   before automating any choice. [Gate D remains open](../MULTIRATE_SIMULATION_DESIGN.md#cuda-gate-d-verdict).
+   Check shape-specific costs before interpolating across grids.
+   Keep transport, distributed workers and changes to the version 1
+   file format separate decisions.
 
 If an instrument needs replay starting partway through a trajectory,
 first specify which recorded inputs, delayed values and scientific state

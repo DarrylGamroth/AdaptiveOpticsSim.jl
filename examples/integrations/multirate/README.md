@@ -1198,6 +1198,86 @@ done
 See the [phase 6.4 measurements and gate review](../../../MULTIRATE_SIMULATION_DESIGN.md#phase-64-cuda-startup-and-heterogeneous-placement)
 for the platform, rejected layouts and the scope of reuse.
 
+### Compare against phase 6.4
+
+Use the [two-tree instructions](#compare-against-phase-63) with baseline
+`dd58ff85` and the phase 6.5 application. Keep each tree's driver. Use
+a separate cache for each revision and fixed compiler configuration.
+Build both application caches first. Run the following instead of the
+old measurement loop. Repeat the two-search retuning block in each
+tree with separate output and cache directories.
+
+```bash
+for scenario in fresh-classic fresh-copper hit-copper hit-classic; do
+    measure_revolt "$base" phase64 "$scenario"
+done
+for scenario in fresh-copper fresh-classic hit-classic hit-copper; do
+    measure_revolt "$PWD" phase65 "$scenario"
+done
+REVOLT_EXPECTED_LOOPS=1 measure_revolt "$PWD" phase65 short-copper
+REVOLT_EXPECTED_LOOPS=1 measure_revolt "$PWD" unprimed short-classic
+```
+
+A hit rechecks the pinned inputs, device, source and stored data, then
+prepares and verifies a new owner. To resample a profile in its saved
+order, set `REVOLT_REFRESH_PROFILE=1` on a long campaign. The first
+attempt searches and the second tests reuse. To amortize setup across
+additional groups in one task, keep the verified `DeviceSession` alive
+and call `replay_campaign!` with the same history check. Each submitted
+loop must reset, replay and verify all 200 frames. Close on exit. The
+driver logs group timing as individual resets in `runs.csv`.
+
+For the host image use the same trusted trace, tool project and image
+command as above. A second identical build validates the local record
+and image bytes. Use a new output path if they change. Keep the pinned
+fixtures, environment stack and installed dependencies immutable. Only
+AOS and the application may be local path dependencies. Rebuild after
+any change outside those source trees, including inherited preferences.
+Record a second trace with `-J"$results/revolt.so"` and a new destination.
+For the fixed-policy startup experiment, deliberately keep the original
+decision directory when changing the image or optimization level.
+
+```bash
+for name in classic copper; do
+    measure_revolt "$PWD" phase65 "image-$name" -J"$results/revolt.so"
+done
+for name in copper classic; do
+    measure_revolt "$PWD" phase65 "light-$name" -J"$results/revolt.so" -O1
+done
+```
+
+### Placement holdouts
+
+[The offline planner](placement/Placement.jl) consumes ordered, prepared
+regions and reports their assignments, resource requirements and admission
+reasons. It has no execution hooks. Keep the phase 6.4 sample files in
+the checkout for the backend being tested. Use one process per accelerator
+with a fresh destination. Use the local machine's CPU affinity for AMDGPU.
+
+```bash
+julia --startup-file=no "$p/placement/runtests.jl"
+"${jl[@]}" --project="$p/cuda" "$p/placement/gate_d.jl" cuda "$results/gate" 40
+"${jl[@]}" --heap-size-hint=1G --project="$p/amdgpu" "$p/placement/gate_d.jl" amdgpu "$results/portability" 20
+```
+
+On a shared single-GPU CUDA host, substitute
+[`placement/idle_cuda.jl`](placement/idle_cuda.jl) for `placement/gate_d.jl`.
+Start with an idle device. The helper requires `sh` and `nvidia-smi`.
+It samples other compute PIDs once per second in a separate process,
+discards an entire physical case if it observed another context, then
+repeats that case. It cannot exclude shorter jobs or CPU contention.
+It does not reserve the GPU or stop other processes.
+
+Inspect `forecasts.csv` for the frozen choices. The `shortlist/` pass
+uses the union of the choices and the control across both cut limits.
+The separate exhaustive pass supplies the oracle. Inspect `checks.csv`
+for regret, reversals, confirmation and prediction errors. Each physical
+case in `coverage.csv` must pass for gate D. A successful script exit
+only establishes completion of the correctness checks. Wall times of
+the two passes include compilation, reset, event comparisons and I/O.
+The count of distinct full placements measures pruning independently
+of those costs. AMDGPU results only cover portability.
+
 ### Capture a warmed HIP trace
 
 Use the same ROCm installation as AMDGPU. With the artifact runtime and

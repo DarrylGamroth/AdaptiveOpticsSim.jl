@@ -1,0 +1,15 @@
+source,component,entries,sum_ms,longest_ms,recompiled_ms
+trace,atmosphere,46,3985.2,2258.8,0
+trace,cuda,157,3523.6,387.8,57.5
+trace,driver,5,2270.8,2013.1,0
+trace,graph,138,11521.5,2060.7,0
+trace,other,833,9100.7,519.4,127.6
+trace,replay,5,170.7,58.8,0
+trace,wfs,42,3853.2,2639.0,0
+residual,atmosphere,39,1560.8,377.7,0
+residual,cuda,155,2896.5,243.4,1.9
+residual,driver,5,1571.8,1354.8,0
+residual,graph,82,11381.8,1902.1,0
+residual,other,145,2949.1,584.1,1844.1
+residual,replay,4,174.6,60.9,0
+residual,wfs,35,3972.1,2677.3,10.4
