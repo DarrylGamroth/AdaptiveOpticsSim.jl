@@ -123,11 +123,10 @@ function probe_region(folder, tag, opd, staging, spec, name, n)
     return P.Region(; id=name, options, reads=(:feedback,), writes=(name,))
 end
 
-function reader_regions(folder, tag, calibration, data, timing, n)
+function reader_regions(folder, tag, calibration, timing, n)
     begin_pool!()
-    control = gate_owner(:device, timing, tag.grid, :native, 17, calibration)
-    trajectory!(control)
-    opd = graph_output(control.owner.plant.composition, Val(:opd))
+    control = control_samples(folder, tag, timing, calibration)
+    opd = graph_output(control.sim.owner.plant.composition, Val(:opd))
     staging = zeros(Float32, size(opd))
     costs = sample_probe!(folder, tag, :opd, :host, n) do
         for _ in 1:REFRESHES
@@ -136,7 +135,9 @@ function reader_regions(folder, tag, calibration, data, timing, n)
     end
     product = P.Product(; bytes=sizeof(staging), count=REFRESHES,
         median_ns=costs.median_ns / REFRESHES, p95_ns=costs.p95_ns / REFRESHES)
-    base = first(only(optical_regions(data, tag.grid, :native)).options)
+    stats = quantiles(control.samples)
+    base = P.Option(; name=:device, target=:device, stats.median_ns, stats.p95_ns,
+        device_bytes=control.peak, host_bytes=FEEDBACK_RESERVE)
     driver = P.Region(; id=:feedback, pinned=:device, product, options=(base,),
         writes=(:atmosphere, :mirror, :controller, :wfs, :science))
     a, b = reader_specs(tag.topology)
@@ -226,19 +227,21 @@ function reader_audit(folder, tag, timing, calibration, modes, targets, n)
     return Dict(mode => quantiles(view(samples, :, j)) for (j, mode) in enumerate(modes))
 end
 
-function qualify_readers(folder, data, topology, grid, n)
+function qualify_readers(folder, topology, grid, n)
     tag = (; topology, grid, path=:native, period=PERIOD)
-    timing = Timing(; source=PeriodicSchedule(; period_ns=PERIOD),
-        science=PeriodicSchedule(; period_ns=grid == 64 ? 5_000_000 : 10_000_000))
+    timing = gate_timing(grid, tag.period)
     calibration = M.calibrate(timing, grid)
-    regions = reader_regions(folder, tag, calibration, data, timing, n)
     modes = (:device, :host_fast, :host_slow, :host_both)
     targets = ((:device, :device), (:host, :device), (:device, :host), (:host, :host))
-    forecasts = forecast_cases(folder, tag, regions, modes)
+    setup = @timed begin
+        regions = reader_regions(folder, tag, calibration, timing, n)
+        forecast_cases(folder, tag, regions, modes)
+    end
+    forecasts = setup.value
     for (mode, placement) in zip(modes, targets)
         @assert Base.tail(first(forecasts).predicted[mode].choices) == placement
     end
-    audit_cases(folder, tag, forecasts, modes) do destination, choices
+    audit_cases(folder, tag, forecasts, modes, setup.time) do destination, choices
         bindings = map(m -> targets[findfirst(==(m), modes)], choices)
         reader_audit(destination, tag, timing, calibration, choices, bindings, n)
     end

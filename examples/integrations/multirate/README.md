@@ -1246,17 +1246,55 @@ for name in copper classic; do
 done
 ```
 
+### Compare against phase 6.5
+
+Follow the [two-tree setup](#compare-against-phase-63) with
+`e82f510c` as the baseline and the phase 6.6 checkout as candidate.
+Use the same pinned instrument checkout, package mode, hardware, thread
+settings, pinned reference digests and 192 MiB verifier limit. Prime
+each tree's application immediately before its runs. Use the default
+Julia optimization and package cache. Use a new results directory and
+start both decision caches empty. Check for other CUDA jobs before and
+during each process.
+
+```bash
+export REVOLT_EXPECTED_LOOPS=1000
+for scenario in fresh-classic fresh-copper hit-copper hit-classic; do
+    measure_revolt "$base" phase65 "$scenario"
+done
+for scenario in fresh-copper fresh-classic hit-classic hit-copper; do
+    measure_revolt "$PWD" phase66 "$scenario"
+done
+for name in classic copper; do
+    REVOLT_EXPECTED_LOOPS=1 measure_revolt "$PWD" phase65 "upgrade-$name"
+done
+```
+
+The last two runs use the candidate application with the original
+baseline decision directory. Both should hit the paid profile if
+the pinned files, exact dependencies and device settings still match.
+Compare each complete history with the pinned reference. Use
+`sessions.csv` for startup and search time, `runs.csv` for preparation,
+execution and verification, and `frames.csv` for frame quantiles.
+The second lookup in each process builds a fresh owner. The three
+resets after each selection reuse that owner.
+
 ### Placement holdouts
 
 [The offline planner](placement/Placement.jl) consumes ordered, prepared
 regions and reports their assignments, resource requirements and admission
-reasons. It has no execution hooks. Keep the phase 6.4 sample files in
-the checkout for the backend being tested. Use one process per accelerator
-with a fresh destination. Use the local machine's CPU affinity for AMDGPU.
+reasons. It has no execution hooks. Phase 6.6 measures the control
+and short optical prefixes on the requested grid, path and cadence.
+The 18 cases cover seven grids on each of two science paths, plus
+two camera and two wavefront-sensor configurations. Each case tests
+an exact-fit and a one-byte-short transfer budget.
+Use new destination directories. An optional fourth argument repeats
+the matrix with new owners in the same process. Use the local machine's
+CPU affinity for AMDGPU.
 
 ```bash
 julia --startup-file=no "$p/placement/runtests.jl"
-"${jl[@]}" --project="$p/cuda" "$p/placement/gate_d.jl" cuda "$results/gate" 40
+"${jl[@]}" --project="$p/cuda" "$p/placement/gate_d.jl" cuda "$results/gate" 40 "$results/repeat"
 "${jl[@]}" --heap-size-hint=1G --project="$p/amdgpu" "$p/placement/gate_d.jl" amdgpu "$results/portability" 20
 ```
 
@@ -1268,6 +1306,17 @@ discards an entire physical case if it observed another context, then
 repeats that case. It cannot exclude shorter jobs or CPU contention.
 It does not reserve the GPU or stop other processes.
 
+Inspect `calibration.csv` for seed-17 complete controls and prefix
+timings. Trial zero warms each owner. Nine alternating prefix blocks
+use one control per trial, with a paired difference per challenger.
+The 20 complete controls follow those blocks. Additional reader
+cases use complete controls and isolated probes. The
+`calibration_s` column in `coverage.csv` includes the probes, resets,
+their checks, compilation within that interval and reporting.
+`saved_s` is the observed oracle duration minus calibration and
+shortlist durations. First-use costs differ between the two passes.
+Compare the repeated matrix separately.
+
 Inspect `forecasts.csv` for the frozen choices. The `shortlist/` pass
 uses the union of the choices and the control across both cut limits.
 The separate exhaustive pass supplies the oracle. Inspect `checks.csv`
@@ -1277,6 +1326,19 @@ only establishes completion of the correctness checks. Wall times of
 the two passes include compilation, reset, event comparisons and I/O.
 The count of distinct full placements measures pruning independently
 of those costs. AMDGPU results only cover portability.
+
+To recompute the paired errors on exactly the same held-out runs,
+use the archived 6.4 training samples for the old 6.5 estimator. The
+new planner runs independently of that archive. The following
+offline check reconstructs the forecasts and counts each physical
+placement once across the two budgets.
+
+```bash
+for run in gate repeat; do
+    python3 benchmarks/compare_shape_calibration.py cuda "$results/$run" > "$results/$run/comparison.csv"
+done
+python3 benchmarks/compare_shape_calibration.py amdgpu "$results/portability" > "$results/portability/comparison.csv"
+```
 
 ### Capture a warmed HIP trace
 

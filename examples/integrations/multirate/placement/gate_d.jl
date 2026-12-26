@@ -1,5 +1,4 @@
-# Report-only holdout. Forecast from frozen phase 6.4 records and isolated
-# probes before measuring any combined topology. Never execute from the report.
+# Report-only holdouts. Freeze the shortlist on seed 17 before observing seed 29.
 include("../placement_gate.jl")
 include("Placement.jl")
 import .Placement as P
@@ -11,60 +10,13 @@ const FEEDBACK_RESERVE = first(ARGS) == "amdgpu" ? 15 * 512 * 1024^2 : 4 * 1024^
 const READER_RESERVE = 224 * 1024^2
 const PERIOD = 200_000
 const REFRESHES = refresh_count(PERIOD)
-const TRAINING = normpath(joinpath(@__DIR__, "../../../../benchmarks/results/platform",
-    "2026-12-25-cuda-placement"))
-
-function training_samples(backend)
-    sets = backend == "cuda" ? ("gate", "repeat") : ("amdgpu",)
-    data = Dict{Tuple{Int,Symbol,Int,Symbol},Vector{Tuple{Int,Int}}}()
-    for run in sets
-        for line in Iterators.drop(eachline(joinpath(TRAINING, run, "samples.csv")), 1)
-            row = split(line, ',')
-            length(row) == 13 || error("unexpected sample schema")
-            row[5] == "17" && row[7] != "0" || continue
-            period = parse(Int, row[3])
-            @assert period in (125_000, 250_000)
-            key = (parse(Int, row[1]), Symbol(row[2]), period, Symbol(row[6]))
-            push!(get!(data, key, Tuple{Int,Int}[]), (parse(Int, row[9]), parse(Int, row[12])))
-        end
-    end
-    return Dict(key => begin
-        length(values) >= 20 || error("insufficient training history")
-        (; quantiles(first.(values))..., peak=maximum(last, values))
-    end for (key, values) in data)
-end
-
-function predict_region(data, grid, path, mode)
-    64 <= grid <= 128 || throw(ArgumentError("outside the measured grid range"))
-    function at(size)
-        sample(t) = (; data[size, path, t, mode]..., count=refresh_count(t))
-        return predict_placement(sample(250_000), sample(125_000), REFRESHES)
-    end
-    grid == 64 && return at(64)
-    grid == 128 && return at(128)
-    return predict_placement((; at(64)..., count=64^2), (; at(128)..., count=128^2), grid^2)
-end
-
-function optical_regions(data, grid, path)
-    bytes = grid^2 * sizeof(Float32)
-    options = map(Tuple(placement_modes(path, grid, bytes))) do mode
-        estimate = predict_region(data, grid, path, mode)
-        host = mode in (:host_science, :host_overlap)
-        # These costs cover the entire measured region, including joins,
-        # copies, and callbacks to the host controller.
-        P.Option(; name=mode, target=:device, estimate.median_ns, estimate.p95_ns,
-            device_bytes=estimate.peak, host_bytes=FEEDBACK_RESERVE,
-            internal_bytes=host ? bytes : 0, transfers=host ? REFRESHES : 0)
-    end
-    return (P.Region(; id=:feedback, pinned=:device,
-        writes=(:atmosphere, :mirror, :controller, :wfs, :science), options),)
-end
+include("calibration.jl")
 
 function forecast_cases(folder, tag, regions, modes)
     bytes = tag.grid^2 * sizeof(Float32)
     return map((bytes - 1, bytes)) do budget
         limits = P.Budget(; device_bytes=POOL_LIMIT, host_bytes=HOST_LIMIT,
-            cut_bytes=budget, total_bytes=bytes * REFRESHES)
+            cut_bytes=budget, total_bytes=bytes * refresh_count(tag.period))
         report = P.forecast(regions, limits)
         @assert length(modes) == length(report.rows)
         allowed = Symbol[]
@@ -85,9 +37,8 @@ struct ClockOnly end
 M.Simulations.execute_event!(::ClockOnly, event) = nothing
 clock_bytes(sim) = @allocated run_until!(sim, STOP)
 
-function scheduler_check(grid)
-    timing = Timing(; source=PeriodicSchedule(; period_ns=PERIOD),
-        science=PeriodicSchedule(; period_ns=grid == 64 ? 5_000_000 : 10_000_000))
+function scheduler_check(tag)
+    timing = gate_timing(tag.grid, tag.period)
     clock() = M.Simulations.prepare_simulation(ClockOnly(), M.operations(timing);
         horizon=STOP, limits=M.schedule_limits(M.Limits()))
     clock_bytes(clock())
@@ -96,9 +47,9 @@ end
 
 # Deduplicate across the two cut limits. Freeze and measure this set first.
 # Run the full oracle separately even when every prediction was rejected.
-function audit_cases(measure, folder, tag, forecasts, modes)
+function audit_cases(measure, folder, tag, forecasts, modes, calibration_s)
     picked = filter(m -> m === :device || any(f -> f.selected === m, forecasts), modes)
-    bytes = scheduler_check(tag.grid)
+    bytes = scheduler_check(tag)
     short = @timed measure(mkpath(joinpath(folder, "shortlist")), picked)
     full = @timed measure(folder, modes)
     observed = full.value
@@ -125,34 +76,44 @@ function audit_cases(measure, folder, tag, forecasts, modes)
     eligible = count(m -> any(f -> m in f.allowed, forecasts), modes)
     reduction = 1 - length(picked) / eligible
     record!(joinpath(folder, "coverage.csv"), (; tag..., clock_bytes=bytes,
-        retained=length(picked), eligible, reduction, shortlist_s=short.time, oracle_s=full.time,
+        retained=length(picked), eligible, reduction, calibration_s, shortlist_s=short.time,
+        oracle_s=full.time, saved_s=full.time - short.time - calibration_s,
         accepted, passed=accepted && iszero(bytes) && reduction >= 0.50))
 end
 
 direct_case(f, folder) = f(folder)
 
+function qualify_feedback(folder, tag, n)
+    timing = gate_timing(tag.grid, tag.period)
+    calibration = M.calibrate(timing, tag.grid)
+    modes = Tuple(placement_modes(tag.path, tag.grid, tag.grid^2 * sizeof(Float32)))
+    setup = @timed begin
+        regions = optical_regions(folder, tag, timing, calibration, modes)
+        forecast_cases(folder, tag, regions, modes)
+    end
+    audit_cases(folder, tag, setup.value, modes, setup.time) do destination, choices
+        gate_samples(destination, tag.grid, tag.path, choices, tag.period, calibration, true, n)
+    end
+end
+
 function gate_d(args; run_case=direct_case)
-    backend, folder, trials = args
-    n = parse(Int, trials)
+    length(args) in (3, 4) || error("expected backend, output, trials and optional repeat output")
+    n = parse(Int, args[3])
     n >= 20 || throw(ArgumentError("need 20 samples for nearest-rank p95"))
-    ispath(folder) && error("use a new destination")
-    mkpath(folder)
-    data = training_samples(backend)
-    for grid in (64, 96, 128), path in (:native, :proper)
-        tag = (; topology=:feedback, grid, path, period=PERIOD)
-        regions = optical_regions(data, grid, path)
-        modes = map(o -> o.name, only(regions).options)
-        calibration = M.calibrate(Timing(), grid)
-        run_case(folder) do output
-            forecasts = forecast_cases(output, tag, regions, modes)
-            audit_cases(output, tag, forecasts, modes) do destination, choices
-                gate_samples(destination, grid, path, choices, PERIOD, calibration, true, n)
+    for folder in args[2:2:end]
+        ispath(folder) && error("use a new destination")
+        mkpath(folder)
+        cases = ((64, PERIOD), (96, PERIOD), (128, PERIOD), (80, 175_000),
+            (112, 175_000), (72, 180_000), (120, 180_000))
+        for (grid, period) in cases, path in (:native, :proper)
+            run_case(folder) do output
+                qualify_feedback(output, (; topology=:feedback, grid, path, period), n)
             end
         end
-    end
-    for topology in (:cameras, :sensors), grid in (64, 128)
-        run_case(folder) do output
-            qualify_readers(output, data, topology, grid, n)
+        for topology in (:cameras, :sensors), grid in (64, 128)
+            run_case(folder) do output
+                qualify_readers(output, topology, grid, n)
+            end
         end
     end
 end
