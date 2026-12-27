@@ -103,6 +103,7 @@ public LiFTForwardPlan
 public LiFTForwardWorkspace
 public lift_forward_plan
 public lift_forward_workspace
+public wfs_optics_plan
 public wfs_optical_products
 public wfs_acquisition_plan
 public validate_wfs_target

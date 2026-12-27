@@ -1,0 +1,3 @@
+attempt,strategy,reason,median_ns,p95_ns,lower_ns,upper_ns,peak,prepare_ns
+1,whole,control,380645.5,388090.0,0.0,0.0,324790752,81567515
+1,overlap,prefix,422560.5,436131.0,0.0,0.0,963390964,1186042262

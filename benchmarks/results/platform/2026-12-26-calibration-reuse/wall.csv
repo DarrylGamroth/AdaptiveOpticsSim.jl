@@ -1,0 +1,11 @@
+job,phase,scenario,load_1min,start_unix_s,elapsed_s,other_cuda_processes
+base67,6.6,fresh-classic,2.17,1798314798.8900008,50.323,0
+base67,6.6,fresh-copper,2.11,1798314852.267335,58.391,0
+base67,6.6,hit-copper,1.88,1798314913.7092543,50.327,0
+base67,6.6,hit-classic,1.70,1798314967.0893312,48.312,0
+bench67,6.7,fresh-copper,2.00,1798315640.0469038,58.39,0
+bench67,6.7,fresh-classic,2.15,1798315701.4864151,50.318,0
+bench67,6.7,hit-classic,1.54,1798315754.8560202,46.288,0
+bench67,6.7,hit-copper,1.21,1798315804.196738,48.302,0
+upgrade67,6.7,upgrade-classic,0.88,1798316468.5834312,46.308,0
+upgrade67,6.7,upgrade-copper,0.80,1798316517.9459262,50.325,0

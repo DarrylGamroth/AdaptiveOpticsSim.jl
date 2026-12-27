@@ -1,0 +1,3 @@
+name,strategy,setup_s,setup_bytes,compile_s,reset
+revolt-classic,whole,0.081567515,662680,0.079284373,true
+revolt-classic,overlap,1.186042262,533101184,0.814182592,false

@@ -281,7 +281,7 @@ const REVIEWED_SUPPORTED_API = (
             :ShackHartmannOpticsPlan, :WFSCountingAcquisitionPlan,
             :WFSDetectorAcquisitionPlan, :WFSMultipleDetectorAcquisitionPlan,
             :ZernikeOpticsPlan, :lift_forward_plan, :lift_forward_workspace,
-            :wfs_acquisition_plan, :wfs_optical_products,
+            :wfs_acquisition_plan, :wfs_optical_products, :wfs_optics_plan,
         ),
         public_extension =
         (

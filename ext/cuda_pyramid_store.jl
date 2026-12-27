@@ -87,16 +87,27 @@ function _pyramid_mask_store(stack, plan)
         "pyramid_store", spec.store, Cint[n], n * count)
 end
 
-function _pyramid_callback(plan, spec, data, source, name, kind, dims, count)
+function _pyramid_callback(plan, spec, data, source, name, kind, dims, count; pupil=nothing)
     fft = CUDA.cuFFT
     ir = _pyramid_callback_ir(spec.header * source, CUDA.capability(CUDA.device(data)))
     isnothing(ir) && return nothing
+    load_ir = if !isnothing(pupil)
+        header = replace(spec.header, "__device__" => "static __device__")
+        code = _pyramid_callback_ir(header * pupil.source, CUDA.capability(CUDA.device(data)))
+        isnothing(code) && return nothing
+        code
+    end
     info = Ref(reinterpret(Ptr{Cvoid}, pointer(data)))
     handle = Ref{fft.cufftHandle}()
     fft.cufftCreate(handle)
     retained = false
     try
         fft.cufftSetAutoAllocation(handle[], false)
+        if !isnothing(pupil)
+            load_info = Ref(reinterpret(Ptr{Cvoid}, pointer(pupil.data)))
+            fft.cufftXtSetJITCallback(handle[], "pupil_load", load_ir, length(load_ir),
+                spec.load, load_info)
+        end
         fft.cufftXtSetJITCallback(handle[], name, ir, length(ir), kind, info)
         work = Ref{Csize_t}()
         fft.cufftMakePlanMany(handle[], length(dims), dims, C_NULL, 1, 1, C_NULL,
@@ -133,6 +144,21 @@ function _enqueue_pyramid_callback!(stack, store, direction)
         fft.cufftXtExec(store.handle, stack, stack, direction)
     end
     return stack
+end
+
+# Match the native two-dimensional transform and synthesize only the
+# zero padding. Unsigned underflow rejects the low edges on both axes.
+function _compact_pupil_source(n, width)
+    offset = div(n - width, 2)
+    return """
+    __device__ Pair pupil_load(void *, unsigned long long index, void *info, void *) {
+        unsigned x = (unsigned)index % $n - $offset;
+        unsigned y = (unsigned)index / $n % $n - $offset;
+        if (x >= $width || y >= $width) return Pair{0, 0};
+        unsigned k = (unsigned)index / $(n * n);
+        return ((const Pair *)info)[x + $width * (y + $width * k)];
+    }
+    """
 end
 
 # The first axis only needs the active rows. Compute the tilt and centering

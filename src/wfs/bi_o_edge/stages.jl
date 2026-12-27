@@ -13,6 +13,13 @@ struct BiOEdgeOpticsPlan{P,O,S,L<:AbstractPreparedFourPupilLGS} <:
     source::S
     lgs_model::L
     propagation_revision::UInt
+
+    function BiOEdgeOpticsPlan(
+        ::_WFSOpticsToken, propagation::P, operating_modulation::O, source::S, lgs_model::L,
+        propagation_revision::UInt) where {P, O, S, L<:AbstractPreparedFourPupilLGS}
+        return new{P,O,S,L}(propagation, operating_modulation, source, lgs_model,
+            propagation_revision)
+    end
 end
 """Exact live owner for one prepared Bi-O-edge optics execution."""
 struct PreparedBiOEdgeOptics{P,F,W,I,O,R,B,D}
@@ -24,11 +31,24 @@ struct PreparedBiOEdgeOptics{P,F,W,I,O,R,B,D}
     workspace_binding::R
     backend::B
     device::D
+
+    function PreparedBiOEdgeOptics(
+        ::_WFSOpticsToken, plan::P, front_end::F, workspace::W, input::I, output::O,
+        workspace_binding::R, backend::B,
+        device::D) where {P<:BiOEdgeOpticsPlan, F, W, I, O, R, B, D}
+        return new{P,F,W,I,O,R,B,D}(plan, front_end, workspace, input, output,
+            workspace_binding, backend, device)
+    end
 end
 
 """Run-immutable contract for one fixed Bi-O-edge optics-product bundle."""
 struct BiOEdgeOpticsBundlePlan{P<:Tuple} <: AbstractWFSOpticsPlan
     plans::P
+
+    function BiOEdgeOpticsBundlePlan(
+        ::_WFSOpticsToken, plans::P) where {P<:Tuple}
+        return new{P}(plans)
+    end
 end
 
 """Exact live owner for one prepared Bi-O-edge optics-product bundle."""
@@ -37,10 +57,18 @@ struct PreparedBiOEdgeOpticsBundle{P,C<:Tuple,I,O}
     components::C
     input::I
     output::O
+
+    function PreparedBiOEdgeOpticsBundle(
+        ::_WFSOpticsToken, plan::P, components::C, input::I,
+        output::O) where {P<:BiOEdgeOpticsBundlePlan, C<:Tuple, I, O}
+        return new{P,C,I,O}(plan, components, input, output)
+    end
 end
 
+@inline wfs_optics_plan(prepared::PreparedBiOEdgeOptics) = prepared.plan
 @inline wfs_optical_products(prepared::PreparedBiOEdgeOptics) =
     prepared.output
+@inline wfs_optics_plan(prepared::PreparedBiOEdgeOpticsBundle) = prepared.plan
 @inline wfs_optical_products(prepared::PreparedBiOEdgeOpticsBundle) =
     prepared.output
 
@@ -151,10 +179,10 @@ function prepare_wfs_optics(front_end::BiOEdgeOpticalFrontEnd,
     propagation_plan = bi_o_edge_propagation_plan(propagation)
     workspace = bi_o_edge_propagation_workspace(propagation)
     _prepare_edge_blur!(workspace, lgs_model)
-    plan = BiOEdgeOpticsPlan(propagation_plan, front_end.modulation,
+    plan = BiOEdgeOpticsPlan(_WFSOpticsToken(), propagation_plan, front_end.modulation,
         front_end.source, lgs_model, workspace.revision)
-    return PreparedBiOEdgeOptics(plan, front_end, workspace, input, output,
-        _bi_o_edge_propagation_workspace_binding(workspace, plan),
+    return PreparedBiOEdgeOptics(_WFSOpticsToken(), plan, front_end, workspace,
+        input, output, _bi_o_edge_propagation_workspace_binding(workspace, plan),
         input.metadata.backend, input.metadata.device)
 end
 
@@ -182,9 +210,8 @@ function prepare_bi_o_edge_optical_bundle(front_end::BiOEdgeOpticalFrontEnd,
             bi_o_edge_front_end_with_source(front_end, component), input,
             output[index])
     end
-    return PreparedBiOEdgeOpticsBundle(
-        BiOEdgeOpticsBundlePlan(map(component -> component.plan, plans)),
-        plans, input, output)
+    plan = BiOEdgeOpticsBundlePlan(_WFSOpticsToken(), map(wfs_optics_plan, plans))
+    return PreparedBiOEdgeOpticsBundle(_WFSOpticsToken(), plan, plans, input, output)
 end
 
 function prepare_wfs_optics(front_end::BiOEdgeOpticalFrontEnd,
@@ -210,9 +237,8 @@ function prepare_bi_o_edge_optical_bundle(front_end::BiOEdgeOpticalFrontEnd,
             bi_o_edge_front_end_with_source(front_end, sources[index]),
             inputs[index], output[index])
     end
-    return PreparedBiOEdgeOpticsBundle(
-        BiOEdgeOpticsBundlePlan(map(component -> component.plan, plans)),
-        plans, inputs, output)
+    plan = BiOEdgeOpticsBundlePlan(_WFSOpticsToken(), map(wfs_optics_plan, plans))
+    return PreparedBiOEdgeOpticsBundle(_WFSOpticsToken(), plan, plans, inputs, output)
 end
 
 function prepare_bi_o_edge_optical_bundle(front_end, input, output, source)

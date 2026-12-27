@@ -125,19 +125,33 @@ end
 
     test_lift_convolution(Array, CPUBackend())
 
-    malformed_forward = PreparedLiFTForward(forward.plan, forward.workspace,
+    model = LiFTForwardModel(forward)
+    @test model.plan === lift_forward_plan(forward)
+    @test !applicable(LiFTForwardModel, forward.plan)
+    @test !applicable(typeof(model), forward.plan)
+    for (constructor, object) in ((WavefrontSensors.LiFTForwardPlan, forward.plan),
+            (PreparedLiFTForward, forward))
+        fields = ntuple(i -> getfield(object, i), fieldcount(typeof(object)))
+        @test !applicable(constructor, fields...)
+        @test !applicable(typeof(object), fields...)
+    end
+
+    # Inject broken bindings internally to exercise validation at use as well.
+    token = WavefrontSensors._LiFTPreparationToken()
+    malformed_forward = PreparedLiFTForward(token, forward.plan, forward.workspace,
         forward.output.values, forward.output, forward.backend, forward.device)
     malformed_snapshot = copy(forward.output.values)
+    @test_throws InvalidConfiguration LiFTForwardModel(malformed_forward)
     @test_throws InvalidConfiguration evaluate_lift_forward!(malformed_forward)
     @test forward.output.values == malformed_snapshot
-    plan_aliased_forward = PreparedLiFTForward(forward.plan, forward.workspace,
+    plan_aliased_forward = PreparedLiFTForward(token, forward.plan, forward.workspace,
         forward.plan.diversity_opd, forward.output, forward.backend,
         forward.device)
     @test_throws InvalidConfiguration evaluate_lift_forward!(plan_aliased_forward)
     workspace_output = IntensityMap(forward.output.metadata,
         forward.workspace.optical_rate_buffer)
     workspace_output_snapshot = copy(workspace_output.values)
-    malformed_workspace_output = PreparedLiFTForward(forward.plan,
+    malformed_workspace_output = PreparedLiFTForward(token, forward.plan,
         forward.workspace, forward.input, workspace_output, forward.backend,
         forward.device)
     @test_throws InvalidConfiguration evaluate_lift_forward!(
@@ -145,7 +159,7 @@ end
     @test workspace_output.values == workspace_output_snapshot
     malformed_workspace = replace_lift_optical_rate_workspace(
         forward.workspace, zeros(7, 8))
-    malformed_workspace_forward = PreparedLiFTForward(forward.plan,
+    malformed_workspace_forward = PreparedLiFTForward(token, forward.plan,
         malformed_workspace, forward.input, forward.output, forward.backend,
         forward.device)
     @test_throws DimensionMismatchError evaluate_lift_forward!(

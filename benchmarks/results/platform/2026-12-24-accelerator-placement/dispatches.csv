@@ -1,0 +1,5 @@
+backend,mode,kernels,kernel_streams,hip_queues,summed_kernel_ns,cross_stream_kernel_pair_ns,longest_pair_ns
+cuda,serial,1287,8,missing,10324209.0,0,0
+cuda,overlap,1287,8,missing,10232531.0,0,0
+amdgpu,serial,1529,8,1,31830955,0,0
+amdgpu,overlap,1529,8,1,30489170,0,0

@@ -1,0 +1,52 @@
+case,first_stream,first_kernel,second_stream,second_kernel,pairs,summed_ns
+event,58,gpu__pyramid_bin64_kernel_,59,gpu_intensity_kernel_,57,81793
+event,58,gpu__pyramid_bin64_kernel_,59,"void vector_fft<128u, EPT<8u>, 2u, 32u, (padding_t)70, (twiddle_t)0, (loadstore_modifier_t)2, (l",56,120223
+event,58,gpu__pyramid_bin64_kernel_,59,"void regular_fft<128u, EPT<16u>, 32u, 4u, (padding_t)6, (twiddle_t)0, (loadstore_modifier_t)2, (",50,207968
+event,59,gpu_fraunhofer_phase_copy_kernel_,58,gpu__pyramid_bin64_kernel_,39,18877
+event,58,gpu_pyramid_modulation_batch_intensity_kernel_,59,gpu_fraunhofer_phase_copy_kernel_,31,14783
+event,58,gpu__pyramid_bin64_kernel_,59,gpu_fraunhofer_phase_copy_kernel_,8,12416
+event,59,"void regular_fft<128u, EPT<16u>, 32u, 4u, (padding_t)6, (twiddle_t)0, (loadstore_modifier_t)2, (",58,gpu__pyramid_bin64_kernel_,6,26176
+event,59,gpu_fraunhofer_phase_copy_kernel_,58,gpu_pyramid_modulation_batch_intensity_kernel_,2,1088
+event,58,gpu_pyramid_modulation_batch_intensity_kernel_,59,"void regular_fft<128u, EPT<16u>, 32u, 4u, (padding_t)6, (twiddle_t)0, (loadstore_modifier_t)2, (",2,1184
+event,59,gpu_fraunhofer_phase_copy_kernel_,58,"void vector_fft<256u, EPT<16u>, 1u, 32u, (padding_t)70, (twiddle_t)0, (loadstore_modifier_t)2, (",1,672
+event,58,"void vector_fft<256u, EPT<16u>, 1u, 32u, (padding_t)70, (twiddle_t)0, (loadstore_modifier_t)2, (",59,"void regular_fft<128u, EPT<16u>, 32u, 4u, (padding_t)6, (twiddle_t)0, (loadstore_modifier_t)2, (",1,1888
+event,59,"void regular_fft<128u, EPT<16u>, 32u, 4u, (padding_t)6, (twiddle_t)0, (loadstore_modifier_t)2, (",58,gpu_pyramid_modulation_batch_intensity_kernel_,1,2528
+event,59,"void vector_fft<128u, EPT<8u>, 2u, 32u, (padding_t)70, (twiddle_t)0, (loadstore_modifier_t)2, (l",58,gpu__pyramid_bin64_kernel_,1,736
+event,58,"void regular_fft<256u, EPT<16u>, 8u, 9u, (padding_t)14, (twiddle_t)0, (loadstore_modifier_t)2, (",59,gpu_fraunhofer_phase_copy_kernel_,1,1536
+event,58,"void regular_fft<256u, EPT<16u>, 8u, 9u, (padding_t)14, (twiddle_t)0, (loadstore_modifier_t)2, (",59,"void regular_fft<128u, EPT<16u>, 32u, 4u, (padding_t)6, (twiddle_t)0, (loadstore_modifier_t)2, (",1,736
+event,59,"void regular_fft<128u, EPT<16u>, 32u, 4u, (padding_t)6, (twiddle_t)0, (loadstore_modifier_t)2, (",58,"void vector_fft<256u, EPT<16u>, 1u, 32u, (padding_t)70, (twiddle_t)0, (loadstore_modifier_t)2, (",1,2496
+event,58,"void vector_fft<256u, EPT<16u>, 1u, 32u, (padding_t)70, (twiddle_t)0, (loadstore_modifier_t)2, (",59,"void vector_fft<128u, EPT<8u>, 2u, 32u, (padding_t)70, (twiddle_t)0, (loadstore_modifier_t)2, (l",1,384
+event,59,"void vector_fft<128u, EPT<8u>, 2u, 32u, (padding_t)70, (twiddle_t)0, (loadstore_modifier_t)2, (l",58,gpu_pyramid_modulation_batch_intensity_kernel_,1,1280
+event,58,gpu_pyramid_modulation_batch_intensity_kernel_,59,gpu_intensity_kernel_,1,800
+event,58,"void vector_fft<256u, EPT<16u>, 1u, 32u, (padding_t)70, (twiddle_t)0, (loadstore_modifier_t)2, (",59,gpu_fraunhofer_phase_copy_kernel_,1,480
+revolt-classic-grouped,157,gpu_moving_layer_replay_kernel_,158,gpu__copy_packed_array_kernel_,17,23809
+revolt-classic-grouped,157,gpu_moving_layer_replay_kernel_,158,gpu__fill_grid_dm_command_kernel_,10,22113
+revolt-classic-grouped,157,gpu_moving_layer_replay_kernel_,158,gpu_dm_separable_left_kernel_,9,26624
+revolt-classic-grouped,157,gpu_moving_layer_replay_kernel_,158,gpu_dm_separable_right_pupil_kernel_,8,19360
+revolt-classic-grouped,158,gpu__copy_packed_array_kernel_,157,gpu_moving_layer_replay_kernel_,5,1695
+revolt-classic-grouped,158,gpu_dm_separable_right_pupil_kernel_,157,gpu_moving_layer_replay_kernel_,5,17216
+revolt-classic-grouped,158,gpu_dm_separable_left_kernel_,157,gpu_moving_layer_replay_kernel_,4,6495
+revolt-classic-grouped,158,gpu__fill_grid_dm_command_kernel_,157,gpu_moving_layer_replay_kernel_,2,3552
+revolt-classic-overlap,149,gpu_moving_layer_replay_kernel_,151,gpu__copy_packed_array_kernel_,24,42208
+revolt-classic-overlap,149,gpu_moving_layer_replay_kernel_,151,gpu__fill_grid_dm_command_kernel_,12,18305
+revolt-classic-overlap,149,gpu_moving_layer_replay_kernel_,151,gpu_dm_separable_left_kernel_,12,40095
+revolt-classic-overlap,149,gpu_moving_layer_replay_kernel_,151,gpu_dm_separable_right_pupil_kernel_,12,23841
+revolt-classic-overlap,151,gpu_dm_separable_right_pupil_kernel_,149,gpu_moving_layer_replay_kernel_,11,28289
+revolt-classic-overlap,151,gpu__copy_packed_array_kernel_,149,gpu_moving_layer_replay_kernel_,8,7393
+revolt-classic-overlap,151,gpu__fill_grid_dm_command_kernel_,149,gpu_moving_layer_replay_kernel_,4,2687
+revolt-classic-overlap,151,gpu_dm_separable_left_kernel_,149,gpu_moving_layer_replay_kernel_,4,3615
+revolt-copper-grouped,171,gpu_moving_layer_replay_kernel_,172,gpu__copy_packed_array_kernel_,20,31392
+revolt-copper-grouped,171,gpu_moving_layer_replay_kernel_,172,gpu__fill_grid_dm_command_kernel_,12,21472
+revolt-copper-grouped,171,gpu_moving_layer_replay_kernel_,172,gpu_dm_separable_left_kernel_,11,29823
+revolt-copper-grouped,171,gpu_moving_layer_replay_kernel_,172,gpu_dm_separable_right_pupil_kernel_,10,9824
+revolt-copper-grouped,172,gpu_dm_separable_right_pupil_kernel_,171,gpu_moving_layer_replay_kernel_,8,18463
+revolt-copper-grouped,172,gpu__copy_packed_array_kernel_,171,gpu_moving_layer_replay_kernel_,6,3840
+revolt-copper-grouped,172,gpu__fill_grid_dm_command_kernel_,171,gpu_moving_layer_replay_kernel_,3,1568
+revolt-copper-grouped,172,gpu_dm_separable_left_kernel_,171,gpu_moving_layer_replay_kernel_,3,2208
+revolt-copper-overlap,163,gpu_moving_layer_replay_kernel_,165,gpu__copy_packed_array_kernel_,22,45858
+revolt-copper-overlap,163,gpu_moving_layer_replay_kernel_,165,gpu__fill_grid_dm_command_kernel_,12,18239
+revolt-copper-overlap,163,gpu_moving_layer_replay_kernel_,165,gpu_dm_separable_left_kernel_,12,13439
+revolt-copper-overlap,165,gpu_dm_separable_left_kernel_,163,gpu_moving_layer_replay_kernel_,12,16768
+revolt-copper-overlap,163,gpu_moving_layer_replay_kernel_,165,gpu_dm_separable_right_pupil_kernel_,12,53152
+revolt-copper-overlap,165,gpu_dm_separable_right_pupil_kernel_,163,gpu_moving_layer_replay_kernel_,10,22912
+revolt-copper-overlap,165,gpu__fill_grid_dm_command_kernel_,163,gpu_moving_layer_replay_kernel_,1,1056

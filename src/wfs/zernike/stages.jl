@@ -9,6 +9,11 @@ photon-arrival-rate map.
 struct ZernikeOpticsPlan{P,S} <: AbstractWFSOpticsPlan
     propagation::P
     source::S
+
+    function ZernikeOpticsPlan(
+        ::_WFSOpticsToken, propagation::P, source::S) where {P, S}
+        return new{P,S}(propagation, source)
+    end
 end
 
 """Exact live owner for one prepared Zernike optics execution."""
@@ -22,8 +27,17 @@ struct PreparedZernikeOptics{P,F,W,I,O,S,R,B,D}
     workspace_binding::R
     backend::B
     device::D
+
+    function PreparedZernikeOptics(
+        ::_WFSOpticsToken, plan::P, front_end::F, workspace::W, input::I, output::O,
+        pupil_samples::S, workspace_binding::R, backend::B,
+        device::D) where {P<:ZernikeOpticsPlan, F, W, I, O, S, R, B, D}
+        return new{P,F,W,I,O,S,R,B,D}(plan, front_end, workspace, input, output,
+            pupil_samples, workspace_binding, backend, device)
+    end
 end
 
+@inline wfs_optics_plan(prepared::PreparedZernikeOptics) = prepared.plan
 @inline wfs_optical_products(prepared::PreparedZernikeOptics) =
     prepared.output
 
@@ -168,10 +182,10 @@ function prepare_wfs_optics(front_end::ZernikeOpticalFrontEnd,
     _require_zernike_optics_aliases(input, output, workspace)
     propagation = front_end.propagation
     propagation_plan = zernike_propagation_plan(propagation)
-    plan = ZernikeOpticsPlan(propagation_plan, front_end.source)
+    plan = ZernikeOpticsPlan(_WFSOpticsToken(), propagation_plan, front_end.source)
     samples = _prepare_zernike_pupil_samples(workspace.field, input, front_end.source)
-    return PreparedZernikeOptics(plan, front_end, workspace, input, output, samples,
-        _zernike_propagation_workspace_binding(workspace),
+    return PreparedZernikeOptics(_WFSOpticsToken(), plan, front_end, workspace,
+        input, output, samples, _zernike_propagation_workspace_binding(workspace),
         input.metadata.backend, input.metadata.device)
 end
 

@@ -1,0 +1,3 @@
+case,stream,kernels,kernel_ns,frequent_kernels
+aos,15,288,1821902,gpu_moving_layer_replay_kernel_ | gpu__copy_packed_array_kernel_ | gpu__advance_random_draw_kernel_ | gpu_advance_moving_screen_replay_kernel_
+copy,15,288,1817096,gpu_moving_layer_replay_kernel_ | gpu__copy_packed_array_kernel_ | gpu__advance_random_draw_kernel_ | gpu_advance_moving_screen_replay_kernel_

@@ -6,13 +6,22 @@
 Run-immutable physical and numerical contract for one pyramid detector-plane
 photon-arrival-rate map.
 """
-struct PyramidOpticsPlan{P,O,S,L<:AbstractPreparedFourPupilLGS} <:
+struct PyramidOpticsPlan{P,O,S,L<:AbstractPreparedFourPupilLGS,B} <:
         AbstractWFSOpticsPlan
     propagation::P
     operating_modulation::O
     source::S
     lgs_model::L
     propagation_revision::UInt
+    rate_binning::B
+
+    function PyramidOpticsPlan(
+        ::_WFSOpticsToken, propagation::P, operating_modulation::O, source::S, lgs_model::L,
+        propagation_revision::UInt,
+        rate_binning::B) where {P, O, S, L<:AbstractPreparedFourPupilLGS, B}
+        return new{P,O,S,L,B}(propagation, operating_modulation, source, lgs_model,
+            propagation_revision, rate_binning)
+    end
 end
 
 """Exact live owner for one prepared pyramid optics execution."""
@@ -26,11 +35,24 @@ struct PreparedPyramidOptics{P,F,W,I,O,R,B,D,C}
     backend::B
     device::D
     workers::C
+
+    function PreparedPyramidOptics(
+        ::_WFSOpticsToken, plan::P, front_end::F, workspace::W, input::I, output::O,
+        workspace_binding::R, backend::B, device::D,
+        workers::C) where {P<:PyramidOpticsPlan, F, W, I, O, R, B, D, C}
+        return new{P,F,W,I,O,R,B,D,C}(plan, front_end, workspace, input, output,
+            workspace_binding, backend, device, workers)
+    end
 end
 
 """Run-immutable contract for one fixed Pyramid optics-product bundle."""
 struct PyramidOpticsBundlePlan{P<:Tuple} <: AbstractWFSOpticsPlan
     plans::P
+
+    function PyramidOpticsBundlePlan(
+        ::_WFSOpticsToken, plans::P) where {P<:Tuple}
+        return new{P}(plans)
+    end
 end
 
 """Exact live owner for one prepared Pyramid optics-product bundle."""
@@ -39,10 +61,18 @@ struct PreparedPyramidOpticsBundle{P,C<:Tuple,I,O}
     components::C
     input::I
     output::O
+
+    function PreparedPyramidOpticsBundle(
+        ::_WFSOpticsToken, plan::P, components::C, input::I,
+        output::O) where {P<:PyramidOpticsBundlePlan, C<:Tuple, I, O}
+        return new{P,C,I,O}(plan, components, input, output)
+    end
 end
 
+@inline wfs_optics_plan(prepared::PreparedPyramidOptics) = prepared.plan
 @inline wfs_optical_products(prepared::PreparedPyramidOptics) =
     prepared.output
+@inline wfs_optics_plan(prepared::PreparedPyramidOpticsBundle) = prepared.plan
 @inline wfs_optical_products(prepared::PreparedPyramidOpticsBundle) =
     prepared.output
 
@@ -171,10 +201,11 @@ function prepare_wfs_optics(front_end::PyramidOpticalFrontEnd,
     propagation = front_end.propagation
     propagation_plan = pyramid_propagation_plan(propagation)
     workspace = pyramid_propagation_workspace(propagation)
-    plan = PyramidOpticsPlan(propagation_plan, front_end.modulation,
-        front_end.source, lgs_model, _pyramid_revision(workspace))
-    return PreparedPyramidOptics(plan, front_end, workspace, input, output,
-        _pyramid_propagation_workspace_binding(workspace),
+    binning = _pyramid_rate_binning(workspace.intensity, output.values)
+    plan = PyramidOpticsPlan(_WFSOpticsToken(), propagation_plan, front_end.modulation,
+        front_end.source, lgs_model, _pyramid_revision(workspace), binning)
+    return PreparedPyramidOptics(_WFSOpticsToken(), plan, front_end, workspace,
+        input, output, _pyramid_propagation_workspace_binding(workspace),
         input.metadata.backend, input.metadata.device,
         _prepare_pyramid_workers(front_end, input, workspace))
 end
@@ -203,9 +234,8 @@ function prepare_pyramid_optical_bundle(front_end::PyramidOpticalFrontEnd,
             pyramid_front_end_with_source(front_end, component), input,
             output[index])
     end
-    return PreparedPyramidOpticsBundle(
-        PyramidOpticsBundlePlan(map(component -> component.plan, plans)),
-        plans, input, output)
+    plan = PyramidOpticsBundlePlan(_WFSOpticsToken(), map(wfs_optics_plan, plans))
+    return PreparedPyramidOpticsBundle(_WFSOpticsToken(), plan, plans, input, output)
 end
 
 function prepare_wfs_optics(front_end::PyramidOpticalFrontEnd,
@@ -231,9 +261,8 @@ function prepare_pyramid_optical_bundle(front_end::PyramidOpticalFrontEnd,
             pyramid_front_end_with_source(front_end, sources[index]),
             inputs[index], output[index])
     end
-    return PreparedPyramidOpticsBundle(
-        PyramidOpticsBundlePlan(map(component -> component.plan, plans)),
-        plans, inputs, output)
+    plan = PyramidOpticsBundlePlan(_WFSOpticsToken(), map(wfs_optics_plan, plans))
+    return PreparedPyramidOpticsBundle(_WFSOpticsToken(), plan, plans, inputs, output)
 end
 
 function prepare_pyramid_optical_bundle(front_end, input, output, source)
@@ -302,7 +331,40 @@ function enqueue_wfs_optical_products!(
         plan.front_end,
         input.metadata.dimensions[1],
     )
-    return _enqueue_binned_rate!(output, native, factor)
+    return _enqueue_pyramid_rate!(plan.plan.rate_binning, output, native, factor)
+end
+
+_pyramid_rate_binning(native, out) = Val(:direct)
+_enqueue_pyramid_rate!(::Val{:direct}, output, native, factor) =
+    _enqueue_binned_rate!(output, native, factor)
+
+# Load one 64 × 64 intensity tile cooperatively. Only lane one folds the
+# tile, in the exact x-outer, y-inner order of bin2d_kernel!. A tree sum
+# would change the rates reaching the detector.
+@kernel function _pyramid_bin64_kernel!(out, input)
+    lane = @index(Local, Linear)
+    block = @index(Group, Linear)
+    tile = @localmem eltype(out) (4096,)
+    i = (block - 1) % size(out, 1)
+    j = (block - 1) ÷ size(out, 1)
+    @inbounds for k in (lane - 1):256:4095
+        tile[k + 1] = input[64i + k % 64 + 1, 64j + k ÷ 64 + 1]
+    end
+    @synchronize
+    if lane == 1
+        acc = zero(eltype(out))
+        @inbounds for x in 0:63, y in 0:63
+            acc += tile[64y + x + 1]
+        end
+        @inbounds out[block] = acc
+    end
+end
+
+function _enqueue_pyramid_rate!(::Val{:tile64}, output, native, factor)
+    out = output.values
+    style = execution_style(out)
+    _pyramid_bin64_kernel!(style.backend, 256)(out, native; ndrange=256 * length(out))
+    return output
 end
 
 function validate_wfs_optics_binding(output::IntensityMap,

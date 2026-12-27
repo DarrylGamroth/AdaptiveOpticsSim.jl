@@ -10,6 +10,13 @@ independent AOS physical forward scratch.
 struct LiFTForwardModel{T<:AbstractFloat,P<:LiFTForwardPlan{T}} <:
        PhaseRetrieval.AbstractLiFTForwardModel{T}
     plan::P
+
+    function LiFTForwardModel(forward::PreparedLiFTForward)
+        _require_lift_forward_owner(forward)
+        _require_lift_calibration_backend(forward.backend)
+        plan = forward.plan
+        return new{eltype(plan.pupil_amplitude),typeof(plan)}(plan)
+    end
 end
 
 struct LiFTForwardModelWorkspace{
@@ -29,14 +36,6 @@ function _require_lift_calibration_backend(::AbstractArrayBackend)
     throw(UnsupportedAlgorithm(
         "AdaptiveOpticsCalibration LiFT integration supports CPU, CUDA, and AMDGPU LiFT forward models",
     ))
-end
-
-function LiFTForwardModel(forward::PreparedLiFTForward)
-    _require_lift_forward_owner(forward)
-    _require_lift_calibration_backend(forward.backend)
-    plan = forward.plan
-    T = eltype(plan.pupil_amplitude)
-    return LiFTForwardModel{T,typeof(plan)}(plan)
 end
 
 @inline function _aoc_lift_domain(domain::LiFTPhotonRate)

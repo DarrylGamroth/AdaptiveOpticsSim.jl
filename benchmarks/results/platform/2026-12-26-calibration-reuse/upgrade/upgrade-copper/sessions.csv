@@ -1,0 +1,3 @@
+name,attempt,expected,status,requested,strategy,retry,lookup_ns,search_ns,total_ns,since_entry_s,digest
+revolt-copper,1,1,short,whole,whole,false,261811372,0,32349559398,40.05700612068176,b9fe34036e0ba9d5f5ba1941bb93e474425ec38981e07d88eb56ec5b855add1e
+revolt-copper,2,1,short,whole,whole,false,742220,0,1586849342,46.66016411781311,b9fe34036e0ba9d5f5ba1941bb93e474425ec38981e07d88eb56ec5b855add1e

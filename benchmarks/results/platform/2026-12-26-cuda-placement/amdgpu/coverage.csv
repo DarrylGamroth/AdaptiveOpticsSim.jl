@@ -1,0 +1,11 @@
+topology,grid,path,period,clock_bytes,retained,eligible,reduction,shortlist_s,oracle_s,accepted,passed
+feedback,64,native,200000,0,3,5,0.4,30.429861566,8.893025493,true,false
+feedback,64,proper,200000,0,2,4,0.5,11.935610256,5.67035968,false,false
+feedback,96,native,200000,0,3,5,0.4,12.707902813,13.903136334,false,false
+feedback,96,proper,200000,0,1,4,0.75,3.528662507,11.357911849,false,false
+feedback,128,native,200000,0,2,5,0.6,4.611593728,11.666881263,false,false
+feedback,128,proper,200000,0,1,4,0.75,2.369292411,8.718760906,true,true
+cameras,64,native,200000,0,2,4,0.5,6.039720747,10.460091505,false,false
+cameras,128,native,200000,0,1,4,0.75,4.523925846,13.583931866,false,false
+sensors,64,native,200000,0,2,4,0.5,6.263510473,11.244546746,false,false
+sensors,128,native,200000,0,1,4,0.75,5.534500639,18.080891964,true,true

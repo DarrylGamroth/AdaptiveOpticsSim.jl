@@ -1,0 +1,3 @@
+attempt,horizon,status,mode,lookup_ns,calibration_hit,calibration_ns,reference_ns,candidates,search_ns,retried,setup_ns,ns,peak,digest,complete_ns
+1,20000,miss,event,231073815,false,11001724076,17409787282,2,2300290671,false,2897855,5888730,499317012,1cfaa9e7b75d5972d465b5741d516ea5cd209bc741cb3dc7dc7cf4081712c44d,30957284628
+2,20000,hit,event,226461,true,14470,0,0,0,false,2542993,5813929,499317012,1cfaa9e7b75d5972d465b5741d516ea5cd209bc741cb3dc7dc7cf4081712c44d,8906345

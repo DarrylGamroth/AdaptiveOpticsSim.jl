@@ -1,0 +1,37 @@
+case,stream,kernels,kernel_ns,frequent_kernels
+event,14,160,257126,gpu_integrate_rate_ | gpu_fill_kernel_ | gpu_broadcast_kernel_cartesian
+event,55,80,187839,gpu_advance_moving_screen_replay_kernel_ | gpu_moving_layer_replay_kernel_
+event,56,80,131199,"gpu__copy_packed_array_kernel_ | void gemmk1_kernel<int, float, 256, 5, false, false, false, false, cublasGemvTensorStridedBatche"
+event,57,59,106599,gpu__copy_packed_array_kernel_
+event,58,590,2238578,"void regular_fft<256u, EPT<16u>, 8u, 9u, (padding_t)14, (twiddle_t)0, (loadstore_modifier_t)2, ( | void vector_fft<256u, EPT<16u>, 1u, 32u, (padding_t)70, (twiddle_t)0, (loadstore_modifier_t)2, ( | gpu_fill_pupil_field_kernel_ | gpu_pyramid_pupil_phase_kernel_"
+event,59,236,551357,"gpu_fraunhofer_phase_copy_kernel_ | void regular_fft<128u, EPT<16u>, 32u, 4u, (padding_t)6, (twiddle_t)0, (loadstore_modifier_t)2, ( | void vector_fft<128u, EPT<8u>, 2u, 32u, (padding_t)70, (twiddle_t)0, (loadstore_modifier_t)2, (l | gpu_intensity_kernel_"
+event,61,40,58366,gpu__copy_scaled_frame_kernel_ | gpu_broadcast_kernel_cartesian
+event,62,2,3328,gpu__copy_scaled_frame_kernel_ | gpu_broadcast_kernel_cartesian
+overlap,14,219,360899,gpu_integrate_rate_ | gpu_fill_pupil_field_kernel_ | gpu_fill_kernel_ | gpu_broadcast_kernel_cartesian
+overlap,39,80,189307,gpu_advance_moving_screen_replay_kernel_ | gpu_moving_layer_replay_kernel_
+overlap,40,80,131489,"gpu__copy_packed_array_kernel_ | void gemmk1_kernel<int, float, 256, 5, false, false, false, false, cublasGemvTensorStridedBatche"
+overlap,41,59,106882,gpu__copy_packed_array_kernel_
+overlap,42,531,1996226,"void regular_fft<256u, EPT<16u>, 8u, 9u, (padding_t)14, (twiddle_t)0, (loadstore_modifier_t)2, ( | void vector_fft<256u, EPT<16u>, 1u, 32u, (padding_t)70, (twiddle_t)0, (loadstore_modifier_t)2, ( | gpu_pyramid_pupil_phase_kernel_ | gpu_pyramid_modulation_batch_kernel_"
+overlap,43,236,525313,"gpu_fraunhofer_phase_copy_kernel_ | void regular_fft<128u, EPT<16u>, 32u, 4u, (padding_t)6, (twiddle_t)0, (loadstore_modifier_t)2, ( | void vector_fft<128u, EPT<8u>, 2u, 32u, (padding_t)70, (twiddle_t)0, (loadstore_modifier_t)2, (l | gpu_intensity_kernel_"
+overlap,45,40,58176,gpu__copy_scaled_frame_kernel_ | gpu_broadcast_kernel_cartesian
+overlap,46,2,3328,gpu__copy_scaled_frame_kernel_ | gpu_broadcast_kernel_cartesian
+serial,14,219,361536,gpu_integrate_rate_ | gpu_fill_pupil_field_kernel_ | gpu_fill_kernel_ | gpu_broadcast_kernel_cartesian
+serial,23,80,189439,gpu_advance_moving_screen_replay_kernel_ | gpu_moving_layer_replay_kernel_
+serial,24,80,131266,"gpu__copy_packed_array_kernel_ | void gemmk1_kernel<int, float, 256, 5, false, false, false, false, cublasGemvTensorStridedBatche"
+serial,25,59,106881,gpu__copy_packed_array_kernel_
+serial,26,531,2005100,"void regular_fft<256u, EPT<16u>, 8u, 9u, (padding_t)14, (twiddle_t)0, (loadstore_modifier_t)2, ( | void vector_fft<256u, EPT<16u>, 1u, 32u, (padding_t)70, (twiddle_t)0, (loadstore_modifier_t)2, ( | gpu_pyramid_pupil_phase_kernel_ | gpu_pyramid_modulation_batch_kernel_"
+serial,27,236,530654,"gpu_fraunhofer_phase_copy_kernel_ | void regular_fft<128u, EPT<16u>, 32u, 4u, (padding_t)6, (twiddle_t)0, (loadstore_modifier_t)2, ( | void vector_fft<128u, EPT<8u>, 2u, 32u, (padding_t)70, (twiddle_t)0, (loadstore_modifier_t)2, (l | gpu_intensity_kernel_"
+serial,29,40,58591,gpu__copy_scaled_frame_kernel_ | gpu_broadcast_kernel_cartesian
+serial,30,2,3264,gpu__copy_scaled_frame_kernel_ | gpu_broadcast_kernel_cartesian
+revolt-classic-grouped,157,312,1956044,gpu_moving_layer_replay_kernel_ | gpu_broadcast_kernel_cartesian | gpu__advance_random_draw_kernel_ | gpu__counter_poisson_noise_kernel_
+revolt-classic-grouped,158,60,163010,gpu__copy_packed_array_kernel_ | gpu__fill_grid_dm_command_kernel_ | gpu_dm_separable_left_kernel_ | gpu_dm_separable_right_pupil_kernel_
+revolt-classic-overlap,149,72,350142,gpu_moving_layer_replay_kernel_ | gpu_advance_moving_screen_replay_kernel_
+revolt-classic-overlap,151,60,168578,gpu__copy_packed_array_kernel_ | gpu__fill_grid_dm_command_kernel_ | gpu_dm_separable_left_kernel_ | gpu_dm_separable_right_pupil_kernel_
+revolt-classic-overlap,153,156,1383525,"gpu__advance_random_draw_kernel_ | gpu__copy_packed_array_kernel_ | gpu_sh_explicit_pupil_stack_kernel_ | void regular_fft<60u, EPT<6u, 10u>, 16u, 8u, (padding_t)6, (twiddle_t)0, (loadstore_modifier_t)2"
+revolt-classic-whole,145,288,1823916,gpu_moving_layer_replay_kernel_ | gpu__copy_packed_array_kernel_ | gpu__advance_random_draw_kernel_ | gpu_advance_moving_screen_replay_kernel_
+revolt-copper-grouped,171,324,59008590,"gpu_broadcast_kernel_cartesian | gpu_moving_layer_replay_kernel_ | gpu__advance_random_draw_kernel_ | void regular_fft<1024u, EPT<16u>, 8u, 2u, (padding_t)14, (twiddle_t)0, (loadstore_modifier_t)2,"
+revolt-copper-grouped,172,60,199519,gpu__copy_packed_array_kernel_ | gpu__fill_grid_dm_command_kernel_ | gpu_dm_separable_left_kernel_ | gpu_dm_separable_right_pupil_kernel_
+revolt-copper-overlap,163,48,422305,gpu_moving_layer_replay_kernel_ | gpu_advance_moving_screen_replay_kernel_
+revolt-copper-overlap,165,60,198657,gpu__copy_packed_array_kernel_ | gpu__fill_grid_dm_command_kernel_ | gpu_dm_separable_left_kernel_ | gpu_dm_separable_right_pupil_kernel_
+revolt-copper-overlap,167,216,58555912,"gpu__advance_random_draw_kernel_ | void regular_fft<1024u, EPT<16u>, 8u, 2u, (padding_t)14, (twiddle_t)0, (loadstore_modifier_t)2, | void vector_fft<1024u, EPT<16u>, 1u, 11u, (padding_t)70, (twiddle_t)0, (loadstore_modifier_t)2, | gpu__copy_packed_array_kernel_"
+revolt-copper-whole,159,324,59399840,"gpu_moving_layer_replay_kernel_ | gpu__copy_packed_array_kernel_ | gpu__advance_random_draw_kernel_ | void regular_fft<1024u, EPT<16u>, 8u, 2u, (padding_t)14, (twiddle_t)0, (loadstore_modifier_t)2,"

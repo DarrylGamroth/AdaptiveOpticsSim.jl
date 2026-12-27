@@ -1,0 +1,3 @@
+attempt,horizon,status,mode,lookup_ns,calibration_hit,calibration_ns,reference_ns,candidates,search_ns,retried,setup_ns,ns,peak,digest,complete_ns
+1,20,short,device,192871,true,9160,0,0,0,false,10991733,278682834,65782932,1cfaa9e7b75d5972d465b5741d516ea5cd209bc741cb3dc7dc7cf4081712c44d,316298567
+2,20,short,device,186571,true,9270,0,0,0,false,1946009,6657912,102920072,1cfaa9e7b75d5972d465b5741d516ea5cd209bc741cb3dc7dc7cf4081712c44d,9095034

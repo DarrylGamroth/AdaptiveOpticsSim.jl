@@ -8,6 +8,15 @@ include("Multirate.jl")
 using .Multirate
 const M = Multirate
 include("../filter_graph_algorithms/s4_pyramid.jl")
+include("sample_times.jl")
+include("rate_costs.jl")
+include("cost_tests.jl")
+include("decision_cache.jl")
+include("decision_tests.jl")
+include("campaign_costs.jl")
+include("placement_costs.jl")
+include("instruments/device_session.jl")
+include("campaign_tests.jl")
 
 BLAS.set_num_threads(1)
 FFTW.set_num_threads(1)

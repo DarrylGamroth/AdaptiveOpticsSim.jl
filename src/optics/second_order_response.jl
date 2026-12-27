@@ -1,3 +1,5 @@
+struct _ResponsePreparationToken end
+
 """
     SecondOrderResponsePlan(; natural_frequency_hz, damping_ratio, sample_period_s,
                              T=Float32)
@@ -15,6 +17,11 @@ struct SecondOrderResponsePlan{T<:Union{Float32,Float64}}
     damping_ratio::Float64
     sample_period_s::Float64
     coefficients::NTuple{6,T}
+
+    function SecondOrderResponsePlan(::_ResponsePreparationToken, frequency::Float64,
+        damping::Float64, dt::Float64, coefficients::NTuple{6,T}) where {T}
+        return new{T}(frequency, damping, dt, coefficients)
+    end
 end
 
 _positive_response_parameter(value::Real) = isfinite(value) && value > 0
@@ -45,7 +52,8 @@ function SecondOrderResponsePlan(; natural_frequency_hz::Real,
     poles = eigvals([Float64(a) Float64(b); Float64(c) Float64(d)])
     all(p -> isfinite(p) && abs(p) < 1, poles) || throw(InvalidConfiguration(
         "second-order response transition must remain strictly stable at execution precision"))
-    return SecondOrderResponsePlan{T}(frequency, damping, dt, coefficients)
+    return SecondOrderResponsePlan(_ResponsePreparationToken(), frequency, damping, dt,
+        coefficients)
 end
 
 """Persistent position and velocity of independent response coordinates."""
@@ -69,6 +77,12 @@ struct PreparedSecondOrderResponse{P,S,I,O}
     state::S
     input::I
     output::O
+
+    function PreparedSecondOrderResponse(::_ResponsePreparationToken, plan::P,
+        state::S, input::I, output::O) where {P<:SecondOrderResponsePlan,
+        S<:SecondOrderResponseState,I,O}
+        return new{P,S,I,O}(plan, state, input, output)
+    end
 end
 
 """
@@ -90,7 +104,7 @@ function prepare_second_order_response(input::AbstractVector{T},
         "second-order response input/output must not alias"))
     style = execution_style(input)
     position, velocity = _response_state_storage(style, input), _response_state_storage(style, input)
-    owner = PreparedSecondOrderResponse(plan,
+    owner = PreparedSecondOrderResponse(_ResponsePreparationToken(), plan,
         SecondOrderResponseState(position, velocity), input, output)
     reset_response!(owner)
     return owner

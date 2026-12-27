@@ -1,0 +1,13 @@
+topology,grid,path,period,mode,closes,relative
+cameras,64,native,200000,host_fast,6,1.0574330389090392e-7
+cameras,64,native,200000,host_slow,6,3.445480345476426e-9
+cameras,64,native,200000,host_both,6,1.0574330389090392e-7
+cameras,128,native,200000,host_fast,6,5.150314308366433e-8
+cameras,128,native,200000,host_slow,6,7.008543523312483e-9
+cameras,128,native,200000,host_both,6,5.150314308366433e-8
+sensors,64,native,200000,host_fast,15,1.0151870810659602e-7
+sensors,64,native,200000,host_slow,15,9.551882840241888e-8
+sensors,64,native,200000,host_both,15,1.0151870810659602e-7
+sensors,128,native,200000,host_fast,15,1.2926722092743148e-7
+sensors,128,native,200000,host_slow,15,7.131814072636189e-8
+sensors,128,native,200000,host_both,15,1.2926722092743148e-7

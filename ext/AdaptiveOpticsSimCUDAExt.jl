@@ -4,6 +4,7 @@ import AdaptiveOpticsSim
 import AdaptiveOpticsSim: AlgorithmGraphs, Backends, Calibration, Detectors, WavefrontSensors, Optics
 import AbstractFFTs
 using CUDA
+using KernelAbstractions: @kernel, @index
 using LinearAlgebra
 
 Backends.gpu_backend_loaded(::Type{Backends.CUDABackendTag}) = true
@@ -42,6 +43,17 @@ function Optics._optical_train_cache(
     return (; phases=side == 480 ? Val(:planes) : Val(:axes), masks=side <= 1024)
 end
 
+# The cooperative load was measured for this exact sampling and GPU family.
+# Resolve the strategy before capture. Other sizes keep the general kernel.
+function WavefrontSensors._pyramid_rate_binning(native::CUDA.CuMatrix{Float32},
+        out::CUDA.CuMatrix{Float32})
+    if size(native) == (256, 256) && size(out) == (4, 4) &&
+            _sm86_5mib(_device_facts(native))
+        return Val(:tile64)
+    end
+    return Val(:direct)
+end
+
 struct TransposedPyramidFFT end
 @enum DxPyramidFFT DxSingle DxFour
 @enum PackedForwardPyramidFFT begin
@@ -52,12 +64,31 @@ struct TransposedPyramidFFT end
     FusedMaskEndpoints
 end
 
+# A smaller batch can change the grouping of intensity sums. Only an
+# explicit, offline trial may restrict the normal preparation policy.
+const _pyramid_trial_limit = Backends.ScopedValue(typemax(Int))
+# This scope is private to offline qualification. Keep layouts out of
+# the ordinary FFT cache until a full, noisy closed loop admits them.
+const _pyramid_native_store = Backends.ScopedValue(:none)
+struct NativeMaskFFT
+    intensity::Bool
+    load::Bool
+end
+
 function WavefrontSensors._pyramid_batch_policy(
         style::Backends.AcceleratorStyle{CUDA.CUDABackend},
         field::AbstractMatrix{ComplexF32}, points, resolution)
     n, m = size(field)
     n == m || return WavefrontSensors._default_pyramid_policy(style)
     facts = _device_facts(field)
+    trial = _pyramid_native_store[]
+    if trial in (:mask, :intensity, :endpoints) && (n, resolution, points) == (1024, 480, 32) &&
+            _sm86_5mib(facts) && CUDA.math_mode() == CUDA.DEFAULT_MATH &&
+            isnothing(_tune_ffts[]) && _can_fuse_pyramid(field)
+        policy = WavefrontSensors._default_pyramid_policy(style)
+        return (; policy..., fft=NativeMaskFFT(trial !== :mask, trial === :endpoints),
+            reason=:native_mask)
+    end
     # Four split-axis planes plus their spectrum fit in the original eight
     # native planes. Explicit searches retain their existing batch and keys.
     if (n, resolution, points) == (2048, 512, 24) && _sm86_5mib(facts) &&
@@ -68,7 +99,8 @@ function WavefrontSensors._pyramid_batch_policy(
         return (; WavefrontSensors._default_pyramid_policy(style)...,
             limit=4, fft, reason=:packed_forward)
     end
-    return _pyramid_preference(style, facts, n, points, resolution)
+    policy = _pyramid_preference(style, facts, n, points, resolution)
+    return (; policy..., limit=min(policy.limit, _pyramid_trial_limit[]))
 end
 
 # Measurements cover these exact pairs. Interpolating to side 560 regressed.
@@ -349,12 +381,20 @@ function Backends.launch_kernel_async!(
     args::Vararg{Any,N};
     ndrange,
 ) where {K<:_PackedGraphKernel,N}
+    return Backends._with_packed_arguments(destination, args...) do device_args...
+        Backends.launch_kernel_async!(style, kernel, device_args...; ndrange)
+    end
+end
+
+function Backends._with_packed_arguments(
+    f::F, destination::CUDA.CuArray, args::Vararg{Any,N},
+) where {F,N}
     tls, managed = CUDA.CUDACore.take_managed_buffer!()
     try
         GC.@preserve destination args begin
             device_args = map(arg -> CUDA.cudaconvert(arg, managed), (destination, args...))
             CUDA.CUDACore.with_ordered_managed(CUDA.CUDACore.locking_order!(managed)) do
-                Backends.launch_kernel_async!(style, kernel, device_args...; ndrange)
+                f(device_args...)
             end
         end
     finally
@@ -473,6 +513,26 @@ end
     )
     Backends.copyto_backend_async!(owner.pupil_opd, values)
     return nothing
+end
+
+# Mark the prepared stream only when a bounded frame trace was requested.
+# Completion has synchronized this stream before reading either event.
+struct _GraphTiming
+    markers::NTuple{2,CUDA.CuEvent}
+    stream::CUDA.CuStream
+end
+
+function AlgorithmGraphs.GraphCore._trace_events(context::CUDAPreparedDeviceExecutionContext)
+    return Backends._with_prepared_device_execution_context(context) do
+        _GraphTiming((CUDA.CuEvent(), CUDA.CuEvent()), context.stream)
+    end
+end
+function AlgorithmGraphs.GraphCore._trace_marker!(events::_GraphTiming, i)
+    CUDA.record(events.markers[i], events.stream)
+    return nothing
+end
+function AlgorithmGraphs.GraphCore._trace_elapsed(events::_GraphTiming)
+    return round(UInt64, CUDA.elapsed(events.markers...) * 1e9)
 end
 
 struct CUDAPreparedDeviceGraph{Graph,Executable,Workspace}

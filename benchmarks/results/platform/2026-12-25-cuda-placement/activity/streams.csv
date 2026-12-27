@@ -1,0 +1,5 @@
+case,stream,kernels,kernel_ns,frequent_kernels
+endpoints,21,312,42793722,gpu_moving_layer_replay_kernel_ | gpu__copy_packed_array_kernel_ | gpu__advance_random_draw_kernel_ | entrypoint_nx1024_ny1_prec0_trp14_lyt0_twd0_eptx16_1_1_bpb1_mincta11
+intensity,19,312,49444342,"gpu_moving_layer_replay_kernel_ | gpu__copy_packed_array_kernel_ | gpu__advance_random_draw_kernel_ | void regular_fft<1024u, EPT<16u>, 8u, 2u, (padding_t)14, (twiddle_t)0, (loadstore_modifier_t)2,"
+mask,17,312,53998859,"gpu_moving_layer_replay_kernel_ | gpu__copy_packed_array_kernel_ | gpu__advance_random_draw_kernel_ | void regular_fft<1024u, EPT<16u>, 8u, 2u, (padding_t)14, (twiddle_t)0, (loadstore_modifier_t)2,"
+whole,15,324,59343015,"gpu_moving_layer_replay_kernel_ | gpu__copy_packed_array_kernel_ | gpu__advance_random_draw_kernel_ | void regular_fft<1024u, EPT<16u>, 8u, 2u, (padding_t)14, (twiddle_t)0, (loadstore_modifier_t)2,"

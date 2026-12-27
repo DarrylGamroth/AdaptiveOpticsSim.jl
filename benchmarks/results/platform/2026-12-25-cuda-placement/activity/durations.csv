@@ -1,0 +1,76 @@
+case,stream,kernel,count,min_ns,median_ns,max_ns
+endpoints,21,entrypoint_nx1024_ny1_prec0_trp14_lyt0_twd0_eptx16_1_1_bpb1_mincta11,24,581507,876517.0,1176967
+endpoints,21,entrypoint_nx1024_ny1_prec0_trp6_lyt1_twd0_eptx16_1_1_bpb8_mincta1,12,546756,549395.0,551427
+endpoints,21,gpu__add_detector_poisson_rate_kernel_,12,1793,1824.0,1920
+endpoints,21,gpu__add_detector_readout_noise_kernel_,12,1824,1840.0,1857
+endpoints,21,gpu__advance_random_draw_kernel_,36,1152,1184.0,1408
+endpoints,21,gpu__clamp_enqueued_detector_frame_kernel_,12,1184,1216.0,1216
+endpoints,21,gpu__compact_modulation_kernel_,12,132832,133553.0,134177
+endpoints,21,gpu__copy_packed_array_kernel_,36,1280,2336.0,3488
+endpoints,21,gpu__fill_grid_dm_command_kernel_,12,1600,1728.0,1760
+endpoints,21,gpu__sample_detector_photons_kernel_,12,7200,7456.0,7712
+endpoints,21,gpu__write_detector_frame_kernel_,12,1248,1248.0,1280
+endpoints,21,gpu_advance_moving_screen_replay_kernel_,12,2592,2624.0,2752
+endpoints,21,gpu_bin2d_kernel_,12,40320,40752.0,41377
+endpoints,21,gpu_dm_separable_left_kernel_,12,2624,2688.0,2784
+endpoints,21,gpu_dm_separable_right_pupil_kernel_,12,7552,7632.0,7713
+endpoints,21,gpu_moving_layer_replay_kernel_,36,8256,13024.0,13376
+endpoints,21,gpu_pyramid_modulation_batch_intensity_kernel_,12,201121,201345.5,201761
+endpoints,21,gpu_pyramid_pupil_phase_kernel_,12,2976,3008.0,3072
+endpoints,21,"void regular_fft<1024u, EPT<16u>, 8u, 2u, (padding_t)14, (twiddle_t)0, (loadstore_modifier_t)2,",12,807172,808436.5,810884
+intensity,19,entrypoint_nx1024_ny1_prec0_trp14_lyt0_twd0_eptx16_1_1_bpb1_mincta11,24,581571,878405.5,1179303
+intensity,19,gpu__add_detector_poisson_rate_kernel_,12,1792,1824.0,1889
+intensity,19,gpu__add_detector_readout_noise_kernel_,12,1824,1824.0,1856
+intensity,19,gpu__advance_random_draw_kernel_,36,1151,1184.0,1408
+intensity,19,gpu__clamp_enqueued_detector_frame_kernel_,12,1184,1184.0,1217
+intensity,19,gpu__copy_packed_array_kernel_,36,1312,2368.0,3457
+intensity,19,gpu__fill_grid_dm_command_kernel_,12,1568,1696.0,1728
+intensity,19,gpu__sample_detector_photons_kernel_,12,7200,7488.5,7808
+intensity,19,gpu__write_detector_frame_kernel_,12,1247,1248.0,1280
+intensity,19,gpu_advance_moving_screen_replay_kernel_,12,2592,2624.0,2688
+intensity,19,gpu_bin2d_kernel_,12,40480,40928.5,41216
+intensity,19,gpu_dm_separable_left_kernel_,12,2688,2720.0,2848
+intensity,19,gpu_dm_separable_right_pupil_kernel_,12,7552,7584.0,7712
+intensity,19,gpu_moving_layer_replay_kernel_,36,8256,13088.0,13344
+intensity,19,gpu_pyramid_modulation_batch_intensity_kernel_,12,200929,201121.5,201249
+intensity,19,gpu_pyramid_modulation_batch_kernel_,12,423458,423731.0,424451
+intensity,19,gpu_pyramid_pupil_phase_kernel_,12,2976,3024.5,3040
+intensity,19,"void regular_fft<1024u, EPT<16u>, 8u, 2u, (padding_t)14, (twiddle_t)0, (loadstore_modifier_t)2,",24,803460,808964.5,817637
+mask,17,entrypoint_nx1024_ny1_prec0_trp14_lyt0_twd0_eptx16_1_1_bpb1_mincta11,12,1169927,1173782.5,1175431
+mask,17,gpu__add_detector_poisson_rate_kernel_,12,1792,1824.0,1920
+mask,17,gpu__add_detector_readout_noise_kernel_,12,1824,1824.0,1856
+mask,17,gpu__advance_random_draw_kernel_,36,1151,1184.0,1409
+mask,17,gpu__clamp_enqueued_detector_frame_kernel_,12,1184,1216.0,1216
+mask,17,gpu__copy_packed_array_kernel_,36,1312,2368.0,3488
+mask,17,gpu__fill_grid_dm_command_kernel_,12,1696,1728.0,1792
+mask,17,gpu__sample_detector_photons_kernel_,12,7168,7424.0,7680
+mask,17,gpu__write_detector_frame_kernel_,12,1247,1248.0,1249
+mask,17,gpu_advance_moving_screen_replay_kernel_,12,2527,2528.0,2560
+mask,17,gpu_bin2d_kernel_,12,40544,40720.0,41184
+mask,17,gpu_dm_separable_left_kernel_,12,2688,2752.0,2848
+mask,17,gpu_dm_separable_right_pupil_kernel_,12,7520,7600.5,7712
+mask,17,gpu_moving_layer_replay_kernel_,36,8288,13072.5,13280
+mask,17,gpu_pyramid_modulation_batch_intensity_kernel_,12,388771,389282.0,389762
+mask,17,gpu_pyramid_modulation_batch_kernel_,12,422370,422978.0,424002
+mask,17,gpu_pyramid_pupil_phase_kernel_,12,3008,3040.0,3072
+mask,17,"void regular_fft<1024u, EPT<16u>, 8u, 2u, (padding_t)14, (twiddle_t)0, (loadstore_modifier_t)2,",24,802692,806900.0,808645
+mask,17,"void vector_fft<1024u, EPT<16u>, 1u, 11u, (padding_t)70, (twiddle_t)0, (loadstore_modifier_t)2,",12,783300,784372.5,786628
+whole,15,gpu__add_detector_poisson_rate_kernel_,12,1792,1824.0,1888
+whole,15,gpu__add_detector_readout_noise_kernel_,12,1792,1824.0,1824
+whole,15,gpu__advance_random_draw_kernel_,36,1152,1184.0,1344
+whole,15,gpu__clamp_enqueued_detector_frame_kernel_,12,1184,1216.0,1216
+whole,15,gpu__copy_packed_array_kernel_,36,1312,2352.0,3552
+whole,15,gpu__fill_grid_dm_command_kernel_,12,1631,1664.0,1760
+whole,15,gpu__sample_detector_photons_kernel_,12,7168,7472.0,7680
+whole,15,gpu__write_detector_frame_kernel_,12,1248,1248.0,1249
+whole,15,gpu_advance_moving_screen_replay_kernel_,12,2528,2560.0,2560
+whole,15,gpu_bin2d_kernel_,12,40545,40720.0,41376
+whole,15,gpu_dm_separable_left_kernel_,12,2687,2751.5,2816
+whole,15,gpu_dm_separable_right_pupil_kernel_,12,7552,7632.0,7744
+whole,15,gpu_moving_layer_replay_kernel_,36,8288,13088.0,13440
+whole,15,gpu_pyramid_modulation_batch_intensity_kernel_,12,388802,389282.0,389602
+whole,15,gpu_pyramid_modulation_batch_kernel_,12,424482,424834.0,425986
+whole,15,gpu_pyramid_modulation_batch_mask_kernel_,12,824005,826132.5,833445
+whole,15,gpu_pyramid_pupil_phase_kernel_,12,3008,3024.0,3073
+whole,15,"void regular_fft<1024u, EPT<16u>, 8u, 2u, (padding_t)14, (twiddle_t)0, (loadstore_modifier_t)2,",24,803780,807428.5,815940
+whole,15,"void vector_fft<1024u, EPT<16u>, 1u, 11u, (padding_t)70, (twiddle_t)0, (loadstore_modifier_t)2,",24,783589,785492.0,788132

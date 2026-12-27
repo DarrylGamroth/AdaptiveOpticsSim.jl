@@ -1,0 +1,6 @@
+name,strategy,setup_s,setup_bytes,compile_s
+revolt-copper,whole,0.280131188,354246112,0.0
+revolt-copper,overlap,0.969341862,642974888,0.824017871
+revolt-copper,mask,1.060211853,418669064,0.742859826
+revolt-copper,intensity,0.699631678,394625400,0.480449237
+revolt-copper,endpoints,0.84281787,392005864,0.462774166

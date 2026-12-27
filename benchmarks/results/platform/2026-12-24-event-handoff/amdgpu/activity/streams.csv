@@ -1,0 +1,40 @@
+case,stream,kernels,kernel_ns,frequent_kernels
+serial,1,398,1265644,__amd_rocclr_copyBuffer | gpu_integrate_rate_ | gpu_fill_pupil_field_kernel_ | __amd_rocclr_fillBufferUnAligned
+serial,10,120,577314,gpu_moving_layer_sample_kernel_ | gpu_broadcast_kernel_cartesian
+serial,11,80,278041,"gpu__copy_packed_array_kernel_ | void rocblas_gemvn_kernel<64, 4, int, float, float, float>(int, int, float, long, float const*,"
+serial,12,59,371656,gpu_broadcast_kernel_cartesian
+serial,13,531,27512301,gpu_pyramid_pupil_phase_kernel_ | gpu_pyramid_modulation_batch_kernel_ | fft_rtc_fwd_len_256_factors_4_4_4_4_wgs_64_tpt_64_halfLds_i32_sp_ip_CI_unitstride_sbrr_dirReg | fft_rtc_fwd_len_256_factors_8_4_8_wgs_256_tpt_32_i32_sp_ip_CI_sbcc
+serial,14,236,934173,gpu_fraunhofer_phase_copy_kernel_ | fft_rtc_fwd_len_128_factors_16_8_wgs_256_tpt_16_halfLds_i32_sp_ip_CI_unitstride_sbrr_dirReg | fft_rtc_fwd_len_128_factors_16_8_wgs_256_tpt_16_i32_sp_ip_CI_sbcc | gpu_intensity_kernel_
+serial,15,100,151931,__amd_rocclr_copyBuffer | gpu_broadcast_kernel_cartesian
+serial,16,5,12704,__amd_rocclr_copyBuffer | gpu_broadcast_kernel_cartesian
+overlap,1,398,1175001,__amd_rocclr_copyBuffer | gpu_integrate_rate_ | gpu_fill_pupil_field_kernel_ | __amd_rocclr_fillBufferUnAligned
+overlap,24,120,532551,gpu_moving_layer_sample_kernel_ | gpu_broadcast_kernel_cartesian
+overlap,25,80,242214,"gpu__copy_packed_array_kernel_ | void rocblas_gemvn_kernel<64, 4, int, float, float, float>(int, int, float, long, float const*,"
+overlap,26,59,244657,gpu_broadcast_kernel_cartesian
+overlap,27,531,26981529,gpu_pyramid_pupil_phase_kernel_ | gpu_pyramid_modulation_batch_kernel_ | fft_rtc_fwd_len_256_factors_4_4_4_4_wgs_64_tpt_64_halfLds_i32_sp_ip_CI_unitstride_sbrr_dirReg | fft_rtc_fwd_len_256_factors_8_4_8_wgs_256_tpt_32_i32_sp_ip_CI_sbcc
+overlap,28,236,894485,gpu_fraunhofer_phase_copy_kernel_ | fft_rtc_fwd_len_128_factors_16_8_wgs_256_tpt_16_halfLds_i32_sp_ip_CI_unitstride_sbrr_dirReg | fft_rtc_fwd_len_128_factors_16_8_wgs_256_tpt_16_i32_sp_ip_CI_sbcc | gpu_intensity_kernel_
+overlap,29,100,163428,__amd_rocclr_copyBuffer | gpu_broadcast_kernel_cartesian
+overlap,30,5,17151,__amd_rocclr_copyBuffer | gpu_broadcast_kernel_cartesian
+event,1,339,794486,__amd_rocclr_copyBuffer | gpu_integrate_rate_ | __amd_rocclr_fillBufferUnAligned | gpu_fill_kernel_
+event,38,120,553958,gpu_moving_layer_sample_kernel_ | gpu_broadcast_kernel_cartesian
+event,39,80,229673,"gpu__copy_packed_array_kernel_ | void rocblas_gemvn_kernel<64, 4, int, float, float, float>(int, int, float, long, float const*,"
+event,40,59,225867,gpu_broadcast_kernel_cartesian
+event,41,590,23073643,gpu_fill_pupil_field_kernel_ | gpu_pyramid_pupil_phase_kernel_ | gpu_pyramid_modulation_batch_kernel_ | fft_rtc_fwd_len_256_factors_4_4_4_4_wgs_64_tpt_64_halfLds_i32_sp_ip_CI_unitstride_sbrr_dirReg
+event,42,236,19650632,gpu_fraunhofer_phase_copy_kernel_ | fft_rtc_fwd_len_128_factors_16_8_wgs_256_tpt_16_halfLds_i32_sp_ip_CI_unitstride_sbrr_dirReg | fft_rtc_fwd_len_128_factors_16_8_wgs_256_tpt_16_i32_sp_ip_CI_sbcc | gpu_intensity_kernel_
+event,43,100,142739,__amd_rocclr_copyBuffer | gpu_broadcast_kernel_cartesian
+event,44,5,16030,__amd_rocclr_copyBuffer | gpu_broadcast_kernel_cartesian
+revolt-classic-whole,2,300,14164758,gpu_moving_layer_replay_kernel_ | gpu__advance_random_draw_kernel_ | gpu__copy_packed_array_kernel_ | __amd_rocclr_copyBuffer
+revolt-classic-overlap,5,72,1541886,gpu_moving_layer_replay_kernel_ | gpu_advance_moving_screen_replay_kernel_
+revolt-classic-overlap,6,72,782062,gpu__copy_packed_array_kernel_ | __amd_rocclr_copyBuffer | gpu__fill_grid_dm_command_kernel_ | gpu_dm_separable_left_kernel_
+revolt-classic-overlap,7,156,12861965,gpu__advance_random_draw_kernel_ | gpu_broadcast_kernel_cartesian | gpu_sh_explicit_pupil_stack_kernel_ | fft_rtc_fwd_len_60_factors_6_10_wgs_60_tpt_10_halfLds_i32_sp_ip_CI_unitstride_sbrr_dirReg
+revolt-classic-grouped,9,420,17537052,gpu_moving_layer_sample_kernel_ | gpu_broadcast_kernel_cartesian | __amd_rocclr_copyBuffer | gpu__advance_random_draw_kernel_
+revolt-classic-grouped,10,60,499377,gpu__copy_packed_array_kernel_ | gpu__fill_grid_dm_command_kernel_ | gpu_dm_separable_left_kernel_ | gpu_dm_separable_right_pupil_kernel_
+revolt-copper-whole,1,12,38190,__amd_rocclr_copyBuffer
+revolt-copper-whole,11,336,644535180,gpu_moving_layer_replay_kernel_ | gpu__advance_random_draw_kernel_ | gpu__copy_packed_array_kernel_ | fft_rtc_fwd_len_1024_factors_8_8_4_4_wgs_128_tpt_128_halfLds_i32_sp_ip_CI_unitstride_sbrr_dirReg
+revolt-copper-overlap,1,12,35266,__amd_rocclr_copyBuffer
+revolt-copper-overlap,13,48,4663722,gpu_moving_layer_replay_kernel_ | gpu_advance_moving_screen_replay_kernel_
+revolt-copper-overlap,14,72,3745123,gpu__copy_packed_array_kernel_ | __amd_rocclr_copyBuffer | gpu__fill_grid_dm_command_kernel_ | gpu_dm_separable_left_kernel_
+revolt-copper-overlap,15,216,640350861,gpu__advance_random_draw_kernel_ | fft_rtc_fwd_len_1024_factors_8_8_4_4_wgs_128_tpt_128_halfLds_i32_sp_ip_CI_unitstride_sbrr_dirReg | fft_rtc_back_len_1024_factors_8_8_4_4_wgs_128_tpt_128_halfLds_i32_sp_ip_CI_unitstride_sbrr_dirRe | gpu_broadcast_kernel_cartesian
+revolt-copper-grouped,1,12,27852,__amd_rocclr_copyBuffer
+revolt-copper-grouped,17,408,645388148,gpu_broadcast_kernel_cartesian | gpu_moving_layer_sample_kernel_ | __amd_rocclr_copyBuffer | gpu__advance_random_draw_kernel_
+revolt-copper-grouped,18,60,1475565,gpu__copy_packed_array_kernel_ | gpu__fill_grid_dm_command_kernel_ | gpu_dm_separable_left_kernel_ | gpu_dm_separable_right_pupil_kernel_

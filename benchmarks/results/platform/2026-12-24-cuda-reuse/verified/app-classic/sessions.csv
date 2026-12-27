@@ -1,0 +1,3 @@
+name,attempt,status,requested,strategy,retry,lookup_ns,search_ns,total_ns,since_entry_s,digest
+revolt-classic,1,hit,whole,whole,false,199420811,0,34382730584,41.24233102798462,d235f0ba1b470844685db90c690413f7348ca10a3d15ce5add89e5ef2943003e
+revolt-classic,2,hit,whole,whole,false,758824,0,727065330,44.34782600402832,d235f0ba1b470844685db90c690413f7348ca10a3d15ce5add89e5ef2943003e

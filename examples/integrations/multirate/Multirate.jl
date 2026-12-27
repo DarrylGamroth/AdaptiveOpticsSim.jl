@@ -22,6 +22,7 @@ export Timing, Limits, prepare_simulation, next_event_time, simulation_time,
     step_event!, run_until!, reset_simulation!, statistics, science_frame,
     simulation_failure, schedule_summary, SimulationError
 
+include("join.jl")
 include("schedule.jl")
 include("plant.jl")
 include("controller.jl")
@@ -60,10 +61,11 @@ end
 
 function prepare_loop(timing, seed, path, missing_sequence,
         target=Backends.HostComputeDevice(), resolution=DEFAULT_RESOLUTION,
-        branch_workers=1, branch_scheduling=:levels, branch_budget=nothing; trace_frames=0)
+        branch_workers=1, branch_scheduling=:levels, branch_budget=nothing;
+        trace_frames=0, placement=RatePlacement(), calibration=nothing)
     plant = prepare_plant(timing, seed, path, target, resolution, branch_workers,
-        branch_scheduling, nothing, branch_budget; trace_frames)
-    calibration = calibrate(timing, resolution)
+        branch_scheduling, nothing, branch_budget; trace_frames, placement)
+    isnothing(calibration) && (calibration = calibrate(timing, resolution))
     rtc = prepare_controller(calibration)
     return Loop(timing, UInt64(seed), path, missing_sequence,
         calibration, State(), plant, rtc, zeros(Float32, 4, 4))
@@ -74,7 +76,8 @@ end
                        limits=Limits(), seed=17, path=:native, missing_sequence=0,
                        trace_events=0, trace_frames=0,
                        target=Backends.HostComputeDevice(), resolution=8,
-                       branch_workers=1, branch_scheduling=:levels, branch_budget=nothing)
+                       branch_workers=1, branch_scheduling=:levels, branch_budget=nothing,
+                       placement=Multirate.RatePlacement())
 
 Prepare one trajectory on the selected plant device. Calibration and
 control run on the CPU. The WFS integrates throughout each period.
@@ -89,17 +92,25 @@ priority. The latter profiles a disposable pair of optical graphs and
 reuses its profile on reset. Here both branches meet at one required join.
 Alternatively, pass the result of `Multirate.tune_rate_budget` as `branch_budget`
 and keep preparation, runs and resets inside `AlgorithmGraphs.with_graph_budget`.
+On an accelerator, `RatePlacement(overlap=true)` defers the Pyramid wait until
+the independent science work finishes. `host_science=true` moves the complete
+science branch and its shutter to the CPU. Supply `max_cut_bytes` for one
+Float32 pupil in that case. For native device science with overlap,
+`field_event=true` enqueues field formation ahead of the Pyramid on its
+private stream and orders the science graph with a reusable device event.
+No submission survives a model-time boundary.
 """
 function prepare_simulation(timing=Timing(); horizon=ModelTimestamp(10_000_000),
         limits=Limits(), trace_events::Int=0, trace_frames::Int=0,
         seed::Integer=17, path=:native, missing_sequence::Int=0,
         target=Backends.HostComputeDevice(), resolution::Int=DEFAULT_RESOLUTION,
-        branch_workers::Int=1, branch_scheduling::Symbol=:levels, branch_budget=nothing)
+        branch_workers::Int=1, branch_scheduling::Symbol=:levels, branch_budget=nothing,
+        placement::RatePlacement=RatePlacement())
     path in (:native, :proper) || throw(ArgumentError("unknown science path"))
     missing_sequence >= 0 || throw(ArgumentError("negative missing sequence"))
     validate(timing, horizon, limits)
     owner = prepare_loop(timing, seed, path, missing_sequence, target, resolution,
-        branch_workers, branch_scheduling, branch_budget; trace_frames)
+        branch_workers, branch_scheduling, branch_budget; trace_frames, placement)
     return Simulations.prepare_simulation(owner, operations(timing);
         horizon, limits=schedule_limits(limits), trace_events)
 end
@@ -116,7 +127,9 @@ times each optical child at its own node, so the nested graphs have counts
 and no duplicate trace. Activation counts
 and logical external port payloads include the whole run. The trace describes
 its retained prefix. WFS pixels are staged to the host once per successful
-device read. Native scratch, status traffic and driver pools are excluded.
+device read. A CPU science branch also stages one complete pupil per refresh.
+Use `pupil_copies` and `pupil_bytes` for this separate cut. Counts describe
+logical payloads and exclude native scratch, status traffic and driver pools.
 """
 function resource_profile(sim)
     schedule = Simulations.simulation_profile(sim)
@@ -135,7 +148,9 @@ function resource_profile(sim)
         return (; report, trace, activations, inputs, outputs)
     end
     host_copies = isnothing(p.staging) ? UInt64(0) : profiles.wfs.activations
-    return (; schedule, profiles, host_copies,
+    pupil_copies = p.placement.host_science ? profiles.science.activations : UInt64(0)
+    pupil_bytes = pupil_copies * sizeof(opd_map(p.science.pupil))
+    return (; schedule, profiles, pupil_copies, pupil_bytes, host_copies,
         host_bytes=host_copies * sizeof(sim.owner.readout_frame))
 end
 
@@ -165,7 +180,7 @@ function Simulations.reset_simulation_state!(owner::Loop)
     cached = isnothing(policy) ? nothing : policy.profile
     plant = prepare_plant(owner.timing, owner.seed, owner.path, old.target, old.resolution,
         isnothing(policy) ? 1 : policy.workers, scheduling, cached, old.branch_budget;
-        trace_frames=old.trace_frames)
+        trace_frames=old.trace_frames, placement=old.placement)
     rtc = prepare_controller(owner.calibration)
     owner.plant = plant
     owner.rtc = rtc
@@ -290,10 +305,24 @@ function Simulations.finish_boundary!(owner::Loop, stamp, final)
             if isnothing(p.rates)
                 action = :pyramid_rate
                 occurrence = graph_step_sequence(p.pyramid) + UInt64(1)
-                step_graph!(p.pyramid)
-                action = :science_rate
-                occurrence = graph_step_sequence(p.science.graph) + UInt64(1)
-                propagate_science!(p.science)
+                if p.placement.overlap
+                    # Composition is complete. Both branches borrow the frozen
+                    # pupil until the two private rate products have retired.
+                    prefix = field_prefix!(p.field_submit, stamp)
+                    with_pending_step!(p.pyramid, prefix) do
+                        science_id = graph_step_sequence(p.science.graph) + UInt64(1)
+                        try
+                            advance_science!(p)
+                        catch cause
+                            throw(science_failure(stamp, science_id, cause))
+                        end
+                    end
+                else
+                    step_graph!(p.pyramid)
+                    action = :science_rate
+                    occurrence = graph_step_sequence(p.science.graph) + UInt64(1)
+                    advance_science!(p)
+                end
             else
                 action = :optical_rates
                 occurrence = graph_step_sequence(p.rates) + UInt64(1)
@@ -302,6 +331,7 @@ function Simulations.finish_boundary!(owner::Loop, stamp, final)
         end
         owner.state.refresh = false
     catch cause
+        cause isa SimulationError && rethrow()
         if cause isa AlgorithmGraphs.ThreadedNodeError
             action = cause.node
         end

@@ -1,6 +1,6 @@
 # Multi-rate simulation with prepared AOS graphs
 
-**Design, CPU integration and AMDGPU validation · 2026-12-24 · AdaptiveOpticsSim.jl**
+**Design and validation on CPU, AMDGPU and CUDA · 2026-12-24 · AdaptiveOpticsSim.jl**
 
 The [serial CPU fixture](examples/integrations/multirate/README.md) now uses
 [`AdaptiveOpticsSim.Simulations`](docs/runtime-dataflow.md#serial-multi-rate-simulations).
@@ -29,7 +29,18 @@ compares these capabilities with native PipeWire and SPECULA/ITERAS and informs 
 history and the application build. [Phase 5.9](#phase-59-graph-diagnostics)
 makes scheduling decisions and execution costs inspectable. The
 [definition of done](#definition-of-done) separates the local CPU milestone,
-backend qualification and placement experiments. CUDA remains open for rtc.
+backend qualification and placement experiments.
+[Phase 6](#phase-6-explicit-placement-and-overlap) tests explicit placements
+on AMDGPU and CUDA against the released 0.5.0 tree.
+[Phase 6.1](#phase-61-event-ordered-field-formation) tests field ordering
+and measures actual concurrent kernel execution against phase 6.
+[Phase 6.2](#phase-62-cuda-correctness-and-latency) closes the Classic
+history discrepancy, qualifies CUDA placement costs and measures both
+REVOLT loops again. [Phase 6.3](#phase-63-cuda-placement-reuse-and-native-modulation)
+persists CUDA placement decisions and qualifies a native Pyramid FFT
+strategy against both complete loops. [Phase 6.4](#phase-64-cuda-startup-and-heterogeneous-placement)
+measures startup, staged tuning and the held-out placement gate.
+AMDGPU remains a portability target.
 
 Give one Julia coordinator authority over model time for a single trajectory.
 It schedules whole prepared graphs, exposure intervals and command adoption.
@@ -437,7 +448,31 @@ transfer, synchronization and peak storage. Verify that order on held-out
 synchronized runs with the same command visibility and science products.
 Reject memory violations or any changed trajectory. Only consider automatic
 placement after this test succeeds. Distributed execution, a dynamic graph,
-transport and hardware deadlines require separate work.
+transport and hardware deadlines require separate work. The
+[phase 6 measurements](#phase-6-explicit-placement-and-overlap) report
+the two gates independently.
+
+**D. CUDA placement qualification.** Apply the [gate D requirements](#65d-gate-d)
+to each case and budget, with independent fresh and warmed processes.
+A safe fallback is a functional success and a missed qualification.
+Require calibration plus shortlist time below matched exhaustive time.
+Target at least 25% less elapsed time on warmed reuse. Require the
+verified Classic and Copper frame median and p95 to stay within 5%
+of the previous application. Test stale and corrupt records and owner
+recovery. A warm-only pass cannot close this gate.
+
+**E. Supported integration.** After D passes, expose an opt-in,
+preparation-time placement policy with documented resource bounds,
+cache behavior, diagnostics and explicit fallback. Review, test and
+release it. If the bounded phase 6.7 qualification fails, stop this
+series with explicit placement and an advisory offline planner.
+Record the failed criteria. Reopening automatic placement requires
+a new proposal with evidence for addressing the failures.
+
+**Scope decision.** MPI, GPU-direct transport, multi-GPU scheduling,
+distributed execution, dynamic graph migration and hard real-time
+guarantees should be separate projects with their own requirements.
+They are unnecessary to complete this scheduler.
 
 ### Optional scaling
 
@@ -573,7 +608,7 @@ transfer completion and failure recovery before considering overlap.
 
 ### Phase 5 on AMDGPU
 
-The [device selector and benchmark](examples/integrations/multirate/README.md#synchronous-amdgpu-plant)
+The [device selector and benchmark](examples/integrations/multirate/README.md#explicit-accelerator-placement)
 use the phase 4.1 checkout with Julia 1.13.5, AMDGPU 2.13.1, ROCm_Runtime
 10.2.2, rocFFT 1.0.41 and KernelAbstractions 0.10.9. The CPU-only project
 resolved KernelAbstractions 0.10.10. Both use AOC 0.18.9 and the package
@@ -2870,7 +2905,7 @@ Julia arrays. No cross-runtime speed or real-time claim follows.
 | Who releases a successor? | Stream execution follows prepared order. Threaded levels join batches. The [ready queue](src/algorithm_graphs/core/ready_execution.jl) releases a successor on its final direct dependency, using FIFO or frozen remaining-path ranks. | For ordinary synchronous links, peers [decrement pending signals][pw-target] and signal a target at zero. A wakeup makes work eligible. Actual start depends on the assigned data loop. | [Simul][it-order] computes trigger levels separately from setup order. Per process each level checks inputs, triggers eligible objects, then runs post-processing and sends. Device work may still be in flight. |
 | What crosses an iteration? | [Delayed links](src/algorithm_graphs/core/execution.jl) expose initialized prior-step state and commit after success. The application models shutter integration, command adoption and held values separately. | [Feedback links][pw-links] affect scheduling direction. [Async links][pw-schedule] use alternating slots, generally adding a cycle with a driver-output exception. Neither defines optical exposure semantics. | [Connections][it-links] admit direct inputs or a one-step delay via trigger order. Objects such as [DelayLine][it-delay] implement physical delays and fractional-step averaging. |
 | What is optimized? | [Rank](src/algorithm_graphs/core/graph_costs.jl) orders ready CPU work. [Budget trials](src/algorithm_graphs/core/cpu_budgets.jl) measure *one team allocation per graph* under core and graph storage limits. | [Graph recalculation][pw-recalc] resolves runnable components and driver constraints. The dependency countdown itself has no measured critical-path priority. | The optional [allocator][it-allocator] estimates time per step for placements. [Memory-aware HEFT and local search][it-solver] group constrained objects, try placements and eligible splits, then move or swap groups. The trigger order remains fixed. |
-| Who owns movement and parallelism? | One target per graph. The caller owns explicit transfer boundaries. Independent CPU trajectories, branch workers, FFTW and BLAS have explicit budgets. [Grouped streams and whole-graph capture](src/algorithm_graphs/core/captured_execution.jl) are backend and adapter dependent. | Negotiated ports and buffers, shared activation state and data-loop scheduling support clients in separate processes. Link readiness alone does not guarantee parallel execution. | [Input acquisition][it-links] can use local references, device copies or MPI. The [accelerator][it-accel] captures eligible objects individually as CUDA graphs. Host readiness still runs, and objects can skip a trigger. |
+| Who owns movement and parallelism? | One target per graph. The caller owns explicit transfer boundaries. Independent CPU trajectories, branch workers, FFTW and BLAS have explicit budgets. [Grouped streams and whole-graph capture](src/algorithm_graphs/core/captured_execution.jl) are backend and adapter dependent. | Negotiated ports and buffers, shared activation state and data-loop scheduling support clients in separate processes. Link readiness alone does not guarantee parallel execution. | [Input acquisition][it-links] can use local references, device copies, staged MPI or CUDA-aware MPI. The [accelerator][it-accel] captures eligible objects individually as CUDA graphs. Host readiness still runs, and objects can skip a trigger. |
 | What can users inspect? | [Phase 5.9](#phase-59-graph-diagnostics) adds DOT, ranks, admission and cache decisions, bounded timelines, activation counts and device spans alongside [one-slot observations](src/algorithm_graphs/boundaries/output_snapshot.jl). Each reports its own loss. | [Signal, wake and finish times][pw-stamps] separate scheduling delay from processing. [Driver diagnostics][pw-xrun] expose incomplete cycles and xruns. | [Phase traces][it-trace], graph diagrams and [allocation reports][it-report] expose object work, placement and resource estimates. [Profiles][it-profile] include activity, device work and data sizes. |
 | What does replay mean? | Captured times reproduce event order. [Validated CPU replay](src/algorithm_graphs/core/cpu_replay.jl) reruns fresh state and verifies results. A fingerprint cannot supply a missing intermediate array. | Cycles, buffers and timestamps support transport. Reconstructing a seeded scientific trajectory requires an application recording contract. | [Targeted replay][it-replay] can replace stored outputs with data sources, retain needed producers, restore recorded seeds and [pre-roll][it-preroll] stateful dependencies. |
 
@@ -2884,6 +2919,27 @@ where that host work occurs. The same longest-path calculation therefore
 serves different purposes in AOS and ITERAS. AOS decides who goes next
 on fixed workers. ITERAS uses [upward rank][it-rank] to seed a placement
 search. Its rank includes communication cost as well as node work.
+
+**GPU-aware MPI changes the placement model.** The
+[SPECULA MPI guide](https://specula.readthedocs.io/en/latest/running_simulations.html#running-with-mpi)
+describes the opt-in `ITERAS_MPI_GPU_DIRECT=1` path. It requires a CUDA-aware
+MPI installation. The nonblocking path can send and receive device buffers.
+The [sender][it-send] still snapshots an evolving output on the GPU and
+waits for the stream before MPI reads it. Buffered sends use host storage.
+[Polling][it-progress] controls how MPI progresses during GPU waits.
+The [allocator][it-machine] checks `mpi_gpu_direct` on both GPU endpoints.
+On Leonardo the guide reports 2 MiB inter-node transfers of 0.11 ms
+versus 0.51 ms staged, and intra-node transfers of 0.04 versus 0.58 ms.
+These are measurements of those links. Passing a GPU buffer alone does
+not establish which physical transport an MPI implementation used.
+
+A future AOS distributed comparison should distinguish local shared
+products, explicit host staging and verified GPU-aware links. Include the
+snapshot, transfer, consumer wait, progress work and outstanding buffer
+lifetime in the edge cost. Check actual MPI support and round-trip
+correctness before admitting a direct path. Our phase 6 host cuts use
+CPU consumers, for which MPI device buffers would not remove the need
+to access the data on the host. The Radeon and GeForce runs are separate.
 
 The closest comparison to AOS model time is a fixed ITERAS loop with
 objects at several rates. For example, [windowed integration][it-window]
@@ -2945,6 +3001,9 @@ its output becomes available explicit in both designs.
 [it-rank]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/allocator/model.py#L160-L170
 [it-window]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/processing_objects/windowed_integration.py
 [it-cost]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/allocator/cost.py
+[it-send]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/base_processing_obj.py#L183-L202
+[it-progress]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/mpi_progress.py
+[it-machine]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/allocator/machine.py#L118-L167
 [it-profile]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/allocator/profiler.py
 [it-accel]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/accelerator.py
 [it-trace]: https://github.com/ArcetriAdaptiveOptics/SPECULA/blob/de9e632be2629188b85c3e4da88a154c5e4323d4/iteras/tracing.py
@@ -3708,3 +3767,3469 @@ overlap qualification. Gate C needs explicit alternative placements,
 measured cut costs and held-out validation of predicted ordering.
 The two REVOLT cases validate software controllers with private arrays.
 They establish neither hardware timing nor multi-device scaling.
+
+## Phase 6 explicit placement and overlap
+
+Start from the 0.5.0 tree `12ceaa9c` (tag `daab9390`, merged at
+`1b0fbeb3`). The pull was current. Implementation `0e897027` on
+`codex/phase-6-amdgpu` in the main AdaptiveOpticsSim.jl checkout
+preserves the two unrelated untracked benchmark
+directories for FFT pairs and propagation traffic. This phase tests the
+placement contract at application boundaries. Keep graph selection explicit,
+the serial default, one trajectory writer and the existing graph schemas.
+
+### 6a — Completion and failure
+
+Use the same six CPU/device trajectories, shutter checks and transfer
+oracles on each accelerator. Require capture of native optical trains.
+Record stream events only for traced frames and read them after the
+existing wait. A failed synchronization cannot report device time.
+Interrupt after submission, reject ticket reuse, inject a completion error
+and fail the first reset. No product is available from a failed simulation.
+Require a fresh serial trajectory after recovery. Keep device timestamps
+separate from host stamps and from the simulation clock.
+
+### 6b — Place the two rate branches
+
+Keep the atmosphere, mirror, composition, Pyramid, WFS integration and WFS
+detector on one exact device. Keep the controller and its command queue
+on the host. A successful composition freezes one pupil. Allow the science
+graph, shutter and detector to stay there or move together to the CPU.
+The latter reserves one additional n × n Float32 pupil before execution
+and copies it once per refresh. Reject a cut larger than its explicit
+byte budget. Integrate each old rate before replacing it.
+
+For each placement compare sequential execution with a Pyramid ticket
+held across the independent science work. Only the two readers can overlap.
+The submitting task joins in a finally block, including when the other
+branch fails. Both rates must retire before the next event. The published
+time, command and frame sequence must match the single-device reference.
+Require identical WFS pixels and commands, a relative science error below
+8 × 10⁻⁴ and exact same-placement reset. Test native and Proper paths.
+
+### 6c — Prediction and acceptance
+
+Measure the branch work, transfers, synchronization and storage on disposable
+inputs. Predict serial costs by addition and overlapped costs by the longer
+of the independent paths plus unavoidable launch and join work. Freeze the
+prediction before replaying held-out trajectories. Record actual ordering,
+including inversions. Treat event interval intersection as a bound on
+possible simultaneous kernel work. Evaluate synchronized total latency
+separately. Gate each device independently.
+
+For full REVOLT Classic and Copper runs retain the authored plant, the
+500 Hz command order and the scheduled CPU controller. Require all 200
+exposures on each accepted run to match the corresponding backend's 0.5.0
+control for raw pixels, command, constraint feedback and pupil OPD. Reject
+any changed history or memory violation. Report setup and first use
+separately. Use repeated unpaced runs with nearest-rank tails. A candidate
+must improve both median and p95 by at least 5% on held-out runs before
+recommending a change. Retain outliers. No automatic placement, feedback
+pipelining across exposures or hardware deadline claim follows from this test.
+
+### Reproduction and interpretation
+
+Use the [two isolated projects and commands](examples/integrations/multirate/README.md#compare-placement-costs-and-full-revolt-trajectories)
+with Julia 1.13.5. The 1.10.14 LTS line is outside the projects’ Julia 1.13
+compatibility range. The results use AOC 0.18.9, Proper 0.4.11,
+FilterGraphs 0.12.1, FGA 0.14.1, FFTW.jl 1.10.0, PipeWireAORTC 0.10.2
+and PipeWireAO_jll 4.0.13+0. The driver checks the pinned declarations
+and all ordered calibration inputs from `adaptive-optics-simulations`
+(`83c846f2` with existing local edits and `c9add75` on rtc). Neither
+instrument checkout was changed. The two source trees use the same
+driver, parser artifact, resolved manifests and fixtures on each host.
+The application runs on private arrays without starting a PipeWire
+service. The CPU fallback and device cases keep the same command scale
+of 10⁻⁶ m per µm OPD.
+
+| Host | CPU and affinity | Accelerator |
+| --- | --- | --- |
+| rtc-devel | Ryzen 7 6800H, 2/4/6/8 | Radeon 680M, gfx1030, HIP device 1, AMDGPU 2.13.1, ROCm_Runtime 10.2.2 |
+| rtc | Ryzen 9 9950X3D, 8/10/12/14 | GeForce RTX 3080 10 GiB, device 0, CUDA.jl 6.6.0, runtime 13.5.0, driver 620.70.10 |
+
+Use four Julia compute threads, no interactive pool, one GC thread and
+one FFTW and BLAS thread for device runs. Disable scalar indexing. Run
+one experiment per host at a time. No hard isolation, clock locking or
+cross-host speed comparison. Each process starts with the Classic case.
+First use includes remaining compiler work, while imports and fixture
+hashing precede measurement. Device pool high water is an absolute
+process counter with an 8 GiB rejection threshold. It can include earlier
+owners awaiting collection and excludes some native library storage.
+The threshold checks observed use after a trial. Only the configured
+pupil allocation limit is enforced before preparation.
+
+The [four-way experiment](examples/integrations/multirate/placement.jl)
+measures a 10 ms native trajectory at 128 × 128. For seed 17, use the
+median of seven complete serial runs at each location and 31 isolated
+refreshes after warmup. Each trajectory has 59 rate activations and 20
+WFS readouts (1,280 B). The CPU science option moves 3,866,624 B of OPD
+through one 65,536 B buffer. Freeze the two serial medians and these
+optimistic predictions before switching to seed 29.
+
+```text
+R = measured serial cycle − 59 × (submit + wait + pupil copy + science)
+predicted overlap = R + 59 × (submit + max(wait, pupil copy + science))
+```
+
+Only the observed post-submit wait can be hidden. The model assumes
+no contention and no extra join cost. Compare 20 untraced held-out runs
+per placement after trial zero, alternating order and preparing fresh
+state outside each timed region. Check readout, applied command, model
+time, counts and science image against the device control. A separate
+traced pass checks event order, science rates, camera publication and
+command identity at the boundaries. Compare only events on the same
+device clock. The host intervals include any time waiting on the driver.
+
+The [REVOLT driver](examples/integrations/multirate/instruments/accelerator.jl)
+retains the five-node plant and 277 command coordinates. `whole` captures
+it as one graph. `split` prepares separate atmosphere and mirror graphs
+and a captured composition, WFS and detector tail. The tail borrows both
+completed products. `overlap` defers the atmosphere wait across the mirror.
+`host_mirror` also moves the mirror to the CPU and stages its surface.
+Split setup includes the instrument loader building the original captured
+plant before extracting its definition. Treat setup and pool peaks as
+costs of this experiment.
+
+Frame time includes the 1,108 B command upload for a device mirror,
+detector download, rounding, scheduled controller, feedback, next command
+and diagnostic snapshots. Detector and pupil downloads together are
+726,016 B on Classic and 937,984 B on Copper. A separate pass over the
+snapshots compares each first attempt with the same backend’s whole
+control. The control must have the release SHA-256 for the concatenated
+history. Digest work follows the timing window. Each accepted case then
+runs three more times with fresh setup and alternating order. Report
+the median of the three run medians, p95s and p99s, plus the largest
+individual frame. All first frames count. Three runs can expose large
+effects but provide little precision for tails. These are explicit
+placements with no online tuning or cache lookup.
+
+### Full REVOLT results
+
+The [AMDGPU controls](benchmarks/results/platform/2026-12-24-accelerator-placement/amdgpu/release/runs.csv),
+[AMDGPU trials](benchmarks/results/platform/2026-12-24-accelerator-placement/amdgpu/candidate/runs.csv),
+[CUDA controls](benchmarks/results/platform/2026-12-24-accelerator-placement/cuda/release/runs.csv)
+and [CUDA trials](benchmarks/results/platform/2026-12-24-accelerator-placement/cuda/candidate/runs.csv)
+retain trial zero, rejections, Julia allocations and pool counters. Each
+adjacent `frames.csv` contains the individual unpaced exposures. Setup
+and 200-frame columns below are separate warm medians. Peak includes
+trial zero.
+
+| Device | Loop | Execution | Setup ms | 200 frames ms | Median ms | p95 ms | p99 ms | Max ms | Peak MiB |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| AMDGPU | Classic | 0.5.0 | 161.2 | 399.5 | 1.577 | 1.710 | 1.809 | 92.201 | 400 |
+| AMDGPU | Classic | whole | 155.9 | 398.8 | 1.530 | 1.699 | 1.727 | 91.683 | 400 |
+| AMDGPU | Classic | split | 272.3 | 411.5 | 1.571 | 1.714 | 1.734 | 92.990 | 777 |
+| AMDGPU | Classic | overlap | 360.4 | 314.3 | 1.542 | 1.700 | 1.733 | 3.698 | 777 |
+| AMDGPU | Copper | 0.5.0 | 361.4 | 10774.9 | 53.574 | 54.206 | 55.491 | 127.363 | 904 |
+| AMDGPU | Copper | whole | 327.2 | 10796.3 | 53.610 | 54.210 | 55.909 | 124.621 | 904 |
+| AMDGPU | Copper | split | 654.6 | 10688.1 | 53.293 | 54.050 | 55.318 | 134.463 | 1807 |
+| AMDGPU | Copper | overlap | 660.1 | 10723.8 | 53.495 | 54.106 | 55.531 | 57.348 | 1807 |
+| CUDA | Classic | 0.5.0 | 38.7 | 80.1 | 0.382 | 0.426 | 0.582 | 0.677 | 318 |
+| CUDA | Classic | whole | 37.2 | 76.9 | 0.380 | 0.423 | 0.428 | 0.591 | 318 |
+| CUDA | Classic | split | 45.1 | 78.4 | 0.390 | 0.395 | 0.405 | 0.636 | 614 |
+| CUDA | Classic | overlap | 45.1 | 76.2 | 0.379 | 0.383 | 0.390 | 0.600 | 614 |
+| CUDA | Copper | 0.5.0 | 81.7 | 1012.7 | 5.057 | 5.087 | 5.094 | 5.288 | 572 |
+| CUDA | Copper | whole | 63.6 | 1011.0 | 5.054 | 5.060 | 5.069 | 5.312 | 572 |
+| CUDA | Copper | split | 85.4 | 1014.0 | 5.068 | 5.075 | 5.097 | 5.325 | 1153 |
+| CUDA | Copper | overlap | 86.1 | 1012.9 | 5.059 | 5.086 | 5.099 | 5.333 | 1153 |
+
+**Release agreement.** All 64 accepted trajectories matched their
+backend’s release history, 12,800 exposures in total. The four CPU mirror
+trials completed 200 exposures apiece but failed the acceptance check.
+On AMDGPU the first changed product was pupil OPD at frame 2 on Classic
+and 3 on Copper. Both histories also failed numerical equality. On CUDA,
+OPD first differed at frames 2 and 9 respectively. The histories compared
+numerically equal but differed in signed zeros. A CPU mirror also changes
+the inbound payload from 1,108 B to 230,400 or 921,600 B per exposure.
+These trials combine a placement change with a deferred wait. They do
+not isolate a transfer penalty. No assumption of bitwise equivalence
+between GPU vendors or between CPU and GPU plants is required.
+
+**Setup and allocation.** On AMDGPU the first Classic whole setup and
+run took 54.58 and 5.97 s on 0.5.0 and 54.61 and 6.07 s on the candidate.
+The corresponding CUDA pairs were 45.92 and 3.56 s, then 46.08 and
+3.49 s. Copper ran second. Its whole candidate setup and run took
+16.54 and 13.86 s on AMDGPU and 8.93 and 2.94 s on CUDA. Later variants
+share compilation. Median warmed allocations per 200 frames were
+44,800 B for Classic and 44,896 B for Copper on AMDGPU, 51,200 B on CUDA
+for both. The extra split graph owners roughly doubled the observed
+pool peaks. No trial exceeded the pool limit.
+
+**Outliers and payoff.** The six warm AMDGPU Classic whole runs across
+both builds had first frames of 82.3–92.2 ms. No later frame exceeded
+2.34 ms. Julia recorded zero collection time in these runs. The cause
+of the first-frame delay remains open. All three warm overlap maxima
+were below 3.70 ms but trial zero reached 60.8 ms. The median of the
+paired setup plus run totals rose from 571 to 675 ms for Classic and
+from 11.13 to 11.39 s for Copper versus 0.5.0. On CUDA the corresponding
+totals rose from 119 to 121 ms and 1.094 to 1.098 s. Comparing the warm
+Classic overlap frames with 0.5.0 on CUDA, p95 fell 10.0% but the
+median fell just 0.6%. Neither instrument cleared both 5% thresholds on
+either host. Keep the whole graph. A 2 ms model step implies no claim
+about sustained delivery or a worst-case deadline on either machine.
+
+### Held-out placement results
+
+The [AMDGPU predictions](benchmarks/results/platform/2026-12-24-accelerator-placement/amdgpu/placement/predictions.csv)
+and [CUDA predictions](benchmarks/results/platform/2026-12-24-accelerator-placement/cuda/placement/predictions.csv)
+both ranked CPU science with a deferred wait first. The
+[AMDGPU runs](benchmarks/results/platform/2026-12-24-accelerator-placement/amdgpu/placement/replays.csv)
+and [CUDA runs](benchmarks/results/platform/2026-12-24-accelerator-placement/cuda/placement/replays.csv)
+ranked it last by median. The differences between the two CPU science
+modes were small, and both trailed the device-only paths. Setup and
+Julia allocation columns give medians across fresh held-out runs.
+
+| Device | Science | Pyramid wait | Predicted ms | Median ms | p95 ms | Max ms | Setup ms | Julia B/run |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| AMDGPU | device | immediate | 48.849 | 39.275 | 40.960 | 41.116 | 61.244 | 11,552 |
+| AMDGPU | device | deferred | 44.908 | 39.980 | 41.312 | 41.464 | 61.396 | 11,552 |
+| AMDGPU | CPU | immediate | 46.603 | 47.689 | 49.993 | 50.951 | 53.183 | 11,392 |
+| AMDGPU | CPU | deferred | 35.330 | 47.721 | 48.895 | 50.574 | 53.041 | 11,392 |
+| CUDA | device | immediate | 14.206 | 14.398 | 14.605 | 14.616 | 22.062 | 128,960 |
+| CUDA | device | deferred | 13.085 | 13.917 | 14.032 | 14.048 | 22.101 | 104,976 |
+| CUDA | CPU | immediate | 19.536 | 19.551 | 19.811 | 19.853 | 21.870 | 115,440 |
+| CUDA | CPU | deferred | 12.628 | 19.583 | 19.677 | 19.819 | 21.898 | 126,480 |
+
+The worst relative science image errors with CPU science were
+1.85 × 10⁻⁹ on AMDGPU and 1.45 × 10⁻⁷ on CUDA. Both device-only modes
+reproduced the image exactly. The largest observed pool readings,
+including preparation and probing, were 101.71 and 89.42 MiB.
+The original device control already missed its AMDGPU prediction by
+9.57 ms. The probes measured resets and isolated stages while the paired
+runs started with fresh calibration. Additional seeds and paired probes
+would be needed to separate lifecycle and run-to-run effects.
+
+The [HIP intervals](benchmarks/results/platform/2026-12-24-accelerator-placement/amdgpu/placement/intervals.csv)
+and [CUDA intervals](benchmarks/results/platform/2026-12-24-accelerator-placement/cuda/placement/intervals.csv)
+show zero intersection between the two device graphs on all 59 refreshes
+with either wait policy. Deferral reduced the summed final Pyramid wait
+from 26.187 to 0.033 ms on AMDGPU and from 8.805 to 0.016 ms on CUDA.
+Between submission and that wait the coordinator spent 39.305 and
+10.105 ms respectively. This window includes preparing the science field
+on the caller stream and fencing it before the captured science graph.
+With CPU science on CUDA the same window lasted 15.843 ms for just
+2.729 ms inside the science graph. An isolated 10.45 µs pupil copy
+does not predict the cost of accessing a borrowed device buffer while
+another graph is in flight. The timestamps alone cannot identify the
+individual wait causing the discrepancy.
+
+### Independent kernel traces
+
+A separate warmed replay with graph timing off checked actual dispatch
+timestamps. Run [rocprofv3 with the two ranges](examples/integrations/multirate/README.md#capture-a-warmed-hip-trace)
+and the [CUPTI activity trace](examples/integrations/multirate/README.md#capture-a-warmed-cuda-trace).
+For each case sort the kernels by start time and intersect positive-duration
+intervals on distinct streams. The
+[activity counts](benchmarks/results/platform/2026-12-24-accelerator-placement/dispatches.csv)
+exclude setup, reset and host-side API durations.
+
+- On the 680M both cases recorded 1,529 dispatches from eight streams
+  on a single reported queue. Each range included 59 `hipGraphLaunch`
+  calls, 201 `hipMemcpyWithStream` calls and 1,129 `hipStreamSynchronize`
+  calls. API counts alone cannot identify blocking duration.
+- On the RTX 3080 both cases recorded 1,287 kernels from eight streams.
+  The device-to-host activity included 118 four-byte transfers and
+  twenty 64-byte readouts. Counting only the WFS payload misses the
+  small per-interval status traffic.
+- No kernel pair on distinct streams intersected in any of these four
+  traces. This finding covers the two device-only rate graphs in the
+  measured application. It does not rule out concurrency on other
+  workloads, including the separate REVOLT root graphs. Profiling also
+  perturbs execution, so only the unprofiled measurements inform the
+  performance decision.
+
+### CPU control and tuning on rtc
+
+This supplementary [release](benchmarks/results/platform/2026-12-24-accelerator-placement/cpu/release/runs.csv)
+and [candidate](benchmarks/results/platform/2026-12-24-accelerator-placement/cpu/dev/runs.csv)
+comparison used the same instrument driver with the 0.5.0 or phase 6
+package source. Use [session.jl](examples/integrations/multirate/instruments/session.jl)
+with the plain build, a 201,326,592 B retention limit, fresh directories
+and two warm rounds. Trial zero includes serial reference generation,
+a search, verification and any retry. First wall time includes process
+launch and imports. The two reuse columns are complete in-process times.
+These runs use the CPU graph and its own serial reference. They should
+not be used to estimate a GPU speedup.
+
+| Loop | Build | Reference s | Select s | First wall s | Reuse 1 s | Reuse 2 s |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Classic | 0.5.0 | 27.38 | 6.57 | 46.84 | 2.322 | 2.417 |
+| Classic | Phase 6 | 27.44 | 6.56 | 46.91 | 2.294 | 2.365 |
+| Copper | 0.5.0 | 44.68 | 16.01 | 121.76 | 19.343 | 18.555 |
+| Copper | Phase 6 | 44.61 | 16.13 | 122.78 | 19.783 | 21.985 |
+
+**Classic planning control.** Both selections used four FFTW threads.
+Each verified against its own 200-frame serial reference, but the two
+independently planned serial histories had different digests. Use the
+[paired control](benchmarks/results/platform/2026-12-24-graph-diagnostics/paired.jl)
+with the release cache in the script’s `p58` slot. Transferring the
+release serial and optimized FFTW wisdom to the candidate reproduced
+the release digest and verified the four-thread result. No history
+or generated optical products were transferred. Compare only these
+[matched runs](benchmarks/results/platform/2026-12-24-accelerator-placement/cpu/matched/runs.csv)
+with the release when requiring the same trajectory. Their two warm
+frame medians averaged 5.457 ms against 5.393 ms for the release. The
+corresponding p95s averaged 5.917 and 5.919 ms.
+
+**Copper fallback.** Both fresh searches tried four FFTW threads and
+rejected the first attempt at exposure 140 for changed raw pixels and
+command. Both recovered with a new serial plant and stored the serial
+decision. The release and candidate serial digests agree. Each first
+reuse verified with hashes and the next used retained bytes. The
+[release attempts](benchmarks/results/platform/2026-12-24-accelerator-placement/cpu/release/attempts.csv)
+and [candidate attempts](benchmarks/results/platform/2026-12-24-accelerator-placement/cpu/dev/attempts.csv)
+keep the rejected timings separate. Trial zero’s 21.985 s warm
+candidate result warranted a reversed-order check. Reopen the same
+decisions in fresh processes, candidate first, with one warm round
+each (trial one). No new serial reference was generated. Warm medians
+were 85.649 ms on the candidate and 86.035 ms on the release. Whole
+verified reuse took 18.554 and 18.648 s. The slower sample did not
+repeat. Its cause is unresolved and the observations do not establish a
+CPU speedup or a persistent regression.
+
+### Phase 6 review
+
+- **MR-58 · high, confirmed and corrected.** Source review found that
+  a rejected Pyramid submission could be reported as a science failure
+  because it set neither the failed flag nor a ticket. The boundary now
+  records science errors inside that operation using its own ordinal.
+  Exhausting a submission identifier exercises the early rejection.
+  The submitting task drains the Pyramid even on science failure.
+  If both operations throw, the failed wait takes precedence so the
+  failed stream must be recovered. Products stay unavailable through
+  failed reset. The injected completion error follows real backend
+  synchronization and cannot simulate every hardware fault.
+- **MR-59 · high, confirmed and corrected.** Independent review identified
+  an uninitialized CPU mirror staging buffer in the REVOLT driver.
+  [Capture warmup](src/algorithm_graphs/core/captured_execution.jl)
+  executes the tail before frame one. The driver now zeroes and fences
+  the entire surface first. The other cut inputs are reset by the
+  atmosphere and mirror owners. The reported CPU mirror rejections
+  persisted with initialized storage.
+- **MR-60 · high, observed and corrected.** The initial numerical
+  comparison would have timed both CUDA CPU mirror cases as valid.
+  Independent history digests differed. The driver now checks each
+  product with `isequal`, checks the digest and records the first
+  different product and frame. No rejected history enters the warm set.
+- **MR-61 · medium, observed and corrected.** The original CUDA shutter
+  check allocated 576 B in a warmed interval. Raw launch and status
+  readback probes both allocated. Reusing the backend’s packed argument
+  tracking and prepared stream readback removed the status overhead.
+  Passing 128 as a static kernel parameter still allocated 144 B in
+  the regression. Passing the same size at launch on CUDA restored zero
+  bytes for 4, 8 and 128 grids. Keep the existing HIP launch. The
+  zero-allocation claim covers the interval check only.
+- **MR-62 · gate B passed for the tested paths.** The six CPU/device
+  trajectories on each host included native and Proper optics. Worst
+  absolute applied tilt and OPD errors across both hosts were
+  1.43 × 10⁻¹⁴ m and 2.14 × 10⁻¹⁴ m or less. Relative WFS and
+  science errors stayed below 2.16 × 10⁻⁷ and 1.13 × 10⁻⁷.
+  The [common checks](examples/integrations/multirate/accelerator_tests.jl)
+  and [placement checks](examples/integrations/multirate/placement_tests.jl)
+  cover transfer order, ownership, interrupted submission, stale
+  tickets, exact replay, held commands and a one-byte cut budget miss.
+- **MR-63 · gate C failed on both devices.** The explicit placements
+  are useful experiments. Neither the order prediction nor the REVOLT
+  payoff supports changing defaults. Before considering an allocator,
+  measure staging and field preparation with the producer ticket
+  pending, including array ownership waits. Compare an explicit,
+  event-ordered field preparation on a private stream with the current
+  fenced path. Repeat the held-out ranking and full closed loops before
+  promoting any placement. Keep distributed GPU-aware MPI and hardware
+  transport as separate experiments.
+
+### Verification
+
+- Both device projects passed 10,518 assertions in `runtests.jl` and
+  1,212 in a separate `recovery.jl` process (606 per wait policy).
+  The CUDA synchronous kernel completion and prepared context selectors
+  passed another 37 checks. Each real-device run disabled scalar indexing.
+- The CPU multi-rate `runtests.jl` passed 806 checks and
+  `branches.jl --native` passed 275. The instrument `runtests.jl`
+  passed 14 and `test_reference_cache.jl` with the instrument root passed
+  116. These focused suites cover the changed ownership boundaries.
+- Recomputed run medians, nearest-rank tails and maxima from the frame
+  CSVs. Checked every 200-frame sequence, all release digests, rejection
+  labels and pool limits. Each placement has 20 warm samples plus trial
+  zero and 59 traced refreshes on each backend. The exercise covers
+  software simulation on two individual hosts. No hardware-in-the-loop,
+  MPI or cross-host latency measurement was made.
+
+## Phase 6.1 event-ordered field formation
+
+### Hypothesis and contract
+
+MR-63 found that two pending graph submissions could spend nearly all
+their time executing in sequence. In phase 6 the Pyramid acquired the
+pupil before the caller requested it for field formation. The caller
+also waited for the field before submitting the science graph. Check
+whether moving field formation ahead of the Pyramid kernels and
+releasing the science graph with a stream event permits concurrent work.
+
+Keep `RatePlacement()` unchanged. The opt-in
+`RatePlacement(overlap=true, field_event=true)` admits native device
+science with a single submitting task. Proper has its own formation
+path. CPU science still requires a host-visible pupil. Reject either
+combination with the field event. Preserve the exposure calculation,
+control epochs, physical units, one outstanding step per graph and one
+writer per mutable product.
+
+1. Complete pupil composition and preflight the science owner before
+   touching its input. A pending or stopped consumer still owns its
+   bound field. A rejected submission must not overwrite it.
+2. Reserve the Pyramid frame. In its private stream enqueue the existing
+   asynchronous field formation kernel, record a prepared event and
+   continue with the Pyramid kernels. Both operations read the same
+   completed pupil. The field is an application-owned input to science.
+   No Pyramid graph output is consumed before publication.
+3. Reserve the science frame. Wait for the field event on the science
+   stream and launch the native captured optical train. The event adds
+   no caller-stream fence, host copy or extra pupil. Both prefixes share
+   GraphCore’s normal preflight, enqueue failure drain and ticket
+   lifecycle. No new public scheduler API is needed.
+4. Retire science and join Pyramid even on failure. Do not reuse an
+   event generation, field or pupil until both branches retire. A failed
+   producer or consumer stops publication. Reset drains failed owners
+   before releasing their bindings and prepares a fresh event.
+
+### Experimental protocol
+
+The phase 6 control was `97028f82`. The pull fetched `21c7bba1`,
+including compiled-optics CPU profiling changes. The two histories
+had diverged. Merge `093c18aa` joined them on `codex/phase-6.1` in
+the main AdaptiveOpticsSim.jl checkout. The two pre-existing untracked
+FFT and propagation benchmark directories stayed untouched.
+The [reproduction commands](examples/integrations/multirate/README.md#compare-against-phase-6)
+use the same pinned fixtures, hosts, CPU affinity, single-thread
+numerical libraries and device projects as phase 6. Julia 1.13.5 ran on
+both hosts. The examples exclude Julia 1.10.14 LTS. Use the Radeon
+primarily for portability and the RTX 3080 on rtc for CUDA. Evaluate
+each change within its own host.
+
+Run the original phase 6 controls again. For native science repeat
+the seed 17 serial and branch probes and measure 31 refreshes with
+the Pyramid ticket pending at each placement. Time the actual CPU
+staging or device formation call and subsequent fence separately.
+The device formation call itself includes synchronization in the
+original path. The probes include host submission and driver waits.
+Replace the isolated refresh with a complete pair on the same frozen
+input. Use medians for each measured term. Keep the original optimistic
+estimate for comparison. An event replaces the serial device pair.
+
+```text
+predicted trajectory = serial trajectory + 59 × (paired refresh − serial refresh)
+```
+
+Freeze all predictions before timing 20 fresh seed 29 trajectories
+per mode after first use. Each covers 10 ms of model time. Reverse
+the order on alternating trials. Include
+all waits and leave tracing off. Compare to the original branch modes
+again in the same process. Require unchanged WFS readout and command,
+exact native device rates and image, and the existing CPU science
+tolerance. Keep the 8 GiB pool limit and report setup separately.
+
+REVOLT has an atmosphere and a mirror feeding composition, followed
+by one WFS and detector. It has no independent science camera. Compare
+the original whole capture, the phase 6 split with a deferred atmosphere
+wait, and the existing grouped stream executor. Submit the independent
+roots to two lanes. An event after the command upload orders the second
+lane before the mirror reads it. The grouped executor joins the roots
+before composition. Preserve one complete scheduled decision and the
+explicit detector and diagnostic pupil downloads per exposure. Reject
+any change in the 200-exposure history against the corresponding
+phase 6 whole digest, including the sign of zero. Retain rejected
+attempts outside the warm comparison. Require at least 5% improvement
+in both median and p95 before proposing a change of default.
+
+Use ROCprofiler and CUPTI on separate warmed executions. For REVOLT
+run 8 warm exposures, trace exposures 9–20, finish the trajectory and
+verify the full history again. For the two-rate case trace the complete
+second trajectory after reset. Graph event intervals include work and
+waits in prefixes. A marker
+intersection is insufficient to claim concurrent kernels. For each
+trace intersect actual kernel intervals on distinct streams using a
+single device clock. Count the union of positive intersections once,
+including when three kernels coincide. Exclude transfer records and
+same-stream intersections. Retain stream identities and durations
+separately from unprofiled latency.
+
+### Measured refresh costs
+
+The [Radeon probes](benchmarks/results/platform/2026-12-24-event-handoff/amdgpu/phase61/placement)
+and [RTX probes](benchmarks/results/platform/2026-12-24-event-handoff/cuda/phase61/placement)
+show where the old deferred wait reappears. All entries are medians in
+µs. The isolated device column includes **all** science work. With
+Pyramid pending, the next two columns measure just the formation call
+and the explicit fence that follows it. Host columns measure the full
+pupil staging operation, including synchronization.
+
+| Device | Isolated device science | Pending formation | Following fence | Isolated host copy | Pending host copy |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Radeon | 69.11 | 451.20 | 0.40 | 28.72 | 426.20 |
+| RTX | 19.16 | 145.50 | 0.31 | 10.72 | 153.52 |
+
+Most of the extra host time was inside formation or staging. These
+measurements do not separate buffer ownership, queue delay and execution
+inside those calls. The no-copy device probe's staging column in
+`pending.csv` contains only the conditional and timestamp overhead.
+
+### Held-out two-rate results
+
+Times are ms per complete trajectory. Each observed entry gives median
+and nearest-rank p95 across 20 fresh runs. Phase 6 uses the original
+driver. Phase 6.1 includes the same controls in the event process.
+Predictions below use phase 6.1 probes and the paired estimator, with
+measured serial medians for the two sequential modes.
+
+| Backend | Placement | Phase 6 | Predicted | Phase 6.1 |
+| --- | --- | ---: | ---: | ---: |
+| AMDGPU | Device serial | 39.038 / 39.946 | 48.029 | 39.175 / 40.349 |
+| AMDGPU | Device deferred | 39.603 / 40.195 | 46.373 | 39.304 / 40.587 |
+| AMDGPU | Field event | — | 45.654 | 38.492 / 39.694 |
+| AMDGPU | CPU science serial | 49.414 / 50.504 | 45.626 | 47.789 / 49.373 |
+| AMDGPU | CPU science deferred | 47.753 / 49.499 | 45.224 | 48.666 / 51.342 |
+| CUDA | Device serial | 14.568 / 14.755 | 14.401 | 14.487 / 16.789 |
+| CUDA | Device deferred | 14.025 / 14.115 | 14.050 | 14.045 / 18.269 |
+| CUDA | Field event | — | 13.342 | 13.484 / 18.271 |
+| CUDA | CPU science serial | 20.215 / 20.597 | 19.663 | 20.238 / 25.784 |
+| CUDA | CPU science deferred | 20.093 / 20.455 | 19.719 | 20.204 / 20.533 |
+
+The optimistic model picked CPU science with a deferred wait on both
+devices (34.528 and 12.619 ms). Pairing correctly picked the CUDA event
+and separated CPU science from the three faster placements. It reversed
+the two CPU placements, whose medians differed by 0.034 ms. On AMDGPU
+it still picked CPU science. The reset-based device serial probe alone
+overstated fresh trajectory time by 8.85 ms.
+
+Against the same-process deferred control the event won 18 of 20 paired
+trials on each GPU. The median reduction was 2.1% on AMDGPU and 4.0% on
+CUDA. Median event setup was 61.79 and 23.13 ms respectively. The
+replay still allocated host memory. Median bytes per trajectory rose
+from 11,552 to 50,256 on AMDGPU and from 104,976 to 162,960 on CUDA.
+There was no additional pupil transfer. The highest recorded placement
+pool readings including probes were 101.71 and 89.42 MiB. Native
+science reproduced the serial image numerically on every replay.
+CPU science relative error stayed below 1.46 × 10⁻⁷.
+
+CUDA latency varied between processes. The [pilot](benchmarks/results/platform/2026-12-24-event-handoff/cuda/pilot/replays.csv)
+preceded the paired predictor. It measured 13.592 / 13.824 ms with the
+event and 14.186 / 14.303 ms with a deferred wait. In the primary run
+trials 14 and 15 slowed together across several modes. A [fresh repeat](benchmarks/results/platform/2026-12-24-event-handoff/cuda/repeat)
+measured 13.572 / 15.020 ms with the event, 14.078 / 14.280 ms deferred
+and 14.697 / 15.748 ms serial. Other CPU jobs ran on rtc. GPU checks
+sampled only our process during active runs and an idle GPU before and
+after the repeat. Neither those samples nor the zero reported GC time
+establish the cause. Keep all trials. Only the median advantage over serial repeated consistently.
+
+### Full REVOLT comparison
+
+The [AMDGPU](benchmarks/results/platform/2026-12-24-event-handoff/amdgpu) and [CUDA](benchmarks/results/platform/2026-12-24-event-handoff/cuda) records
+include raw frame latency, first use, setup, bytes, history digests and
+rejection details. The `phase6` directory contains the rerun of the
+original four policies. The table compares whole capture, split capture
+with deferred wait (`overlap`) and the new grouped experiment. There is
+no field event in this single-camera instrument topology.
+
+Each entry is median / p95 in **ms per exposure**, taking the median
+of three per-run statistics. Each run prepares a new plant then executes
+all 200 exposures, with forward, reverse, forward policy order. Include
+the first exposure. The diagnostic downloads cost 726,016 B per Classic
+exposure and 937,984 B per Copper exposure including the detector.
+The command upload is 1,108 B. No autotuning runs in the timed loop.
+
+| Device | Loop | 6 whole | 6 overlap | 6.1 whole | 6.1 overlap | 6.1 grouped |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Radeon | Classic | 1.533 / 1.678 | 1.527 / 1.681 | 1.535 / 1.680 | 1.517 / 1.685 | 2.121 / 2.410 |
+| Radeon | Copper | 53.570 / 54.715 | 53.518 / 54.288 | 53.558 / 54.681 | 53.203 / 53.794 | 53.772 / 55.012 |
+| RTX | Classic | 0.381 / 0.418 | 0.379 / 0.386 | 0.388 / 0.399 | 0.388 / 0.433 | Rejected at 52 |
+| RTX | Copper | 5.117 / 5.163 | 5.098 / 5.190 | 5.116 / 5.179 | 5.104 / 5.168 | 5.167 / 5.261 |
+
+The following medians in **ms per run** separate warm preparation and
+complete loop time. First-use columns are **seconds** for whole capture,
+including remaining compilation. Copper follows Classic in each process.
+Trial zero for the grouped mode also includes its first specialization.
+
+| Device | Loop | 6 whole setup / run | 6.1 whole setup / run | 6.1 grouped setup / run | 6 first setup / run (s) | 6.1 first setup / run (s) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Radeon | Classic | 155 / 396 | 157 / 399 | 236 / 517 | 54.09 / 5.95 | 54.27 / 6.09 |
+| Radeon | Copper | 328 / 10,817 | 315 / 10,812 | 569 / 10,766 | 16.35 / 13.90 | 15.67 / 13.89 |
+| RTX | Classic | 36.9 / 77.3 | 38.1 / 77.9 | Rejected | 50.32 / 3.64 | 52.59 / 3.90 |
+| RTX | Copper | 81.7 / 1,024 | 85.1 / 1,025 | 92.7 / 1,036 | 9.35 / 3.01 | 9.97 / 3.18 |
+
+All 21 Radeon warm frames over 70 ms occurred at exposure 1, including
+the 136.41 ms maximum. The corresponding maximum on CUDA was 5.74 ms.
+No warm run reported GC time. The first-frame cost can reverse an
+ordering based on medians. For example grouped Radeon Copper had a
+slightly shorter total and a slower median than whole capture. CUDA
+Copper's grouped warm execution allocated 916,224 host bytes at the
+median compared with 51,200 for capture. Across measured placements
+device pool peaks stayed below 1,808 MiB on AMDGPU and 1,153 MiB on
+CUDA. These are process pool counters with the same exclusions as phase 6.
+
+### Device kernel overlap
+
+The [analysis script](benchmarks/summarize_multirate_activity.py)
+uses [ROCprofiler dispatches](benchmarks/results/platform/2026-12-24-event-handoff/amdgpu/activity)
+and [CUPTI activity](benchmarks/results/platform/2026-12-24-event-handoff/cuda/activity).
+The tables use the union of all measured kernel intervals as the busy
+time. An intersection means that two profiled kernel lifetimes overlapped.
+These traces do not measure simultaneous instruction issue, occupancy
+or time saved. Kernel traces, graph markers and latency measurements
+came from three separate runs.
+
+Both the serial and deferred two-rate policies recorded **zero**
+cross-stream kernel intersection on both devices. Adding the event
+produced a graph marker intersection on 59 of 59 refreshes per backend.
+The independent kernel traces located it in the following operations.
+
+- **CUDA.** Each case recorded 1,287 kernels. Streams 58 and 59 in the
+  event case ran 590 and 236 kernels respectively. There were 255
+  positive intersections, totaling 510.123 µs of 9,982.488 µs busy
+  (5.11%). Pyramid binning overlapped science FFTs and intensity,
+  and Pyramid intensity overlapped the science phase copy. The longest
+  single intersection lasted 5.09 µs. The distinct graph-marker pass
+  measured 797.841 µs total.
+- **AMDGPU.** Each case recorded 1,529 dispatches across eight streams
+  on one reported queue. All 59 intersections were between Pyramid
+  binning on stream 41 and the science phase copy on stream 42.
+  They covered 18.880 ms of 25.807 ms busy (73.16%). The [individual
+  durations](benchmarks/results/platform/2026-12-24-event-handoff/amdgpu/activity/durations.csv) show why this
+  percentage needs care. The phase copy grew from 3.17 µs deferred to
+  314.91 µs with the event at the median, nearly as long as binning
+  at 321.44 µs. A separate graph-marker pass recorded only 3.741 ms
+  total intersection. The high share of overlapping intervals under
+  ROCprofiler does not establish equivalent progress on both streams.
+
+For REVOLT the original deferred split already ran atmospheric motion
+and mirror kernels concurrently on both GPUs. Whole capture had no
+cross-stream intersections in any of these four traces. The table
+gives total concurrent µs across 12 exposures and the fraction of
+kernel-active time for each policy. All policies were traced in the
+phase 6.1 build to keep the profiler and driver fixed.
+
+| Device | Loop | Deferred split | Grouped |
+| --- | --- | ---: | ---: |
+| Radeon | Classic | 682.36 µs (4.70%) | 0 |
+| Radeon | Copper | 3,593.12 µs (0.56%) | 0 |
+| RTX | Classic | 156.48 µs (9.07%) | 104.74 µs (4.97%, rejected) |
+| RTX | Copper | 190.53 µs (0.32%) | 140.64 µs (0.24%) |
+
+CUDA Copper's captured tail alone accounted for 58.76 ms of summed
+kernel time in the 12-exposure split trace. Its two roots could hide
+little of the full cost. The Radeon grouped runs used separate streams
+but showed no overlapping kernel intervals in this window.
+
+### Phase 6.1 review
+
+- **MR-64 · ownership and failure, passed on both devices.**
+  The [submission helper](src/algorithm_graphs/core/execution.jl)
+  keeps both prefixes inside the existing graph reservation, preflight
+  and failure drain. The [placement tests](examples/integrations/multirate/placement_tests.jl)
+  poison the input field, compare the formed field and rates at every
+  boundary, preserve a busy consumer's input and interrupt submission
+  immediately after recording the event. The [failure suite](examples/integrations/multirate/device_recovery.jl)
+  checks synchronization failure, failed reset and complete recovery.
+  The contract still assumes one submitting task.
+- **MR-65 · high, confirmed and excluded.** CUDA Classic grouped
+  execution failed the bitwise admission test. A separate
+  [one-stream experiment](benchmarks/results/platform/2026-12-24-event-handoff/cuda/streams/differences.csv)
+  reproduced the grouped digest over all 200 exposures using ordinary
+  node execution. At exposure 52, pupil OPD differed by up to
+  2.96 × 10⁻¹² m, two raw pixels by one count each and the returned
+  command by up to 4.79 × 10⁻¹¹ m. Constraint feedback stayed identical.
+  The new command affects the next exposure. The discrepancy therefore
+  exists upstream of that command and needs no parallelism to reproduce.
+  Both ordinary modes use different execution paths from capture for
+  [atmosphere motion](src/algorithm_graphs/nodes/atmosphere.jl) and
+  [detector acquisition](src/algorithm_graphs/nodes/detectors.jl).
+  This comparison cannot identify a particular kernel or rounding
+  operation. Keep grouped execution experimental. Before any promotion,
+  compare atmospheric motion and pre-detector rates with a fixed command
+  sequence around exposure 52.
+- **MR-66 · measurement limits, addressed.** The independent review
+  identified the distinction between policy timing and isolated event
+  overhead. Grouped execution also changes node implementations. Treat
+  the full-loop measurements as policy comparisons. Check device
+  activity separately from marker intersections. Preserve the
+  distinction between numerical equality for native science and
+  byte-exact histories for REVOLT.
+- **MR-67 · gate C remains open.** Keep both the event and grouped
+  paths opt-in. Pairing improves the CUDA ranking but reverses the CPU
+  science choices in the primary run and still misses the fastest
+  placement on AMDGPU. No eligible REVOLT policy cleared the 5% median
+  and p95 threshold. Preserve whole capture for these loops. For further
+  CUDA tuning, measure host allocations and wait time on the event path
+  under controlled load. Continue using AMDGPU for portability and
+  numerical checks. No automatic placement, transport, hardware timing
+  or multi-GPU claim follows from these software runs.
+
+### Verification
+
+Implementation commit `66654d0f` passed 11,715
+assertions in `runtests.jl` and 1,818 in isolated `recovery.jl` runs
+on each GPU with scalar indexing disabled. On rtc, the CPU multi-rate and native
+threaded branch selectors passed 806 and 275 checks. The resolved
+instrument and backend environments were byte-identical between
+revisions on each host. The extra `streams` diagnostic ran on CUDA
+to investigate the rejection.
+
+Recomputed medians, nearest-rank tails and maxima from every sequence
+of 200 frame times. Checked all 97 comparison runs, including trial zero
+and rejected histories, plus six CUDA diagnostic runs. All 69
+warm histories matched the backend-specific phase 6 references. All
+12 profiled histories matched their corresponding unprofiled attempts,
+including the rejected CUDA Classic case. An independent sweep of
+kernel start and stop times reproduced busy and concurrent durations
+for all 18 traces. The interval calculation also passed 1,000 generated
+cases including same-stream and multiway intersections.
+
+## Phase 6.2 CUDA correctness and latency
+
+The phase 6.1 control was `fe1f3d75` on
+`codex/phase-6.1`. The pull found divergent histories. Merge
+`fc234386` brought in upstream `fd43180e` (AOS 0.5.1, including
+single-worker FFTW and BLAS tuning) on `codex/phase-6.2` in
+`~/workspaces/codex/AdaptiveOpticsSim.jl`. The untracked FFT pairs
+and propagation traffic result directories present at entry stayed
+untouched. Tests and timings used disposable source copies.
+
+Use [the same pinned REVOLT fixtures](examples/integrations/multirate/instruments/src/loop.jl)
+as phase 6.1. The [commands](examples/integrations/multirate/README.md#compare-against-phase-61)
+use Julia 1.13.5, CUDA.jl 6.6.0 and one RTX 3080 on rtc, four Julia
+threads on CPUs 8, 10, 12 and 14, one GC thread and one thread per
+numerical library. Both revision builds used AOC 0.18.9, FilterGraphs
+0.12.1 and FilterGraphAlgorithms 0.14.1. The placement project used
+Proper 0.4.11 and KernelAbstractions 0.10.9. The instrument project
+used PipeWireAORTC 0.10.2 and PipeWireAO_jll 4.0.13+0. Julia 1.10.14
+LTS is outside the projects' Julia 1.13 bounds. Check for other CUDA
+users before each session and serialize the workloads. CPU load and GPU
+clocks varied. These are unpaced software runs on a shared host.
+
+### 6.2a Moving screens
+
+The [6.1 rerun](benchmarks/results/platform/2026-12-24-cuda-qualification/phase61/runs.csv)
+reproduced MR-65. Grouped Classic failed at exposure 52 with the same
+history digest as the earlier one-stream failure. The prior diagnostic
+localized the first difference to the 5 km layer's coarse y origin.
+Separate Float32 scaling and subtraction gave 634.9214 pixels where
+a fused operation gave 634.92145. The diagnostic substitution restored
+the history. A one-count detector change here feeds the next command.
+
+Use the [existing device motion and renderer](src/algorithm_graphs/nodes/atmosphere.jl)
+for both ordinary accelerator submissions and capture. Both advance
+the native and coarse offsets exactly once on device. The host clock
+still advances on submission for ordinary steps and on completion for
+capture. Reset restores both states. CPU rendering, epoch selection,
+feedback and detector rounding are unchanged. This intentionally
+changes some previously streamed accelerator results. Whole capture
+remains the numerical reference.
+
+The [moving-screen checks](examples/integrations/multirate/screen_tests.jl)
+compare every OPD through the failing step, midpoint sampling with
+an off-axis source, integrated displacements, independent CPU rendering
+and reset. On [archived 6.1](benchmarks/results/platform/2026-12-24-cuda-qualification/phase61/screen_mismatches.csv)
+the isolated single-layer endpoint case differed on step 52 alone
+(44,677 pixels, maximum 1.30 × 10⁻¹¹ m). The midpoint case differed on
+12 of 17 steps. Both matched exactly on every 6.2 step. The
+[single-stream control](benchmarks/results/platform/2026-12-24-cuda-qualification/streams/runs.csv) now requires
+the same byte-exact history as capture and grouping. The instrument
+benchmark fails on a rejected phase 6.2 trial, including trial zero.
+The [profiled executions](benchmarks/results/platform/2026-12-24-cuda-qualification/activity/checks.csv) must also match.
+
+### 6.2b Placement costs
+
+The [qualification driver](examples/integrations/multirate/qualify.jl)
+compares complete trajectories. The older isolated branch estimator
+remains a diagnostic. It omits setup, reset and waits elsewhere in the loop.
+Keep each trial's timings together in the [cost model](examples/integrations/multirate/rate_costs.jl).
+
+```text
+Tᵢ(N) = prepareᵢ + freshᵢ + (N − 1) × (resetᵢ + reuseᵢ)
+amortized cost = (medianᵢ Tᵢ(N) + search) / N
+```
+
+Each run covers 10 ms of model time and 59 rate refreshes at 128 × 128.
+Measure all five policies in alternating order. Use the same seed,
+check the final feedback state, require identical native science images
+and bound CPU science relative error by 8 × 10⁻⁴. Each policy must also
+replay exactly after reset. Fence before returning. Save comparisons,
+bytes, GC and scheduling diagnostics outside the trajectory timer.
+Keep GC enabled and collect between sets of four trials.
+
+In each process measure 40 paired training blocks at seed 17, freeze
+the predictions, then test on 100 new blocks at seed 29. Save the
+first use of each policy on each seed separately as trial zero.
+Repeat with reversed process order (6.1, 6.2, 6.2, 6.1) and invert
+the starting policy order. The table pools 200 held-out trials per
+cell across the two processes per revision. Values are median / nearest-rank
+p95 in **ms per complete trajectory**, excluding setup and reset.
+
+| Policy | 6.1 fresh | 6.2 fresh | 6.1 after reset | 6.2 after reset |
+| --- | ---: | ---: | ---: | ---: |
+| Serial device | 13.487 / 14.513 | 7.336 / 7.454 | 13.325 / 14.336 | 7.213 / 7.289 |
+| Deferred device | 13.049 / 14.107 | 7.125 / 7.225 | 13.018 / 13.939 | 7.010 / 7.077 |
+| Field event | 12.487 / 13.466 | 6.357 / 6.499 | 12.404 / 13.343 | 6.230 / 6.303 |
+| CPU science | 18.667 / 19.889 | 12.794 / 13.053 | 18.479 / 19.587 | 12.641 / 12.813 |
+| CPU science deferred | 18.679 / 19.829 | 12.766 / 13.010 | 18.528 / 19.501 | 12.640 / 12.783 |
+
+Across the [control](benchmarks/results/platform/2026-12-24-cuda-qualification/phase61/placement)
+and [candidate](benchmarks/results/platform/2026-12-24-cuda-qualification/phase62/placement) runs,
+CPU science error stayed below 1.46 × 10⁻⁷. Peak reported pool use
+was 124.1 MiB against an 8 GiB ceiling. Native library allocations can
+fall outside this counter. Across the ten policy/process combinations
+in 6.2, the largest absolute prediction errors relative to held-out
+values were 0.86% for run medians and 4.04% for p95 (rounded up).
+Median preparation and reset errors reached 3.02% and 20.23%.
+The held-out event medians for preparation and reset were 22.363
+and 2.477 ms. Training ranked the event, deferred device and serial
+device correctly in all four fresh/reuse comparisons. The two slower
+CPU science choices exchanged order twice on held-out inputs. Treat
+differences this small as ties. Retain separate setup measurements.
+
+Require a 5% reduction in both median and p95 for the relevant run
+(fresh for N = 1, reused otherwise), no fresh p95 regression, a lower
+amortized cost and positive lower-quartile paired savings after search.
+Compare each alternative with untuned serial execution, then with the
+best admitted policy, charging search only once. Prefer the earlier
+policy in close comparisons. Quartiles describe observed spread.
+They provide no population confidence bound.
+
+The full 6.2 calibration cost 43.03 and 41.01 s, including disposable
+first uses, residual compilation, validation, data recording and GC.
+Timing starts after driver loading and stops before ranking. Charging
+this full amount against a warmed serial control is conservative.
+Shared first-use compilation also benefits serial execution. Both
+forecasts kept serial for 1, 20, 200 and 2,000 trajectories. Rescoring
+with search already paid chose the event for 20, 200 and 2,000
+trajectories in both processes. They disagreed for one fresh run.
+There is no persistent GPU cache or runtime retuning. The driver
+reports a recommendation only.
+
+### 6.2c CUDA execution and latency
+
+[Prepare the field submission and wait callbacks once](examples/integrations/multirate/plant.jl).
+The single submitter updates the diagnostic timestamp before launch.
+The existing reservation, producer signal, consumer wait, failure
+drain and reset still own the execution sequence. Allocation profiles
+of ten warmed refreshes showed a 544 B callback and a 32 B allocation
+at the pending-step call in the old event path. Both disappeared.
+The isolated warmed event and deferred probes went from 1,856 and
+1,280 B to 1,392 B each. CUDA argument handling and the tiled kernel
+launch still allocate. Across whole fresh trajectories the median
+event allocation fell from 162,960 to 140,608 B. Serial and deferred
+allocations grew from 128,960 and 104,976 B to 140,192 and 140,384 B.
+These trajectory counts include activity outside the refresh probes.
+
+The [earlier profile](benchmarks/results/platform/2026-12-24-event-handoff/cuda/activity/durations.csv)
+showed a long serial summation per output. For Float32 sampling from
+256 × 256 to 4 × 4 only, on CUDA compute capability 8.6 with 5 MiB L2,
+[choose a tile at preparation](ext/AdaptiveOpticsSimCUDAExt.jl).
+[Each group](src/wfs/pyramid/stages.jl) loads 4,096 values into 16 KiB
+of shared memory using 256 lanes. One lane folds in the original order
+so reassociation cannot change detector inputs. Other geometries,
+backends and the synchronous operator keep the original implementation.
+The [poisoned-output test](examples/integrations/multirate/cuda/binning.jl)
+checks a host fold that distinguishes the two possible iteration orders.
+
+Six alternating [device timing pairs](benchmarks/results/platform/2026-12-24-cuda-qualification/binning.csv) of 200 calls per
+implementation gave median times of 127.60 µs direct and 13.78 µs tiled.
+The [CUPTI durations](benchmarks/results/platform/2026-12-24-cuda-qualification/activity/durations.csv) show 59 calls in the
+event trajectory, with median kernel duration falling from 133.825 to
+13.344 µs. The [event trace](benchmarks/results/platform/2026-12-24-cuda-qualification/activity/pairs.csv) had 262 intersecting
+kernel pairs, particularly binning with the science FFT and intensity
+kernels. Two or more streams were active for 498.044 µs of 3,036.348 µs
+busy (16.40%). In 6.1 they overlapped for 510.123 µs (5.11%). Most of
+the change in percentage came from the shorter total busy time. Serial
+and deferred traces still had no concurrent kernels.
+
+Within 6.2 the event reduced fresh median and p95 by **10.8% and
+10.0%** relative to deferred submission. Both processes cleared 5%
+on both statistics. The larger reductions of 49.1% and 51.7% against
+the 6.1 event include the shared optical and motion changes. Fresh
+event p99 and maximum were 6.610 and 7.171 ms, compared with 13.622
+and 13.874 ms in 6.1. Neither revision recorded any GC time in these
+event runs. The largest 6.2 event run-queue delay was 38.42 µs on
+the submitting thread. That counter excludes waits inside the device
+and driver.
+
+#### Science completion waits
+
+Use a separate process to compare blocking synchronization, yielding
+after each unsuccessful poll and yielding after 16 unsuccessful polls.
+Both polling paths retain GC safepoints and a final synchronization.
+Alternate order across 200 reset runs per policy. Each run checks 59
+captured science completions and the numerical reference. The extra
+counters and reused plant change the measurement conditions.
+
+The [first diagnostic](benchmarks/results/platform/2026-12-24-cuda-qualification/waits.csv) had a common slow interval.
+All policies exceeded 10 ms for trials 1–46 and cooperative polling
+also exceeded 10 ms on trial 47. Median latency was 5.79 ms for all
+three, with p95 between 29.49 and 29.71 ms. No run recorded GC and
+the largest measured run-queue delay was 98.1 µs. The captured waits
+accounted for at most 5.25 ms in any single run. Changing that wait alone
+cannot explain the slowdown. No concurrent clock or contention log
+was available for that interval.
+
+The [repeat](benchmarks/results/platform/2026-12-24-cuda-qualification/repeat/waits.csv)
+had no comparable slow interval. Median / p95 were 5.763 / 6.235 ms
+cooperative, 5.763 / 6.224 ms bounded and 5.782 / 6.238 ms blocking.
+The [one-second samples](benchmarks/results/platform/2026-12-24-cuda-qualification/repeat/wait_monitor.csv)
+saw one compute process during the timed blocks. They cannot exclude
+shorter disturbances or establish the cause of the earlier cluster.
+Bounded polling reduced median yields from 1,368 to 308 at the cost
+of increasing polls from 1,427 to 5,509. No wait change cleared the
+5% threshold. Retain blocking completion for capture.
+
+### 6.2d Full REVOLT loops
+
+Run both revisions twice on rtc, reversing revision order for the
+[second pair](benchmarks/results/platform/2026-12-24-cuda-qualification/repeat). In each process discard trial zero only
+from the warm statistics, then prepare a fresh plant for each of
+three alternating policy passes. Each history includes all 200
+exposures. Include the 1,108 B command upload, detector and diagnostic
+pupil downloads (726,016 B Classic, 937,984 B Copper), scheduled
+controller, constraint feedback and command application. Verify the
+recorded phase 6.1 whole digest including the sign of zero. Neither
+instrument has the two-rate science branch. No placement search or
+transport runs in these loops.
+
+The [first control](benchmarks/results/platform/2026-12-24-cuda-qualification/phase61/runs.csv) and
+[first candidate](benchmarks/results/platform/2026-12-24-cuda-qualification/phase62/runs.csv) include trial-zero setup and
+first-use costs. The second pair used new Julia processes with the same
+bindings and affinity. Report the median of six warm run medians and
+the median of their nearest-rank p95s in **ms per exposure**. Setup
+and elapsed loop time are separate six-run medians in **ms per 200
+exposures**. No imputation for rejected histories.
+
+| Loop | Policy | 6.1 median / p95 | 6.1 setup / run | 6.2 median / p95 | 6.2 setup / run |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Classic | Whole | 0.382 / 0.420 | 38.27 / 77.64 | 0.400 / 0.422 | 38.74 / 80.82 |
+| Classic | Deferred | 0.382 / 0.424 | 48.09 / 78.20 | 0.400 / 0.421 | 47.14 / 80.83 |
+| Classic | Grouped | rejected | — | 0.455 / 0.477 | 43.74 / 92.43 |
+| Copper | Whole | 5.070 / 5.101 | 67.52 / 1015.13 | 5.058 / 5.093 | 77.42 / 1013.11 |
+| Copper | Deferred | 5.066 / 5.098 | 91.53 / 1014.49 | 5.060 / 5.094 | 99.03 / 1013.30 |
+| Copper | Grouped | 5.117 / 5.161 | 84.15 / 1025.08 | 5.103 / 5.152 | 90.78 / 1022.50 |
+
+Classic whole capture slowed from 0.384 / 0.424 to 0.415 / 0.452 ms
+in the first pair. The reverse-order comparison was 0.382 / 0.420
+versus 0.385 / 0.420 ms. The larger slowdown did not repeat. The
+aggregate still favors 6.1 on Classic. The Copper whole p95 difference
+also changed sign between pairs. These runs establish no repeatable
+end-to-end speedup for either instrument.
+
+Classic whole capture ran first in each process. First setup took
+48.23–49.27 s for 6.1 and 47.44–48.61 s for 6.2, including compilation.
+First Copper setup followed Classic and took 9.25–9.37 s and
+8.99–9.73 s respectively. Warm whole and deferred runs allocated
+51,200 B per loop. Grouped Classic allocated 1,226,624 B in 6.2
+and grouped Copper rose from 916,224 to 1,156,224 B. No warm run
+recorded GC. Peak reported device pool usage reached 1,153 MiB
+in the Copper split. All runs stayed within budget.
+
+CUPTI covered exposures 9–20 after eight warm frames, then the runs
+finished and verified the digest again. The [kernel intervals](benchmarks/results/platform/2026-12-24-cuda-qualification/activity/activity.csv)
+showed zero intersection for both whole captures. Classic overlapped
+166.43 µs (9.61% of busy time) with the deferred split and 120.86 µs
+(6.05%) grouped. Copper overlapped 171.42 µs (0.29%) and 118.59 µs
+(0.20%). The [split Copper tail](benchmarks/results/platform/2026-12-24-cuda-qualification/activity/streams.csv) alone
+ran 58.56 ms of kernels over 12 exposures. Its modulation and FFT work
+dominates. Copper retains the general binning kernel. The two-rate
+tile result does not extrapolate to this sampling.
+
+### Phase 6.2 review
+
+- **MR-68 · correctness, closed.** Both 6.1 grouped Classic attempts
+  failed on raw frame 52. All 48 phase 6.2 attempts matched the same
+  four-product reference for every exposure. An independent review
+  identified padded layered Fresnel as another affected path. Added
+  checks of moving OPD, amplitude and replay after reset on both GPUs.
+- **MR-69 · cost selection, addressed.** Independent review found that
+  a fast reused path could hide a large first-run latency regression.
+  Added a separate fresh p95 guard and a counterexample. Recomputed
+  the 80 archived forecast rows with the final guard. Every selection,
+  verdict, amortized cost and paired quartile was unchanged.
+- **MR-70 · latency, scoped.** The cooperative load preserves the
+  addition order and benefits the measured geometry. Event callbacks
+  retain one submitting task and the same drain obligations. Track
+  remaining launch allocations and the shared wait outliers. Keep
+  the existing completion policy and the measured tile restriction.
+- **MR-71 · gate C remains open.** The event is useful for repeated
+  two-rate runs with an established placement. Calibration is expensive,
+  CPU science ranking remains uncertain and neither REVOLT alternative
+  cleared both 5% thresholds. Keep whole capture for REVOLT and explicit
+  placement for the two-rate example. Profile the Copper optical tail
+  before investing in further root overlap. A smaller reusable search
+  would need separate validation of reset cost and cache validity.
+  This work makes no transport, deadline or distributed execution claim.
+
+#### Verification
+
+The implementation commits are `cac2090b` and `a33f80d5`. The CUDA
+sources on rtc matched the committed Julia files. The CUDA selector
+passed 12,006 checks, including 291 moving-screen checks. The Radeon
+680M with AMDGPU.jl 2.13.1 passed the original 11,715 device checks
+plus the same 291 screen checks, including a separate rerun for
+padded Fresnel. Each GPU passed 1,818 isolated recovery checks with
+scalar indexing disabled. The CUDA operator passed 19 checks.
+The local CPU passed the atmosphere (397) and Pyramid/Bi-O-edge
+(719) selectors, the multi-rate fixture (806), native branches (275)
+and final standalone cost tests (15). AMDGPU served as a portability
+check only. No broad package or hardware-in-the-loop suite ran.
+
+Recomputed the median, nearest-rank p95 and p99 and maximum for all
+96 recorded 200-exposure attempts, including six diagnostic runs comparing capture,
+one stream and grouping across both instruments and two rejected 6.1 attempts.
+Checked every valid digest against the stored control. An independent
+sweep of the nine CUPTI traces reproduced all busy and concurrent
+interval unions. Retain [the measured samples and trace summaries](benchmarks/results/platform/2026-12-24-cuda-qualification)
+alongside the reproduction commands.
+
+## Phase 6.3 CUDA placement reuse and native modulation
+
+The control is `727378f1` on `codex/phase-6.2` (AOS 0.5.1). The initial
+pull found divergent histories. Merge `143d0f5f` on `codex/phase-6.3`
+incorporated upstream `1bf6e413` (0.5.2) in
+`~/workspaces/codex/AdaptiveOpticsSim.jl`. Two existing untracked
+directories for FFT pairs and propagation traffic were left untouched.
+Use disposable source copies for measurements. The
+[commands](examples/integrations/multirate/README.md#compare-against-phase-62)
+keep acquisition, controller, exposure count and sampling unchanged.
+Placement selection remains an offline application choice.
+
+### 6.3a Staged two-rate search
+
+For [the native fixture](examples/integrations/multirate/cuda/staged.jl),
+set the allowed OPD transfer to zero. This rules out the two CPU science
+placements before measurement. Seed 17 trains on the original 128 × 128
+grid, 10 ms model interval and 59 refreshes. Run device serial, deferred
+join and field event on independent owners. Check their final states,
+readouts and complete science images. Alternate order for four resets.
+A policy must save 5% on the reset trajectory median to advance. A short
+screen can reject a candidate but cannot authorize it.
+
+Keep the control and run 20 paired blocks of fresh preparation, execution,
+reset and execution on each survivor. Use the phase 6.2 cost equation,
+median and p95 margins, fresh p95 guard and lower-quartile savings after
+charging the measured search. Keep costs paired within each block. The
+timing window covers preparation of screening owners through compilation
+of the scoring path, including validation and result recording. Initial
+calibration and the serial check have separate timers. The old 41–43 s
+qualification included first uses, five policies and twice the training
+blocks. Its total and the new search timer have different boundaries.
+
+On a miss below 2,000 requested trajectories keep serial and skip search.
+This conservative cutoff reflects the earlier break-even experiment. It
+does not promise a win at 2,000. The actual choice still depends on
+measured savings. Use seed 29 for the independent serial product, the
+selected trajectory and all 100 reset checks per attempt. This fixture
+checks final state and products. The full REVOLT tests below check every
+exposure.
+
+#### Placement costs on rtc
+
+The [empty-cache run](benchmarks/results/platform/2026-12-24-cuda-reuse/resident/miss/sessions.csv) at 20,000 expected
+trajectories chose the field event. Only serial and event reached
+paired training. The median / p95 fresh trajectory fell from
+7.188 / 7.233 to 6.209 / 6.254 ms and the reset trajectory from
+7.181 / 7.235 to 6.198 / 6.262 ms. The table separates costs through
+the first selected trajectory. Total starts after module loading and
+source hashing (15–28 ms for the latter), includes calibration and any
+new serial check, and ends before measuring the 100 resets. The
+trajectory column summarizes those 100 held-out executions, excluding
+their resets. No row pools the cold first execution into warm latency.
+
+| Attempt | Horizon | Calibration s | Serial check s | Search s | Total s | Trajectory median / p95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cold miss | 20,000 | 11.002 | 17.410 | 2.300 | 30.957 | 5.757 / 5.817 |
+| Warm hit | 20,000 | <0.001 | 0 | 0 | 0.009 | 5.761 / 5.817 |
+| New process, hit | 20,000 | <0.001 | 0 | 0 | 23.476 | 5.798 / 6.246 |
+| Warm hit after restart | 20,000 | <0.001 | 0 | 0 | 0.009 | 5.739 / 5.791 |
+| Short serial, first call | 20 | <0.001 | 0 | 0 | 0.316 | 6.636 / 6.687 |
+| Changed horizon | 20,001 | <0.001 | 0 | 1.322 | 1.332 | 5.757 / 5.818 |
+| Warm process, empty cache | 20,000 | 5.220 | 0.014 | 0.879 | 6.121 | 5.762 / 5.823 |
+
+The [fresh-process hit](benchmarks/results/platform/2026-12-24-cuda-reuse/resident/restart/sessions.csv) skipped both
+calibration and serial regeneration. Setup took 18.06 s and the first
+execution including compilation took 5.01 s. In-process lookup took
+0.19–0.23 ms plus 8–15 µs to read and verify calibration. A
+[changed horizon](benchmarks/results/platform/2026-12-24-cuda-reuse/resident/restart-retune/sessions.csv) kept the
+scientific products and trained again. The subsecond warm search
+target was reached on the last empty-cache sample but missed on the
+horizon change. The short run measured a serial trajectory under the
+same seed and calibration. All ten attempts and their 1,000 resets
+matched the same digest.
+
+### 6.3b Restart and reuse contract
+
+The [decision store](examples/integrations/multirate/decision_cache.jl)
+belongs to one application writer in a trusted local directory. Hash
+AOS sources and extensions, both active manifests, the fixture code and
+configuration once per invocation. Pin REVOLT declarations, controller
+parameters and FITS inputs in declared order. Include Julia, CPU affinity,
+thread counts, numerical providers, GPU UUID and capability, driver,
+runtime, compiler, cuFFT, math mode and the controller installation path.
+Hash the candidate set, horizon and device pool limit into the placement
+key. Start a new invocation after changing files or process configuration.
+This relies on immutable installed dependencies and a fixed controller
+installation within a session.
+
+In the two-rate example keep the 4 × 2 reference signal and 1 × 8
+reconstructor in a bounded 96-byte file including its checksum. The
+serial product digest covers those inputs through its key and has its
+own 64-byte record. Changing a placement horizon preserves both. In an
+early restart experiment both the event and the independent serial retry
+failed the saved digest. The final implementation retains the exact
+calibration bytes and uses integer model time in the digest. This
+establishes reproducibility for the tested process pair. The early
+failure alone does not isolate which input differed. Across the
+[pilot and final cold calibrations](benchmarks/results/platform/2026-12-24-cuda-reuse/resident/calibrations.csv)
+five reference values differed by up to 8.94 × 10⁻⁸ and the inverse
+entries by up to 6.58 × 10⁻¹⁴. The final fresh calibration and the
+independent empty-cache regeneration agreed exactly. No claim of
+universal bitwise reproducibility across new calibrations follows.
+
+For REVOLT use the separately pinned 6.2 whole-history digest. A timing
+record contains the selected strategy, reference digest, median, p95,
+peak device pool usage and search time. Check the key, allowed names,
+bounds and checksum before use. Read at most 4,097 bytes. No pointers,
+Julia objects, live plans or captures cross the process boundary. Each
+hit prepares a new plant. A reset reuses a prepared graph, clears the
+command and installs a fresh controller with its own scheduled inputs.
+
+An incorrect history, an unavailable callback or excessive pool usage
+invalidates an optimized decision and allows one fresh serial retry.
+A failed serial control stops the run. A thrown execution error or
+failed reset invalidates the decision and propagates the failure.
+Publish atomically only after the reset checks. Never continue a
+partly executed trajectory. No measurement or search runs in a live
+feedback path.
+
+### 6.3c Copper modulation
+
+Phase 6.2 measured little overlap in the independent roots and a long
+Pyramid tail. The [layout sweep](benchmarks/results/platform/2026-12-24-cuda-reuse/screen/strategies.csv) tested the
+actual 480-sample input, 32 modulation points and 1024 × 1024 grid.
+Changing the axis decomposition, packing columns or using the existing
+packed callbacks changed the first raw frame at exposure 149 or 151.
+The fastest rejected layout took 3.946 ms per exposure. Reducing the
+batch limit to 16, 8 or 4 first differed at 149, 151 or 66 respectively.
+These remain rejected. The sweep identifies the first observable
+difference without assigning a numerical cause.
+
+The [CUDA extension](ext/cuda_pyramid_fft.jl) can now keep the native
+two-dimensional cuFFT order and apply the complex mask in the forward
+store. A second variant scales the inverse field and writes intensity
+in a separate real buffer. The existing ordered point reduction is
+unchanged. Keep the mask and callback resources bound to the prepared
+sensor. Reject a changed mask or resize and prepare again. Restrict
+these private trials to ComplexF32, default math, the measured geometry,
+SM 8.6 with 5 MiB L2 and available callbacks. The ordinary FFT policy,
+public graph APIs and other devices keep their defaults.
+
+The [instrument search](examples/integrations/multirate/instruments/cuda_reuse.jl)
+first validates a whole capture, then screens whole and deferred execution.
+A Pyramid plant can also try the native callbacks. Check all 200 exposures
+even during screening. Require a 5% median win before training. When a
+challenger survives, measure three alternating full-loop blocks, keeping
+the simpler incumbent unless both the median of the medians and the
+median of the p95s improve by at least 5%. Include screening, preparation,
+synchronization, verification, reclamation of trial owners and logging in
+search time. Charge the initial whole validation separately in first-use
+elapsed time. Prepare a new selected plant and check three resets. Repeat
+the lookup, new preparation and three resets in the same process.
+
+### 6.3d Complete REVOLT measurements
+
+Use [the pinned input list](examples/integrations/multirate/instruments/src/loop.jl)
+against adaptive-optics-simulations `c9add750`. Both revisions used
+Julia 1.13.5, CUDA.jl 6.6.0, FFTW.jl 1.10.0, FilterGraphs 0.12.1,
+FilterGraphAlgorithms 0.14.1, PipeWireAORTC 0.10.2 and PipeWireAO_jll
+4.0.13+0. The placement project used AOC 0.18.10, KernelAbstractions
+0.10.9 and Proper 0.4.11. The projects exclude Julia 1.10.14 LTS.
+Use the RTX 3080 on rtc, driver 620.70.10, runtime 13.5 and cuFFT 12.5.
+Disable scalar indexing, pin four Julia threads to CPUs 8, 10, 12 and
+14, use one GC thread and one thread per numerical library. Check for
+other GPU processes and serialize runs. CPU load and GPU clocks vary.
+The host was shared. These unpaced software loops use private arrays.
+No transport, hardware or real-time deadline was tested.
+
+One exposure includes the command upload, moving atmospheric layers,
+mirror, pupil composition, sensor and noisy detector, detector download,
+scheduled CPU controller, constraint feedback and snapshot of all four
+products including pupil OPD. Each cold process runs one instrument.
+First tune Copper then Classic, run the archived Classic then Copper
+controls, then restart Classic then Copper. Both controls use whole
+capture and the same driver and reset boundaries. Each measured session
+does one fresh preparation plus three resets twice. On reset the GPU
+plant is reused and the CPU controller is rebuilt. The first pass uses
+the 6.2 SHA-256 check over every raw frame, command, feedback vector
+and pupil including signed zero. No deliberate collection before a live
+lookup or reset. Keep profiling separate.
+
+#### Startup and tuning
+
+[Script measurements](benchmarks/results/platform/2026-12-24-cuda-reuse/verified) in seconds through the first
+verified selected run, including imports, input verification, setup,
+JIT, tuning and measurement output. This clock starts at script entry
+after launching Julia. It stops before the three qualification resets
+and publication. Search is a subset of that time. Cold lookup includes
+first-call compilation of the device identity and cache code. The warm
+lookup is a second decision in the same process using the already
+computed source identity. The last column includes a new plant and full
+SHA-256 verification on that second decision.
+
+| Instrument | Process | First verified s | Search s | Cold lookup ms | Warm lookup ms | Warm fresh s |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Classic | 6.2 whole | 60.17 | — | — | — | 0.721 |
+| Classic | 6.3 miss | 63.93 | 3.10 | 200 | 0.765 | 0.536 |
+| Classic | 6.3 restart | 60.39 | 0 | 201 | 0.767 | 0.724 |
+| Copper | 6.2 whole | 54.49 | — | — | — | 1.835 |
+| Copper | 6.3 miss | 85.13 | 28.86 | 261 | 0.763 | 1.922 |
+| Copper | 6.3 restart | 53.96 | 0 | 262 | 0.769 | 2.168 |
+
+Each restart spent about 38 ms computing the source identity once.
+The Classic and Copper restart preparations still took 46.29 and
+40.17 s respectively. A hit eliminates the search but leaves much
+of the cold Julia and device work. Even in the same process a fresh
+Copper preparation took 601 ms on the restart versus 107 ms for
+the control. That sample lost time overall despite faster frames.
+Treat these single startup measurements as observations, not stable
+estimates of launch variability.
+
+#### Reusing the prepared plant
+
+Each row summarizes six separate 200-exposure reset runs within the
+named process. Report the median of per-run medians, nearest-rank
+p95s and p99s in ms per exposure. Maximum is the worst individual
+observation across the six runs. Report median reset, loop and
+verification times separately in ms per 200 exposures.
+
+| Instrument | Process | Median | p95 | p99 | Max | Reset | Loop | Verify |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Classic | 6.2 whole | 0.3792 | 0.3833 | 0.3893 | 0.613 | 21.3 | 76.1 | 368.5 |
+| Classic | 6.3 miss | 0.3797 | 0.3838 | 0.4031 | 0.637 | 21.5 | 76.3 | 369.0 |
+| Classic | 6.3 restart | 0.3800 | 0.3840 | 0.3906 | 0.637 | 22.3 | 76.2 | 368.4 |
+| Copper | 6.2 whole | 5.0548 | 5.0617 | 5.0658 | 5.253 | 40.0 | 1,011.1 | 716.4 |
+| Copper | 6.3 miss | 4.2292 | 4.2357 | 4.2412 | 4.392 | 19.5 | 846.0 | 730.9 |
+| Copper | 6.3 restart | 4.2310 | 4.2375 | 4.2458 | 4.430 | 52.3 | 846.4 | 715.5 |
+
+Classic kept whole capture. The [Copper training runs](benchmarks/results/platform/2026-12-24-cuda-reuse/verified/fresh-copper/runs.csv)
+measured 5.061 / 5.070 ms for whole, 4.615 / 4.620 ms for mask
+and 4.227 / 4.234 ms for both stores. The independent
+[restart](benchmarks/results/platform/2026-12-24-cuda-reuse/verified/hit-copper/runs.csv) reduced both median and p95
+by 16.3% versus the [6.2 control](benchmarks/results/platform/2026-12-24-cuda-reuse/verified/control-copper/runs.csv).
+Using paired sums of reset, execution and verification within each run,
+the median fell from 1,767 to 1,614 ms. Classic moved from 466 to
+467 ms. All 36 warm loops allocated 51,200 host bytes each during
+execution with no measured GC time. The largest reported CUDA pool
+peak in these six processes was 1,973 MiB during Copper tuning.
+Pool counters exclude some native library storage.
+
+At 165 ms saved per 200 frames, 28.86 s of search alone takes about
+176 such loops to recover. This estimate excludes differences in
+preparation, verification and publication. Skip offline search for a
+one-off job unless the decision will be reused elsewhere.
+
+#### Optical validation and kernel activity
+
+A separate [captured CUDA test](examples/integrations/multirate/cuda/native_mask.jl)
+poisoned the photon-rate destination before each of eight moving
+exposures. The whole, mask and two-store layouts returned identical
+finite rates with nonzero signal. All three finished 200 exposures and
+matched the four-product digest again. The test also checked workspace
+selection, refusal to resize and the pool ceiling. Keep the [checks](benchmarks/results/platform/2026-12-24-cuda-reuse/activity/checks.csv)
+and [CUPTI summaries](benchmarks/results/platform/2026-12-24-cuda-reuse/activity/activity.csv) apart from the latency runs.
+
+CUPTI covered exposures 9–20. Whole capture used 324 kernels and
+59.302 ms of device busy time. Mask fusion used 312 kernels and
+54.003 ms. Both stores used 312 and 49.431 ms. Each trace used one
+stream. The separate mask kernel disappeared and the median ordered
+intensity kernel fell from 389 to 201 µs with both stores. This is a
+reduction in work along the optical path. It adds no root overlap.
+An independent interval sweep reproduced the three busy-time unions
+and counted twelve separate mask launches only in the control.
+
+#### Application startup
+
+As in phase 5.8 the application package can precompile with pinned local
+inputs. The optional [host workload](examples/integrations/multirate/instruments/src/workload.jl)
+compiles the typed preparation call and exercises controller setup and
+one scheduled exposure on each instrument. Package generation creates
+no CUDA context. The build and first import took 28.44 s on rtc.
+On subsequent fresh processes the same saved decisions were hits.
+The first verified loop took [41.24 s on Classic](benchmarks/results/platform/2026-12-24-cuda-reuse/verified/app-classic/sessions.csv)
+and [39.31 s on Copper](benchmarks/results/platform/2026-12-24-cuda-reuse/verified/app-copper/sessions.csv), down
+from 60.39 and 53.96 s with script loading. The two observed savings
+together exceeded this build cost. A changed application or environment
+may require another build. The cold GPU still needs preparation and
+capture. The loaded application alone did little for warm SHA-256 cost.
+
+#### Bounded verification in one process
+
+The first comparison exposed substantial time in SHA-256. The second
+pass adds the [optional bounded history](examples/integrations/multirate/instruments/device_history.jl)
+to the precompiled application. Give it a separate empty placement
+cache and a 192 MiB host retention limit. Each process still hashes the
+first complete history against the independent 6.2 digest. Save a deep
+copy only on success and within budget. Compare all bytes of the four
+products at each exposure, including the sign of zero, before accepting
+the saved digest. Oversize histories keep using SHA-256. Retention is
+scoped to one invocation and instrument. It never crosses a process
+boundary. No timing candidate can alter the reference.
+
+[Classic](benchmarks/results/platform/2026-12-24-cuda-reuse/retained/fresh-classic/runs.csv) retained 96,074,440 B.
+[Copper](benchmarks/results/platform/2026-12-24-cuda-reuse/retained/fresh-copper/runs.csv) retained 186,424,040 B.
+On the six resets following cold search, median verification fell from
+369.0 to 17.6 ms on Classic and from 730.9 to 34.6 ms on Copper.
+Search took 2.36 and 19.59 s respectively. Both chose the same
+strategies as the hash-only driver. Startup through the first selected
+loop including search took 44.00 and 60.46 s. Precompilation and
+retention both changed between the two search passes. The difference
+in total time cannot be attributed solely to verification.
+
+Fresh-process hits with retention took [41.58 s for Classic](benchmarks/results/platform/2026-12-24-cuda-reuse/retained/hit-classic/sessions.csv)
+and [39.52 s for Copper](benchmarks/results/platform/2026-12-24-cuda-reuse/retained/hit-copper/sessions.csv). The second
+decision took 0.77 ms each. Including fresh preparation, execution
+and verification in that same process took 363 and 1,039 ms respectively.
+Reusing the prepared plant cut the median paired sum of reset, execution
+and verification to 114 and 901 ms per 200 frames. The six reset loops
+per instrument had median / p95 frame times of 0.380 / 0.384 ms and
+4.221 / 4.228 ms respectively. Separate verification savings from
+frame latency when choosing a memory budget.
+
+### Phase 6.3 review
+
+- **MR-72 · cache publication, closed.** Independent review found that
+  the first implementation published before validating resets. The
+  writer now waits for every check. Injected failures leave a miss
+  unpublished and invalidate a hit. Corruption, oversized records,
+  disallowed strategies, changed identity and invalid timings are
+  covered by [local tests](examples/integrations/multirate/decision_tests.jl).
+- **MR-73 · budget and recovery, closed.** A digest match alone could
+  accept a cached choice above the 8 GiB device pool limit. Enforce
+  the live limit as well as the stored one, check the fresh serial
+  retry, propagate execution errors and recheck after reset. The
+  over-budget and changed-output cases were injected in software.
+  No measured hardware run required recovery.
+- **MR-74 · reference lifetime, closed.** A decision used to carry
+  the only copy of the two-rate serial digest. It is now independently
+  keyed and checked. Changing horizon retained the calibrated input
+  and serial comparison. The optional in-process verifier copies the
+  validated history before the measured loop can overwrite it. Tests
+  cover a final signed-zero change, an initially wrong history and
+  insufficient memory.
+- **MR-75 · performance and scope.** Accept native store fusion for
+  this opt-in CUDA workload. Whole capture remains the general default.
+  Keep the faster but divergent layouts excluded. The cost of preparing
+  and validating new owners remains material, especially for one-off
+  runs. The search is offline and tied to a specific machine and inputs.
+  A hit proves neither continued optimality under load nor a deadline.
+  Requalify after changes to the installed environment or workload.
+  No time limit forces periodic retuning.
+- **MR-76 · gate C remains open.** The event advantage repeated within
+  this device-resident fixture. A zero OPD cut budget excludes CPU
+  science. The full REVOLT loops lack the independent science branch
+  and validate a different choice. These results do not establish a
+  general heterogeneous placement model, automatic migration or MPI
+  transport. Keep AMDGPU as a portability check.
+
+#### Verification
+
+Implementation `0642c77d` passed the following focused checks on
+Julia 1.13.5. CPU multi-rate passed 845 checks including tuning and
+decision recovery. The CPU reference and replay selector passed 122,
+including the final-exposure rejection and retained-reference tests.
+The RTX 3080 and the local Radeon 680M (AMDGPU.jl 2.13.1) each passed
+12,006 device and 1,818 isolated recovery checks with scalar indexing
+disabled. The native CUDA callback and trace selector passed 54.
+No full package, distributed or hardware-in-the-loop suite ran.
+
+The [archived samples](benchmarks/results/platform/2026-12-24-cuda-reuse) include the matched driver with SHA-256,
+the precompiled process pair, the subsequent bounded-verifier experiment,
+two-rate qualification, rejected layouts and trace summaries.
+[Process measurements](benchmarks/results/platform/2026-12-24-cuda-reuse/processes.csv) include Julia launch,
+both attempts, all validation resets, record publication and exit.
+The first instrument pass preceded the optional bounded-verifier
+addition. The final retained pass exercised that addition on both
+instruments with an empty cache and then on fresh-process hits.
+Recomputed medians, nearest-rank p95 and p99, maxima and selection
+from the recorded rows. All 130 measured full-loop attempts (26,000
+exposures) agreed with the pinned 6.2 references, without retries.
+Rejected exploratory layouts are separate. Recomputed all three
+two-rate rankings from their paired costs and measured search times.
+
+## Phase 6.4 CUDA startup and heterogeneous placement
+
+Start from `8448148e` (phase 6.3, AOS 0.5.2) on `codex/phase-6.3`.
+The initial pull found divergent histories. Merge `89a9f96b` on
+`codex/phase-6.4` integrated upstream `240250bb` (AOS 0.6.0) in
+`~/workspaces/codex/AdaptiveOpticsSim.jl`. The pre-existing untracked
+FFT pair and propagation traffic directories were unchanged. Update the
+multirate CUDA example's AOS bound to match the new release. The control
+and candidate share the same controller and optical inputs. The release
+change is part of the comparison.
+
+Keep AOS selection opt-in and outside the frame path. One task owns a
+simulation and the controller. Do not overlap consecutive feedback
+exposures. The ordinary graph executor, capture defaults, CPU library
+thread controls and graph schema remain unchanged. Evaluate the CUDA
+work on rtc. AMDGPU covers portability of the explicit placements.
+
+### 6.4a Startup and session lifetime
+
+Time a fresh process from script entry through its first verified
+200-exposure loop. Track imports, input and source checks, setup, the
+first execution, verification, and the separate one-time build. A
+second lookup and new plant in the same process measure warm preparation.
+Three full resets after each lookup measure prepared reuse. Keep all
+outliers and record complete process wall time separately. Separate
+Julia package installation and compilation during project construction
+from a fresh process with an existing package cache.
+
+The optional REVOLTReplay workload now exercises controller reset,
+history hashing and bounded byte comparison in addition to controller
+construction and the typed preparation call. No GPU state is created
+during the workload. Use [the startup driver](examples/integrations/multirate/cuda/startup.jl)
+to collect a fresh compilation trace and setup timing. Copper is first
+in this diagnostic. Classic shares the initialized context in the same
+process. The main benchmark always starts each instrument independently.
+The isolated plan pair, NVRTC mask compilation and linked callback pair
+are probes. The linked pair itself compiles callbacks, so the durations
+overlap in scope and should never be added to the preparation time.
+
+A [prepared session](examples/integrations/multirate/instruments/device_session.jl)
+retains one captured plant and host controller. Reset the plant, clear
+the command, reset FilterGraphs, zero input and feedback storage and
+prepare fresh scheduling state. Preserve calibration and immutable
+configuration. Refuse concurrent use, recursion and cross-task access.
+On failure retire the session, invalidate any affected placement and
+propagate the error. Explicit close releases the owner reference. The
+application controls the CUDA context lifetime.
+
+### 6.4b Progressive qualification
+
+On rtc phase 6.3 saved about 165 ms per 200 Copper frames during
+execution for a 19.59 s search. Use 120 loops as a conservative prior
+for deciding whether to start an offline campaign in this example.
+An unspecified horizon means one loop. An already paid optimization
+can serve a shorter campaign. Keep decisions to stay on whole capture
+keyed by horizon so that a short campaign cannot suppress a later
+search. Discard any changed or damaged record under the 6.3 rules.
+
+1. Establish a complete independent whole-capture history against the
+   pinned digest. Include that initial run in elapsed time. Begin the
+   search timer before constructing disposable competitors.
+2. Measure the first 32 exposures per option. Compare all products
+   against the saved history. Exclude the first eight launches from
+   the ranking. Advance candidates whose median matches or improves
+   on whole capture. Compare the next 32 exposures and keep candidates
+   at least 5% faster than the corresponding whole median.
+3. In increasing order of estimated latency, reset and qualify a
+   finalist on two complete 200-frame runs against two complete
+   control runs. A late failure cannot eliminate another candidate.
+   Require exact histories and 5% lower median and p95 in both pairs.
+   Require each paired saving in reset, execution and verification
+   to cover the accumulated search cost divided by campaign length.
+4. Prepare the selected plant independently. Validate the full run
+   and all three resets before publishing. The second lookup, fresh
+   plant and three additional resets check reuse. Short prefixes
+   never authorize execution.
+
+The only search storage is private to the invocation. Record the
+aggregate high-water mark across co-resident candidates and preserve
+the 8 GiB pool limit. The optional host verifier caps its additional
+copy at 192 MiB. Each measured owner also carries a full writable
+history. The verifier's limit does not bound the entire process.
+
+### 6.4c Native modulation input
+
+For the existing opt-in 480-pixel pupil, 32-point, 1024² ComplexF32
+qualification path, retain the native 2-D cuFFT plans and inverse
+intensity store. Add a forward load callback that reads a compact
+480 × 480 × 32 complex pupil and returns zeros outside the centered
+support. Materialize the sampled field with the existing Julia tilt,
+incident-field and centering operations. Keep point order, transform
+direction, normalization and accumulation unchanged. The callback
+synthesizes padding only. The compact input adds 56.25 MiB of private
+device storage. The original 256 MiB stack remains the FFT destination.
+This trades capacity for reduced input traffic.
+
+Keep the pinned input in the same owner as the plan. Check the exact
+device target, reject a resize and build a new owner for another grid.
+Use the existing default math, GPU family, compiler, transform and
+workspace checks. An unavailable layout is ineligible. Execution
+failures propagate. No entry in the general FFT tuner or change to the
+ordinary optical policy follows from this trial.
+
+Use [the separate optical probe](examples/integrations/multirate/cuda/endpoints.jl)
+to poison the rate map before each of eight exposures and compare
+continuous rates with whole capture before detector sampling. Then
+finish the same evolving trajectory. Compare all 200 raw frames,
+commands, feedback and pupil OPD maps bit for bit with the pinned
+history. Keep cuFFTDx optional and diagnostic. Use a different process
+for activity tracing, with the profiler disabled for selection.
+
+### 6.4d Test of gate C
+
+[Placement qualification](examples/integrations/multirate/placement_gate.jl)
+keeps the atmosphere, composition, Pyramid, command updates and
+readout on their original owners. The only legal cut is the frozen
+pupil OPD after composition. Enumerate sequential and overlapping
+device science, the native field event where supported, and sequential
+and overlapping CPU science. The latter two require one complete
+Float32 pupil transfer per activation. Test the exact per-transfer
+budget and one byte less. These two admission decisions share observations
+for the common alternatives. A tight budget excludes the host before
+ranking. It does not trigger a second benchmark of the same device plans.
+
+Each training block measures synchronized wall time for a complete
+10 ms model interval, including staging, waits, overlap and readout.
+Measure reset separately. Use 64² and 128² grids with native and
+Proper science. The smaller grid closes the science camera at 5 and
+10 ms, the larger at 10 ms. The 19 effective commands add a refresh
+only where the source did not already refresh at that time. On seed
+17, source periods of 250,000 and 125,000 ns give 59 and 99 refreshes.
+Freeze the following estimate independently for each mode, grid and
+science prescription before running seed 29 at 166,667 ns (79 refreshes).
+
+```text
+T̂ₚ(N) = Tₚ(59) + (N − 59) × [Tₚ(99) − Tₚ(59)] / 40
+```
+
+Use p = 50 and 95 separately. Do not extrapolate. The peak estimate
+is the greater observed training pool peak. This is an empirical model
+of the complete placement. Isolated cut timing would count the same
+transfer twice if added here. Require the whole co-resident experiment
+to fit within 8 GiB each of device pool usage and host process peak RSS.
+The pool counter excludes some driver and library allocations.
+
+Discard trial zero for timing only and alternate the order on every
+reset. Check the held-out command demand, applied command, timestamps,
+statistics and WFS readout at every event against sequential device
+execution. Compare each science exposure within relative L₂ error
+8 × 10⁻⁴, require exact final device products and exact repeatability
+within each placement. A different history or a memory violation stops
+the experiment.
+
+Choose the lowest predicted median among admissible modes that improve
+both median and p95 by at least 5% over sequential device execution.
+Otherwise keep that control. Require all the following on held-out data.
+
+- Median regret relative to the fastest legal alternative ≤5%.
+- Absolute relative prediction errors ≤10% for median and ≤15% for
+  p95 on every legal alternative.
+- No reversed pair on either metric where the observed faster mode
+  took less than 95% of the slower mode's time.
+- Every promoted choice still improves both metrics by at least 5%.
+
+The [scoring functions](examples/integrations/multirate/placement_costs.jl)
+report the per-case decision and per-alternative errors separately.
+A case passes only if all its rows pass. Success here would qualify
+interpolation within these measured branches. A REVOLT controller
+trajectory alone cannot qualify the independent science cut.
+
+### Platform and protocol
+
+Follow the [reproduction instructions](examples/integrations/multirate/README.md#compare-against-phase-63)
+with pinned `adaptive-optics-simulations` revision `c9add750`. On rtc
+the GPU was a GeForce RTX 3080 (10 GiB, sm_86), driver 620.70.10,
+CUDA.jl 6.6.0, runtime 13.5 and cuFFT 12.5. Use Julia 1.13.5, four
+Julia threads on CPUs 8,10,12,14, one GC thread and one FFTW, BLAS
+and OpenMP thread. Both instrument trees resolved AOC 0.18.10,
+FilterGraphs 0.12.1, FilterGraphAlgorithms 0.14.1, PipeWireAORTC
+0.10.3, PipeWireAO_jll 4.0.13+0, FFTW 1.10, Proper 0.4.11 and
+KernelAbstractions 0.10.9 where applicable. The resolved manifest
+differences were AOS, its removed extensions and project hashes.
+Local placement checks used a Radeon 680M, AMDGPU.jl 2.13.1,
+AOC 0.18.9 and KernelAbstractions 0.10.10 with CPUs 2,4,6,8.
+Julia LTS 1.10.14 falls outside the integration projects' compatibility.
+
+Check the compute process list twice before using CUDA. Another
+workload was present initially, so the runs waited. Sample the process
+list every two seconds during the main comparisons. This cannot exclude
+brief interference or shared CPU load. Keep compilation, trace collection
+and application timings in separate processes. The complete REVOLT loops
+exercise private software controllers and 200 simulated 2 ms exposures.
+Each frame includes its command transfer, evolving atmosphere and mirror,
+pupil, sensor, seeded detector, download, scheduled controller, constraint
+feedback and four history products. No transport or hardware is involved.
+The 2 ms model period is independent of the wall times below.
+
+### Optical and startup diagnostics
+
+The [first load callback](benchmarks/results/platform/2026-12-25-cuda-placement/exploratory/native.csv)
+computed tilt, incident field and centering inside NVRTC. Relative rate
+error reached 6.86 × 10⁻⁸ and raw detector frame 50 changed. Its
+3.633 ms median is ineligible. Moving the physical product back into
+Julia and retaining only padding in the callback restored exact rate
+maps and the complete history. This isolates a numerical difference
+in the combined implementation. It does not identify the rounding of
+any one instruction.
+
+[The separate optical sweep](benchmarks/results/platform/2026-12-25-cuda-placement/compact/native.csv)
+omits the eight poisoned frames from timing. All four full histories
+matched. MathDx 0.1.2 used a confirmed Dx workspace, retained the noisy
+detector history and changed the continuous rate. Keep it diagnostic.
+
+| CUDA strategy | Median ms | p95 ms | Maximum sampled relative rate error |
+| --- | ---: | ---: | ---: |
+| Whole | 5.051 | 5.073 | 0 |
+| Mask and intensity stores | 4.227 | 4.249 | 0 |
+| Compact pupil and both stores | 3.670 | 3.698 | 0 |
+| Optional cuFFTDx single | 3.246 | 3.285 | 7.53 × 10⁻⁸ |
+
+A [separate CUPTI pass](benchmarks/results/platform/2026-12-25-cuda-placement/activity/activity.csv)
+covered frames 9–20. Device busy time per frame decreased from 4.945 ms
+for whole capture to 4.120 ms for intensity and 3.566 ms for compact
+input. Intensity and compact input each launched 312 kernels on one
+stream with no kernel overlap. The [modulation kernel median](benchmarks/results/platform/2026-12-25-cuda-placement/activity/durations.csv)
+fell from 423.7 to 133.6 µs. This accounts for part of the saving.
+The [pool peak](benchmarks/results/platform/2026-12-25-cuda-placement/trace/checks.csv) increased from
+742,891,252 B to 801,873,660 B in the isolated comparison, consistent
+with the extra 56.25 MiB buffer. The remaining savings include a
+different cuFFT load path. This profile does not measure DRAM traffic.
+
+In the [instrumented setup](benchmarks/results/platform/2026-12-25-cuda-placement/startup/startup.csv), CUDA import
+took 1.929 s and first context synchronization 0.100 s. Copper setup
+took 22.525 s, of which Julia attributed 21.180 s to compilation.
+The second setup took 154 ms. With that process already running,
+Classic took 7.598 s, including 7.032 s compilation. The
+[trace summary](benchmarks/results/platform/2026-12-25-cuda-placement/startup/compile.csv) groups 1,247 statements by
+first matching category. Treat the categories as diagnostics.
+Their durations can overlap with reported setup times. The [plan probe](benchmarks/results/platform/2026-12-25-cuda-placement/startup/fft.csv)
+took about 8 ms to compile the mask IR and 55 ms for both linked plans.
+Faster plan creation alone cannot account for seconds of startup.
+
+The first PackageCompiler 2.4.7 trial embedded both REVOLTReplay and
+CUDA. It built a 1,304,814,328 B image in 490.41 s but Julia rejected
+it before script entry. The shared object required the device-only
+`cudaGraphSetConditional` symbol. Reject that build. The revised
+builder embeds only the host application, excludes device-specific
+trace lines and verifies that a clean process can import the application.
+CUDA and the device extensions load at runtime.
+
+### Gate C review
+
+**Pass within the tested CUDA envelope.** Both fresh processes made
+the same eight choices and passed all 28 allowed mode comparisons.
+Each process ran 40 paired repeats per mode and period after trial
+zero, or 2,214 trajectories including warmups. The held-out cadence
+and seed were excluded from fitting. Independent recomputation from
+[the first samples](benchmarks/results/platform/2026-12-25-cuda-placement/gate/samples.csv) and
+[repeat samples](benchmarks/results/platform/2026-12-25-cuda-placement/repeat/samples.csv) reproduced all legal modes,
+predictions, quantiles, orders and decisions. The first process saw
+a transient CUDA PID during Julia package loading, before the output
+directory existed. The [second process](benchmarks/results/platform/2026-12-25-cuda-placement/repeat/checks.csv) used
+the final extension and had no competing PID at the sampling interval.
+
+The table uses the repeat's measured median / p95 in ms for the entire
+model interval. Each tight budget is one byte below the exact fit.
+`Event` hands off the field on the device. `CPU` uses sequential CPU
+science after transferring the complete OPD. `Device` denotes
+sequential device science.
+
+| Grid | Science | Device control | Tight choice | Exact cut B | Exact-fit choice | Exact-fit median / p95 |
+| --- | --- | ---: | --- | ---: | --- | ---: |
+| 64² | Native | 9.900 / 9.973 | Event | 16,384 | Event | 8.683 / 8.779 |
+| 64² | Proper | 12.363 / 12.439 | Device | 16,384 | CPU | 10.601 / 10.669 |
+| 128² | Native | 9.635 / 9.763 | Event | 65,536 | Event | 8.299 / 8.378 |
+| 128² | Proper | 11.988 / 12.616 | Device | 65,536 | Device | 11.988 / 12.616 |
+
+The 64² Proper choice saves 14.26% median and 14.23% p95, including
+1,294,336 B of staging over 79 refreshes. For 128² Proper the same
+cut moves 5,177,344 B and sequential CPU science takes 18.367 ms.
+Device overlap's 11.634 ms is within the 5% margin, so the model keeps
+sequential execution. Likewise, a tight budget at 64² Proper excludes
+the useful CPU option. Both native event choices and the CPU promotion
+beat the control on both metrics in each process.
+
+| Evidence | Worst median regret | Maximum median error | Maximum p95 error | Material reversals |
+| --- | ---: | ---: | ---: | ---: |
+| [First CUDA run](benchmarks/results/platform/2026-12-25-cuda-placement/gate/checks.csv) | 3.31% | 3.46% | 5.34% | 0 |
+| [Repeat CUDA run](benchmarks/results/platform/2026-12-25-cuda-placement/repeat/checks.csv) | 3.10% | 3.74% | 3.39% | 0 |
+| [AMDGPU portability](benchmarks/results/platform/2026-12-25-cuda-placement/amdgpu/checks.csv) | 5.26% | 5.74% | 4.06% | 0 |
+
+Commands and detector readouts agreed at every checked event. Maximum
+relative science error was 2.18 × 10⁻⁷ on CUDA and 1.07 × 10⁻⁷ on
+AMDGPU. CUDA peaked at 555 MiB of device pool and 2.60 GiB process
+RSS or less. Held-out trajectory allocations ranged from 164,896
+to 461,456 B, without measured GC time in the trajectory. Reset
+medians were 1.82 ms and maxima reached 22.45 ms across the two
+processes. Neither reset nor initial setup belongs to the ranking
+of a running simulation. No deadline claim follows.
+
+The portability run used 20 repeats. All product checks passed within
+540 MiB of device pool and 7.32 GiB process RSS. One case exceeded the
+regret bound. At 64² Proper with an exact cut the model kept the
+device, losing 5.26% against measured host overlap. No AMDGPU
+performance qualification follows.
+
+This closes the design's explicit placement test for the measured
+CUDA host, two grids, two prescriptions, pinned branch state, two cut
+budgets and interpolated cadence. Training requires complete trajectories
+on each eligible alternative. There is no claim of extrapolation to an
+unmeasured graph, different transfer topology or accelerator. Preserve
+explicit opt-in selection. The two REVOLT plants have no independent
+science branch, so their latency cannot substitute for this test.
+Hardware-in-the-loop deadlines, dynamic migration, multiple GPUs and
+MPI transport remain separate work.
+
+### Complete REVOLT comparison
+
+Use [phase 6.3](benchmarks/results/platform/2026-12-25-cuda-placement/phase63) and [phase 6.4](benchmarks/results/platform/2026-12-25-cuda-placement/phase64)
+with the host workload enabled, a private 192 MiB reference allowance,
+one local cache per revision and 1,000 expected loops. The expectation
+prices tuning. No extrapolated frames enter the results. The first
+lookup uses an empty cache. A new Julia process uses the saved choice.
+Attempt two in each process repeats lookup, builds a new plant and
+runs a full verification. Each attempt also resets its own plant three
+times. The following table uses the second lookup from the restart
+process. Lookup is a subset of the time through its verified loop.
+
+| Loop | Phase | First tuned loop s | Search within first loop s | Restart with hit s | Warm lookup ms | Warm new plant through check ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Classic | 6.3 | 47.058 | 2.529 | 44.069 | 0.810 | 350.1 |
+| Classic | 6.4 | 44.430 | 3.403 | 40.752 | 0.761 | 375.6 |
+| Copper | 6.3 | 60.316 | 19.710 | 41.509 | 0.800 | 1,041.6 |
+| Copper | 6.4 | 56.786 | 16.241 | 39.020 | 0.781 | 1,456.7 |
+
+First loop and restart begin at script entry and end after the first
+selected run verifies. They include imports, source and input checks,
+compilation and any search. Initial publication waits for all three
+successful resets. [Process wall time](benchmarks/results/platform/2026-12-25-cuda-placement/wall.csv)
+also includes Julia launch, both attempts, all six resets, shutdown
+and up to about two seconds of monitoring delay. A first 6.3 Copper
+launch included package compilation and another GPU PID before the
+measurements. It took 187.73 s to first loop. Repeat with an empty
+placement cache after precompilation for the reported 60.316 s.
+A 6.4 staging pass inadvertently replaced the local preference. Keep
+[those runs](benchmarks/results/platform/2026-12-25-cuda-placement/without-workload) separate. They took 59.86 s Classic
+and 53.75 s Copper on cached restarts. The reported comparison verifies
+the workload root before measuring the candidate.
+
+For each row below use six complete resets in the restart process.
+Report the median of the six per-loop quantiles and the largest
+individual latency. Reset, execution and verification are separate
+medians. Total is the median of their paired sums. This excludes
+lookup and rebuilding a plant. Each execution allocated 51,200 host
+bytes and showed no GC time in the measured frame loop.
+
+| Loop | Phase | Frame median / p95 / p99 ms | Worst ms | Reset ms | Run ms | Verify ms | Total ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Classic | 6.3 | 0.3849 / 0.3965 / 0.4138 | 0.7074 | 22.63 | 77.43 | 17.91 | 117.97 |
+| Classic | 6.4 | 0.3818 / 0.3853 / 0.3962 | 0.5577 | 2.26 | 76.49 | 17.66 | 96.39 |
+| Copper | 6.3 | 4.2343 / 4.2837 / 4.3740 | 4.4654 | 20.89 | 849.22 | 34.60 | 904.48 |
+| Copper | 6.4 | 3.6683 / 3.6743 / 3.6930 | 3.8968 | 1.92 | 733.76 | 34.51 | 770.09 |
+
+Classic retained whole capture. Its main benefit is controller reuse.
+Copper moved from intensity stores to compact pupil loading, reducing
+frame median by 13.4% and p95 by 14.2%. Including reset and verification,
+prepared loop time fell by 18.3% on Classic and 14.9% on Copper. Creating a new
+plant within the same process took longer in
+both restart samples. Copper preparation went from 160 to 687 ms in
+these attempts, with substantial variation between processes. Reuse
+the prepared plant when possible. These are single process starts per
+condition. The cold differences do not establish a latency distribution.
+
+#### Search costs
+
+The [Classic prefixes](benchmarks/results/platform/2026-12-25-cuda-placement/phase64/fresh-classic/prefix.csv)
+took 51 ms in total. Preparing the control and the
+overlap candidate took 1.415 s. The remaining 1.937 s includes Julia compilation,
+validation, scoring and reporting outside those timers. The second
+overlap median missed the margin, so no paired training was needed.
+The search was 0.874 s slower than 6.3 despite executing fewer frames.
+
+The [Copper screen](benchmarks/results/platform/2026-12-25-cuda-placement/phase64/fresh-copper/prefix.csv)
+rejected the split after 32 frames. For the second block, whole capture
+took 5.052 ms median, mask 4.616 ms, intensity 4.231 ms and compact
+input 3.667 ms. The first finalist qualified in both orderings.
+Preparation cost 3.838 s and prefix execution 1.289 s.
+[Four full training loops](benchmarks/results/platform/2026-12-25-cuda-placement/phase64/fresh-copper/runs.csv)
+including reset and verification cost 3.795 s. The remaining 7.319 s
+is outside these timers. The search cost decreased 17.6% from 6.3.
+Measured savings against whole capture paid for the 16.241 s search in
+70 and 59 complete loop equivalents respectively. That break-even
+calculation excludes any difference in initial Julia startup and
+rebuilding a selected owner.
+
+A [single requested Copper loop](benchmarks/results/platform/2026-12-25-cuda-placement/short/short-copper/sessions.csv)
+with an empty cache reached its first verified whole capture in
+39.448 s and spent zero time searching on either attempt. A paid
+decision can bypass that cutoff. The full search retained multiple
+owners. Maximum observed pool usage across the matched Copper runs
+grew from 1,973 to 4,352 MiB, within the 8 GiB cap. The verifier
+retained 96,074,440 B for Classic and 186,424,040 B for Copper per
+process. Whole-process host memory for REVOLT was not measured.
+
+#### Host image economics
+
+The [host-only build](benchmarks/results/platform/2026-12-25-cuda-placement/startup/build.csv) used 865 trace
+statements, took 279.36 s inside `create_sysimage` and produced
+1,014,052,304 B. Build script wall time including a launch test was
+288.65 s. An additional 105.39 s was required for the first import
+of the application and CUDA and a device check with this image.
+Include both when pricing image reuse. The trace came from the
+intensity diagnostic before revising the optional load kernel. The
+host image excludes that extension and loaded the final CUDA code
+at runtime. No plans, captures, references or device handles survive
+a process boundary.
+
+| Restart | Verified first loop s | Warm lookup ms | Warm new plant through check ms | Reset loop total ms | Frame median / p95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Classic image](benchmarks/results/platform/2026-12-25-cuda-placement/phase64/image-classic/sessions.csv) | 22.978 | 0.777 | 298.4 | 105.57 | 0.4247 / 0.4304 |
+| [Copper image](benchmarks/results/platform/2026-12-25-cuda-placement/phase64/image-copper/sessions.csv) | 20.573 | 0.775 | 1,439.2 | 775.05 | 3.6806 / 3.6912 |
+
+Both fresh processes hit the ordinary 6.4 cache, verified the original
+digest and executed six resets. The image saved 17.77 and 18.45 s
+to first verified loop. At those savings, the additional 394.04 s
+would require about 23 Classic or 22 Copper starts to recover. This
+estimate excludes generating the trace, installing the tools, the
+failed combined build and any extra warm execution time. It applies
+only to an existing cache. No tuning was performed with the image.
+Both starts met the 25 s goal. Neither met the 15 s stretch goal.
+Classic's warm median in this sample was 11% higher than the ordinary
+restart. Keep the image optional for repeated launches on the same
+host. Retaining a prepared session avoids this startup entirely.
+
+#### Retuning and remaining costs
+
+As a separate diagnostic, force two complete searches with distinct
+empty caches per instrument in one ordinary Julia process. Use Copper
+first. The [first Copper search](benchmarks/results/platform/2026-12-25-cuda-placement/retune/first-copper/sessions.csv)
+took 16.462 s and the [second](benchmarks/results/platform/2026-12-25-cuda-placement/retune/second-copper/sessions.csv)
+took 8.086 s. Classic followed, taking
+[2.624 s](benchmarks/results/platform/2026-12-25-cuda-placement/retune/first-classic/sessions.csv) and
+[1.355 s](benchmarks/results/platform/2026-12-25-cuda-placement/retune/second-classic/sessions.csv). Read `search_ns`
+for each experiment. The script-entry timestamps accumulate across
+all four invocations. The second screens reported zero Julia
+compilation during candidate preparation. The saved time includes
+first use and changes in setup and runtime behavior. It does not
+attribute all the difference to compilation. One diagnostic Copper
+reset reported 51,488 host bytes, 288 B above the other resets,
+without GC or an output change. The source of this difference is
+unresolved. No allocation-free claim applies to this driver.
+
+Both searches missed the 8 s Copper and 1 s Classic targets even when
+warm. Preserve the two complete pairs and full product checks.
+Before pruning another option, measure prefix comparison, preparation
+and time outside the inner timers independently. An already paid
+record skipped the entire search. For repeated work prefer keeping
+the verified controller and plant alive. Copper met the 4.0 ms median,
+4.1 ms p95 and 3.7 ms stretch median targets on the retained owner.
+
+For the original two-rate native resident fixture, repeat the 6.3
+protocol with the 6.4 application sources. An [empty cache](benchmarks/results/platform/2026-12-25-cuda-placement/resident/fresh/sessions.csv)
+at 20,000 expected trajectories took 11.169 s for calibration,
+17.148 s for a serial reference and 2.248 s for search. A [changed
+horizon](benchmarks/results/platform/2026-12-25-cuda-placement/resident/warm/sessions.csv) of 20,001 reused the two
+scientific products and forced a new search in 0.842 s, meeting the
+1 s warm target. Both selected the event. The 100 held-out resets
+after the changed-horizon search had 5.758 / 5.813 ms median / p95
+execution. This separate decision procedure is unchanged. The timing
+is a regression check, independent of the gate C training matrix.
+
+### Review and validation
+
+Implementation `fe09b949` leaves the public API and normal execution
+policies unchanged. The [integration commands](examples/integrations/multirate/README.md#compare-against-phase-63)
+and [raw records](benchmarks/results/platform/2026-12-25-cuda-placement) cover the measured envelope. Review against
+the design led to these decisions.
+
+- **MR-77 · Late mismatches, resolved.** A winner chosen from a prefix
+  could suppress a slower, accurate challenger. Rank the survivors,
+  require two complete pairs and continue after rejection. A [test double](examples/integrations/multirate/campaign_tests.jl)
+  changes the second full run of the fastest option and checks the
+  exact call sequence and retained peak. The real divergent NVRTC
+  load was removed. A matching noisy history alone did not qualify
+  cuFFTDx for this comparison.
+- **MR-78 · Reuse across campaigns, resolved.** Key an uneconomic
+  whole-capture decision by expected count. Keep a paid optimization
+  reusable at shorter horizons. Preserve the source, environment,
+  geometry, reference and device checks. No timing choice can publish
+  before independent selection and three validated resets. A short
+  miss publishes nothing. The session checks task identity, recursion,
+  failure retirement and idempotent close.
+- **MR-79 · Resource limits, resolved for the fixture.** Multiple
+  candidate owners stay live for screening and training. Stop adding
+  candidates when less than 2 GiB of device pool headroom remains.
+  Record the maximum across prefix and full trials. Check each live
+  selection and reset. The reserve derives from these prior workloads.
+  It cannot guarantee that another graph will fit before allocation.
+  Calibration, tied state and the complete per-activation OPD cut remain
+  explicit. The verifier budget limits only its private copy.
+- **MR-80 · Gate C, closed for this CUDA fixture.** Regret alone can
+  hide an inverted pair or a p95 regression. Independently require
+  correct order outside the tie margin and both promotion benefits.
+  Include insufficient and exact cut budgets and multiple science
+  closes. Negative tests inject a tail regression, a ranking reversal
+  and memory exclusion. The AMDGPU result is portability evidence.
+- **MR-81 · Lifecycle and timing.** Separate the diagnostic's first
+  Copper setup from Classic in the same process. Compare the two
+  instruments independently for cold restarts. Preserve all measured
+  tails. A cold lookup still has Julia compilation and CUDA preparation
+  costs. Reusing a prepared plant is the reliable improvement here.
+  Keep whole capture available and apply the campaign tuning threshold
+  only to this opt-in application.
+
+Focused validation used `julia --startup-file=no --threads=4,0 --gcthreads=1`
+with the indicated integration projects. The CPU `runtests.jl` passed
+880 checks. The instruments `test_reference_cache.jl` with the fixture
+root passed 122, including the final exposure and retry. Both CUDA
+and AMDGPU passed 12,006 device tests and 1,818 isolated recovery
+checks each, with scalar indexing disabled. The CUDA `native_mask.jl`
+selector passed 75, including poisoned rates, history hashes,
+workspace resize rejection and budgets. No exhaustive package suite,
+distributed, transport or hardware-in-the-loop validation ran.
+
+Recomputed per-loop quantiles from every archived `frames.csv` and
+checked 200 strictly ordered samples per run. All 193 full instrument
+histories (38,600 exposures) in the control, matched, image, short,
+workload-disabled and retuning campaigns passed their fixed reference.
+There were no retries. The exploratory optical probes and partial
+screens are separate. Independently checked prefix ranking, paired
+savings, the two resident forecasts, all stored placement predictions
+and both accelerator matrices. Retain compact CSV results. Rebuild
+process-local artifacts from the commands above.
+
+## Phase 6.5 CUDA campaigns and placement holdouts
+
+### Scope and acceptance
+
+The main worktree at `~/workspaces/codex/AdaptiveOpticsSim.jl` started at
+`dd58ff85` on `codex/phase-6.4`. Two unrelated untracked results trees
+(`2026-12-14-fft-pairs` and `2026-12-17-propagation-traffic`) stayed
+untouched. On `codex/phase-6.5` the pull integrated upstream `7825a431`
+in `5b450809`. This compares that application on AOS 0.6.1 with the
+original phase 6.4 application on AOS 0.6.0. The upstream detector
+changes are included. Neither the core scheduler nor its defaults
+change here.
+
+Test whether shorter searches preserve the full command and optical
+histories of both REVOLT loops. Aim for a first verified cached result
+in less than 15 s, first searches under 1 s Classic and 8 s Copper,
+repeat searches in a warm process under 0.5 s and 5 s respectively,
+and repeat lookups below 1 ms. Check warmed median and p95 alongside
+startup. Keep AMDGPU as the portability target.
+
+### 6.5a Application lifetime
+
+[REVOLTReplay](examples/integrations/multirate/instruments/src/device.jl)
+owns the typed device preparation, replay and reset methods in package
+mode. The optional workload can compile the whole-capture entry with a
+concrete target and no live device state. The script path includes the
+same implementation. The context, streams, graph captures, FFT handles
+and mutable scientific state live only in the running process.
+
+Use an opt-in native host image with a local single-writer cache.
+[The builder](examples/integrations/multirate/instruments/build_image.jl)
+checks the Julia build, machine, CPU and flags, compiler, trace, local
+package sources, project metadata, manifests and local preferences
+before reuse. Verify image bytes on a hit. Refuse a stale or incomplete
+destination. These checks assume trusted, immutable installed packages,
+fixture bytes and load path. They do not track arbitrary external path
+dependencies or inherited preferences. No CUDA device code is linked
+into this image.
+
+Three different reuse paths have different costs.
+
+- A fresh process validates the input files, computes the application
+  identity and reads the placement record. Build and validate live
+  objects again.
+- A second lookup within that invocation rechecks the device, profile
+  and strategy, prepares a new owner and checks the full replay.
+  Source hashing and reading the pinned input files happen once.
+- [A prepared session](examples/integrations/multirate/instruments/device_session.jl)
+  accepts groups of complete reset and replay operations in the
+  submitting task. It retains the verified owner and reference.
+  No lookup, graph selection, source scan or fresh application build
+  occurs between those resets. Verify the products on every replay,
+  retire on failure and close when done.
+
+### 6.5b Campaign costs
+
+[Screen one challenger at a time](examples/integrations/multirate/instruments/screen.jl).
+Use previously successful choices first on an explicit refresh, then
+unmeasured choices, then prior rejections. Without a profile, the
+Pyramid declaration admits the previously measured endpoints,
+intensity and mask alternatives before overlap. Whole capture is the
+control. This is a bounded first-success policy. It makes no claim
+to have found the fastest possible strategy.
+
+Keep the phase 6.4 timing boundary. Charge the initial complete
+control run to elapsed time. Start the search timer after verification.
+Reuse its reset owner for screening only if a separate verified history
+fits the caller's budget. Otherwise preserve that initial history and
+prepare a different control. Compare each prefix byte for byte,
+including signed zero. The first 32 frames can reject a slower median
+after eight warmups. The next 32 require a 5% improvement. Log preparation,
+compilation, comparison and elapsed times separately.
+
+For each survivor use two complete pairs, control then challenger
+and challenger then control. Require the same digest, median and p95
+criteria as 6.4 in each order. If either fails, try the next option.
+A new record can be published only after independent preparation and
+verification of the selected loop and three resets. The minimum and
+maximum of the two savings in reset, execution and verification give
+a measured range. Two pairs cannot establish a confidence interval.
+
+[A bounded profile](examples/integrations/multirate/campaign_profiles.jl)
+retains those observations, rejection reasons, peaks, preparation
+cost and measured search duration. A checksum protects the local
+data record against accidental damage. The existing input, reference,
+source, strategy, device and memory checks still apply. A previously
+uneconomic but qualified alternative is eligible if the new horizon
+times its smaller saving exceeds the search cost. Preserve a paid
+choice on shorter runs. An unprimed horizon below 120 skips search
+and publishes nothing. Force a new search explicitly to refresh stale
+timing evidence. Use separate decision directories for different
+compiler settings outside the fixed-policy experiment below.
+
+### 6.5c Offline placement model
+
+[Placement](examples/integrations/multirate/placement/Placement.jl) operates
+on a supplied topological order of whole prepared regions. Each option
+declares its execution target, workers, host and device storage, median
+and p95 costs over the horizon, and any internal transfers. Group
+overlapping subgraphs into a single empirically timed region so their
+waits, copies and joins are counted once. For sequential regions, add
+the costs and take the maximum worker requirement. Summing isolated
+p95 values is an estimate to test, with no guarantee on the combined
+tail.
+
+Validate dependency order, a single writer per named state, target
+bindings and finite nonnegative resource inputs before ranking. Bound
+the Cartesian product before enumeration. A remote reader needs a
+declared transfer of the complete producer product. A single frozen
+copy can serve multiple remote readers of that product until they all
+retire. Charge staging storage once and synchronized copy cost and
+traffic per activation. Check the largest cut, total traffic, worker
+count and both memory budgets. The first assignment is the required
+control. Preserve it on ties or unless both forecast median and p95
+improve by 5%. Report all assignments, including exclusion reasons.
+No work migrates at runtime. The caller still supplies safe region
+boundaries, product lifetimes and executable alternatives.
+
+### 6.5d Gate D
+
+[The holdout driver](examples/integrations/multirate/placement/gate_d.jl)
+uses only seed 17 from phase 6.4 at source periods 250,000 and
+125,000 ns. Pool the two CUDA training series and keep AMDGPU
+training independent. Omit trial zero. Predict at 200,000 ns with
+seed 29 and a 10 ms horizon. There are 50 source samples and 19
+effective commands. Nine commands coincide with a sample, giving
+60 distinct pupil refreshes. Interpolate between measured activation
+counts, then linearly in pupil area for the unseen 96² case.
+Test native and Proper on 64², 96² and 128² grids. This holds out
+both a cadence and a resolution. It cannot establish extrapolation
+outside these ranges.
+
+[The additional branches](examples/integrations/multirate/placement/readers.jl)
+share the live atmospheric and mirror OPD on 64² and 128² grids.
+One case adds native and Proper cameras with 2.5 and 5 ms shutters.
+Another adds two Pyramid sensors with 1 and 2 ms shutters. Each
+owns independent integration, readout and optical storage. The primary
+2 kHz sensor remains the sole controller input. The extra readers
+are sequential, with no new parallel execution policy. Probe individual
+branches on a frozen seed-17 pupil, including integration and readout.
+Measure synchronized staging separately. Forecast all four assignments
+of the two new branches before their joint seed-29 runs.
+
+At each grid use an exact single-OPD cut and a cut one byte too small.
+Freeze the control and proposed alternatives, deduplicate across the
+two budgets, and run that shortlist first. Separately run the full
+oracle. Check every command transition and readout in an untimed
+replay, require exact resets and bound relative image error by
+8 × 10⁻⁴. Each admitted assignment must have median error ≤10% and
+p95 error ≤15%. Require ≤5% median regret, no reversed pairs outside
+the 5% margin and confirmation of both promotion benefits on the
+shortlist and oracle. Require at least 50% fewer full placements on
+each physical case, zero warmed clock-only allocation, and no state,
+command or memory violations. Count training and isolated probes
+separately. Passing gate C for a two-rate fixture remains distinct
+from qualifying these new placements.
+
+### Measurement protocol
+
+Follow the [reproduction instructions](examples/integrations/multirate/README.md#compare-against-phase-64).
+The full loops use the instrument declarations, calibrations and both
+FilterGraphs controllers from `adaptive-optics-simulations` `c9add750`.
+These are unpaced software replays. They exercise neither hardware
+transport nor a wall-clock deadline. Use Julia 1.13.5 on Linux x86-64
+with no startup file, four Julia threads, one GC thread and one thread
+each for FFTW, BLAS and OpenMP. Julia 1.10.14 LTS is outside the 1.13
+compatibility bounds. AOC was 0.18.10, Proper 0.4.11, FilterGraphs
+0.12.1, FilterGraphAlgorithms 0.14.1, FFTW 1.10.0, PipeWireAORTC
+0.10.3 and PipeWireAO_jll 4.0.13+0. Use the RTX 3080 on `rtc`
+(CUDA.jl 6.6.0, CPUs 8,10,12,14) and the local integrated Radeon 680M
+(AMDGPU.jl 2.13.1, CPUs 2,4,6,8) with scalar indexing disabled.
+
+Use the original phase 6.2 platform digests. The full digest includes
+all 200 raw frames, commands, feedback vectors and pupil arrays.
+The separate verifier has a 192 MiB limit. Use 1,000 expected loops
+for the main searches. Log frame intervals, synchronized execution,
+setup and verification separately. Start with an empty decision cache
+for each revision. Use a new Julia process for each instrument and
+condition. Precompile both applications first. A cold restart here
+uses installed Julia packages, the system file cache and any existing
+driver cache. It does not simulate a reboot or initial installation.
+Run the baseline first, then reverse instrument order for the candidate.
+These are single launch observations per condition.
+
+Elapsed startup begins at script entry and ends after the first
+independently verified selection. It excludes process launch, later
+resets and profile publication. Whole-process wall time includes a
+second lookup, a second live preparation, six total verified resets,
+all reports and teardown. Warm retuning uses two independent empty
+decision directories per instrument in one process. Count only the
+second search as warm. The timer excludes the separate first complete
+control replay in both revisions.
+
+### Startup diagnostic
+
+[The default trace](benchmarks/results/platform/2026-12-26-cuda-placement/startup/default/startup.csv) and
+[the image trace](benchmarks/results/platform/2026-12-26-cuda-placement/startup/image/startup.csv) both run Copper
+intensity first and then Classic whole capture in the same process.
+They are diagnostic runs, separate from policy comparisons. The first
+Copper setup fell from 22.317 to 14.549 s, including 21.147 and
+13.346 s attributed to compilation. Classic then took 7.523 and
+7.384 s. Both second setups had zero recorded compilation.
+
+[Trace totals](benchmarks/results/platform/2026-12-26-cuda-placement/startup/compilation.csv) fell from 1,226 entries
+and 34.426 s to 465 entries and 24.507 s. Group trace lines by the
+first matching substring in this order, `GraphCore`, `Atmospheres`,
+`WavefrontSensors`, `REVOLTReplay`, `CUDA` and `Main.`. The rest are
+grouped as other. A type argument can determine the group. These
+totals describe trace entries. They cannot isolate wall-clock time.
+Graph-related entries still summed to 11.382 s and WFS entries to
+3.972 s under the image. Future precompile work should isolate the
+device-specialized graph preparation and capture methods.
+
+The opt-in package build and first CUDA import took 45.915 and 16.293 s
+on the candidate versus 59.057 and 20.738 s on the baseline. For the
+additional image, PackageCompiler 2.4.7 used 850 filtered statements
+and 289.16 s inside `create_sysimage`. The command took 297.72 s and
+produced 1,013,942,256 bytes. Its first CUDA import took another
+107.07 s. A second build verified the key and checksum and reused
+the native image. Do not include these one-time costs in ordinary
+per-restart savings.
+
+### AMDGPU portability
+
+[All ten physical cases](benchmarks/results/platform/2026-12-26-cuda-placement/amdgpu/coverage.csv) completed their
+correctness checks at 20 timed repetitions per placement plus a warmup.
+The [shortlist](benchmarks/results/platform/2026-12-26-cuda-placement/amdgpu/shortlist) ran 18 distinct placements
+and the exhaustive audit ran 43, totalling 1,281 trajectories. The
+largest per-readout relative error was 1.30 × 10⁻⁷ or less, and the
+clock-only checks allocated zero bytes. The highest reported device
+pool use was 478.89 MiB.
+
+Two failures during development changed the measurement procedure.
+
+- A host-only optical probe reported zero as the reset HIP pool high
+  mark despite live input storage. [The measured counters](benchmarks/results/platform/2026-12-26-cuda-placement/amdgpu/probe_storage.csv)
+  show a 16,384 B starting and ending allocation and a zero high mark
+  for the first 64² host reader. Use the maximum of initial, final
+  and high readings before subtracting initial storage.
+- A first combined audit exceeded the 8 GiB process RSS guard during
+  the 64² camera comparisons. The preceding reset recorded 8,555,524,096 B
+  RSS and 331,784,388 B in the device pool. Keep the guard. Use a
+  1 GiB Julia heap hint and reclaim discarded graphs between every
+  four reader batches on AMDGPU, outside timed regions. The complete
+  rerun peaked at 7,260,786,688 B RSS. The rerun changed both collection
+  controls together and cannot attribute the improvement to one of them.
+
+Only two AMDGPU cases met all the performance criteria. With 64²
+cameras and an allowed cut, moving both extra readers to the host
+cost 13.59% over the best measured median. The model had predicted
+a promotion. The [complete comparisons](benchmarks/results/platform/2026-12-26-cuda-placement/amdgpu/checks.csv)
+demonstrate why these forecasts should stay advisory. No CUDA timing
+profile was used for AMDGPU.
+
+### REVOLT search results
+
+The [phase 6.4 control](benchmarks/results/platform/2026-12-26-cuda-placement/phase64) and
+[phase 6.5 application](benchmarks/results/platform/2026-12-26-cuda-placement/phase65) both chose whole capture for
+Classic and native load/store endpoints for Copper. The new
+[Classic profile](benchmarks/results/platform/2026-12-26-cuda-placement/phase65/fresh-classic/profile.csv) rejected overlap
+after 32 frames. The [Copper profile](benchmarks/results/platform/2026-12-26-cuda-placement/phase65/fresh-copper/profile.csv)
+stopped after its first challenger passed both complete pairs. It
+needed 43 loops to repay the search at the smaller saving of 172.95 ms
+per 200-frame loop. The other order saved 277.40 ms. This is conditional
+on these timings and the forecast 1,000-loop campaign. It does not
+replace the conservative cutoff for starting a fresh search.
+
+All times are seconds. The full process runs considerably more than the
+first selected loop. The first control column sums preparation, replay
+and verification of that separate history. The warm search column uses
+the second fresh directory from [6.4](benchmarks/results/platform/2026-12-26-cuda-placement/phase64-retune) or
+[6.5](benchmarks/results/platform/2026-12-26-cuda-placement/phase65-retune).
+
+| Instrument | Phase | First control | First search | First verified selection | Whole process | Warm search |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Classic | 6.4 | 42.322 | 3.641 | 56.689 | 62.425 | 0.348 |
+| Classic | 6.5 | 45.006 | 3.347 | 61.609 | 66.496 | 0.382 |
+| Copper | 6.4 | 32.935 | 16.900 | 60.121 | 68.459 | 5.961 |
+| Copper | 6.5 | 32.823 | 7.283 | 50.667 | 60.518 | 4.753 |
+
+Copper saved 56.9% on first search and 20.3% on warm search. Its
+fresh-process peak across the measured loops fell from 4,312.6 to
+2,085.6 MiB. In the warm 6.5 search, preparing the control and
+challenger took 0.410 s, executing prefixes 0.576 s and checking
+prefix bytes 0.023 s. The four required runs took 3.742 s in total.
+The remaining time includes reporting and work between timers.
+The independent first control added 1.927 s before that warm
+search. From lookup through the verified selection the warm call took
+7.666 s, compared with 8.730 s in 6.4.
+
+Classic missed its first-search target and took longer to reach
+a verified selection. The cold overlap preparation took 1.422 s,
+including 1.020 s reported as compilation. Warm search was below
+target in both revisions. The separate first control took 0.539 s
+before the 6.5 warm search and the complete warm selection took
+1.081 s against 0.982 s in 6.4. Reusing the already verified session
+avoids this search. There is no evidence here for automatically
+starting one on every launch.
+
+### CUDA gate D verdict
+
+**Gate D remains open.** Seven of ten physical cases met every
+criterion. All ten met the correctness, reduction, ranking, promotion
+and regret requirements. Three exceeded the absolute forecast error
+bounds. Keep heterogeneous placement an offline report in the
+integration project. The original gate C result remains scoped to
+its measured configurations.
+
+Two preliminary CUDA passes encountered other jobs. Exclude them
+from the timing verdict. For the final run the
+[single-GPU monitor](examples/integrations/multirate/placement/idle_cuda.jl)
+checked for other compute PIDs before, during and after each case.
+No competitor was observed in the final run. Polling once per second
+cannot rule out shorter jobs or CPU contention. A separate monitor
+test injected a competing PID, checked rejection and rerun, and
+verified that the combined CSV included only accepted rows.
+
+[The shortlist](benchmarks/results/platform/2026-12-26-cuda-placement/gate/shortlist) exercised 15 distinct full
+placements versus 43 in the [oracle](benchmarks/results/platform/2026-12-26-cuda-placement/gate/coverage.csv), a 65.1%
+reduction. With 40 repeats plus trial zero this meant 615 and 1,763
+trajectories respectively. The combined clock-only check recorded zero
+Julia heap bytes for each case. The actual GPU applications allocate.
+The largest recorded device pool peak was 734.04 MiB and the largest
+process RSS was 2,938,204,160 B. The measured limits do not bound
+untracked native device allocations. Reader setup uses a host
+reservation of 224 MiB per branch in addition to 4 GiB for the CUDA
+process or 7.5 GiB on AMDGPU. These are fixture allowances under
+the total 8 GiB limit. Check the process high-water mark separately.
+No calibrated memory model for arbitrary applications is implied.
+
+The [forecasts](benchmarks/results/platform/2026-12-26-cuda-placement/gate/forecasts.csv) precede both sets of combined
+measurements. Errors and regret below are the worst percentages across
+both budgets for each row of the [audit](benchmarks/results/platform/2026-12-26-cuda-placement/gate/checks.csv).
+The control keeps all optical computations on CUDA. CPU cameras
+share one complete pupil transfer and run sequentially.
+
+| Topology | Grid | Tight choice | Exact-fit choice | Tested / eligible | Regret | Median error | p95 error | Pass |
+| --- | ---: | --- | --- | ---: | ---: | ---: | ---: | --- |
+| Native | 64² | Event | Event | 2 / 5 | 0.00 | 12.17 | 11.87 | No |
+| Proper | 64² | Control | CPU science | 2 / 4 | 3.65 | 4.71 | 5.05 | Yes |
+| Native | 96² | Event | Event | 2 / 5 | 0.00 | 28.11 | 30.35 | No |
+| Proper | 96² | Control | Control | 1 / 4 | 2.59 | 28.80 | 25.10 | No |
+| Native | 128² | Event | Event | 2 / 5 | 0.00 | 5.65 | 5.89 | Yes |
+| Proper | 128² | Control | Control | 1 / 4 | 3.30 | 2.52 | 3.49 | Yes |
+| Two extra cameras | 64² | Control | CPU cameras | 2 / 4 | 0.00 | 4.76 | 2.53 | Yes |
+| Two extra cameras | 128² | Control | Control | 1 / 4 | 0.00 | 5.05 | 8.82 | Yes |
+| Two extra WFSs | 64² | Control | Control | 1 / 4 | 0.00 | 4.54 | 9.66 | Yes |
+| Two extra WFSs | 128² | Control | Control | 1 / 4 | 0.00 | 5.22 | 9.10 | Yes |
+
+The strongest new placement case is the 64² camera pair. The
+[exhaustive replay](benchmarks/results/platform/2026-12-26-cuda-placement/gate/readers.csv) took 13.709 / 13.835 ms
+median / p95 on device and 11.821 / 11.936 ms with both readers
+on the host. Each trajectory staged the same OPD 60 times, totalling
+983,040 B. At 128², CPU cameras took 23.00 ms median compared with
+14.86 ms for the control. Both sensor pairs favored the control.
+The [reader checks](benchmarks/results/platform/2026-12-26-cuda-placement/gate/reader_events.csv) covered all six camera
+or fifteen WFS closes per comparison. Maximum relative readout error
+across the suite was below 3.66 × 10⁻⁷.
+
+Trial reduction alone did not shorten this first pass. Summed
+shortlist and oracle timings were 41.03 and 41.05 s, respectively,
+excluding separate training and reader probes. The first two
+shortlist cases spent 29.81 s, including first-use compilation.
+Order was fixed so that the oracle could never inform the shortlist.
+A warm repeated-process experiment is needed to quantify elapsed
+savings from pruning.
+
+The 96² event prediction was 6.48 ms versus 9.02 ms measured.
+Even the 96² device control took 10.07 ms compared with 8.51 ms on
+64² and 7.70 ms on 128². Area interpolation cannot reproduce that
+ordering. The data do not identify which optical operator or library
+caused the difference. For the next experiment measure a small set
+of synchronized probes at the requested shape and cadence, including
+a control trajectory, before predicting alternatives. Check whether
+those probes reduce the absolute error on new shapes without spending
+the saved qualification time. Keep a serial or explicit placement
+fallback on unknown configurations.
+
+### Cached restarts and warm reuse
+
+Compare a disk hit with a fresh Julia process, using a fixed policy
+for the default package cache, normal host image and host image with
+`-O1`. All three use the same verified decision for each instrument.
+The decision directory deliberately controls the comparison across
+compiler settings. Do not infer that the optimal strategy is unchanged
+by compilation flags. Use separate directories to retune after a
+compiler change. Only the phase 6.5 applications use this image.
+
+The [process record](benchmarks/results/platform/2026-12-26-cuda-placement/wall.csv) includes launch, duration and the
+initial one-minute host load average. Sample other compute PIDs every
+two seconds. Exclude any run with a competing PID, even if the
+products match. Two initial sessions, one cached Copper retry and
+one Copper image session were replaced. The retained Classic search
+started with load average 9.04 compared with 7.12 for its control.
+This is a shared host. Neither a quiet GPU sample nor these load
+figures identify the cause of time variation. The Classic disk
+record already selected whole capture before the clean search repeat,
+which independently made the same choice.
+
+Frame quantiles are the medians of six reset-run quantiles, each
+from 200 frame intervals. Maximum is the largest individual frame
+among the six runs. Reset total is the median of the sum of reset,
+200-frame execution and verification. Lookup is the second, warm
+profile lookup, excluding new preparation and replay.
+
+| Instrument | Environment | First verified s | Whole process s | Lookup ms | Frame median / p95 / p99 ms | Max ms | Reset total ms |
+| --- | --- | ---: | ---: | ---: | --- | ---: | ---: |
+| Classic | 6.4 | 42.526 | 48.332 | 0.917 | 0.3922 / 0.4003 / 0.4379 | 0.6095 | 99.09 |
+| Classic | 6.5 | 43.397 | 48.330 | 0.859 | 0.3866 / 0.4051 / 0.4714 | 0.6025 | 98.94 |
+| Classic | 6.5 image | 26.284 | 32.236 | 0.838 | 0.3958 / 0.4046 / 0.4264 | 0.5718 | 100.50 |
+| Classic | 6.5 image `-O1` | 21.030 | 24.161 | 0.847 | 0.3930 / 0.4042 / 0.4315 | 0.5704 | 99.79 |
+| Copper | 6.4 | 41.187 | 50.334 | 0.815 | 3.6711 / 3.6806 / 3.7220 | 3.8940 | 772.09 |
+| Copper | 6.5 | 43.134 | 52.354 | 0.800 | 3.6734 / 3.6977 / 3.8310 | 4.1857 | 772.29 |
+| Copper | 6.5 image | 22.326 | 32.238 | 0.821 | 3.6779 / 3.6914 / 3.7331 | 4.3114 | 773.06 |
+| Copper | 6.5 image `-O1` | 19.380 | 28.196 | 0.932 | 3.6909 / 3.7382 / 3.8332 | 4.2331 | 777.19 |
+
+Neither ordinary cached launch improved on 6.4. Warm lookups met
+the 1 ms target in these comparisons. A warm lookup plus preparing,
+running and verifying another live owner in 6.5 cost 425.6 ms
+Classic and 1,476.6 ms Copper. Repeating on the retained owner cost
+98.9 and 772.3 ms, respectively. A single process with a verified
+owner is still preferable for repeated simulations.
+
+The image with lower optimization produced the shortest startup in
+both cases and missed 15 s in both. The whole-process saving against
+the ordinary 6.5 launch was about 24.16 s per invocation. Recovering
+the extra 404.79 s of image build and first CUDA import would take
+17 comparable invocations, excluding trace generation, tooling setup,
+validation and distribution. This is an estimate for this machine and
+these process lifetimes. Copper p95 increased 1.6% against 6.4 with
+the lower optimization level. Classic p95 increased 1.0%. The data
+cannot establish statistical equivalence. Keep the image and `-O1`
+optional. No change to the package defaults follows from these runs.
+
+### Review and verification
+
+The reviewed application is `037f69b8`. The original placement
+study is `553189a5` with CUDA case isolation in `de6ffd67`.
+AMDGPU used the direct runner. The final CUDA gate used the same
+case bodies with a separate compute process monitor. The review
+identified the following boundaries.
+
+- **MR-82 · Campaign evidence.** An independent source review
+  confirmed the two full ordered pairs on the optimized path,
+  independent selected owner and three resets before publication.
+  Recomputed the prefix decisions, paired savings and qualification
+  outcomes. The late-failure test exercises rejection on the second
+  complete run. A unit test changes the horizon across break-even.
+  The [one-loop Copper replay](benchmarks/results/platform/2026-12-26-cuda-placement/phase65/short-copper/sessions.csv)
+  reused its paid choice. The
+  [empty-cache Classic replay](benchmarks/results/platform/2026-12-26-cuda-placement/phase65/short-classic/sessions.csv)
+  skipped search and wrote no decision. A changed-horizon promotion
+  of a previously uneconomic GPU strategy was tested with synthetic
+  costs only.
+- **MR-83 · Reuse boundaries.** Keep warm profile lookup, fresh
+  preparation and retained reset timing separate. The first control
+  replay is included in elapsed startup even where it is outside the
+  search timer. The application cache assumes a fixed toolchain,
+  dependencies and compiler settings. The image and optimization
+  settings are not part of the placement key. Use distinct cache
+  directories for independent measurements. An explicit refresh
+  changes search order but cannot skip either qualification pair.
+- **MR-84 · Trial accounting, resolved.** The first draft counted
+  forecast choices while running every placement in one series.
+  The final driver measures the union of required choices before
+  an independent exhaustive audit, checks the promotion margin in
+  both passes and tests the reduction per physical case. It also
+  measures warmed scheduler allocation independently of GPU work.
+  Recomputed all 86 predictions per backend from frozen samples and
+  isolated probes, all quantiles, 62 admissible comparisons, both
+  budgets, ranks, regrets and verdicts per backend.
+- **MR-85 · Storage, resolved for this experiment.** Replaced a
+  cumulative setup allocation count in host admission with explicit
+  fixture reservations and verified process and device peaks. The
+  consumer graphs share only the read-only pupil. Monitor the pool
+  through preparation, discard all interrupted measurements and keep
+  the hard guards. A reservation sufficient for these fixtures cannot
+  qualify another instrument.
+- **MR-86 · Generalization, open.** The planner made useful choices
+  and reduced full trials. Accuracy at the new resolution and on
+  64² native optics failed. Require independent shape holdouts before
+  allowing automatic selection or exposing a core placement API.
+
+All 212 retained full-loop histories matched their pinned references,
+with no retries. Checked 200 ordered frame intervals per run and
+recomputed the median, nearest-rank p95, p99 and maximum from all
+42,400 exposures. Every second lookup took less than 1 ms. Of 132
+retained reset runs, 129 allocated 51,200 Julia heap bytes in
+execution. Three Copper runs allocated 51,488 B each, one in 6.4 and
+two in 6.5. The cause of the additional 288 B remains unresolved.
+The largest reported device pool peak over the instrument series
+was 4.55 GiB. No allocation-free claim applies to the application
+or its GPU driver.
+
+Focused validation on Julia 1.13.5 passed the following checks.
+
+- The CPU multi-rate selector passed 903 checks. The placement unit
+  tests passed 16, including worker, memory, cut, total transfer,
+  single-writer, dependency, overflow and tail restrictions. The
+  REVOLT reference-cache selector passed 122 including a changed
+  final exposure, rejection and a fresh retry.
+- Each accelerator passed 12,006 multi-rate checks and 1,818 failure
+  and reset checks. The separate [CUDA modulation selector](benchmarks/results/platform/2026-12-26-cuda-placement/native_checks.csv)
+  passed 75 checks covering whole, mask, intensity and endpoints.
+  It poisoned continuous rates before recomputation and verified
+  the complete Copper histories. These four profiled validation runs
+  are separate from the 212 measured histories.
+- The final archive contains the timing samples, verified digests,
+  resource measurements and decisions. The Julia manifests, preferences,
+  private histories, native image, CUDA traces and caches are
+  disposable local artifacts. No complete package suite, distributed,
+  transport, real-time scheduling or hardware-in-the-loop validation
+  ran for this application-only change.
+
+## Phase 6.6 Shape calibration and gate D review
+
+### Experiment design
+
+The 6.5 measurements showed that the 96² feedback loop could cost
+more than either neighboring grid. The experiment tests whether a
+synchronized control and paired optical prefixes at the requested
+shape and cadence predict full-loop latency more accurately than
+area interpolation. Keep the original gate D thresholds, physical
+feedback semantics and 8 GiB process and device limits. Use the
+original ten cases for regression and add native and Proper at 80²
+and 112² with a 175,000 ns source period. Freeze the estimator and
+each shortlist before the held-out runs. Keep assignment advisory.
+
+Use disposable seed-17 owners and the real delayed command and
+exposure schedule. Measure 20 complete 10 ms device controls and
+nine paired prefixes per applicable alternative, reversing the order
+each trial. Stop the prefixes before the 2 ms boundary. Check the
+actual refresh count, command state and readout at the prefix end.
+The held-out audit separately compares commands at each boundary.
+Estimate the median from the control plus the median paired change
+per refresh scaled by the full count. For the feedback alternatives
+assume a common p95-to-median ratio from the complete control.
+Only the full qualification runs establish the actual tails. Keep the
+reader cost decomposition for additional camera and WFS branches.
+Use the measured device control at the same shape and cadence.
+Only seed 29 contributes to held-out timings.
+
+For a control series C, nine matched prefix blocks B and a mode i
+with n prefix refreshes and N complete refreshes, the estimator is
+
+```text
+Δᵢ = medianⱼ(Bᵢⱼ − Bcontrol,j) / n
+Tᵢ = median(C) + N Δᵢ
+Pᵢ = Tᵢ p95(C) / median(C)
+```
+
+Δᵢ is in ns per distinct pupil refresh. Tᵢ and Pᵢ are in ns per
+trajectory. A command effective at a source refresh adds no extra
+refresh. At 200,000 ns there are 12 prefix and 60 full refreshes.
+At 175,000 ns there are 14 and 74. Each block shares one control
+between all challengers. Order alternates across blocks. Any fixed
+cost in the difference is also scaled, a potential bias when
+prefixes and complete trajectories close different shutters.
+
+Count the full placements and the time required to calibrate and
+qualify them separately. Use 40 measured repetitions plus a warmup
+per retained and exhaustive placement on CUDA. Repeat the matrix in
+one process to separate first-use effects from warmed preparation.
+Run 20 repetitions on AMDGPU for portability. Compare both full
+REVOLT applications against 6.5 using fresh decisions, cached
+restarts and verified resets. The application, optical operators and
+execution policies are unchanged, so treat them as regression
+controls. Avoid a claim of faster REVOLT execution from changing
+the offline planner alone.
+
+### Control timing experiment
+
+Each initial CUDA pass met every criterion in 10 of 14 cases. At 96²
+Proper the median for the first five controls was 13.37 ms, compared
+with 12.08 ms for the last five. The second pass showed 13.44 and
+11.98 ms. This shift is visible without looking at the held-out
+outcomes. Its cause is unknown.
+
+Test one change to the measurement protocol. Run the prefix blocks
+before the complete controls in the same pool, without forcing
+collection between them. Leave the reader protocol, model, sample
+counts and gates unchanged. Recheck the original 14 cases and reserve
+72² and 120², both paths at a 180,000 ns source period, for a new
+test. These have 15 prefix and 73 full refreshes. Compare both the
+control drift and forecast errors. Include every case in the
+decision, even if the order change does not help.
+
+### Reproduction and interpretation
+
+Implementation `83778cc2` used `e82f510c` as the base on
+`codex/phase-6.6` in
+`~/workspaces/codex/AdaptiveOpticsSim.jl` after integrating
+`origin/main` (`7825a431`, already current). Two unrelated untracked
+platform directories for FFT pairs and propagation traffic were left
+alone. Use the [placement driver](examples/integrations/multirate/README.md#placement-holdouts)
+and [REVOLT instructions](examples/integrations/multirate/README.md#compare-against-phase-65).
+Run from isolated copies of the same base with the candidate changes
+under `examples/integrations/multirate/placement/`. The pilot used
+the same refresh arithmetic with an optional horizon argument in
+`placement_costs.jl`. The final code keeps the two-argument method
+under `placement/` to avoid invalidating instrument caches.
+
+- Julia 1.13.5 on Linux x86-64, four Julia threads, one GC thread,
+  single-threaded FFTW, BLAS and OpenMP, scalar GPU indexing disabled.
+  The project excludes Julia 1.10.14 LTS. Use AOS 0.6.1 from source,
+  AOC 0.18.10, FilterGraphs 0.12.1, FilterGraphAlgorithms 0.14.1,
+  Proper 0.4.11, FFTW 1.10.0 and PipeWireAORTC 0.10.3.
+- CUDA.jl 6.6.0 on `rtc`, RTX 3080, driver 620.70.10, Ryzen 9
+  9950X3D, CPUs 8,10,12,14 within the inherited affinity, Linux
+  6.12.122. Check for competing CUDA processes every second in
+  placement and every two seconds during REVOLT. Shorter jobs and
+  CPU contention can escape detection.
+- AMDGPU.jl 2.13.1, Radeon 680M, Ryzen 7 6800H, CPUs 2,4,6,8,
+  Linux 6.12.117, Julia heap hint 1 GiB. The integrated device shares
+  memory with the host. Retire discarded reader owners outside timing
+  intervals every four batches.
+
+The [comparison script](benchmarks/compare_shape_calibration.py)
+reproduced all 86 archived 6.5 forecasts on each backend. Recompute
+both models against each new exhaustive run. Extend the old formula
+to new cadences using their actual activation counts. Give both models
+the same reader and transfer probes. Count each distinct assignment
+once in mean absolute percentage errors, regardless of how many
+budgets admit it. Keep both budgets for decisions. Use nearest-rank
+p95 throughout. Each pass gets fresh measurements.
+
+[Initial CUDA](benchmarks/results/platform/2026-12-26-shape-calibration/pilot/cuda/comparison.csv) and
+[repeat](benchmarks/results/platform/2026-12-26-shape-calibration/pilot/repeat/comparison.csv) errors averaged
+10.99% and 10.48% for the area model's median forecast. Shape
+calibration reduced these to 6.14% and 7.21%. One 80² Proper
+overlap proposal failed both independent promotion tests. Retain the
+[initial AMDGPU results](benchmarks/results/platform/2026-12-26-shape-calibration/pilot/amdgpu/coverage.csv) separately.
+These 14-case pilots ran the complete controls first, then collected
+garbage before the feedback prefixes. The reader cases always
+measured the complete control before isolated probes.
+
+### Full REVOLT regression on CUDA
+
+Replay the complete Classic and Copper controllers from
+`adaptive-optics-simulations` `c9add750` on `rtc`. Use the original
+phase 6.2 digests over every detector frame, command, feedback
+vector and pupil. Use package mode, default compiler settings,
+a 192 MiB verifier limit and an expected campaign of 1,000 loops.
+Prime each application before timing. Start with independent empty
+decision directories. Measure [6.5](benchmarks/results/platform/2026-12-26-shape-calibration/phase65) first and reverse
+instrument order for [6.6](benchmarks/results/platform/2026-12-26-shape-calibration/phase66). The offline experiment
+does not participate in application selection.
+
+Each condition used one process. Times below are seconds. The first
+control includes setup, execution and verification. Search excludes
+that control. Fresh and restart times run from script entry through
+the first verified selection. A restart is a new Julia process with
+a paid decision, installed packages and available file and driver
+caches. The [process times](benchmarks/results/platform/2026-12-26-shape-calibration/wall.csv) also include the second
+lookup, six resets, output and shutdown. The build and initial
+CUDA import are separate from both scenarios.
+
+| Instrument | Phase | First control | Search | Fresh | Restart | Process fresh / restart |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Classic | 6.5 | 34.106 | 2.815 | 46.413 | 43.039 | 50.321 / 48.315 |
+| Classic | 6.6 | 32.710 | 2.785 | 44.798 | 41.704 | 48.304 / 46.287 |
+| Copper | 6.5 | 31.988 | 7.412 | 50.070 | 40.747 | 58.385 / 50.339 |
+| Copper | 6.6 | 31.206 | 7.346 | 48.745 | 39.708 | 56.370 / 48.306 |
+
+Both versions retained whole capture for Classic after the 32-frame
+screen and selected load/store endpoints for Copper. In the
+[Copper qualification](benchmarks/results/platform/2026-12-26-shape-calibration/phase66/fresh-copper/profile.csv)
+the two complete pairs saved 173.28 and 274.53 ms per verified
+loop. Using the smaller saving gives 43 loops to repay this search,
+compared with 45 on 6.5. This estimate depends on the measured
+order, setup and campaign. The policy for starting a search is
+unchanged.
+
+The next table uses the cached restart. Frame columns are the
+medians of six per-run quantiles and the largest observed interval
+across those resets. A verified reset includes setup, all 200 frames
+and verification. Lookup is the second lookup in the process. All
+values are milliseconds.
+
+| Instrument | Phase | Lookup | Median / p95 / p99 frame | Worst | Verified reset |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Classic | 6.5 | 0.801 | 0.3820 / 0.3863 / 0.4017 | 0.5594 | 96.61 |
+| Classic | 6.6 | 0.778 | 0.3806 / 0.3850 / 0.3945 | 0.5575 | 96.21 |
+| Copper | 6.5 | 0.814 | 3.6722 / 3.7018 / 3.7675 | 3.8945 | 771.46 |
+| Copper | 6.6 | 0.784 | 3.6675 / 3.6766 / 3.7069 | 3.8948 | 769.68 |
+
+The warm second selection still built and verified a new owner.
+It took 379 ms Classic and 1,444 ms Copper in 6.6. Median frame
+changes on retained owners were below 0.4%, p95 changes below
+0.7%. The host's one-minute load was lower for the candidate
+launches. With one launch per condition and unchanged execution
+code, these observations support regression testing only.
+
+### Cache compatibility and review
+
+- **MR-87 · Profile invalidation, resolved.** Both the application
+  profile and optional image hash the top-level integration source
+  files. The initial counter change would have invalidated paid
+  profiles. Restore that file unchanged and keep the prefix counter
+  local to the planner. Verified a [one-loop upgrade](benchmarks/results/platform/2026-12-26-shape-calibration/upgrade)
+  for each instrument using the original 6.5 decision directory,
+  unchanged compiler flags and a new 6.6 Julia process. Both hit
+  with zero search time and no retries. The verified selection took
+  41.701 s for Classic and 39.783 s for Copper. Separate host images
+  were outside this test.
+- **MR-88 · Timing scope.** Treat `saved_s` as the sequential
+  difference between the exhaustive run and the sum of calibration
+  and shortlisting. The exhaustive pass always follows the shortlist
+  and can reuse compiled code. The calibration interval includes
+  owner construction, resets, evidence checks, forecasts and output.
+  Shared physical calibration, package loading, contention monitoring
+  and the clock-only diagnostic are outside it. Both qualification
+  intervals include setup, replay, verification and reporting.
+- **MR-89 · Correctness and promotion.** Prefix comparisons cover
+  terminal control state, readout and the current science rate.
+  Independent trajectories check commands and readouts at event
+  boundaries and every closed exposure. A forecast cannot authorize
+  execution. Keep the two independent median and p95 promotion tests
+  in force even when only one alternative is shortlisted.
+
+Verified all 92 complete REVOLT histories including upgrade tests,
+with all 18,400 frame intervals in order. Recomputed median, p95,
+p99 and maximum, screening decisions, qualification pairs and
+payback from the saved samples. No other CUDA process was detected
+during these instrument runs. The highest reported device pool peak
+was 2,376.11 MiB during fresh Copper. Retained references occupied
+96,074,440 B for Classic and 186,424,040 B for Copper. During the
+60 reset runs, 58 reported 51,200 B and two Copper runs reported
+51,488 B in timed execution. The extra 288 B was also seen in
+6.5 and remains unexplained. No reset reported GC time. These are
+unpaced simulations without transport, deadline or hardware validation.
+
+### AMDGPU portability
+
+The [local matrix](benchmarks/results/platform/2026-12-26-shape-calibration/amdgpu/coverage.csv) completed all 18 cases.
+The 32 shortlisted and 79 exhaustive placements ran 672 and 1,659
+trajectories respectively, including trial zero. Peak process RSS
+was 7,103,381,504 B. The highest reported pool use was 470.54 MiB.
+All event and reset checks passed. The largest relative image error
+was 1.47 × 10⁻⁷. Six cases met all the performance criteria.
+At 112² native the tight-budget control was 25.01% slower than
+the best eligible median. Five physical cases retained three of
+five alternatives across the two budgets, missing the reduction
+target. Keep AMDGPU for portability testing with its own local
+measurements.
+
+### Phase 6.6 CUDA gate D verdict
+
+**Gate D remains open.** Keep placement advisory and preserve
+explicit application choices. Use the [6.5 criteria](#65d-gate-d)
+unchanged. The [first pass](benchmarks/results/platform/2026-12-26-shape-calibration/gate/coverage.csv) met all criteria
+in 13 of 18 cases. Its [misses](benchmarks/results/platform/2026-12-26-shape-calibration/gate/checks.csv) were all median
+forecast errors. The largest error per failing case was 10.33% at
+64² Proper, 10.99% at 96² native, 10.03% at 80² native, 11.53%
+at 112² native and 10.17% at 120² native. A pass requires every
+admitted option to meet the limit, even if the fastest option was
+identified correctly.
+
+At 96² native the [event forecast](benchmarks/results/platform/2026-12-26-shape-calibration/gate/comparison.csv) moved
+from 6.485 to 9.935 ms against 9.018 ms measured. The device
+control alone took 9.920 ms against 11.010 ms forecast. At 96²
+Proper the control forecast was 12.053 ms against 12.064 ms
+measured. The non-monotonic cost in grid size is real for this
+fixture. These timings do not identify a particular FFT or other
+operator as the cause.
+
+At 64² with the camera pair, the exact-fit budget admitted both
+extra cameras on CPU with one shared copy per refresh. The
+[exhaustive comparison](benchmarks/results/platform/2026-12-26-shape-calibration/gate/readers.csv) measured
+11.653 / 11.715 ms median / p95 against 13.584 / 13.676 ms on
+CUDA. The one-byte-short budget correctly excluded the host
+choices. Both budgets used the device control for 128² cameras and
+both sensor pairs.
+
+The [same-process repeat](benchmarks/results/platform/2026-12-26-shape-calibration/repeat/coverage.csv) passed 18 of 18.
+Its largest median error was 9.991% for 64² Proper with CPU science.
+The two passes made the same selections for every budget. They had
+no significant ranking inversions or unconfirmed promotions. Maximum
+median regret was 3.23% and 3.34%, respectively. Both passes
+confirmed the 5% median **and** p95 margin for every promotion.
+One warm pass with this little margin cannot qualify a new process.
+
+Mean absolute percentage errors below compare predictions for
+the same [first](benchmarks/results/platform/2026-12-26-shape-calibration/gate/comparison.csv) and [warmed](benchmarks/results/platform/2026-12-26-shape-calibration/repeat/comparison.csv)
+measurements. Each cell shows median / p95 errors. The 18 additional
+assignments at 72² and 120² were new to the revised protocol.
+The reader rows illustrate a limitation. The new controls increased
+mean error slightly on those 16 assignments.
+
+| Scope | Area first | Shape first | Area repeat | Shape repeat |
+| --- | ---: | ---: | ---: | ---: |
+| All 79 | 12.72 / 11.95 | 6.11 / 7.16 | 12.79 / 11.95 | 4.06 / 6.08 |
+| Feedback, previous 45 | 13.53 / 12.23 | 6.96 / 8.05 | 13.59 / 12.22 | 4.84 / 6.94 |
+| Feedback, additional 18 | 19.76 / 19.53 | 6.84 / 8.53 | 19.51 / 19.15 | 2.48 / 6.21 |
+| Readers, 16 | 2.49 / 2.63 | 2.92 / 3.13 | 2.96 / 3.07 | 3.61 / 3.53 |
+
+### Placement cost and limits
+
+Each CUDA pass qualified 27 of 79 distinct full placements, a
+65.8% reduction. Every case met the 50% target. Including trial
+zero, this means 1,107 shortlisted trajectories against 3,239 in
+the oracle. Separately charge 378 complete calibration trajectories,
+630 short prefixes and 800 measured reader and transfer probes plus
+probe warmups. Counting complete training trajectories raises the
+total to 1,485, a 54.2% reduction overall. Only nine of the 18
+cases would still halve their complete trajectory count under that
+stricter accounting. Partial probes also cost time.
+
+| CUDA pass | Calibration (s) | Shortlist (s) | Sum (s) | Exhaustive (s) | Cases with lower sum |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First | 49.612 | 22.159 | 71.772 | 64.261 | 14 / 18 |
+| Repeat | 19.553 | 19.921 | 39.475 | 62.613 | 17 / 18 |
+
+The first two feedback cases accounted for 24.60 s of excess time
+before savings elsewhere. In the repeat, only the 64² cameras cost
+more with calibration, by 0.198 s. A warmed long-lived worker is
+the promising use case. The observed difference of 23.138 s in
+the repeat does not isolate the effect of pruning from run order.
+
+Both passes recorded zero warmed clock-only Julia heap bytes.
+Device pool use peaked at 688.77 MiB and process RSS at
+3,128,467,456 B. Pool counters exclude some native allocations.
+The 8 GiB guards and reservations cover these fixtures only.
+The worst relative image error was 3.55 × 10⁻⁷ against a limit
+of 8 × 10⁻⁴. The monitor detected no competing CUDA processes in
+either experiment.
+
+### Review and next decision
+
+- **MR-90 · Absolute calibration, open.** On the ten feedback cases
+  common to both experiments, compare the first and last groups of
+  five complete controls. The mean absolute change relative to the
+  last group was 6.11% and 6.94% in the pilot, 4.33% and 6.95% with
+  prefixes first. Reordering alone did not reliably stabilize the
+  control. The experiments cannot distinguish device clocks, host
+  scheduling, initialization or other causes.
+- **MR-91 · Relative costs, diagnostic only.** For the 49 feedback
+  challengers, subtract the control's signed median error in ns
+  from each challenger's signed median error before dividing by its
+  measured median. The mean absolute residual was 1.09% on first
+  use and 0.81% on repeat, compared with unadjusted errors of 6.84%
+  and 4.13%. This calculation uses the held-out control after the
+  audit. It cannot be used to choose a placement. The seed-17
+  control overpredicted 12 of 14 feedback medians on first use
+  and all 14 on repeat.
+- **MR-92 · Decision.** Keep gate C scoped to the explicit
+  configurations already qualified. For gate D, next test bounded
+  stabilization using only training controls. Measure wall time
+  and clock behavior across independent fresh processes. Compare
+  with a matched exhaustive run in a separate process. Preserve
+  new shape and cadence holdouts, the fixed admission thresholds
+  and explicit fallback. Do not enable automatic placement or
+  expose the experimental planner as a core API.
+
+### Focused validation
+
+The CPU multi-rate selector passed 903 checks. The placement tests
+passed 41 checks, also with bounds checks forced on. A separate
+test compared the refresh counter with the union of source and
+effective-command timestamps for 1,264 cadence and horizon pairs.
+Each accelerator passed 12,006 multi-rate and 1,818 recovery
+checks. The local and remote planner sources matched. The instrument
+drivers, top-level cost file and corresponding dependency manifests
+matched between the two CUDA trees.
+
+Independently recomputed the forecasts, transfer counts, admission,
+rankings, promotions, regrets and verdicts for both budgets. This
+covered 90 eligible comparisons per pilot and 118 per expanded
+pass. The comparison script rejected injected wrong seeds, trial
+numbers, refresh counts and forecast p95 values. The archive contains
+the measured CSVs and derived comparisons. No full package suite,
+host image rebuild, distributed execution or hardware-in-the-loop
+test ran for this integration-only change.
+
+## Phase 6.7 Bounded control calibration and CUDA qualification
+
+### Frozen qualification protocol
+
+Test whether training-only stabilization and reuse of relative costs
+reduce first-use error and elapsed time on the RTX 3080. Keep
+phase 6.6's exposures, command visibility, resource bounds, admission
+rules and [gate D limits](#65d-gate-d). Run the 18 existing cases and
+reserve native and Proper on 88² and 104² grids at 160,000 ns for
+qualification. Each case has two transfer budgets. Freeze the protocol
+and code before qualifying. Keep all outcomes.
+
+Use three independent fresh Julia processes and a warm repeat in
+each. Start the first with an empty local profile directory, then
+test paid restarts. Compare with separate exhaustive processes with
+the same order, host configuration, seed-29 workloads and 40 measured
+trajectories per placement plus trial zero. Compare elapsed case
+work including setup, compilation, reset, validation and reporting.
+Show startup separately. Count every training block and cache miss.
+No exhaustive timings may influence selection or profile construction.
+Preserve exact restart histories on both 200-exposure REVOLT loops.
+Keep AMDGPU for portability.
+
+### 6.7a Control stabilization
+
+Each case uses a disposable seed-17 control. Run trial zero, then
+collect consecutive blocks of five complete synchronized trajectories.
+Stop after the first two adjacent block medians a and b satisfying
+`abs(b - a) ≤ 0.02a`. Cap warmup at 30 trajectories. Keep a separate
+20-trajectory series for the median and nearest-rank p95, even on
+failure for diagnosis. An unstable control forces device-only
+qualification, fails the case and cannot publish a profile. Compare
+the snapshot after every reset and check the number of optical
+refreshes and outstanding tickets. No times from seed 29 participate
+in constructing the forecasts.
+
+Check for an idle GPU and sample other compute contexts, GPU clock,
+temperature and utilization, CPU 8 frequency and Julia main-thread
+context switches approximately once per second. The CPU sample
+covers only one of four allowed CPUs. The samples can identify
+sustained interference but cannot isolate the cause of a single slow
+trajectory. Keep device synchronization inside the trajectory timer
+and reset outside. Charge both to matrix elapsed time.
+
+### 6.7b Preparation
+
+A separate `--trace-compile-timing` diagnostic on `388ed855` used
+64² native and Proper twice each. The first physical CPU calibration
+took 11.869 s, including 11.697 s reported as compilation. The native
+placement measurement took 21.463 s including 19.530 s of compilation.
+The first Proper measurement took 6.339 s including 5.514 s of
+compilation. The trace included compilation of the prefix loop,
+atmosphere, pyramid preparation and the calibration graph. Treat the
+trace as a diagnostic outside the timing matrix.
+
+The optional [PlacementWorkload](examples/integrations/multirate/placement/compiled/src/PlacementWorkload.jl)
+uses PrecompileTools 1.4.0 to exercise a small deterministic host
+calibration, native and Proper simulations and reset. Precompile the
+CUDA host preparation signature without running GPU kernels at package
+build time. There is no new core dependency. Once installed, loading
+the application in a fresh process took 3.051 s. The initial load
+including precompilation took 47.727 s. Count this cost separately
+when deciding whether enough launches will reuse it.
+
+A [paired preparation check](benchmarks/results/platform/2026-12-26-calibration-reuse/preparation.csv)
+used one fresh 6.7 process per setting of `AOS_PLACEMENT_WORKLOAD`
+(0 then 1) with the compiled project. Run native twice and then
+Proper twice on 64² at 200 µs. Driver import took 3.831 and 3.629 s.
+The first physical CPU calibration (`c.time`) fell from 11.143 to
+0.207 s. The first optical calibration (`firstuse.time`) fell from
+20.782 to 18.308 s for native and from 6.361 to 3.938 s for Proper.
+Compilation still accounted for 16.331 and 3.117 s respectively.
+Second optical measurements took 0.624–0.678 s. The forecast
+(`fc.time`) is separate. These timings in seconds exclude the
+one-time build and do not establish a speedup on every grid.
+
+Reuse the prefix control owner through the ordinary physical reset,
+and warm the actual prepared reader used for measurement. The reset
+still rebuilds mutable plant state and graphs. No calibration owner
+can publish scientific products or supply the held-out trajectory.
+
+### 6.7c Reuse and failure behavior
+
+Use a trusted, local, single-writer profile directory. Keep the
+[bounded data records](examples/integrations/multirate/placement/profiles.jl)
+under 4 KiB. Store signed paired changes per refresh for feedback
+and total time per trajectory for reader and copy probes. Each
+record includes median, p95, median absolute deviation and device
+pool evidence. Feedback predictions still use the complete control's
+relative tail. The dispersion and prefix tails are diagnostics.
+The checksum detects accidental corruption. It does not authenticate
+another writer.
+
+The key includes source and project fingerprints, the active
+manifest and local preferences, Julia image content and compiler
+settings, device and library identity, affinity, thread counts,
+optical path, grid, timing, reader topology, limits and trial count.
+Changing a mutable dependency outside the hashed sources calls for
+a new directory. Keep AMDGPU on the fresh-probe path.
+
+Use a new complete control even on a hit. A miss also measures the
+alternating prefix blocks or isolated reader and transfer probes.
+Record costs and freeze the shortlist for both budgets. Check the
+control and every retained challenger independently on seed 29.
+Publish via a checked temporary file and rename only after successful
+shortlist confirmation, allocation and reduction checks. Confirmation
+applies to the shortlist. The exhaustive audit has no write access to
+the cost profile. A hit cannot authorize execution.
+
+- **MR-93 · Cache recovery.** A bounded, finite signed change could
+  imply a negative latency against a different control. Reject that
+  forecast, retain only the device choice, mark the case failed
+  and retire the profile. Ignore nonregular destinations. A failed
+  reset or scientific check invalidates the hit and propagates the
+  error. Injected failures, corruption, reordered names, an invalid
+  destination, impossible latency and the warmup cap are tested.
+- **MR-94 · Upgrade boundary.** Selecting the precompiled module
+  changes `placement.jl`, included in the conservative source key
+  for REVOLT decisions and optional host images. This causes a
+  one-time invalidation. Keep the full fingerprint and account for
+  the cost of requalification. The application operators and policy
+  thresholds are unchanged. In an [upgrade test](benchmarks/results/platform/2026-12-26-calibration-reuse/upgrade)
+  using the 6.6 decision directory and a one-loop horizon, both
+  instruments rejected the old decision and used whole capture.
+  Neither ran a search. First verified selection took 41.749 s for
+  Classic and 40.057 s for Copper. All 16 additional histories
+  matched, bringing the total to 92 histories and 18,400 frames.
+  This test used package mode. Host image invalidation follows
+  from the source key and was not exercised.
+- **MR-95 · Accounting.** Count the union of admitted modes under
+  the two transfer budgets. Charge discovery, fingerprinting, physical
+  calibration, compilation inside each matrix, all warmups, reporting,
+  setup, reset, checks and profile publication. Per-case calibration
+  time excludes physical CPU calibration and shared matrix setup.
+  Keep package load, process launch, external monitoring and teardown
+  separate. The [offline auditor](benchmarks/audit_placement.py)
+  checks the two processes after completion. The planner cannot read
+  the exhaustive observations during selection.
+
+### Reproduction and scope
+
+The implementation is `01afbcdc` on `codex/phase-6.7` in
+`~/workspaces/codex/AdaptiveOpticsSim.jl`. The pull from `origin/main`
+was already current at the start. The only pre-existing changes were
+two untracked result directories for FFT pairs and propagation
+traffic. Use isolated archives of `388ed855` and the candidate, with
+the [same instrument inputs](examples/integrations/multirate/README.md#compare-against-phase-66)
+and [matched matrix protocol](examples/integrations/multirate/README.md#matched-placement-processes).
+The first independent exhaustive process began while tightening
+cache failure handling in the planner. It ran the same exhaustive
+code and inputs as the subsequent processes. It never used the cache.
+
+- Julia 1.13.5 with `--startup-file=no --threads=4,0 --gcthreads=1`.
+  Julia 1.10.14 LTS is outside the project's 1.13 bound. Use one
+  FFTW, BLAS and OpenMP thread and disable scalar GPU indexing.
+  AOS from source, AOC 0.18.10, FilterGraphs 0.12.1,
+  FilterGraphAlgorithms 0.14.1, Proper 0.4.11, FFTW 1.10.0,
+  PipeWireAORTC 0.10.3 and the instrument checkout
+  `adaptive-optics-simulations` `c9add750`.
+- On `rtc` use the Ryzen 9 9950X3D with CPUs 8,10,12,14, RTX 3080,
+  driver 620.70.10 and CUDA.jl 6.6.0. The local portability run
+  uses a Ryzen 7 6800H, CPUs 2,4,6,8, integrated Radeon 680M,
+  AMDGPU.jl 2.13.1 and a 1 GiB Julia heap hint.
+- A fresh process uses installed packages and normal file and driver
+  caches. A warm repeat has new owners in the same process. Matrix
+  pairs rotate the 22 cases by 0, 7 and 14 positions. Run the
+  exhaustive process first in pairs one and three. Start the
+  planner with an empty directory in pair one and reuse that
+  directory across the other five passes. The initial 6.6
+  calibration trace used separate disposable seed-17 owners.
+
+### Full REVOLT regression on rtc
+
+Compare [6.6](benchmarks/results/platform/2026-12-26-calibration-reuse/phase66) with [6.7](benchmarks/results/platform/2026-12-26-calibration-reuse/phase67) in package mode
+with a 192 MiB verifier budget. Prime each application before its
+measurements. Reverse instrument order between versions. Start each
+revision with its own fresh directory and a horizon of 1,000 loops.
+Search time excludes the independent control. Fresh and restart
+time run from script entry through the first verified selection.
+The [process measurements](benchmarks/results/platform/2026-12-26-calibration-reuse/wall.csv) include the second
+lookup, all six verified resets, reporting and shutdown. Times in
+this table are seconds.
+
+| Instrument | Phase | First control | Search | Fresh | Restart | Process fresh / restart |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Classic | 6.6 | 34.128 | 2.927 | 46.584 | 43.719 | 50.323 / 48.312 |
+| Classic | 6.7 | 33.076 | 2.770 | 45.491 | 41.802 | 50.318 / 46.288 |
+| Copper | 6.6 | 31.831 | 7.422 | 50.041 | 40.689 | 58.391 / 50.327 |
+| Copper | 6.7 | 32.435 | 7.313 | 50.443 | 39.837 | 58.390 / 48.302 |
+
+Each revision chose whole capture for Classic and native load/store
+endpoints for Copper. In the [6.7 Copper qualification](benchmarks/results/platform/2026-12-26-calibration-reuse/phase67/fresh-copper/profile.csv),
+the full pairs saved 167.50 and 282.02 ms per 200-frame loop.
+The smaller saving would repay this search in 44 loops. All
+within-revision restart searches cost zero.
+
+Frame columns below are medians of the six warmed per-run quantiles
+from a cached restart. Worst is the largest single interval. The
+reset column is the median of setup, execution and verification
+summed per loop. Times are milliseconds.
+
+| Instrument | Phase | Median / p95 / p99 frame | Worst | Verified reset |
+| --- | --- | ---: | ---: | ---: |
+| Classic | 6.6 | 0.3809 / 0.3845 / 0.4004 | 0.5634 | 96.13 |
+| Classic | 6.7 | 0.3797 / 0.3835 / 0.3947 | 0.5549 | 95.89 |
+| Copper | 6.6 | 3.6671 / 3.6932 / 3.7293 | 3.9185 | 770.24 |
+| Copper | 6.7 | 3.6682 / 3.6746 / 3.6986 | 3.9065 | 769.87 |
+
+All 76 histories matched the pinned phase 6.2 references. Recomputed
+each quantile from the 15,200 ordered intervals and checked the
+screening, paired savings and retention limits. The peak reported
+device pool use was 2,085.58 MiB. All 24 Classic reset runs and 22
+of 24 Copper reset runs allocated 51,200 Julia heap bytes during
+execution. One Copper run per revision allocated 51,488 B. No reset
+reported GC time. The two instruments meet the 5% median and p95
+regression limits. The estimator is offline. With one process per
+condition these small changes do not establish a speedup in the
+unchanged application code.
+
+### Portability and regression checks
+
+All 22 [AMDGPU cases](benchmarks/results/platform/2026-12-26-calibration-reuse/amdgpu/coverage.csv) completed. The
+shortlist retained 36 of 97 placements. Seven cases met all
+performance criteria. Native feedback at 64² and 120² reached
+the 30-trajectory cap without stabilizing. Both cases retained
+only the control and failed qualification. The actual AMD
+fallback was checked against the [warmup series](benchmarks/results/platform/2026-12-26-calibration-reuse/amdgpu/calibration.csv)
+and shortlist records. Worst relative image error was 1.47 × 10⁻⁷,
+peak pool use 513,689,052 B and peak process RSS 6,873,485,312 B.
+The first local run preceded the cache review and passed six cases.
+The archive retains the complete run after those changes. Use these
+results only for portability.
+
+The local CPU multi-rate selector passed 903 checks. The placement
+selector passed 74 checks. CUDA and AMDGPU each passed 12,006
+multi-rate and 1,818 recovery checks. A simulated competing CUDA
+context verified that the monitor discards an interrupted attempt
+and returns only the accepted receipt. These were focused software
+tests. The full package suite and hardware in the loop were outside
+this qualification. A separate audit of all 146 admissible
+comparisons on AMDGPU matched the Julia recorded verdicts. The
+independent auditor rejected ten injected inconsistencies covering
+training seed, refresh and trial counts, dispersion, p95, selection,
+stability, confirmation, missing trials and transfer bytes.
+
+### 6.7d CUDA gate D decision
+
+**Gate D remains open. Stop this series at advisory placement.**
+Every matrix was faster than its matched exhaustive process.
+The fresh starts passed 21, 20 and 16 of 22 cases. Only the first
+warm repeat passed all 22. Five of six passes missed the absolute
+median requirement. Two had p95 ranking inversions outside the
+allowed margin. Keep explicit placements, including the gate C
+configurations, and the untuned control available. Do not start
+gate E or change package defaults.
+
+The [six passes](benchmarks/results/platform/2026-12-26-calibration-reuse/matrix.csv) use 97 distinct placements and 146
+admitted comparisons per pass. Errors and regret in the following
+table are the worst percentages across both budgets. Each link
+leads to the case-level evidence. All 24 evaluations of the newly
+held-out 88² and 104² cases passed.
+
+| Pair | Process | Cases | Median error | p95 error | Regret | Significant p95 inversions |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | [Empty cache](benchmarks/results/platform/2026-12-26-calibration-reuse/audit1/coverage.csv) | 21/22 | 10.23 | 13.61 | 3.45 | 0 |
+| 1 | [Warm](benchmarks/results/platform/2026-12-26-calibration-reuse/audit1-warm/coverage.csv) | 22/22 | 9.85 | 14.00 | 3.21 | 0 |
+| 2 | [Disk hit](benchmarks/results/platform/2026-12-26-calibration-reuse/audit2/coverage.csv) | 20/22 | 10.43 | 12.20 | 3.19 | 1 |
+| 2 | [Warm](benchmarks/results/platform/2026-12-26-calibration-reuse/audit2-warm/coverage.csv) | 20/22 | 10.11 | 14.02 | 3.30 | 0 |
+| 3 | [Disk hit](benchmarks/results/platform/2026-12-26-calibration-reuse/audit3/coverage.csv) | 16/22 | 11.96 | 13.86 | 3.24 | 4 |
+| 3 | [Warm](benchmarks/results/platform/2026-12-26-calibration-reuse/audit3-warm/coverage.csv) | 19/22 | 11.01 | 13.82 | 3.26 | 0 |
+
+- **MR-96 · Control stability, qualified for this matrix.** All
+  132 controls stabilized. Of those, 129 used ten warmups, two
+  used fifteen and one used twenty. The first five and last five
+  independent measurement medians differed by 0.38% to 1.00%
+  on average across the 18 feedback cases per pass. Mean absolute
+  error for the feedback control was 0.96%, 1.88% and 2.24% across
+  fresh processes. Restricted to the original 14 feedback cases,
+  these errors were 1.15%, 1.74% and 2.74% compared with 7.22%
+  on first use in 6.6. Order and the measurement protocol changed.
+  The measurements support this procedure on the tested host but
+  do not isolate a clock or compilation effect.
+- **MR-97 · Camera prediction, failed.** The 128² camera pair
+  failed the 10% median limit in five passes. In the first
+  [forecast](benchmarks/results/platform/2026-12-26-calibration-reuse/plan1/forecasts.csv), the device estimate was
+  13.240 ms, made up of a 7.069 ms feedback control and 6.171 ms
+  of isolated camera costs. The same placement measured 13.456 ms
+  on the [shortlist](benchmarks/results/platform/2026-12-26-calibration-reuse/plan1/shortlist/readers.csv) and 14.748 ms
+  in the [independent exhaustive process](benchmarks/results/platform/2026-12-26-calibration-reuse/oracle1/readers.csv).
+  Across the six passes the shortlist measured 13.344–13.520 ms,
+  the exhaustive process 14.633–14.755 ms. Different co-resident
+  alternatives and different replay order are plausible contributors.
+  This experiment cannot attribute the difference to either.
+  Preserve the independent comparison and the failed verdicts.
+- **MR-98 · Ordering, failed.** In [pair two](benchmarks/results/platform/2026-12-26-calibration-reuse/audit2/checks.csv)
+  with the exact-fit cut at 64² native, host overlap was predicted
+  to have lower p95 than host science alone, 7.704 versus 7.766 ms.
+  The actual p95 values were 8.406 and 7.780 ms. The event path
+  won and had zero median regret. In [pair three](benchmarks/results/platform/2026-12-26-calibration-reuse/audit3/checks.csv)
+  there were three significant p95 inversions at 64² native and
+  one at 64² with two additional sensors. No pass reversed a
+  significant median pair. All 120 promoted budget choices met the
+  5% median and p95 margins in both qualification and exhaustive
+  runs. Neither low regret nor accurate individual p95 forecasts
+  replaces the ranking check.
+
+### Cost of the CUDA decision
+
+All six passes retained 33 of 97 placements, a 66.0% reduction
+with at least 50% fewer in every case. Each pass measured 1,353
+shortlist trajectories versus 3,977 exhaustive, including trial
+zero. Charge 682–692 additional complete training trajectories
+per pass. The initial calibration also measured 810 optical
+prefixes including warmups, and 800 reader and copy samples plus
+their warmups. All 110 hits matched the persisted probe evidence.
+They skipped both types of short probe, kept fresh controls and
+verified the shortlist. No cached owner or control latency was used.
+
+Times below are seconds. Calibration and shortlist are individual
+components of total matrix time. The [process totals](benchmarks/results/platform/2026-12-26-calibration-reuse/processes.csv)
+combine both passes with launch, imports and shutdown. Each
+exhaustive process is separate from its matched planner process.
+
+| Pair | Start | Calibration | Shortlist | Total matrix | Exhaustive | Saving |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | Empty | 49.339 | 25.468 | 80.905 | 109.188 | 25.9% |
+| 1 | Warm | 12.835 | 23.497 | 37.699 | 75.779 | 50.3% |
+| 2 | Disk | 32.628 | 25.943 | 64.618 | 105.643 | 38.8% |
+| 2 | Warm | 12.262 | 22.321 | 35.919 | 73.313 | 51.0% |
+| 3 | Disk | 32.656 | 25.911 | 64.619 | 105.626 | 38.8% |
+| 3 | Warm | 12.344 | 22.331 | 36.018 | 73.903 | 51.3% |
+
+**MR-99 · Cost, partial.** The 25% warm saving target passed.
+The target of less than 30 seconds for initial calibration did
+not. On just the original 18 cases in pair one, calibration took
+45.062 s on first use and 10.164 s on reuse, compared with
+49.612 and 19.553 s in 6.6. The two fresh restarts still spent
+about 19 s each in compilation within calibration. Compare the
+expected total execution savings with the setup cost across the
+intended campaign. Both matched processes used the optional workload.
+The common one-time build is outside the savings calculation.
+
+All six passes reported zero warmed clock-only heap bytes.
+Maximum recorded device pool use was 667.94 MiB, process RSS
+2,781,466,048 B and relative image error 3.55 × 10⁻⁷. The limits
+remain 8 GiB each and 8 × 10⁻⁴. Pool counters exclude some native
+allocations. The process monitor saw no competing CUDA PID. These
+measurements concern unpaced, single-host software replay.
+
+### AOS 0.7 preparation and REVOLT validation
+
+The [0.7 migration](README.md#upgrading-to-07) changes construction of
+optical plans and owners. The scheduler policy and numerical methods are
+unchanged. This check covers software replay on the phase 6.7 hardware.
+Gate D remains open.
+
+Work started on `codex/phase-6.7` at `db0e1458` in
+`~/workspaces/codex/AdaptiveOpticsSim.jl` after confirming that it
+contained `origin/main` at `7825a431`. The untracked FFT and propagation
+result directories were left alone. Tested AOS `e6a45f83` with local
+PipeWireAORTC 0.10.4 (`ff0fae6d` based on `bdc26077`) and
+AdaptiveOpticsSimPipeWireHIL 0.6.6 (`5a048b4` based on `42e1037`).
+The companions used clean `codex/aos-07` worktrees under
+`~/workspaces/codex/worktrees/`, leaving the original checkouts intact.
+These are candidate versions. No registry update was needed for these
+tests.
+
+- **MR-100 · Construction.** Before the migration the five built-in
+  sensor families admitted field-wise construction of their plans and
+  live bindings. The Pyramid plan had already changed arity with the
+  addition of the binning strategy. Use `prepare_wfs_optics` for these
+  stages and their bundles. Inspect the retained plan through
+  `WavefrontSensors.wfs_optics_plan`. Tests check ordinary and explicitly
+  parametrized construction and preserve custom front-end dispatch.
+- **MR-101 · Other confirmed bypasses.** A raw response plan admitted a
+  transition with poles at 2 and the raw owner accepted aliased vectors.
+  Direct LiFT adaptation accepted a bare plan without checking a prepared
+  owner. A raw pupil plan propagated a negative field scale despite
+  rejection during normal preparation. The original calls no longer
+  dispatch. The supported physical constructors, model checks, alias
+  rejection and numerical paths have dedicated tests. This review
+  covered related preparation APIs. It did not classify every exported
+  data constructor as an execution entry point.
+
+The tests used Julia 1.13.5. The project's Julia 1.13 minimum excludes
+LTS 1.10.14. Run the following CPU selectors with one thread for Julia
+and each numerical library. The first group uses normal settings
+and the second uses Julia compiler option `-g0` to reduce compiler debug
+work. The earlier graph, core and WFS run used the default debug setting
+and the existing local environment with AOC 0.18.9. Its stale manifest
+warning prompted a fresh resolution with AOC 0.18.10 for the combined
+checks. The two groups passed 1,801 and 6,459 checks respectively,
+including Aqua. The updated README and API reference examples also ran
+successfully.
+
+```bash
+julia --startup-file=no --project=. test/ci/run_selected_tests.jl \
+    quality prepared-execution-interfaces prepared-optics-ownership \
+    interface-conformance wfs-pyramid-bi-o-edge wfs-shack-hartmann wfs-zernike-curvature
+julia --startup-file=no --project=. -e \
+    'using Pkg; Pkg.test(; julia_args=["-g0"], test_args=ARGS)' \
+    algorithm-graphs core-optics wfs-common second-order-response wfs-lift
+```
+
+In a fresh copy of the RTC science environment, develop all three
+candidates together. In separate modules run the RTC `aos_graph_adapters`
+and `external_optical_preparation` tests and HIL
+`simulation_optical_preparation` and `row_blocks` tests. All 139
+assertions passed and both packages loaded their mutual extensions.
+The local AMDGPU multi-rate selector passed all 12,006 checks with
+scalar indexing disabled. HIL took part in the CPU compatibility
+checks only.
+
+On `rtc`, develop the local RTC candidate in the disposable
+`instruments` project before setting the device workload preference.
+Use the [package-mode procedure](examples/integrations/multirate/README.md#compare-against-phase-63)
+with the same four CPUs (8, 10, 12 and 14), CUDA.jl 6.6.0,
+`adaptive-optics-simulations` at `c9add750` and phase 6.2 references.
+Verify both candidate source trees against the measured copies. Use
+separate fresh and restarted Julia processes for each instrument with
+a shared decision directory, a 1,000-loop horizon and 192 MiB of
+verification storage per process.
+
+The [candidate](benchmarks/results/platform/2026-12-26-aos-07-revolt/candidate)
+retained the same strategies as the
+[WFS-only run](benchmarks/results/platform/2026-12-26-aos-07-revolt/wfs)
+at `0b9fa291`. Each revision matched the pinned raw pixels, commands,
+feedback and pupil OPD over 17 Classic and 21 Copper histories, 7,600
+frame intervals per revision. The first history in each process used
+SHA-256. Subsequent histories matched the retained bytes. No retry or
+repeat search on restart was required. Each recorded quantile matched
+the value recomputed from the 200 frame intervals in its history.
+For each metric the table gives the median over six warm resets after
+a process restart. Search excludes the first control.
+
+| Source | Loop | Strategy | Initial search (s) | Restart search (s) | Frame median / p95 (ms) |
+| --- | --- | --- | ---: | ---: | ---: |
+| WFS only | Classic | Whole | 2.767 | 0 | 0.3801 / 0.3845 |
+| WFS only | Copper | Endpoints | 7.941 | 0 | 3.6703 / 3.6797 |
+| Combined | Classic | Whole | 2.778 | 0 | 0.4209 / 0.4280 |
+| Combined | Copper | Endpoints | 7.346 | 0 | 3.6865 / 3.7127 |
+
+On the RTX 3080 with scalar indexing disabled, the CUDA Pyramid binning
+test passed 19 checks. `test/cuda_second_order_response.jl` passed
+822 capture, stream, reset and CPU comparison checks. Running
+`MatrixFreeLiFTTests.exercise` with `CuArray` and `CUDABackend()` passed
+120 checks across Float32 and Float64 with both padding factors.
+
+**MR-102 · Initial Classic latency finding.** After restart, the combined
+candidate exceeded the WFS-only median by 10.7% and p95 by 11.3%. Copper
+was within 1% on both measures. To isolate execution from strategy
+selection, the [Classic controls](benchmarks/results/platform/2026-12-26-aos-07-revolt/classic)
+used separate processes with `cuda_reuse.jl` in `control` mode. Each process
+prepared two owners for whole-graph capture with three warm resets each.
+There was no search. All 48 additional histories (9,600 frame intervals)
+matched the same reference. The table reports the median of the six reset
+quantiles per process in execution order.
+
+A used the WFS changes alone. B and C used `e6a45f83` in separate directories.
+For C, copy B to a new directory before starting Julia. Both copies had
+identical package source, extensions, projects, preferences and device
+and instrument manifests with relative AOS paths.
+
+| Process | Installation | Median (ms) | p95 (ms) | p99 (ms) |
+| ---: | --- | ---: | ---: | ---: |
+| 1 | A | 0.3832 | 0.3879 | 0.4012 |
+| 2 | B | 0.4200 | 0.4315 | 0.4573 |
+| 3 | B | 0.4174 | 0.4241 | 0.4404 |
+| 4 | A | 0.3824 | 0.3893 | 0.4126 |
+| 5 | C | 0.3829 | 0.3918 | 0.4169 |
+| 6 | C | 0.3826 | 0.3883 | 0.4054 |
+
+Compared in order with the two A runs, B exceeded the 5% margin on
+both median (+9.6%, +9.2%) and p95 (+11.2%, +8.9%). C was within 1%
+on both measures. The monitor saw no competing CUDA process during
+these runs. The [clock samples](benchmarks/results/platform/2026-12-26-aos-07-revolt/classic-telemetry.csv)
+cover CPU 8, GPU clocks, utilization and temperature at roughly one-second
+intervals. They cannot resolve individual frames. The second installation
+ran last, so the experiment leaves installation and time effects
+confounded. It does not establish a source-level cause.
+
+This first check left Classic latency open. The [release validation](#aos-07-release-validation)
+below repeats the comparison with alternating installations and separates
+the CPU controller, graph and transfer costs.
+
+### AOS 0.7 release validation
+
+The pull on `codex/phase-6.7` in `~/workspaces/codex/AdaptiveOpticsSim.jl`
+confirmed that `6c526118` included `origin/main` at `7825a431`. The two
+pre-existing untracked benchmark directories stayed outside the clean
+exports used for testing. PipeWireAORTC 0.10.4 (`ff0fae6d`) and
+AdaptiveOpticsSimPipeWireHIL 0.6.6 (`5a048b4`) still include their
+respective upstream heads. Only the RTC package participates in these
+replays. The [companion checks](#aos-07-preparation-and-revolt-validation)
+above apply to the same core and extension sources.
+
+**MR-102 · Classic latency, closed.** The difference followed the installation
+on repeated starts of the same source. It was concentrated in the CPU
+conversion of the detector image for the controller. The effect was
+visible with the CUDA plant removed. The experiment did not establish
+which compiler or code placement decision produced the two timings.
+
+- On `rtc`, use two directories A (`aos`) and B (`copy`) with matching
+  source, projects and manifests. Use the [package-mode procedure](examples/integrations/multirate/README.md#compare-against-phase-63)
+  and the same CPU affinity, horizon, verification budget, instrument
+  checkout and references as above. Julia 1.13.5 used four threads, one
+  GC thread and single-thread FFTW and BLAS. The Ryzen 9 9950X3D host ran
+  Linux 6.12.122. The RTX 3080 used driver 620.70.10, CUDA.jl 6.6.0,
+  CUDA 13.5 and cuFFT 12.5.0. The instrument project resolved AOC 0.18.10,
+  FilterGraphs 0.12.1 and FilterGraphAlgorithms 0.14.1.
+- Run fresh Classic A then B, restart B then A. Run fresh and restarted
+  Copper on A. Use a separate decision directory per installation. Repeat
+  after changing the conversion with fresh caches and reverse the Classic
+  order to BAAB. Every process starts with an idle GPU. Keep the
+  [stage diagnostic](examples/integrations/multirate/cuda/classic_latency.jl)
+  in separate processes. The [monitor](benchmarks/results/platform/2026-12-26-aos-07-release/monitor.csv)
+  sampled CPU, clocks, power and temperature about once per second.
+  No competing CUDA PID was observed. These are unpaced closed-loop
+  measurements with one frame in flight.
+
+The [before](benchmarks/results/platform/2026-12-26-aos-07-release/before)
+and [after](benchmarks/results/platform/2026-12-26-aos-07-release/after)
+runs used `6c526118` and the conversion in `c3ba2e3a`. The package
+source and extensions were identical. Classic selected whole capture
+and Copper selected fused endpoints throughout. All 110 histories
+(22,000 frame intervals) matched the phase 6.2 raw pixels, commands,
+feedback and pupil OPD. Each process verified the first history by
+SHA-256 and the remainder byte for byte. Neither revision retried
+or searched after restart. The final 36 warm resets each allocated
+51,200 Julia heap bytes per 200 frames with no recorded GC. Peak reported
+device pool usage was 2,085.58 MiB before and 1,554.03 MiB after.
+Native allocations outside the pool are excluded.
+
+Recompute the median and nearest-rank p95 for each set of 200 consecutive
+intervals. Each table cell gives the median of six warm reset measurements
+in one process. Fresh means a process with an empty decision cache.
+Restart means a new process reading its own installation's saved decision.
+Times are milliseconds per frame.
+
+| Loop | Process | Previous median / p95 | Revised median / p95 | Median change | p95 change |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Classic A | Fresh | 0.3818 / 0.3892 | 0.3401 / 0.3447 | −10.91% | −11.43% |
+| Classic A | Restart | 0.3838 / 0.4003 | 0.3390 / 0.3431 | −11.66% | −14.28% |
+| Classic B | Fresh | 0.4176 / 0.4210 | 0.3387 / 0.3426 | −18.89% | −18.62% |
+| Classic B | Restart | 0.4161 / 0.4212 | 0.3406 / 0.3468 | −18.15% | −17.66% |
+| Copper A | Fresh | 3.6750 / 3.6861 | 3.6761 / 3.6870 | +0.03% | +0.03% |
+| Copper A | Restart | 3.6680 / 3.6866 | 3.6757 / 3.6840 | +0.21% | −0.07% |
+
+Initial search excluding the first control cost 2.86 and 2.77 s for
+Classic A and B before, 2.87 and 3.01 s after. Copper cost 7.19 and
+7.04 s. The revised restarts took 42.24, 44.43 and 39.89 s respectively
+from script entry through the first selected history. Fresh processes
+had different package compilation histories. These tests establish no
+startup improvement.
+
+#### Separating the plant and the CPU controller
+
+The [diagnostic](benchmarks/results/platform/2026-12-26-aos-07-release/diagnostics)
+in `752233f1` alternates complete ordinary and instrumented histories on the
+same resettable plant, excluding trial zero. The stage timers changed
+the median by at most 0.9 µs across the four comparisons. For each
+stage below, pool the 800 timed frames per process. Values are host
+elapsed medians in µs. The graph wait includes device completion.
+Individual medians need not sum to the frame median.
+
+| Stage | Previous A | Previous B | Revised A | Revised B |
+| --- | ---: | ---: | ---: | ---: |
+| Command upload | 2.06 | 2.17 | 2.13 | 2.04 |
+| Graph submission | 3.23 | 3.22 | 3.20 | 3.25 |
+| Graph wait | 150.66 | 150.58 | 145.02 | 140.07 |
+| Detector download | 43.05 | 43.28 | 42.88 | 43.05 |
+| CPU conversion and control | 154.72 | 189.85 | 113.18 | 112.98 |
+| Host history copies | 3.90 | 4.51 | 3.83 | 3.87 |
+| Pupil download | 22.37 | 22.80 | 22.36 | 22.27 |
+
+The 35.13 µs CPU difference accounts for most of the original 36.82 µs
+ordinary frame difference. A separate [CUPTI pass](benchmarks/results/platform/2026-12-26-aos-07-release/activity)
+over frames 9–20 recorded 288 kernels on one stream in every process.
+Original device busy time was 1.818 and 1.813 ms over the 12 frames.
+The later traces measured 1.664 and 1.650 ms with higher sampled GPU
+clocks during the diagnostic. Keep these profiles separate from the
+unprofiled release comparison. They do not establish a GPU speedup.
+
+For the [CPU isolation test](benchmarks/results/platform/2026-12-26-aos-07-release/controller),
+save each Float32 detector image from a complete digest-verified Classic
+replay. Reset the controller and feedback for each pass. Feed all 200
+images in order and compare every raw image, command and feedback with
+the original. In six alternating passes per variant after warmup, the
+unmodified controller call took 154.15 and 188.73 µs at the median.
+Julia CPU sampling attributed 572 and 947 samples to the conversion
+broadcast, versus 1,059 and 1,058 in scheduled processing. Splitting
+the call to insert timers changed the slow path itself. Those timings
+alone cannot explain the gap. Replacing the broadcast with an ordinary
+checked scalar loop gave 165.49 and 165.30 µs. Checking the range first
+then converting gave 110.52 and 110.25 µs. Every variant produced the
+same outputs.
+
+**Disposition.** The [REVOLT example](examples/integrations/multirate/instruments/src/loop.jl)
+rounds private Float32 detector samples to nearest with ties to even
+and checks the rounded range before storing UInt16 pixels. Only the
+owning task can change these buffers. An invalid sample or other array
+type takes the original checked conversion. No device kernel, control
+law, scheduler or package API changed. The revised Classic fresh and
+restart medians agree across installations within 0.5% and the p95s
+within 1.1%. All six comparisons passed the 5% regression limits.
+Close MR-102 for these fixtures and this host. Gate D remains open for
+automatic heterogeneous placement.
+
+#### Release checks
+
+The [release runbook](docs/release-validation-runbook.md) used clean
+exports on `rtc-devel` and `rtc`. The tested core and extensions match
+`f48049db` byte for byte. The full package run included the new kernel
+test in `df2b3f26`. The example and diagnostic have separate entry
+points. The updated example was exercised on both hosts.
+
+- **MR-103 · Kernel coverage, closed.** The original `Pkg.test()` stopped
+  after 1,405 passes and one failure in the KernelAbstractions CPU
+  inventory. The 64×64 Pyramid kernel lacked a classification. The new
+  CPU test executes it on a rectangular grid of six tiles. It checks
+  the exact fold order against a scalar reference, demonstrates that
+  reversing the order changes the result and poisons every output.
+  All 1,408 checks in that group passed on the rerun.
+- **CPU.** With Julia 1.13.5 and one thread for Julia and each numerical
+  library, `julia --project=. --startup-file=no -e 'using Pkg; Pkg.test()'`
+  completed all 57 selectors in 21 min 46 s. It reported 19,016 passes
+  and two expected skips for the optional GPU packages outside the CPU
+  environment. All 12 tutorials in `scripts/run_core_examples.sh` passed.
+  With `JULIA_NUM_THREADS=4`, the `algorithm-graphs` selector passed
+  4,503 checks, including the 15 threaded tiled Pyramid checks.
+- **REVOLT.** From the `instruments` project, use four Julia threads
+  with `runtests.jl` and `test_reference_cache.jl`, passing the pinned
+  checkout root to each. All 147 checks passed, including both CPU
+  loops, fresh and rejected references, and the detector conversion.
+  The latter covers every UInt16 code, half ties, invalid samples,
+  nonfinite values, distinct shapes, the generic path and zero warmed
+  allocation. A separate `--check-bounds=yes` run passed 33 differential
+  checks against Julia's checked rounding. These covered the half ties
+  from −0.5 through 65,534.5, adjacent in-range Float32 samples and
+  rejection of invalid values at multiple frame positions.
+- **AMDGPU.** `test/runtests_amdgpu.jl` passed 4,048 checks on the Radeon
+  680M (gfx1030) with AMDGPU 2.13.1 and artifact HIP 7.17.26434.
+- **MR-104 · CUDA test dependency, closed.** After restoring the tracked
+  GPU builder helper omitted from the first temporary export, the clean
+  test project failed at `test/cuda/graph_fft.jl:4`. Four CUDA FFT tests
+  import FFTW for CPU references. Declaring it directly in
+  `test/cuda/Project.toml` (`f48049db`) allowed the existing FFTW 1.10.0
+  to load without changing the resolved versions. The final run on
+  `rtc` used CUDA.jl 6.6.0 with scalar indexing disabled. In separate
+  Julia processes, `test/runtests_cuda.jl` passed 6,442 checks,
+  `test/cuda_prepared_multiplication_capture.jl` passed 272 and
+  `test/cuda_ingaas_graph_capture.jl` passed 77. Use the full checkout
+  for this gate, including `scripts/gpu_builder_contract.jl` and the
+  benchmark support files and fixtures.
+
+#### Release decision
+
+The local checks support merging and releasing AOS 0.7.0 with the two
+companion updates. The conversion change is confined to the REVOLT
+application. Existing applications must still follow the
+[0.7 API migration](README.md#upgrading-to-07). Keep placement advisory.
+The three proposed release tags were unused at review time. Coordinate
+registration of PipeWireAORTC 0.10.4 and AdaptiveOpticsSimPipeWireHIL
+0.6.6 with AOS, then verify the combined install from the registry.
+The tests used local candidates. No hosted CI or live PipeWire session
+was run. The HIL software checks do not qualify physical hardware or
+fixed-rate real-time performance.

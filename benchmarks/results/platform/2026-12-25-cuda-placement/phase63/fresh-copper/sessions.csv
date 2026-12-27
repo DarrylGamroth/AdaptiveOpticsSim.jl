@@ -1,0 +1,3 @@
+name,attempt,status,requested,strategy,retry,lookup_ns,search_ns,total_ns,since_entry_s,digest
+revolt-copper,1,miss,intensity,intensity,false,258473444,19710033406,53241814838,60.31596803665161,b9fe34036e0ba9d5f5ba1941bb93e474425ec38981e07d88eb56ec5b855add1e
+revolt-copper,2,hit,intensity,intensity,false,772580,0,1212456625,64.99212503433228,b9fe34036e0ba9d5f5ba1941bb93e474425ec38981e07d88eb56ec5b855add1e

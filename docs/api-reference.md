@@ -95,6 +95,11 @@ Prepared owners and immutable plan accessors are supported advanced seams;
 replaceable propagation/direct-imaging scratch and batch compatibility
 signatures are implementation details.
 
+Use `prepare_pupil_field(pupil, source, field)` to obtain a
+`PupilFieldFormationPlan`. Version 0.7 removes its field-wise constructor.
+Preparation checks the amplitude scale, wavelength, grid and device before
+computing the embedding offsets and any centering phases.
+
 `PupilFunction(telescope, opd; amplitude)` binds both supplied matrices by
 reference. Later writes to either matrix are visible to prepared sensors.
 Omitting `amplitude` derives the field amplitude from telescope reflectivity.
@@ -493,6 +498,31 @@ The general staged contract is:
 3. `prepare_wfs_estimation` / `estimate_wfs_measurement!` when the WFS owner
    provides an estimation stage
 
+For built-in Shack–Hartmann, Pyramid, Bi-O-edge, Zernike and Curvature
+optics, use `prepare_wfs_optics` for construction. This includes spectral
+and path bundles where supported. Starting with 0.7 the public types
+support inspection and dispatch. Their positional constructors and field
+layouts are internal. Replace direct construction with the following calls
+for a Pyramid stage with an existing sensor, source and pupil.
+
+```julia
+using AdaptiveOpticsSim.WavefrontSensors
+
+front = PyramidOpticalFrontEnd(sensor, source)
+rate = photon_rate_map(front, pupil)
+stage = prepare_wfs_optics(front, pupil, rate)
+plan = WavefrontSensors.wfs_optics_plan(stage)
+@assert plan isa WavefrontSensors.PyramidOpticsPlan
+@assert WavefrontSensors.wfs_optical_products(stage) === rate
+form_wfs_optical_products!(rate, pupil, stage)
+```
+
+Preparation chooses the binning strategy from the actual storage and
+device. Reuse the stage as input samples change. Prepare again after
+replacing a bound input or output or changing the optical configuration.
+The plan accessor returns the existing plan, including the bundle plan
+for a multi-product stage. Custom front ends keep their existing protocol.
+
 For Curvature sensing, `defocus_rms_nm` is an RMS optical path difference.
 The two branch phases are ±2π (OPD_rms / λ) Z₄, where Z₄ is the unit-RMS
 defocus polynomial and OPD_rms and λ use the same units. For example,
@@ -526,8 +556,11 @@ The AOS `LiFTObservation` retains its AOS metadata and observation contract.
 observation belongs to the physical forward contract and transfers its domain
 and read-noise metadata into the AOC specification. Callers provide
 `PhaseRetrieval.LiFTInputs(observation.values)` to AdaptiveOpticsCalibration.
-Direct construction from `LiFTForwardModel(forward)` remains available when
-the caller owns observation compatibility validation. See
+Use `prepare_lift_forward_model` to create the forward owner. In 0.7,
+`LiFTForwardModel(forward)` checks this owner and its backend before
+retaining the plan. Raw plan and owner constructors and direct conversion
+from a plan are unavailable. Callers using the model directly still
+validate observation compatibility. See
 [`examples/tutorials/lift.jl`](../examples/tutorials/lift.jl) for the registered
 CPU direct API workflow. Accelerator execution requires an explicit
 `AdaptiveOpticsCalibration.KernelExecution` policy.
@@ -928,7 +961,10 @@ one-based views, and CUDA/AMDGPU execution supports fixed-address capture.
 
 `Optics.SecondOrderResponsePlan(; natural_frequency_hz, damping_ratio,
 sample_period_s, T=Float32)` prepares exact zero-order-hold coefficients for
-independent coordinates. `prepare_second_order_response(input, plan; output)`
+independent coordinates. In 0.7, construct the plan from these physical
+parameters. Positional construction from unchecked coefficients and direct
+assembly of state and storage are no longer available.
+`prepare_second_order_response(input, plan; output)`
 binds distinct same-precision vectors and zero-initialized persistent position
 and velocity. `advance_response!` emits the end-of-hold position;
 `reset_response!` restores rest without replacing storage. The graph adapter's

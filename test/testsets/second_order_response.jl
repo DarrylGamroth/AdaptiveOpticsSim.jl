@@ -107,9 +107,18 @@ end
     settled = optics.SecondOrderResponsePlan(; merge(defaults, (; sample_period_s=100.0))...)
     @test advance_response!(prepare_second_order_response(Float32[1], settled)) ≈ Float32[1]
     plan = optics.SecondOrderResponsePlan(; defaults...)
+    # Neither spelling may admit an unchecked, unstable transition.
+    unstable = (2f0, 0f0, 0f0, 2f0, 0f0, 0f0)
+    for constructor in (optics.SecondOrderResponsePlan, typeof(plan))
+        @test !applicable(constructor, 40.0, 0.7, 0.001, unstable)
+    end
     @test_throws AdaptiveOpticsSim.DimensionMismatchError prepare_second_order_response(Float32[], plan)
     @test_throws AdaptiveOpticsSim.DimensionMismatchError prepare_second_order_response(Float32[1], plan; output=zeros(Float32, 2))
     input = Float32[1, 2]
+    prepared = prepare_second_order_response(input, plan)
+    for constructor in (optics.PreparedSecondOrderResponse, typeof(prepared))
+        @test !applicable(constructor, plan, prepared.state, input, input)
+    end
     @test_throws AdaptiveOpticsSim.InvalidConfiguration prepare_second_order_response(input, plan; output=input)
     overlap = Float32[1, 2, 3]
     @test_throws AdaptiveOpticsSim.InvalidConfiguration prepare_second_order_response(

@@ -1,0 +1,3 @@
+case,kernels,streams,hip_queues,kernel_ns,busy_ns,overlap_ns,pairs,longest_ns
+aos,288,1,,1669162,1663913,0,0,0
+copy,288,1,,1656041,1650443,0,0,0

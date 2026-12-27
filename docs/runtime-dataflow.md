@@ -378,7 +378,7 @@ threaded slots contain monotonic host nanoseconds. Ready means admission
 by the chosen policy, including batch barriers. Lane numbers identify
 logical workers. A zero timestamp marks an unreached stage. Grouped and
 device paths expose frame boundaries. `device_ns` is available for timed
-HIP stream events after the normal wait. It has no host timestamp origin.
+HIP and CUDA stream events after the normal wait. It has no host timestamp origin.
 The optional model timestamps come from the caller, one per retained frame.
 Serialize `events` with a JSON writer for Perfetto outside the loop.
 Graphviz draws delayed links dashed.
@@ -1195,9 +1195,10 @@ batch rejects nested teams and multithreaded FFTW or BLAS before dispatch.
 Set FFTW threads before preparation. Scheduling never changes library counts.
 
 See the [closed loop and two-camera examples](../examples/integrations/multirate/)
-for physical shutter integration and replay. The [AMDGPU example](../examples/integrations/multirate/README.md#synchronous-amdgpu-plant)
-keeps scheduling and feedback on the host. The owner waits for each graph
-and any external device writes before another owner uses the product.
+for physical shutter integration and replay. The [accelerator example](../examples/integrations/multirate/README.md#explicit-accelerator-placement)
+keeps scheduling and feedback on the host. Its two rate graphs can borrow
+the same completed pupil until both readers retire. The owner waits for
+each producer and any external writes before publishing its product.
 
 ## Backend And Parallel Execution
 
