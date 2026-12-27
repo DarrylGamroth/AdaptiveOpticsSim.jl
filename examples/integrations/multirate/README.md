@@ -1117,6 +1117,26 @@ lookup through verification. Neither counts the subsequent three resets.
 Use `runs.csv` for preparation, validation, peak device pool and reuse.
 Only `prefix.csv` has partial trajectories.
 
+If Classic frame times diverge, run the
+[stage diagnostic](cuda/classic_latency.jl) in a separate Julia process
+on each installation after qualifying the ordinary replay. Use the
+package settings above and a new output directory for each process.
+
+```bash
+JULIA_LOAD_PATH="@:$PWD/$p/cuda:@stdlib" "${jl[@]}" --project="$p/instruments" \
+    "$p/cuda/classic_latency.jl" cuda "$root" "$results/diagnostic-a" "$refs"
+python3 benchmarks/summarize_multirate_activity.py cuda "$results/activity" \
+    "$results/diagnostic-a"
+```
+
+`passes.csv` alternates ordinary and instrumented full histories. Exclude
+trial zero and the final trace from timing comparisons. `stages.csv`
+records host elapsed time per frame. Submission ends at the graph ticket,
+and the wait includes completion. The control interval includes converting
+detector samples to UInt16, running the CPU controller and returning its
+command. The last pass records CUPTI activity over frames 9–20 and checks
+the full history again. Compare device intervals separately from host waits.
+
 To distinguish Julia first use from a warm search, use fresh caches
 within one process. Only `search_ns` is relative to the current search.
 `since_entry_s` is cumulative in this diagnostic. For the separate
