@@ -250,6 +250,14 @@ struct ShackHartmannOpticsPlan{M,S,T<:AbstractFloat,SS,PI} <:
     wavelength_m::T
     sampling_signature::SS
     pixel_integration::PI
+
+    function ShackHartmannOpticsPlan(
+        ::_WFSOpticsToken, microlens_array::M, source::S, threshold_convolution::T,
+        wavelength_m::T, sampling_signature::SS,
+        pixel_integration::PI) where {M, S, T<:AbstractFloat, SS, PI}
+        return new{M,S,T,SS,PI}(microlens_array, source, threshold_convolution,
+            wavelength_m, sampling_signature, pixel_integration)
+    end
 end
 
 """Exact live owner for one prepared Shack-Hartmann optics execution."""
@@ -264,12 +272,25 @@ struct PreparedShackHartmannOptics{P,F,W,I,O,R,L,B,D,PW}
     layout_binding::L
     backend::B
     device::D
+
+    function PreparedShackHartmannOptics(
+        ::_WFSOpticsToken, plan::P, optics::F, workspace::W, pixel_workspace::PW, input::I,
+        output::O, workspace_binding::R, layout_binding::L, backend::B,
+        device::D) where {P<:ShackHartmannOpticsPlan, F, W, I, O, R, L, B, D, PW}
+        return new{P,F,W,I,O,R,L,B,D,PW}(plan, optics, workspace, pixel_workspace, input,
+            output, workspace_binding, layout_binding, backend, device)
+    end
 end
 
 """Fixed-membership spectral SH optics plan."""
 struct ShackHartmannOpticsBundlePlan{P<:FixedSizeVector} <:
         AbstractWFSOpticsPlan
     plans::P
+
+    function ShackHartmannOpticsBundlePlan(
+        ::_WFSOpticsToken, plans::P) where {P<:FixedSizeVector}
+        return new{P}(plans)
+    end
 end
 
 """Exact live owner for fixed-membership spectral SH optics."""
@@ -279,10 +300,18 @@ struct PreparedShackHartmannOpticsBundle{
     components::C
     input::I
     output::O
+
+    function PreparedShackHartmannOpticsBundle(
+        ::_WFSOpticsToken, plan::P, components::C, input::I,
+        output::O) where {P<:ShackHartmannOpticsBundlePlan, C<:FixedSizeVector, I, O}
+        return new{P,C,I,O}(plan, components, input, output)
+    end
 end
 
+@inline wfs_optics_plan(prepared::PreparedShackHartmannOptics) = prepared.plan
 @inline wfs_optical_products(prepared::PreparedShackHartmannOptics) =
     prepared.output
+@inline wfs_optics_plan(prepared::PreparedShackHartmannOpticsBundle) = prepared.plan
 @inline wfs_optical_products(prepared::PreparedShackHartmannOpticsBundle) =
     prepared.output
 
@@ -670,12 +699,12 @@ function _prepare_sh_optics_candidate(
         detector_sampling, optics, input, workspace)
     T = eltype(workspace.intensity)
     plan = ShackHartmannOpticsPlan(
-        optics.front_end.microlens_array, optics.front_end.source,
+        _WFSOpticsToken(), optics.front_end.microlens_array, optics.front_end.source,
         T(optics.front_end.threshold_convolution), T(wavelength_m),
         sampling_signature, integration)
     _require_sh_optics_aliases(input, output, workspace,
         optics.front_end.layout)
-    return PreparedShackHartmannOptics(plan, optics,
+    return PreparedShackHartmannOptics(_WFSOpticsToken(), plan, optics,
         workspace, pixel_workspace, input, output,
         _sh_microlens_workspace_binding(workspace),
         _sh_layout_storage_binding(optics.front_end.layout),
@@ -696,7 +725,7 @@ function _sh_commit_optics_candidate!(
     workspace = microlens_propagation_workspace(optics.propagation)
     _replace_microlens_propagation_workspace!(workspace,
         candidate.workspace)
-    return PreparedShackHartmannOptics(candidate.plan, optics,
+    return PreparedShackHartmannOptics(_WFSOpticsToken(), candidate.plan, optics,
         workspace, candidate.pixel_workspace, candidate.input, candidate.output,
         _sh_microlens_workspace_binding(workspace),
         candidate.layout_binding, candidate.backend, candidate.device)
@@ -816,10 +845,9 @@ function prepare_wfs_optics(
     end
     fixed_components = FixedSizeVectorDefault{typeof(first_plan)}(components)
     plan_values = FixedSizeVectorDefault{
-        typeof(first_plan.plan)}(map(component -> component.plan,
-            components))
-    plan = ShackHartmannOpticsBundlePlan(plan_values)
-    return PreparedShackHartmannOpticsBundle(plan,
+        typeof(first_plan.plan)}(map(wfs_optics_plan, components))
+    plan = ShackHartmannOpticsBundlePlan(_WFSOpticsToken(), plan_values)
+    return PreparedShackHartmannOpticsBundle(_WFSOpticsToken(), plan,
         fixed_components, input, output)
 end
 

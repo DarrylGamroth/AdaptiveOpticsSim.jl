@@ -390,11 +390,26 @@ end
 Nominal interface for a run-immutable WFS optics contract. Concrete
 plans retain validated physical and numerical data only; the corresponding
 prepared owner binds exact input, workspace, products, backend, and device.
+Use [`prepare_wfs_optics`](@ref) to build a stage and [`wfs_optics_plan`](@ref)
+to inspect its plan. Field layouts and positional constructors are internal.
 Implementations provide the existing `prepare_wfs_optics`,
 `form_wfs_optical_products!`, `wfs_optical_products`, and
 `validate_wfs_optics_binding` protocol.
 """
 abstract type AbstractWFSOpticsPlan end
+
+# Keep construction of built-in plans and their bindings inside preparation.
+struct _WFSOpticsToken end
+
+"""
+    wfs_optics_plan(prepared)
+
+Return the existing run-immutable optical plan of a built-in WFS stage
+prepared by [`prepare_wfs_optics`](@ref). For a bundle this returns the
+bundle plan. Keep the prepared owner for execution and use
+[`wfs_optical_products`](@ref) to retrieve its bound outputs.
+"""
+function wfs_optics_plan end
 
 """
     AbstractWFSAcquisitionPlan

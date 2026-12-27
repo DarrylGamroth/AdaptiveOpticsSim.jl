@@ -493,6 +493,31 @@ The general staged contract is:
 3. `prepare_wfs_estimation` / `estimate_wfs_measurement!` when the WFS owner
    provides an estimation stage
 
+For built-in Shack–Hartmann, Pyramid, Bi-O-edge, Zernike and Curvature
+optics, use `prepare_wfs_optics` for construction. This includes spectral
+and path bundles where supported. Starting with 0.7 the public types
+support inspection and dispatch. Their positional constructors and field
+layouts are internal. Replace direct construction with the following calls
+for a Pyramid stage with an existing sensor, source and pupil.
+
+```julia
+using AdaptiveOpticsSim.WavefrontSensors
+
+front = PyramidOpticalFrontEnd(sensor, source)
+rate = photon_rate_map(front, pupil)
+stage = prepare_wfs_optics(front, pupil, rate)
+plan = WavefrontSensors.wfs_optics_plan(stage)
+@assert plan isa WavefrontSensors.PyramidOpticsPlan
+@assert WavefrontSensors.wfs_optical_products(stage) === rate
+form_wfs_optical_products!(rate, pupil, stage)
+```
+
+Preparation chooses the binning strategy from the actual storage and
+device. Reuse the stage as input samples change. Prepare again after
+replacing a bound input or output or changing the optical configuration.
+The plan accessor returns the existing plan, including the bundle plan
+for a multi-product stage. Custom front ends keep their existing protocol.
+
 For Curvature sensing, `defocus_rms_nm` is an RMS optical path difference.
 The two branch phases are ±2π (OPD_rms / λ) Z₄, where Z₄ is the unit-RMS
 defocus polynomial and OPD_rms and λ use the same units. For example,

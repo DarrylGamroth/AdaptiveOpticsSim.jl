@@ -8,6 +8,12 @@ struct CurvatureOpticsPlan{P,S,C,M} <: AbstractWFSOpticsPlan
     source::S
     pupil_coefficients::C
     defocus_masks::M
+
+    function CurvatureOpticsPlan(
+        ::_WFSOpticsToken, propagation::P, source::S, pupil_coefficients::C,
+        defocus_masks::M) where {P, S, C, M}
+        return new{P,S,C,M}(propagation, source, pupil_coefficients, defocus_masks)
+    end
 end
 
 """Prepared Curvature propagation with its bound input and defocused optical products."""
@@ -20,8 +26,17 @@ struct PreparedCurvatureOptics{P,F,W,I,O,R,B,D}
     workspace_binding::R
     backend::B
     device::D
+
+    function PreparedCurvatureOptics(
+        ::_WFSOpticsToken, plan::P, front_end::F, workspace::W, input::I, output::O,
+        workspace_binding::R, backend::B,
+        device::D) where {P<:CurvatureOpticsPlan, F, W, I, O, R, B, D}
+        return new{P,F,W,I,O,R,B,D}(plan, front_end, workspace, input, output,
+            workspace_binding, backend, device)
+    end
 end
 
+@inline wfs_optics_plan(prepared::PreparedCurvatureOptics) = prepared.plan
 @inline wfs_optical_products(prepared::PreparedCurvatureOptics) =
     prepared.output
 
@@ -251,9 +266,10 @@ function prepare_wfs_optics(front_end::CurvatureOpticalFrontEnd,
     coefficients = _curvature_pupil_coefficients(input, front_end.source, T)
     masks = _curvature_defocus_masks(front_end.propagation, wavelength_m)
     _require_curvature_optics_aliases(input, output, workspace, masks)
-    plan = CurvatureOpticsPlan(propagation_plan, front_end.source, coefficients, masks)
-    return PreparedCurvatureOptics(plan, front_end, workspace, input, output,
-        _curvature_propagation_workspace_binding(workspace),
+    plan = CurvatureOpticsPlan(_WFSOpticsToken(), propagation_plan, front_end.source,
+        coefficients, masks)
+    return PreparedCurvatureOptics(_WFSOpticsToken(), plan, front_end, workspace,
+        input, output, _curvature_propagation_workspace_binding(workspace),
         input.metadata.backend, input.metadata.device)
 end
 

@@ -1,3 +1,18 @@
+function check_optics_preparation(prepared, plan_type, owner_type)
+    plan = @inferred WavefrontSensors.wfs_optics_plan(prepared)
+    @test plan === prepared.plan
+    @test plan isa plan_type
+    @test prepared isa owner_type
+    @test !ismutabletype(typeof(plan))
+    # Field-wise reconstruction would bypass physical and exact-binding checks.
+    for (object, constructor) in ((plan, plan_type), (prepared, owner_type))
+        fields = ntuple(i -> getfield(object, i), fieldcount(typeof(object)))
+        @test !applicable(constructor, fields...)
+        @test !applicable(typeof(object), fields...)
+    end
+    return plan
+end
+
 function contract_rate_map(values::AbstractMatrix{T};
     sampling::NTuple{2,T}=(one(T), one(T)),
     origin::NTuple{2,T}=AdaptiveOpticsSim.Optics.centered_grid_origin(size(values),
@@ -56,6 +71,33 @@ function contract_sampled_response(input::AbstractMatrix{T},
         end
     end
     return output
+end
+
+@testset "Pyramid plans follow the validated optical bindings" begin
+    W = WavefrontSensors
+    tel = Telescope(resolution=16, diameter=8.0)
+    pupil = PupilFunction(tel)
+    source = Source(band=:custom, wavelength=0.75e-6, photon_irradiance=10.0)
+    sensor = PyramidWFS(tel; pupil_samples=4, modulation=0)
+    front = PyramidOpticalFrontEnd(sensor, source)
+    rate = photon_rate_map(front, pupil)
+    prepared = prepare_wfs_optics(front, pupil, rate)
+    plan = check_optics_preparation(prepared, W.PyramidOpticsPlan, W.PreparedPyramidOptics)
+    @test !applicable(W.PyramidOpticsPlan, plan.propagation, plan.operating_modulation,
+        plan.source, plan.lgs_model, plan.propagation_revision)
+    @test plan.rate_binning === Val(:direct)
+    @test W.wfs_optical_products(prepared) === rate
+    @test_throws WFSPreparationError W.validate_wfs_optics_binding(
+        photon_rate_map(front, pupil), pupil, prepared)
+
+    spectral = with_spectrum(source, SpectralBundle([0.7e-6, 0.9e-6], [0.25, 0.75]))
+    bundle_front = PyramidOpticalFrontEnd(sensor, spectral)
+    rates = photon_rate_map(bundle_front, pupil)
+    bundle = prepare_wfs_optics(bundle_front, pupil, rates)
+    bundle_plan = check_optics_preparation(bundle, W.PyramidOpticsBundlePlan,
+        W.PreparedPyramidOpticsBundle)
+    @test bundle_plan.plans === map(W.wfs_optics_plan, bundle.components)
+    @test W.wfs_optical_products(bundle) === rates
 end
 
 @testset "Prepared Zernike plant stages" begin
@@ -121,6 +163,9 @@ end
 
     optics_plan = @inferred prepare_wfs_optics(front_end, pupil, rate)
     @test optics_plan.plan isa WavefrontSensors.ZernikeOpticsPlan
+    check_optics_preparation(optics_plan,
+        WavefrontSensors.ZernikeOpticsPlan,
+        WavefrontSensors.PreparedZernikeOptics)
     @test optics_plan.workspace === sensor.front_end.propagation.workspace
     @test @inferred(WavefrontSensors.wfs_optical_products(optics_plan)) === rate
     @test @inferred(form_wfs_optical_products!(rate, pupil, optics_plan)) === rate
@@ -281,6 +326,9 @@ end
     @test alias_error.reason === :aliasing
     optics_plan = prepare_wfs_optics(front_end, pupil, rates)
     @test optics_plan.plan isa CurvatureOpticsPlan
+    check_optics_preparation(optics_plan,
+        WavefrontSensors.CurvatureOpticsPlan,
+        WavefrontSensors.PreparedCurvatureOptics)
     @test optics_plan.workspace === sensor.front_end.propagation.workspace
     @test @inferred(WavefrontSensors.wfs_optical_products(optics_plan)) === rates
     form_wfs_optical_products!(rates, pupil, optics_plan)
@@ -1250,6 +1298,9 @@ end
     @test optics_plan.plan isa
         WavefrontSensors.ShackHartmannOpticsPlan
     @test optics_plan.plan isa AbstractWFSOpticsPlan
+    check_optics_preparation(optics_plan,
+        WavefrontSensors.ShackHartmannOpticsPlan,
+        WavefrontSensors.PreparedShackHartmannOptics)
     @test @inferred(form_wfs_optical_products!(rate, pupil,
         optics_plan)) === rate
     expected_rate = copy(rate.values)
@@ -1573,6 +1624,9 @@ end
     @test spectral_plan.plan isa
         WavefrontSensors.ShackHartmannOpticsBundlePlan
     @test spectral_plan.plan isa AbstractWFSOpticsPlan
+    check_optics_preparation(spectral_plan,
+        WavefrontSensors.ShackHartmannOpticsBundlePlan,
+        WavefrontSensors.PreparedShackHartmannOpticsBundle)
     @test spectral_plan.plan.plans isa FixedSizeVector
     @test spectral_plan.components isa FixedSizeVector
     @test @inferred(WavefrontSensors.wfs_optical_products(spectral_plan)) === spectral_rates
@@ -1846,6 +1900,8 @@ end
         front_end = contract_four_pupil_front_end(family, staged, source)
         rate = contract_four_pupil_rate_map(family, front_end, pupil)
         optics_plan = @inferred prepare_wfs_optics(front_end, pupil, rate)
+        check_optics_preparation(optics_plan, WavefrontSensors.BiOEdgeOpticsPlan,
+            WavefrontSensors.PreparedBiOEdgeOptics)
         @test @inferred(contract_four_pupil_propagation(front_end)) ===
             optics_plan.workspace
         @test @inferred(WavefrontSensors.wfs_optical_products(optics_plan)) === rate
@@ -2027,6 +2083,8 @@ end
         @test length(spectral_rates) == 2
         spectral_plan = prepare_wfs_optics(spectral_front_end,
             pupil, spectral_rates)
+        check_optics_preparation(spectral_plan, WavefrontSensors.BiOEdgeOpticsBundlePlan,
+            WavefrontSensors.PreparedBiOEdgeOpticsBundle)
         @test @inferred(WavefrontSensors.wfs_optical_products(spectral_plan)) ===
             spectral_rates
         form_wfs_optical_products!(spectral_rates, pupil, spectral_plan)

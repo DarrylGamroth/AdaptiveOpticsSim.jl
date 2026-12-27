@@ -10,18 +10,27 @@ directly in Julia or prepare a static graph for repeated CPU or GPU execution.
 An external real-time controller (RTC) can exchange complete commands and
 detector frames with the simulator.
 
-## Upgrading to 0.6
+## Upgrading to 0.7
+
+Use `prepare_wfs_optics(front_end, input, output)` to build a wavefront
+sensor optical stage. Version 0.7 removes field-by-field construction of
+the built-in optics plans and prepared stages, including bundles. Keep
+the returned stage for execution. Use `WavefrontSensors.wfs_optics_plan(stage)`
+to inspect its plan and `WavefrontSensors.wfs_optical_products(stage)` for
+the bound outputs. The [API reference](docs/api-reference.md) describes
+the affected sensor families.
+
+Set `AdaptiveOpticsSim = "0.7"` under `[compat]` in application projects.
+For applications that use PipeWireAORTC or AdaptiveOpticsSimPipeWireHIL,
+the corresponding candidate versions are 0.10.4 and 0.6.6.
+
+### Migrating from 0.5 or earlier
 
 Version 0.6 removes the optional FilterGraphs optical adapters. Use
 [`AlgorithmGraphs` for cameras and optical paths](docs/extension-guide.md#calibration-rtc-composition-and-tomography).
 The [RTC integration](examples/integrations/filter_graph_algorithms/) still
 uses FilterGraphs and FilterGraphAlgorithms directly. It exchanges completed
 frames and commands with AOS.
-
-In an application project, set `AdaptiveOpticsSim = "0.6"` under `[compat]`
-after migrating any optical adapters. If the application also uses
-PipeWireAORTC or AdaptiveOpticsSimPipeWireHIL, select releases whose
-compatibility ranges include AOS 0.6.
 
 ## Simulation and CPU execution
 
@@ -132,6 +141,7 @@ render_atmosphere!(pupil, renderer, atm, epoch)
 photon_rate = photon_rate_map(wfs, pupil, src)
 optics = shack_hartmann_optics(wfs, src)
 prepared_optics = prepare_wfs_optics(optics, pupil, photon_rate)
+plan = WavefrontSensors.wfs_optics_plan(prepared_optics)
 form_wfs_optical_products!(photon_rate, pupil, prepared_optics)
 ```
 
