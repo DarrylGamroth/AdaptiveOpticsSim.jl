@@ -1,0 +1,33 @@
+case,stream,kernel,count,min_ns,median_ns,max_ns
+aos,15,gpu__add_detector_poisson_rate_kernel_,12,3296,3328.5,3392
+aos,15,gpu__add_detector_readout_noise_kernel_,12,3936,3951.5,3968
+aos,15,gpu__advance_random_draw_kernel_,36,1120,1184.0,1344
+aos,15,gpu__clamp_enqueued_detector_frame_kernel_,12,1760,1776.0,1856
+aos,15,gpu__copy_packed_array_kernel_,36,1312,1408.0,1952
+aos,15,gpu__fill_grid_dm_command_kernel_,12,1664,1680.5,1760
+aos,15,gpu__sample_detector_photons_kernel_,12,15968,17296.0,18368
+aos,15,gpu__write_detector_frame_kernel_,12,2080,2112.0,2176
+aos,15,gpu_advance_moving_screen_replay_kernel_,12,2496,2528.5,2689
+aos,15,gpu_dm_separable_left_kernel_,12,2688,2688.5,2784
+aos,15,gpu_dm_separable_right_pupil_kernel_,12,3584,3632.0,3712
+aos,15,gpu_moving_layer_replay_kernel_,60,4640,4704.0,4992
+aos,15,gpu_sh_explicit_pupil_stack_kernel_,12,14656,14752.5,14880
+aos,15,gpu_sh_sample_spot_stack_kernel_,12,18464,18960.5,19936
+aos,15,"void regular_fft<60u, EPT<6u, 10u>, 16u, 8u, (padding_t)6, (twiddle_t)0, (loadstore_modifier_t)2",12,23488,23920.5,24704
+aos,15,"void regular_fft<60u, EPT<6u, 10u>, 8u, 14u, (padding_t)14, (twiddle_t)0, (loadstore_modifier_t)",12,22688,22848.0,23616
+copy,15,gpu__add_detector_poisson_rate_kernel_,12,3296,3327.5,3392
+copy,15,gpu__add_detector_readout_noise_kernel_,12,3936,3967.5,3969
+copy,15,gpu__advance_random_draw_kernel_,36,1120,1152.5,1440
+copy,15,gpu__clamp_enqueued_detector_frame_kernel_,12,1728,1760.0,1823
+copy,15,gpu__copy_packed_array_kernel_,36,1311,1408.0,1952
+copy,15,gpu__fill_grid_dm_command_kernel_,12,1663,1664.0,1792
+copy,15,gpu__sample_detector_photons_kernel_,12,16352,17072.0,18528
+copy,15,gpu__write_detector_frame_kernel_,12,2080,2112.0,2144
+copy,15,gpu_advance_moving_screen_replay_kernel_,12,2496,2528.0,2592
+copy,15,gpu_dm_separable_left_kernel_,12,2687,2720.0,2785
+copy,15,gpu_dm_separable_right_pupil_kernel_,12,3552,3647.5,3712
+copy,15,gpu_moving_layer_replay_kernel_,60,4640,4704.0,4992
+copy,15,gpu_sh_explicit_pupil_stack_kernel_,12,14528,14752.0,14912
+copy,15,gpu_sh_sample_spot_stack_kernel_,12,18177,18928.5,19680
+copy,15,"void regular_fft<60u, EPT<6u, 10u>, 16u, 8u, (padding_t)6, (twiddle_t)0, (loadstore_modifier_t)2",12,23232,23808.0,24096
+copy,15,"void regular_fft<60u, EPT<6u, 10u>, 8u, 14u, (padding_t)14, (twiddle_t)0, (loadstore_modifier_t)",12,22592,22896.0,23776

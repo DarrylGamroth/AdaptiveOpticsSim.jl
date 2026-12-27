@@ -7014,7 +7014,7 @@ test passed 19 checks. `test/cuda_second_order_response.jl` passed
 `MatrixFreeLiFTTests.exercise` with `CuArray` and `CUDABackend()` passed
 120 checks across Float32 and Float64 with both padding factors.
 
-**MR-102 · Classic latency remains unresolved.** After restart, the combined
+**MR-102 · Initial Classic latency finding.** After restart, the combined
 candidate exceeded the WFS-only median by 10.7% and p95 by 11.3%. Copper
 was within 1% on both measures. To isolate execution from strategy
 selection, the [Classic controls](benchmarks/results/platform/2026-12-26-aos-07-revolt/classic)
@@ -7047,9 +7047,189 @@ intervals. They cannot resolve individual frames. The second installation
 ran last, so the experiment leaves installation and time effects
 confounded. It does not establish a source-level cause.
 
-Keep the Classic latency check open before tagging 0.7. Alternate two
-independent installations of the same revision and compare CUDA graph
-execution, host submission and transfers if the difference recurs.
-The numerical checks cover unpaced software replay and targeted tests.
-The full package suite, live PipeWire transport and physical HIL were
-outside this validation.
+This first check left Classic latency open. The [release validation](#aos-07-release-validation)
+below repeats the comparison with alternating installations and separates
+the CPU controller, graph and transfer costs.
+
+### AOS 0.7 release validation
+
+The pull on `codex/phase-6.7` in `~/workspaces/codex/AdaptiveOpticsSim.jl`
+confirmed that `6c526118` included `origin/main` at `7825a431`. The two
+pre-existing untracked benchmark directories stayed outside the clean
+exports used for testing. PipeWireAORTC 0.10.4 (`ff0fae6d`) and
+AdaptiveOpticsSimPipeWireHIL 0.6.6 (`5a048b4`) still include their
+respective upstream heads. Only the RTC package participates in these
+replays. The [companion checks](#aos-07-preparation-and-revolt-validation)
+above apply to the same core and extension sources.
+
+**MR-102 · Classic latency, closed.** The difference followed the installation
+on repeated starts of the same source. It was concentrated in the CPU
+conversion of the detector image for the controller. The effect was
+visible with the CUDA plant removed. The experiment did not establish
+which compiler or code placement decision produced the two timings.
+
+- On `rtc`, use two directories A (`aos`) and B (`copy`) with matching
+  source, projects and manifests. Use the [package-mode procedure](examples/integrations/multirate/README.md#compare-against-phase-63)
+  and the same CPU affinity, horizon, verification budget, instrument
+  checkout and references as above. Julia 1.13.5 used four threads, one
+  GC thread and single-thread FFTW and BLAS. The Ryzen 9 9950X3D host ran
+  Linux 6.12.122. The RTX 3080 used driver 620.70.10, CUDA.jl 6.6.0,
+  CUDA 13.5 and cuFFT 12.5.0. The instrument project resolved AOC 0.18.10,
+  FilterGraphs 0.12.1 and FilterGraphAlgorithms 0.14.1.
+- Run fresh Classic A then B, restart B then A. Run fresh and restarted
+  Copper on A. Use a separate decision directory per installation. Repeat
+  after changing the conversion with fresh caches and reverse the Classic
+  order to BAAB. Every process starts with an idle GPU. Keep the
+  [stage diagnostic](examples/integrations/multirate/cuda/classic_latency.jl)
+  in separate processes. The [monitor](benchmarks/results/platform/2026-12-26-aos-07-release/monitor.csv)
+  sampled CPU, clocks, power and temperature about once per second.
+  No competing CUDA PID was observed. These are unpaced closed-loop
+  measurements with one frame in flight.
+
+The [before](benchmarks/results/platform/2026-12-26-aos-07-release/before)
+and [after](benchmarks/results/platform/2026-12-26-aos-07-release/after)
+runs used `6c526118` and the conversion in `c3ba2e3a`. The package
+source and extensions were identical. Classic selected whole capture
+and Copper selected fused endpoints throughout. All 110 histories
+(22,000 frame intervals) matched the phase 6.2 raw pixels, commands,
+feedback and pupil OPD. Each process verified the first history by
+SHA-256 and the remainder byte for byte. Neither revision retried
+or searched after restart. The final 36 warm resets each allocated
+51,200 Julia heap bytes per 200 frames with no recorded GC. Peak reported
+device pool usage was 2,085.58 MiB before and 1,554.03 MiB after.
+Native allocations outside the pool are excluded.
+
+Recompute the median and nearest-rank p95 for each set of 200 consecutive
+intervals. Each table cell gives the median of six warm reset measurements
+in one process. Fresh means a process with an empty decision cache.
+Restart means a new process reading its own installation's saved decision.
+Times are milliseconds per frame.
+
+| Loop | Process | Previous median / p95 | Revised median / p95 | Median change | p95 change |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Classic A | Fresh | 0.3818 / 0.3892 | 0.3401 / 0.3447 | −10.91% | −11.43% |
+| Classic A | Restart | 0.3838 / 0.4003 | 0.3390 / 0.3431 | −11.66% | −14.28% |
+| Classic B | Fresh | 0.4176 / 0.4210 | 0.3387 / 0.3426 | −18.89% | −18.62% |
+| Classic B | Restart | 0.4161 / 0.4212 | 0.3406 / 0.3468 | −18.15% | −17.66% |
+| Copper A | Fresh | 3.6750 / 3.6861 | 3.6761 / 3.6870 | +0.03% | +0.03% |
+| Copper A | Restart | 3.6680 / 3.6866 | 3.6757 / 3.6840 | +0.21% | −0.07% |
+
+Initial search excluding the first control cost 2.86 and 2.77 s for
+Classic A and B before, 2.87 and 3.01 s after. Copper cost 7.19 and
+7.04 s. The revised restarts took 42.24, 44.43 and 39.89 s respectively
+from script entry through the first selected history. Fresh processes
+had different package compilation histories. These tests establish no
+startup improvement.
+
+#### Separating the plant and the CPU controller
+
+The [diagnostic](benchmarks/results/platform/2026-12-26-aos-07-release/diagnostics)
+in `752233f1` alternates complete ordinary and instrumented histories on the
+same resettable plant, excluding trial zero. The stage timers changed
+the median by at most 0.9 µs across the four comparisons. For each
+stage below, pool the 800 timed frames per process. Values are host
+elapsed medians in µs. The graph wait includes device completion.
+Individual medians need not sum to the frame median.
+
+| Stage | Previous A | Previous B | Revised A | Revised B |
+| --- | ---: | ---: | ---: | ---: |
+| Command upload | 2.06 | 2.17 | 2.13 | 2.04 |
+| Graph submission | 3.23 | 3.22 | 3.20 | 3.25 |
+| Graph wait | 150.66 | 150.58 | 145.02 | 140.07 |
+| Detector download | 43.05 | 43.28 | 42.88 | 43.05 |
+| CPU conversion and control | 154.72 | 189.85 | 113.18 | 112.98 |
+| Host history copies | 3.90 | 4.51 | 3.83 | 3.87 |
+| Pupil download | 22.37 | 22.80 | 22.36 | 22.27 |
+
+The 35.13 µs CPU difference accounts for most of the original 36.82 µs
+ordinary frame difference. A separate [CUPTI pass](benchmarks/results/platform/2026-12-26-aos-07-release/activity)
+over frames 9–20 recorded 288 kernels on one stream in every process.
+Original device busy time was 1.818 and 1.813 ms over the 12 frames.
+The later traces measured 1.664 and 1.650 ms with higher sampled GPU
+clocks during the diagnostic. Keep these profiles separate from the
+unprofiled release comparison. They do not establish a GPU speedup.
+
+For the [CPU isolation test](benchmarks/results/platform/2026-12-26-aos-07-release/controller),
+save each Float32 detector image from a complete digest-verified Classic
+replay. Reset the controller and feedback for each pass. Feed all 200
+images in order and compare every raw image, command and feedback with
+the original. In six alternating passes per variant after warmup, the
+unmodified controller call took 154.15 and 188.73 µs at the median.
+Julia CPU sampling attributed 572 and 947 samples to the conversion
+broadcast, versus 1,059 and 1,058 in scheduled processing. Splitting
+the call to insert timers changed the slow path itself. Those timings
+alone cannot explain the gap. Replacing the broadcast with an ordinary
+checked scalar loop gave 165.49 and 165.30 µs. Checking the range first
+then converting gave 110.52 and 110.25 µs. Every variant produced the
+same outputs.
+
+**Disposition.** The [REVOLT example](examples/integrations/multirate/instruments/src/loop.jl)
+rounds private Float32 detector samples to nearest with ties to even
+and checks the rounded range before storing UInt16 pixels. Only the
+owning task can change these buffers. An invalid sample or other array
+type takes the original checked conversion. No device kernel, control
+law, scheduler or package API changed. The revised Classic fresh and
+restart medians agree across installations within 0.5% and the p95s
+within 1.1%. All six comparisons passed the 5% regression limits.
+Close MR-102 for these fixtures and this host. Gate D remains open for
+automatic heterogeneous placement.
+
+#### Release checks
+
+The [release runbook](docs/release-validation-runbook.md) used clean
+exports on `rtc-devel` and `rtc`. The tested core and extensions match
+`f48049db` byte for byte. The full package run included the new kernel
+test in `df2b3f26`. The example and diagnostic have separate entry
+points. The updated example was exercised on both hosts.
+
+- **MR-103 · Kernel coverage, closed.** The original `Pkg.test()` stopped
+  after 1,405 passes and one failure in the KernelAbstractions CPU
+  inventory. The 64×64 Pyramid kernel lacked a classification. The new
+  CPU test executes it on a rectangular grid of six tiles. It checks
+  the exact fold order against a scalar reference, demonstrates that
+  reversing the order changes the result and poisons every output.
+  All 1,408 checks in that group passed on the rerun.
+- **CPU.** With Julia 1.13.5 and one thread for Julia and each numerical
+  library, `julia --project=. --startup-file=no -e 'using Pkg; Pkg.test()'`
+  completed all 57 selectors in 21 min 46 s. It reported 19,016 passes
+  and two expected skips for the optional GPU packages outside the CPU
+  environment. All 12 tutorials in `scripts/run_core_examples.sh` passed.
+  With `JULIA_NUM_THREADS=4`, the `algorithm-graphs` selector passed
+  4,503 checks, including the 15 threaded tiled Pyramid checks.
+- **REVOLT.** From the `instruments` project, use four Julia threads
+  with `runtests.jl` and `test_reference_cache.jl`, passing the pinned
+  checkout root to each. All 147 checks passed, including both CPU
+  loops, fresh and rejected references, and the detector conversion.
+  The latter covers every UInt16 code, half ties, invalid samples,
+  nonfinite values, distinct shapes, the generic path and zero warmed
+  allocation. A separate `--check-bounds=yes` run passed 33 differential
+  checks against Julia's checked rounding. These covered the half ties
+  from −0.5 through 65,534.5, adjacent in-range Float32 samples and
+  rejection of invalid values at multiple frame positions.
+- **AMDGPU.** `test/runtests_amdgpu.jl` passed 4,048 checks on the Radeon
+  680M (gfx1030) with AMDGPU 2.13.1 and artifact HIP 7.17.26434.
+- **MR-104 · CUDA test dependency, closed.** After restoring the tracked
+  GPU builder helper omitted from the first temporary export, the clean
+  test project failed at `test/cuda/graph_fft.jl:4`. Four CUDA FFT tests
+  import FFTW for CPU references. Declaring it directly in
+  `test/cuda/Project.toml` (`f48049db`) allowed the existing FFTW 1.10.0
+  to load without changing the resolved versions. The final run on
+  `rtc` used CUDA.jl 6.6.0 with scalar indexing disabled. In separate
+  Julia processes, `test/runtests_cuda.jl` passed 6,442 checks,
+  `test/cuda_prepared_multiplication_capture.jl` passed 272 and
+  `test/cuda_ingaas_graph_capture.jl` passed 77. Use the full checkout
+  for this gate, including `scripts/gpu_builder_contract.jl` and the
+  benchmark support files and fixtures.
+
+#### Release decision
+
+The local checks support merging and releasing AOS 0.7.0 with the two
+companion updates. The conversion change is confined to the REVOLT
+application. Existing applications must still follow the
+[0.7 API migration](README.md#upgrading-to-07). Keep placement advisory.
+The three proposed release tags were unused at review time. Coordinate
+registration of PipeWireAORTC 0.10.4 and AdaptiveOpticsSimPipeWireHIL
+0.6.6 with AOS, then verify the combined install from the registry.
+The tests used local candidates. No hosted CI or live PipeWire session
+was run. The HIL software checks do not qualify physical hardware or
+fixed-rate real-time performance.
