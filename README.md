@@ -12,6 +12,8 @@ detector frames with the simulator.
 
 ## Upgrading to 0.7
 
+The calls below assume the same imports as the first example.
+
 Use `prepare_wfs_optics(front_end, input, output)` to build a wavefront
 sensor optical stage. Version 0.7 removes field-by-field construction of
 the built-in optics plans and prepared stages, including bundles. Keep
@@ -19,6 +21,14 @@ the returned stage for execution. Use `WavefrontSensors.wfs_optics_plan(stage)`
 to inspect its plan and `WavefrontSensors.wfs_optical_products(stage)` for
 the bound outputs. The [API reference](docs/api-reference.md) describes
 the affected sensor families.
+
+Three other preparation paths now reject direct assembly from fields.
+
+| Operation | Supported construction |
+| --- | --- |
+| Pupil field | `prepare_pupil_field(pupil, source, field)` |
+| LiFT | `forward = prepare_lift_forward_model(tel, source, basis, input; diversity_opd)`, then `LiFTForwardModel(forward)` |
+| Second-order response | `plan = Optics.SecondOrderResponsePlan(; natural_frequency_hz, damping_ratio, sample_period_s)`, then `prepare_second_order_response(input, plan)` |
 
 Set `AdaptiveOpticsSim = "0.7"` under `[compat]` in application projects.
 For applications that use PipeWireAORTC or AdaptiveOpticsSimPipeWireHIL,

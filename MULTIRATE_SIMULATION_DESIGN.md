@@ -6914,3 +6914,142 @@ Maximum recorded device pool use was 667.94 MiB, process RSS
 remain 8 GiB each and 8 × 10⁻⁴. Pool counters exclude some native
 allocations. The process monitor saw no competing CUDA PID. These
 measurements concern unpaced, single-host software replay.
+
+### AOS 0.7 preparation and REVOLT validation
+
+The [0.7 migration](README.md#upgrading-to-07) changes construction of
+optical plans and owners. The scheduler policy and numerical methods are
+unchanged. This check covers software replay on the phase 6.7 hardware.
+Gate D remains open.
+
+Work started on `codex/phase-6.7` at `db0e1458` in
+`~/workspaces/codex/AdaptiveOpticsSim.jl` after confirming that it
+contained `origin/main` at `7825a431`. The untracked FFT and propagation
+result directories were left alone. Tested AOS `e6a45f83` with local
+PipeWireAORTC 0.10.4 (`ff0fae6d` based on `bdc26077`) and
+AdaptiveOpticsSimPipeWireHIL 0.6.6 (`5a048b4` based on `42e1037`).
+The companions used clean `codex/aos-07` worktrees under
+`~/workspaces/codex/worktrees/`, leaving the original checkouts intact.
+These are candidate versions. No registry update was needed for these
+tests.
+
+- **MR-100 · Construction.** Before the migration the five built-in
+  sensor families admitted field-wise construction of their plans and
+  live bindings. The Pyramid plan had already changed arity with the
+  addition of the binning strategy. Use `prepare_wfs_optics` for these
+  stages and their bundles. Inspect the retained plan through
+  `WavefrontSensors.wfs_optics_plan`. Tests check ordinary and explicitly
+  parametrized construction and preserve custom front-end dispatch.
+- **MR-101 · Other confirmed bypasses.** A raw response plan admitted a
+  transition with poles at 2 and the raw owner accepted aliased vectors.
+  Direct LiFT adaptation accepted a bare plan without checking a prepared
+  owner. A raw pupil plan propagated a negative field scale despite
+  rejection during normal preparation. The original calls no longer
+  dispatch. The supported physical constructors, model checks, alias
+  rejection and numerical paths have dedicated tests. This review
+  covered related preparation APIs. It did not classify every exported
+  data constructor as an execution entry point.
+
+The tests used Julia 1.13.5. The project's Julia 1.13 minimum excludes
+LTS 1.10.14. Run the following CPU selectors with one thread for Julia
+and each numerical library. The first group uses normal settings
+and the second uses Julia compiler option `-g0` to reduce compiler debug
+work. The earlier graph, core and WFS run used the default debug setting
+and the existing local environment with AOC 0.18.9. Its stale manifest
+warning prompted a fresh resolution with AOC 0.18.10 for the combined
+checks. The two groups passed 1,801 and 6,459 checks respectively,
+including Aqua. The updated README and API reference examples also ran
+successfully.
+
+```bash
+julia --startup-file=no --project=. test/ci/run_selected_tests.jl \
+    quality prepared-execution-interfaces prepared-optics-ownership \
+    interface-conformance wfs-pyramid-bi-o-edge wfs-shack-hartmann wfs-zernike-curvature
+julia --startup-file=no --project=. -e \
+    'using Pkg; Pkg.test(; julia_args=["-g0"], test_args=ARGS)' \
+    algorithm-graphs core-optics wfs-common second-order-response wfs-lift
+```
+
+In a fresh copy of the RTC science environment, develop all three
+candidates together. In separate modules run the RTC `aos_graph_adapters`
+and `external_optical_preparation` tests and HIL
+`simulation_optical_preparation` and `row_blocks` tests. All 139
+assertions passed and both packages loaded their mutual extensions.
+The local AMDGPU multi-rate selector passed all 12,006 checks with
+scalar indexing disabled. HIL took part in the CPU compatibility
+checks only.
+
+On `rtc`, develop the local RTC candidate in the disposable
+`instruments` project before setting the device workload preference.
+Use the [package-mode procedure](examples/integrations/multirate/README.md#compare-against-phase-63)
+with the same four CPUs (8, 10, 12 and 14), CUDA.jl 6.6.0,
+`adaptive-optics-simulations` at `c9add750` and phase 6.2 references.
+Verify both candidate source trees against the measured copies. Use
+separate fresh and restarted Julia processes for each instrument with
+a shared decision directory, a 1,000-loop horizon and 192 MiB of
+verification storage per process.
+
+The [candidate](benchmarks/results/platform/2026-12-26-aos-07-revolt/candidate)
+retained the same strategies as the
+[WFS-only run](benchmarks/results/platform/2026-12-26-aos-07-revolt/wfs)
+at `0b9fa291`. Each revision matched the pinned raw pixels, commands,
+feedback and pupil OPD over 17 Classic and 21 Copper histories, 7,600
+frame intervals per revision. The first history in each process used
+SHA-256. Subsequent histories matched the retained bytes. No retry or
+repeat search on restart was required. Each recorded quantile matched
+the value recomputed from the 200 frame intervals in its history.
+For each metric the table gives the median over six warm resets after
+a process restart. Search excludes the first control.
+
+| Source | Loop | Strategy | Initial search (s) | Restart search (s) | Frame median / p95 (ms) |
+| --- | --- | --- | ---: | ---: | ---: |
+| WFS only | Classic | Whole | 2.767 | 0 | 0.3801 / 0.3845 |
+| WFS only | Copper | Endpoints | 7.941 | 0 | 3.6703 / 3.6797 |
+| Combined | Classic | Whole | 2.778 | 0 | 0.4209 / 0.4280 |
+| Combined | Copper | Endpoints | 7.346 | 0 | 3.6865 / 3.7127 |
+
+On the RTX 3080 with scalar indexing disabled, the CUDA Pyramid binning
+test passed 19 checks. `test/cuda_second_order_response.jl` passed
+822 capture, stream, reset and CPU comparison checks. Running
+`MatrixFreeLiFTTests.exercise` with `CuArray` and `CUDABackend()` passed
+120 checks across Float32 and Float64 with both padding factors.
+
+**MR-102 · Classic latency remains unresolved.** After restart, the combined
+candidate exceeded the WFS-only median by 10.7% and p95 by 11.3%. Copper
+was within 1% on both measures. To isolate execution from strategy
+selection, the [Classic controls](benchmarks/results/platform/2026-12-26-aos-07-revolt/classic)
+used separate processes with `cuda_reuse.jl` in `control` mode. Each process
+prepared two owners for whole-graph capture with three warm resets each.
+There was no search. All 48 additional histories (9,600 frame intervals)
+matched the same reference. The table reports the median of the six reset
+quantiles per process in execution order.
+
+A used the WFS changes alone. B and C used `e6a45f83` in separate directories.
+For C, copy B to a new directory before starting Julia. Both copies had
+identical package source, extensions, projects, preferences and device
+and instrument manifests with relative AOS paths.
+
+| Process | Installation | Median (ms) | p95 (ms) | p99 (ms) |
+| ---: | --- | ---: | ---: | ---: |
+| 1 | A | 0.3832 | 0.3879 | 0.4012 |
+| 2 | B | 0.4200 | 0.4315 | 0.4573 |
+| 3 | B | 0.4174 | 0.4241 | 0.4404 |
+| 4 | A | 0.3824 | 0.3893 | 0.4126 |
+| 5 | C | 0.3829 | 0.3918 | 0.4169 |
+| 6 | C | 0.3826 | 0.3883 | 0.4054 |
+
+Compared in order with the two A runs, B exceeded the 5% margin on
+both median (+9.6%, +9.2%) and p95 (+11.2%, +8.9%). C was within 1%
+on both measures. The monitor saw no competing CUDA process during
+these runs. The [clock samples](benchmarks/results/platform/2026-12-26-aos-07-revolt/classic-telemetry.csv)
+cover CPU 8, GPU clocks, utilization and temperature at roughly one-second
+intervals. They cannot resolve individual frames. The second installation
+ran last, so the experiment leaves installation and time effects
+confounded. It does not establish a source-level cause.
+
+Keep the Classic latency check open before tagging 0.7. Alternate two
+independent installations of the same revision and compare CUDA graph
+execution, host submission and transfers if the difference recurs.
+The numerical checks cover unpaced software replay and targeted tests.
+The full package suite, live PipeWire transport and physical HIL were
+outside this validation.
