@@ -139,7 +139,9 @@ _lift_refs(b) = (b,)
 _lift_refs(b::_LiftComposition) = isnothing(b.support) ? (b.outer, b.inner) :
     (b.outer, b.inner, b.support)
 
-"""Fixed configuration for predicting focal-plane data with the LiFT forward model."""
+struct _LiFTPreparationToken end
+
+"""Fixed configuration owned by a model from [`prepare_lift_forward_model`](@ref)."""
 struct LiFTForwardPlan{T<:AbstractFloat,
     PM<:AbstractMatrix{Bool},PA<:AbstractMatrix{T},B,
     D<:AbstractMatrix{T},K,M<:AbstractLiFTObservationMapping,
@@ -156,6 +158,18 @@ struct LiFTForwardPlan{T<:AbstractFloat,
     object_kernel::K
     mapping::M
     observation_contract::C
+
+    function LiFTForwardPlan(::_LiFTPreparationToken, pupil_mask::PM,
+        pupil_amplitude::PA, basis::B, diversity_opd::D, wavelength_m::T,
+        photon_irradiance::T, pupil_cell_area_m2::T, focal_resolution::Int,
+        zero_padding::Int, object_kernel::K, mapping::M, observation_contract::C) where {
+        T<:AbstractFloat,PM<:AbstractMatrix{Bool},PA<:AbstractMatrix{T},B,
+        D<:AbstractMatrix{T},K,M<:AbstractLiFTObservationMapping,C<:LiFTObservationContract,
+    }
+        return new{T,PM,PA,B,D,K,M,C}(pupil_mask, pupil_amplitude, basis, diversity_opd,
+            wavelength_m, photon_irradiance, pupil_cell_area_m2, focal_resolution,
+            zero_padding, object_kernel, mapping, observation_contract)
+    end
 end
 
 """FFT buffers and plan for one prepared LiFT propagation grid."""
@@ -194,7 +208,7 @@ struct LiFTForwardWorkspace{W<:LiFTPropagationWorkspace,B<:AbstractMatrix,
     convolution_scratch::CB
 end
 
-"""Exact single-writer owner for one LiFT forward-model input and output."""
+"""Single-writer input and output binding returned by [`prepare_lift_forward_model`](@ref)."""
 struct PreparedLiFTForward{M<:LiFTForwardPlan,
     W<:LiFTForwardWorkspace,I<:AbstractMatrix,O<:IntensityMap,B,D}
     plan::M
@@ -203,6 +217,13 @@ struct PreparedLiFTForward{M<:LiFTForwardPlan,
     output::O
     backend::B
     device::D
+
+    function PreparedLiFTForward(::_LiFTPreparationToken, plan::M, workspace::W,
+        input::I, output::O, backend::B, device::D) where {
+        M<:LiFTForwardPlan,W<:LiFTForwardWorkspace,I<:AbstractMatrix,O<:IntensityMap,B,D,
+    }
+        return new{M,W,I,O,B,D}(plan, workspace, input, output, backend, device)
+    end
 end
 
 @inline _lift_mapping_factors(::LiFTIdentityMapping) = (1, 1)
@@ -427,7 +448,7 @@ function _prepare_lift_forward(plan::LiFTForwardPlan,
         plan.observation_contract.rate_metadata.dimensions...)
     output = IntensityMap(plan.observation_contract.rate_metadata,
         output_values)
-    forward = PreparedLiFTForward(plan, workspace, input, output,
+    forward = PreparedLiFTForward(_LiFTPreparationToken(), plan, workspace, input, output,
         backend(input), compute_device(input))
     return _require_lift_forward_owner(forward)
 end
@@ -443,7 +464,7 @@ function _prepare_lift_forward(plan::LiFTForwardPlan)
         plan.observation_contract.rate_metadata.dimensions...)
     output = IntensityMap(plan.observation_contract.rate_metadata,
         output_values)
-    forward = PreparedLiFTForward(plan, workspace, input, output,
+    forward = PreparedLiFTForward(_LiFTPreparationToken(), plan, workspace, input, output,
         backend(input), compute_device(input))
     return _require_lift_forward_owner(forward)
 end
@@ -712,12 +733,12 @@ function prepare_lift_forward_model(tel::Telescope,
             spatial_measure=CellIntegratedMeasure(),
             coherence=IncoherentIntensityAddition()),
         _lift_mapping_signature(prepared_mapping))
-    plan = LiFTForwardPlan(pupil, amplitude, owned_basis, diversity,
+    plan = LiFTForwardPlan(_LiFTPreparationToken(), pupil, amplitude, owned_basis, diversity,
         T(wavelength(src)), T(photon_irradiance(src)),
         T((tel.params.diameter / resolution)^2), focal_resolution,
         zero_padding, kernel, prepared_mapping, contract)
     output = IntensityMap(contract.rate_metadata, output_values)
-    forward = PreparedLiFTForward(plan, workspace, input, output,
+    forward = PreparedLiFTForward(_LiFTPreparationToken(), plan, workspace, input, output,
         backend(input), compute_device(input))
     return _require_lift_forward_owner(forward)
 end

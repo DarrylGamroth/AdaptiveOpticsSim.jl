@@ -551,8 +551,11 @@ The AOS `LiFTObservation` retains its AOS metadata and observation contract.
 observation belongs to the physical forward contract and transfers its domain
 and read-noise metadata into the AOC specification. Callers provide
 `PhaseRetrieval.LiFTInputs(observation.values)` to AdaptiveOpticsCalibration.
-Direct construction from `LiFTForwardModel(forward)` remains available when
-the caller owns observation compatibility validation. See
+Use `prepare_lift_forward_model` to create the forward owner. In 0.7,
+`LiFTForwardModel(forward)` checks this owner and its backend before
+retaining the plan. Raw plan and owner constructors and direct conversion
+from a plan are unavailable. Callers using the model directly still
+validate observation compatibility. See
 [`examples/tutorials/lift.jl`](../examples/tutorials/lift.jl) for the registered
 CPU direct API workflow. Accelerator execution requires an explicit
 `AdaptiveOpticsCalibration.KernelExecution` policy.
