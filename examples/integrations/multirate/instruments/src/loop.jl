@@ -117,10 +117,32 @@ function exposure!(loop, i)
         pupil=graph_output(plant, :pupil_opd))
 end
 
+# Both instruments use private, disjoint host buffers. Preserve the detector's
+# axes and Julia's checked, ties-to-even conversion on every input type.
+write_raw_pixels!(raw, pixels) = (raw .= round.(UInt16, pixels))
+
+function write_raw_pixels!(raw::Matrix{UInt16}, pixels::Matrix{Float32})
+    axes(raw) == axes(pixels) || throw(DimensionMismatch("detector and RTC axes differ"))
+    # The caller owns pixels until both passes finish. Checking the rounded
+    # values first keeps per-sample exceptions out of the vectorized store.
+    valid = true
+    @inbounds @simd for i in eachindex(pixels)
+        value = round(pixels[i])
+        valid &= (0f0 <= value) & (value <= Float32(typemax(UInt16)))
+    end
+    if !valid
+        # Report the first invalid sample through the original checked path.
+        return raw .= round.(UInt16, pixels)
+    end
+    @inbounds @simd for i in eachindex(raw, pixels)
+        raw[i] = unsafe_trunc(UInt16, round(pixels[i]))
+    end
+    return raw
+end
+
 function submit_pixels!(rtc, owner, command, spec, pixels, i)
     @assert size(pixels) == spec.detector
-    # The instrument arrays and controller share the row and column axes.
-    rtc.inputs.raw .= round.(UInt16, pixels)
+    write_raw_pixels!(rtc.inputs.raw, pixels)
     control!(rtc, owner, i)
     @assert all(isfinite, rtc.outputs.demanded)
     @assert maximum(abs, rtc.outputs.demanded) <= 0.8f0

@@ -1,6 +1,30 @@
 using Test
 include("src/loop.jl")
 
+@testset "REVOLT detector conversion" begin
+    # Rectangular shape, an incomplete SIMD block, signed zero and even ties.
+    pixels = Float32[-0.5 -0.0 0.5 1.5 2.5; 3.5 4.51 65534.5 65535 prevfloat(65535.5f0)]
+    expected = UInt16[0 0 0 2 2; 4 5 65534 65535 65535]
+    raw = fill(UInt16(42), size(pixels))
+    @test write_raw_pixels!(raw, pixels) === raw
+    @test raw == expected
+    @test_throws DimensionMismatch write_raw_pixels!(raw, permutedims(pixels))
+
+    # Exercise every detector code, with a non-integer sample in each lane.
+    levels = reshape(Float32.(0:65535), 128, 512) .+ 0.25f0
+    codes = reshape(UInt16.(0:65535), size(levels))
+    dest = .~codes
+    @test write_raw_pixels!(dest, levels) == codes
+    @test iszero(@allocated write_raw_pixels!(dest, levels))
+    for invalid in (prevfloat(-0.5f0), 65535.5f0, NaN32, Inf32, -Inf32)
+        bad = copy(levels)
+        bad[end - 1] = invalid
+        @test_throws InexactError write_raw_pixels!(dest, bad)
+    end
+    fill!(raw, UInt16(42))
+    @test write_raw_pixels!(raw, Float64.(pixels)) == expected
+end
+
 function exercise(spec)
     system = IC.prepare_system(spec.declaration)
     @assert system.frame_period_s == 0.002f0
