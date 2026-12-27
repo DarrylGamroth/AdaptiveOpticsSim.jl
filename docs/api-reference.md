@@ -953,7 +953,10 @@ one-based views, and CUDA/AMDGPU execution supports fixed-address capture.
 
 `Optics.SecondOrderResponsePlan(; natural_frequency_hz, damping_ratio,
 sample_period_s, T=Float32)` prepares exact zero-order-hold coefficients for
-independent coordinates. `prepare_second_order_response(input, plan; output)`
+independent coordinates. In 0.7, construct the plan from these physical
+parameters. Positional construction from unchecked coefficients and direct
+assembly of state and storage are no longer available.
+`prepare_second_order_response(input, plan; output)`
 binds distinct same-precision vectors and zero-initialized persistent position
 and velocity. `advance_response!` emits the end-of-hold position;
 `reset_response!` restores rest without replacing storage. The graph adapter's
