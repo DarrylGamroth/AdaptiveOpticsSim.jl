@@ -1288,6 +1288,26 @@ end
         )
     end
 
+    @testset "Pyramid ordered 64×64 binning" begin
+        # A rectangular grid exposes swapped tile coordinates. The large first
+        # sample in each row makes a column-first fold observably different.
+        native = Float32[j % 64 == 1 ? 2^24 : i + j for i in 1:128, j in 1:192]
+        output = fill(NaN32, 2, 3)
+        expected = similar(output)
+        column_first = similar(output)
+        for j in axes(output, 2), i in axes(output, 1)
+            tile = view(native, (64i - 63):64i, (64j - 63):64j)
+            expected[i, j] = foldl(+, transpose(tile); init=0f0)
+            column_first[i, j] = foldl(+, tile; init=0f0)
+        end
+        @test expected != column_first
+        kernel! = WavefrontSensors._pyramid_bin64_kernel!(KA_CPU_STYLE.backend, 256)
+        kernel!(output, native; ndrange=256 * length(output))
+        KernelAbstractions.synchronize(KA_CPU_STYLE.backend)
+        @test isequal(output, expected)
+        mark_ka_cpu_kernel!(:_pyramid_bin64_kernel!)
+    end
+
     @testset "Pyramid kernels" begin
         tel = Telescope(resolution=16, diameter=8.0, central_obstruction=0.0)
         wfs = PyramidWFS(tel; pupil_samples=4, modulation=2.0, modulation_points=3)
