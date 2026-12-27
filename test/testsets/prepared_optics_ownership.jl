@@ -29,6 +29,13 @@ end
     ))
     field = ElectricField(pupil, src; zero_padding=2)
     formation = prepare_pupil_field(pupil, src, field)
+    @test_throws InvalidConfiguration prepare_pupil_field(pupil, src, field;
+        amplitude_scale=-one(T))
+    for constructor in (PupilFieldFormationPlan, typeof(formation))
+        @test !applicable(constructor, pupil.metadata, field.metadata,
+            formation.embedding_offsets, -one(T), formation.opd_to_cycles,
+            formation.centering_phases)
+    end
     fill_electric_field!(field, pupil, formation)
 
     fraunhofer = FraunhoferPropagation(field)

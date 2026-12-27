@@ -68,9 +68,11 @@ end
     end
 end
 
+struct _PupilFieldFormationToken end
+
 """
-Reusable mapping from pupil amplitude and optical path difference to a complex field at
-the configured wavelength.
+Reusable mapping from pupil amplitude and optical path difference to a complex
+field at the configured wavelength. Construct with [`prepare_pupil_field`](@ref).
 """
 struct PupilFieldFormationPlan{
     T<:AbstractFloat,
@@ -84,6 +86,14 @@ struct PupilFieldFormationPlan{
     amplitude_scale::T
     opd_to_cycles::T
     centering_phases::C
+
+    function PupilFieldFormationPlan(::_PupilFieldFormationToken, input::I, output::O,
+        offsets::NTuple{2,Int}, amplitude_scale::T, opd_to_cycles::T, phases::C) where {
+        T<:AbstractFloat,I<:OpticalPlaneMetadata,O<:OpticalPlaneMetadata,
+        C<:Union{Nothing,AbstractVector{Complex{T}}},
+    }
+        return new{T,I,O,C}(input, output, offsets, amplitude_scale, opd_to_cycles, phases)
+    end
 end
 
 @inline function field_embedding_offsets(resolution::Int, padded_resolution::Int)
@@ -251,6 +261,7 @@ function _prepare_pupil_field(wavefront::PupilFunction, src::AbstractSource,
         resolved_amplitude_scale >= zero(T) || throw(InvalidConfiguration(
         "pupil-field amplitude scale must be finite and non-negative after conversion to $(T)"))
     return PupilFieldFormationPlan(
+        _PupilFieldFormationToken(),
         wavefront.metadata,
         field.metadata,
         (ox, oy),

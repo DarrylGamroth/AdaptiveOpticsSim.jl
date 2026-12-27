@@ -95,6 +95,11 @@ Prepared owners and immutable plan accessors are supported advanced seams;
 replaceable propagation/direct-imaging scratch and batch compatibility
 signatures are implementation details.
 
+Use `prepare_pupil_field(pupil, source, field)` to obtain a
+`PupilFieldFormationPlan`. Version 0.7 removes its field-wise constructor.
+Preparation checks the amplitude scale, wavelength, grid and device before
+computing the embedding offsets and any centering phases.
+
 `PupilFunction(telescope, opd; amplitude)` binds both supplied matrices by
 reference. Later writes to either matrix are visible to prepared sensors.
 Omitting `amplitude` derives the field amplitude from telescope reflectivity.
