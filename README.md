@@ -239,6 +239,8 @@ For advanced controllable-optic and DM modeling, see:
 - `ModalControllableOptic(...)` with basis specs such as
   `CartesianTiltBasis(...)` and `ZernikeOpticBasis(...)`
 - `DeformableMirror(...; mechanical_coupling=...)`
+- `Optics.prepare_empirical_influences` for a registered CPU template with
+  sparse mixing in physical command order
 - `DeformableMirror(...; influence_model=...)` for explicit DM influence models
 
 The user-facing details for those surfaces live in:

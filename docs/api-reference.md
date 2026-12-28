@@ -1172,6 +1172,44 @@ Existing dense entry points retain their defaults.
   `Calibration.prepare_influence_correction` on signed probes. Evaluate
   held-out OPD and storage before choosing the retained rank. A small
   target grid may favor the existing dense representation.
+* `Optics.empirical_influence_basis(kernel, centers; support)` builds the
+  sparse translated basis B for calibration. Use odd kernel dimensions,
+  one-based pixel coordinates in OPD array-axis order and a square Boolean
+  mask. Bilinear translation uses zero outside the kernel. Each column of
+  `centers` denotes one site. Register the data before preparation.
+* `Optics.prepare_empirical_influences(kernel, centers, C; support, piston, T)`
+  retains the kernel and sparse mixing coefficients. For realized commands
+  `u`, the result produces `B * (C * u) + vec(support) * dot(piston, u)`.
+  Omit `piston` for zero offset. Use matching Float32 or Float64 CPU vectors
+  for the forward and adjoint products, with one operator per concurrent
+  caller. A mirror snapshots this operator and requires identity
+  misregistration. Keep the physical command order in the columns of C.
+  The example uses a unit-center kernel and metres OPD per input unit.
+
+  ```julia
+  import AdaptiveOpticsSim.Optics as O
+  using SparseArrays
+  kernel = [0.1 0.3 0.1; 0.4 1.0 0.35; 0.1 0.25 0.1]
+  centers = [3.0 7.0; 5.0 5.0]
+  support = trues(8, 8)
+  C = sparse([1e-6 -3e-8; 2e-8 9e-7])
+  M = O.prepare_empirical_influences(kernel, centers, C; support)
+  tel = O.Telescope(; resolution=8, diameter=1.0)
+  topology = O.SampledActuatorTopology([-0.5 0.5; 0.0 0.0])
+  dm = O.DeformableMirror(tel; topology, influence_model=O.MeasuredInfluenceFunctions(M))
+  O.set_command!(dm, [0.1, -0.2])
+  O.update_surface!(dm)
+  O.surface_opd(dm)
+  ```
+
+  To calibrate C, use `AdaptiveOpticsCalibration.InfluenceFunctions` with
+  signed poke maps. Estimate a template from illuminated sites. Use the
+  complete site set to build B, then fit `LocalCoupling` with a sparse
+  Boolean sites × commands pattern and a training mask within `support`.
+  Pass the fitted `coupling` and `piston` together. Compare on withheld
+  OPD samples and mixed commands before replacing full measured maps.
+  Compact storage trades additional interpolation work for memory.
+
 * Pass `block_size` to `Calibration.partial_kl_basis` for batched padded FFTs
   or to `Calibration.prepare_projected_reconstruction` for matrix products.
   Use width one for vector-only response maps. Projected fits still retain

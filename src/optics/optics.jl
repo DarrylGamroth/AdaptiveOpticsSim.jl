@@ -59,6 +59,7 @@ import FFTW
 using FixedSizeArrays: FixedSizeVector, FixedSizeVectorDefault, FixedSizeMatrixDefault
 using KernelAbstractions
 using LinearAlgebra
+using SparseArrays: SparseMatrixCSC, nonzeros, rowvals, sparse
 using Statistics
 using SpecialFunctions: besselj, besselkx
 using Base.ScopedValues: ScopedValue, with
@@ -170,6 +171,7 @@ include("analytic_zernike.jl")
 include("second_order_response.jl")
 include("deformable_mirror.jl")
 include("measured_influences.jl")
+include("empirical_influences.jl")
 include("field_response.jl")
 include("directional_response.jl")
 include("contrast.jl")

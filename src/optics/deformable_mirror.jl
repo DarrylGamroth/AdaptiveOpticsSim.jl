@@ -1291,8 +1291,9 @@ Assemble the DM OPD from the current actuator coefficients without mutating a
 path product.
 
 This chooses the separable `X * C * Y'` path when available and otherwise
-applies the stored operator: fused matrix-free evaluation for analytic Gaussian
-layouts or dense matrix-vector application for sampled/measured influence data.
+applies the stored operator. Analytic Gaussian layouts use fused matrix-free
+evaluation. Sampled data may use dense columns, a resampling operator or a
+registered empirical template with sparse actuator mixing.
 """
 function update_surface!(dm::DeformableMirror)
     _update_dm_surface!(dm)

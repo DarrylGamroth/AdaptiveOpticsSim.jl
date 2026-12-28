@@ -46,6 +46,13 @@ Output is Float32 by default; UInt16 output requires nearest-even rounding
 and integral clipping bounds within 0:65535. The operation adds no exposure,
 noise or detector-response model and infers no quantity conversion from schemas.
 
+An **empirical influence template** is a sampled, signed response shared by
+multiple actuator sites. Translation to each site gives a column of B.
+**Actuator mixing** C maps realized commands to those sites. For a unit-center
+template, C has units of OPD per input unit. Both the spread of B and the
+off-diagonal entries of C affect the response at neighboring sites. A fitted
+piston is a separate constant OPD per command over the declared support.
+
 **Measured-influence resampling** (`Optics.resample_measured_influences`) maps a
 decoded source-grid influence cube onto the complete square pupil with bilinear
 interpolation. Source columns increase rightward and source rows downward;
