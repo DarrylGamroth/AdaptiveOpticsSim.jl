@@ -223,11 +223,83 @@ Storage and work scale with the actuator count times the number of modes.
 There is no dense actuator transition matrix.
 
 Fit the response at the intended bias, temperature, gas and pressure. Lower
-gas damping may increase ringing. AOS does not infer coefficients from
-ambient conditions. A single damped resonance per orthogonal direction
+gas damping may increase ringing. A single damped resonance per orthogonal direction
 cannot represent arbitrary cross-mode coupling or several resonances
 along one direction. Check held-out patterns and refine the tick interval
 until integrated sensor signals converge.
+
+#### Molecular gas damping
+
+Choose the model according to the geometry and available data.
+
+| Choice | Use when | Input damping ratio |
+|---|---|---|
+| Omit `gas` and `gas_geometry` | A measured response covers the operating point, including ambient air | Total measured loss |
+| `model=:kinetic` | Molecules can escape freely from exposed surfaces | Vacuum loss |
+| `model=:squeeze_film` | Molecules also spend time in vented gaps | Vacuum loss |
+
+The following numbers illustrate helium and an equivalent moving patch.
+Replace them with properties of the gas and the mechanical mode. The
+pressure is absolute. Set it to zero for the vacuum limit.
+
+```julia
+helium = (mole_fraction=1.0, molar_mass_kg_mol=0.004003, collision_diameter_m=2.6e-10)
+gas = (model=:squeeze_film, pressure_pa=10, temperature_k=300, components=helium)
+gap = (area_m2=1e-6, gap_m=8e-6, escape_length_m=140e-6)
+geometry = (effective_mass_kg=1e-9, normal_area_m2=2e-6,
+    characteristic_length_m=8e-6, gaps=gap)
+load = O.gas_damping(gas, geometry; natural_frequency_hz=250)
+ratio = 0.02 + load.damping_ratio
+response = O.prepare_dm_response(dm; sample_period_s=50e-6,
+    natural_frequency_hz=250, damping_ratio=0.02, gas, gas_geometry=geometry)
+```
+
+The simulator adds the gas term once during preparation. Pass the original
+vacuum loss to `prepare_dm_response`. For a mixture set `components` to a
+tuple of species records whose positive mole fractions sum to one within
+10⁻⁸. Use a tuple of gap records for several vented regions. For a spatial
+response, put `gas_geometry` on each settling mode and on the shared
+resonance if one is present. All share the same `gas`. Changing model or
+pressure requires a fresh response. File-based graph configuration uses the
+same fields under `temporal_response`, with a string model name and lists
+for multiple components or gaps.
+
+For a rigid translating patch count both moving faces in `normal_area_m2`
+and all sliding sides in the optional `tangential_area_m2`. A gap counts only
+its moving face, already included in the normal area. Use the flow length
+for the exposed drag in `characteristic_length_m`. For an isolated plate
+this may be its full lateral extent. For a mode, use effective areas and mass
+weighted by squared local velocity relative to the same generalized speed.
+An actuator count or optical pupil diameter alone cannot determine these
+quantities. A gap region must be small enough to move approximately as one
+piston. Use a separate gas transport calculation or measurement to estimate
+its escape time τ. The effective escape length is τ times the mean molecular
+speed at that calibration point. Recalculate it when venting or gap
+geometry changes.
+
+Following [Boom et al., equations 4 and 8–11](https://doi.org/10.3390/s21072566),
+for each species with partial pressure p and molar mass M, the mean speed
+is v = √(8RT/(πM)). For total normal and tangential areas Aₙ and Aₜ, the
+kinetic coefficient is 4p((1 + π/4)Aₙ + Aₜ/2)/(πv). Each gap of moving area A
+and width d adds pAτ/d in the squeeze model, where τ = escape_length_m/v.
+Sum the coefficients over gases to get c in kg/s. The extra damping ratio
+is c/(4πfm) for modal mass m and natural frequency f in Hz.
+
+This small-signal model assumes diffuse thermal accommodation, small gap
+motion, slow surfaces relative to molecular speeds and independent modes.
+Preparation screens for free molecular flow (Kn > 10) using hard-sphere
+collision diameters. For each species the mean free path is the mean speed
+divided by its mixture collision frequency. The screen uses the largest
+declared gap or characteristic length. The reported `min_knudsen` is the
+minimum over species. Validate the length choice for the device.
+
+The squeeze approximation requires 2πfτ ≤ 0.1 at resonance, limiting the
+viscous coefficient approximation error there to 1%. Check the same limit
+across the excitation bandwidth. The model omits gas spring forces, added
+mass, mode coupling, continuum flow and pressure-dependent heat transfer.
+Use measured total damping outside these limits. The published transducer
+comparison checks the gas equations. Each mirror still needs its own
+calibration and independent optical tests.
 
 #### Creep and heating
 

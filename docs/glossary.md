@@ -55,6 +55,14 @@ direction in static actuator coefficient space with its own natural
 frequency and damping ratio. Its spatial OPD follows from the mirror's
 influence functions.
 
+**Kinetic gas damping** comes from momentum exchange with molecules at
+moving surfaces. **Squeeze-film damping** adds resistance as gas escapes
+a changing gap. A **modal effective mass** and the effective moving areas
+refer to the same mechanical displacement coordinate. The **Knudsen
+number** is the mean free path divided by the characteristic flow length.
+An **escape length** is the mean molecular speed times the gap's pressure
+relaxation time.
+
 **Mirror creep** is a delayed, signed change in the realized influence
 coefficients caused by past stroke targets. **Thermal deformation** is an
 additive OPD pattern weighted by filtered actuator power. Its spatial shape

@@ -117,7 +117,7 @@ const REVIEWED_SUPPORTED_API = (
             :MicrolensPropagationPlan, :PreparedBundledDirectImaging, :PreparedDirectImaging,
             :PreparedDirectImagingBatch, :PreparedIncoherentDirectImaging,
             :PreparedMicrolensPropagation, :PreparedSpatialFilter, :PreparedSecondOrderResponse,
-            :SecondOrderResponsePlan, :prepare_dm_response, :Zemax,
+            :SecondOrderResponsePlan, :gas_damping, :prepare_dm_response, :Zemax,
             :RectangularWavenumberChannel, :FiniteOPDScan,
             :SellmeierGlass, :OpticalLayer, :material_indices, :optical_path_delays, :coating_coefficients,
             :PreparedSpectralCube, :prepare_spectral_cube, :synthesize_spectral_cube!,

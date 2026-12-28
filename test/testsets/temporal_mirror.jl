@@ -130,3 +130,31 @@ end
     step_graph!(g)
     @test graph_output(g, :surface_opd) ≈ -0.25f0 .* expected
 end
+
+@testset "Molecular damping in a temporal mirror graph" begin
+    graph = temporal_mirror_file()
+    node = only(graph["nodes"])
+    component = Dict("molar_mass_kg_mol"=>0.02897, "collision_diameter_m"=>3.7e-10,
+        "mole_fraction"=>1)
+    gas = Dict("model"=>"kinetic", "pressure_pa"=>10, "temperature_k"=>300,
+        "components"=>[component])
+    geometry = Dict("effective_mass_kg"=>1e-9, "normal_area_m2"=>2e-6,
+        "characteristic_length_m"=>8e-6)
+    spec = Dict("frame_period_s"=>0.001, "ticks_per_frame"=>2,
+        "natural_frequency_hz"=>250, "damping_ratio"=>0.02,
+        "gas"=>gas, "gas_geometry"=>geometry)
+    node["config"]["temporal_response"] = spec
+    bindings = (pdm_command=Float32[1, 1], actuator_coordinates=zeros(Float32, 2, 2),
+        influence_functions=Float32[1 0; 0 2; 1 -1; 0 0])
+    definition = load_algorithm_graph(graph; bindings)
+    gas["pressure_pa"] = 0
+    prepared = prepare_algorithm_graph(definition)
+    step_graph!(prepared)
+    speed = sqrt(8 * 8.31446261815324 * 300 / (π * 0.02897))
+    ratio = 0.02 + 8e-5 * (1 + π/4) / (π * speed * 4π * 250 * 1e-9)
+    value = response_step_reference(0.001, 250, ratio)
+    @test graph_output(prepared, :surface_opd) ≈ [value 0; 2value 0] rtol=1e-6
+    @test mirror_step_bytes(prepared) == 0
+    gas["model"] = "unknown"
+    @test_throws AlgorithmGraphError load_algorithm_graph(graph; bindings)
+end
