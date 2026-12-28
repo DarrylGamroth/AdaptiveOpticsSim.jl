@@ -1277,6 +1277,10 @@ end
 
 @inline function _update_dm_surface!(dm::DeformableMirror)
     prepare_actuator_commands!(dm)
+    return _render_dm_surface!(dm)
+end
+
+@inline function _render_dm_surface!(dm::DeformableMirror)
     if !isnothing(dm.state.separable_x)
         return _apply_opd_separable!(execution_style(dm.state.opd), dm)
     end

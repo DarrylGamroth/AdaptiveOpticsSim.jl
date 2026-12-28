@@ -46,6 +46,12 @@ Output is Float32 by default; UInt16 output requires nearest-even rounding
 and integral clipping bounds within 0:65535. The operation adds no exposure,
 noise or detector-response model and infers no quantity conversion from schemas.
 
+A **temporal DM response** advances a commanded mirror by explicit physical
+time steps. **Command shaping** distributes a command change over successive
+steps. A **stroke curve** converts the shaped drive to a static influence
+coefficient. The mechanical response evolves towards that coefficient.
+Surface reads never advance time.
+
 An **empirical influence template** is a sampled, signed response shared by
 multiple actuator sites. Translation to each site gives a column of B.
 **Actuator mixing** C maps realized commands to those sites. For a unit-center
