@@ -241,6 +241,7 @@ For advanced controllable-optic and DM modeling, see:
 - `DeformableMirror(...; mechanical_coupling=...)`
 - [Temporal mirror response](docs/api-reference.md#temporal-deformable-mirrors)
   for CPU command shaping, nonlinear stroke, damped motion, creep and heating
+  with [optional graph configuration](docs/api-reference.md#temporal-mirror-graph-configuration)
 - `Optics.prepare_empirical_influences` for a registered CPU template with
   sparse mixing in physical command order
 - `DeformableMirror(...; influence_model=...)` for explicit DM influence models

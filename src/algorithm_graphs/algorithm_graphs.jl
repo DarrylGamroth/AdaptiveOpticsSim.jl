@@ -41,7 +41,7 @@ import .GraphCore:
     _PreparedGroupedStreamGraphExecution, _synchronize_graph!,
     _submit_graph_step!, _finish_pending_graph_step!, _step_graph!
 
-using FixedSizeArrays: FixedSizeVector, FixedSizeVectorDefault
+using FixedSizeArrays: FixedSizeVector, FixedSizeVectorDefault, FixedSizeMatrixDefault
 using KernelAbstractions
 using SHA: sha256
 import ..AdaptiveOpticsSim: AbstractAdaptiveOpticsSimError
@@ -190,6 +190,7 @@ include("nodes/detector_frame_layout_node.jl")
 
 include("node_defaults.jl")
 include("configuration/graph_files.jl")
+include("configuration/temporal_mirror.jl")
 include("configuration/proper_camera_graph.jl")
 
 include("boundaries/hil_boundary.jl")

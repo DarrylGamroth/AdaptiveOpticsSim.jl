@@ -739,6 +739,7 @@ calibration products are prepared by FGA and FilterGraphs in the maintained
 The built-in type map currently contains `detector`, `pixel_mtf`,
 `deformable_mirror_surface_f32`,
 `gaussian_deformable_mirror_surface_f32`,
+`grid_gaussian_deformable_mirror_surface_f32`,
 `modal_opd_expansion_f32`,
 `second_order_response_f32`,
 `multilayer_atmosphere_opd_f32`,
@@ -746,6 +747,7 @@ The built-in type map currently contains `detector`, `pixel_mtf`,
 `pupil_opd_composition_f32`,
 `pyramid_rate_f32`,
 and `shack_hartmann_rate_f32`.
+All three mirror types support [temporal response on CPU](api-reference.md#temporal-mirror-graph-configuration).
 `merge(builtin_graph_node_types(), companion_types)` creates an explicit larger
 map for optional packages such as the Proper companion. Cold factories accept
 `(name, config, props)`. Factories that need external calibration arrays may
