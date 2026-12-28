@@ -52,28 +52,39 @@ and `characteristic_length_m`. Optional `tangential_area_m2` counts all
 sliding surfaces. The squeeze model also requires `gaps` with `area_m2`,
 `gap_m` and `escape_length_m` (mean thermal speed times escape time).
 
-Throw `InvalidConfiguration` outside free molecular flow (Kn ≤ 10) or for
-a squeeze film with 2πfτ > 0.1. See the API guide for calibration limits.
+For transitional through continuum flow choose `model=:reynolds` and add
+`dynamic_viscosity_pa_s` at the specified temperature to each component.
+Supply `effective_mass_kg`, `motion=:piston` or `:tilt`, and rectangular
+`gaps` with `length_m`, `width_m`, `gap_m`. Tilt varies linearly along
+the length. This model returns only the edge-vented squeeze contribution.
+
+Throw `InvalidConfiguration` for incompatible inputs or regimes. Molecular
+models require Kn > 10. Reynolds loading requires Kn ≤ 10 per gap and species
+at positive pressure. See the API guide for frequency and geometry limits.
 """
 function gas_damping(gas, geometry; natural_frequency_hz)
     _gas_fields(gas, (:model, :pressure_pa, :temperature_k, :components))
-    _gas_fields(geometry, (:effective_mass_kg, :normal_area_m2, :characteristic_length_m),
-        (:tangential_area_m2, :gaps))
-    gas.model in (:kinetic, :squeeze_film) ||
-        throw(InvalidConfiguration("expected :kinetic or :squeeze_film gas model"))
-    film = gas.model === :squeeze_film
+    gas.model in (:kinetic, :squeeze_film, :reynolds) ||
+        throw(InvalidConfiguration("expected :kinetic, :squeeze_film or :reynolds gas model"))
     pressure = _gas_quantity(gas.pressure_pa, :pressure_pa; allow_zero=true)
     temperature = _gas_quantity(gas.temperature_k, :temperature_k)
     frequency = _gas_quantity(natural_frequency_hz, :natural_frequency_hz)
+    fields = (:mole_fraction, :molar_mass_kg_mol, :collision_diameter_m)
+    reynolds = gas.model === :reynolds
+    components = _gas_records(gas.components,
+        reynolds ? (fields..., :dynamic_viscosity_pa_s) : fields)
+    abs(sum(c -> c.mole_fraction, components) - 1) <= 1e-8 ||
+        throw(InvalidConfiguration("gas mole fractions must sum to one"))
+    reynolds && return _reynolds_damping(geometry, pressure, temperature, frequency, components)
+
+    _gas_fields(geometry, (:effective_mass_kg, :normal_area_m2, :characteristic_length_m),
+        (:tangential_area_m2, :gaps))
+    film = gas.model === :squeeze_film
     mass = _gas_quantity(geometry.effective_mass_kg, :effective_mass_kg)
     normal = _gas_quantity(geometry.normal_area_m2, :normal_area_m2)
     side = _gas_quantity(get(geometry, :tangential_area_m2, 0), :tangential_area_m2;
         allow_zero=true)
     length_scale = _gas_quantity(geometry.characteristic_length_m, :characteristic_length_m)
-    components = _gas_records(gas.components,
-        (:mole_fraction, :molar_mass_kg_mol, :collision_diameter_m))
-    abs(sum(c -> c.mole_fraction, components) - 1) <= 1e-8 ||
-        throw(InvalidConfiguration("gas mole fractions must sum to one"))
     gaps = haskey(geometry, :gaps) ?
         _gas_records(geometry.gaps, (:area_m2, :gap_m, :escape_length_m)) : ()
     film && isempty(gaps) && throw(InvalidConfiguration("squeeze_film requires gaps"))

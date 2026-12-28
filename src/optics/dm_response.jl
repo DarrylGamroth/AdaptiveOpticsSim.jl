@@ -93,7 +93,7 @@ are normalized and must be mutually orthogonal within 1e-6. The shared
 mechanics above act only on the remaining component. Creep and heating
 retain their original forcing and time constants.
 
-For molecular flow, specify a common `gas` and a `gas_geometry` for each
+For gas loading, specify a common `gas` and a `gas_geometry` for each
 resonance, including the shared resonance if present. In this case the
 supplied damping ratios describe vacuum losses. See [`gas_damping`](@ref).
 
