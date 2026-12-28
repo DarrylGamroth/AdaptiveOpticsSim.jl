@@ -77,7 +77,8 @@ const TEST_SUITE_SPECS = (
     TestSuiteSpec("output-snapshot", "testsets/output_snapshot.jl"),
     TestSuiteSpec("prepared-optics-ownership",
         "testsets/prepared_optics_ownership.jl", "testsets/fft_planning.jl"),
-    TestSuiteSpec("core-optics", "testsets/core_optics.jl", "test_measured_influences.jl";
+    TestSuiteSpec("core-optics", "testsets/core_optics.jl", "test_measured_influences.jl",
+        "test_empirical_influences.jl";
         fixtures=("reviewed_supported_api.jl",)),
     TestSuiteSpec("coronagraphy", "testsets/coronagraphy.jl";
         fixtures=("coronagraphy.jl",)),

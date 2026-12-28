@@ -137,6 +137,7 @@ const REVIEWED_SUPPORTED_API = (
             :prepare_compiled_optical_paths, :propagate_compiled_optical_paths!,
             :prepare_telescope, :propagation_input_metadata, :propagation_output_metadata,
             :propagation_plan, :spatial_filter_output, :spatial_filter_plan,
+            :empirical_influence_basis, :prepare_empirical_influences,
             :prepare_directional_response, :resample_measured_influences, :prepare_measured_influences, :validate_direct_imaging_batch,
             :with_propagation_checkpoint,
         ),

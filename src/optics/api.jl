@@ -62,6 +62,7 @@ export GaussianInfluenceWidth, GaussianMechanicalCoupling
 export DenseInfluenceMatrix, MeasuredInfluenceFunctions
 public prepare_directional_response
 public resample_measured_influences, prepare_measured_influences
+public empirical_influence_basis, prepare_empirical_influences
 export ClippedActuators, ActuatorHealthMap, CompositeDMActuatorModel
 export DeformableMirror
 export influence_model, influence_width, mechanical_coupling, n_actuators
