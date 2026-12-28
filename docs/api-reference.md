@@ -238,7 +238,8 @@ number Kn compares the molecular mean free path with the flow length.
 | Omit `gas` and `gas_geometry` | A measured response covers the operating point, including ambient air | Total measured loss |
 | `model=:kinetic` | Kn > 10 and molecules can escape freely from exposed surfaces | Vacuum loss |
 | `model=:squeeze_film` | Kn > 10 and molecules also spend time in vented gaps | Vacuum loss |
-| [`model=:reynolds`](#reynolds-film-damping) | Kn ≤ 10 in thin, edge-vented rectangular gaps | Vacuum loss |
+| [`model=:reynolds`](#reynolds-film-damping) | Kn ≤ 10 in a thin rectangular gap with ambient pressure at the perimeter | Vacuum loss |
+| [`model=:reynolds_edge`](#finite-edge-resistance) | Same geometry with finite exit resistance, particularly at 0.1 ≤ Kn ≤ 10 | Vacuum loss |
 
 The following numbers illustrate helium and an equivalent moving patch.
 Replace them with properties of the gas and the mechanical mode. The
@@ -334,7 +335,7 @@ introduce artificial vents.
 
 Use absolute pressure in Pa and pure component **dynamic viscosity at the
 specified temperature** in Pa s. Recompute viscosity when changing
-temperature. The solver applies [Wilke mixing](https://doi.org/10.1063/1.1747673)
+temperature. The `:reynolds` solver applies [Wilke mixing](https://doi.org/10.1063/1.1747673)
 and divides each component's viscosity contribution by
 1 + 6.8636 Kn^0.9906 using that species' hard-sphere mean free path in
 the mixture and the local gap height. This extends the single-gas
@@ -349,7 +350,37 @@ the shorter side and integrates across the other side analytically.
 enters the existing oscillator during preparation, preserving static gain
 and the physical tick rate.
 
-**Limits**
+##### Finite edge resistance
+
+Open edges can impede outflow. To allow a pressure drop beyond the
+perimeter, choose `:reynolds_edge`. For the same air and geometry as
+above, 300 Pa gives Kn ≈ 1.62 in the transition range.
+
+```julia
+transition = merge(gas, (; model=:reynolds_edge, pressure_pa=300))
+edge_load = O.gas_damping(transition, geometry; natural_frequency_hz=250)
+response = O.prepare_dm_response(dm; sample_period_s=50e-6,
+    natural_frequency_hz=250, damping_ratio=0.02, gas=transition, gas_geometry=geometry)
+```
+
+The model uses [Veijola's channel flow and end corrections](https://briefs.techconnect.org/wp-content/volumes/MSM2002/pdf/121.pdf)
+(Eqs. 4–5 and 17–18) together. It divides each Wilke share by
+1 + 9.638 Kn^1.159. For each side length a, use the dimensionless channel
+length a/h and inverse Knudsen parameter √π/(2 Kn). Half the predicted
+channel elongation gives the extrapolation length ℓ at each end.
+AOS solves the pressure equation on the actual footprint with the Robin
+boundary condition u + ℓ ∂ₙu = 0, using the outward normal. This changes
+both drag and the slowest pressure relaxation time. The tilt coordinate,
+optical influence functions and mechanical inertia stay fixed.
+
+For mixtures AOS averages each extrapolation length using the corrected
+viscosity shares, approximating a common volume flux. This assumption
+needs separate experimental validation. Use measured total damping if
+the mirror housing restricts the exits. Neither model automatically
+switches with pressure, and finite resistance can worsen accuracy in
+continuum flow.
+
+##### Limits for both Reynolds models
 
 - Use dilute gases, small displacement relative to the gap, negligible
   gas inertia and effectively isothermal motion. Sealed, perforated,

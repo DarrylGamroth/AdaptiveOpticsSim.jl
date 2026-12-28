@@ -195,8 +195,9 @@ function _mirror_options(spec, config, bindings, n)
     stroke = haskey(spec, :stroke) ? _mirror_stroke(spec.stroke, config, bindings, n) : nothing
     gas = get(spec, :gas, nothing)
     if haskey(spec, :gas)
-        gas isa NamedTuple && get(gas, :model, nothing) in ("kinetic", "squeeze_film", "reynolds") ||
-            throw(_file_error(label, "expected kinetic, squeeze_film or reynolds gas model"))
+        models = ("kinetic", "squeeze_film", "reynolds", "reynolds_edge")
+        gas isa NamedTuple && get(gas, :model, nothing) in models ||
+            throw(_file_error(label, "expected a gas model from $models"))
         gas = merge(gas, (; model=Symbol(gas.model)))
     end
     gas_geometry = _mirror_geometry(spec, label)
