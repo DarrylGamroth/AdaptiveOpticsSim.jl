@@ -240,7 +240,7 @@ For advanced controllable-optic and DM modeling, see:
   `CartesianTiltBasis(...)` and `ZernikeOpticBasis(...)`
 - `DeformableMirror(...; mechanical_coupling=...)`
 - [Temporal mirror response](docs/api-reference.md#temporal-deformable-mirrors)
-  for CPU command shaping, nonlinear stroke, damped motion, creep and heating
+  for CPU command shaping, nonlinear stroke, [spatial settling modes](docs/api-reference.md#spatial-settling-modes), creep and heating
   with [optional graph configuration](docs/api-reference.md#temporal-mirror-graph-configuration)
 - `Optics.prepare_empirical_influences` for a registered CPU template with
   sparse mixing in physical command order

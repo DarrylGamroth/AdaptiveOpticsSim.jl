@@ -67,7 +67,7 @@ end
 """
     prepare_dm_response(dm; sample_period_s, shaping=(1.0,), stroke=nothing,
                         natural_frequency_hz=nothing, damping_ratio=nothing,
-                        creep=(), thermal=())
+                        settling_modes=(), creep=(), thermal=())
 
 Bind a single-writer temporal response to a Float32 or Float64 CPU mirror.
 Preparation clears the surface and starts at rest, preserving the requested
@@ -85,6 +85,13 @@ Set both resonance parameters to use the exact held-input second-order
 response in each actuator. Omitting both gives instantaneous mechanics.
 The clock period is in seconds, independent of optical sampling.
 
+Use `settling_modes` for independent spatial resonances. Supply a named tuple
+`(; shape, natural_frequency_hz, damping_ratio)` or a tuple of them. Each
+shape is a nonzero direction in static influence coefficient order. Shapes
+are normalized and must be mutually orthogonal within 1e-6. The shared
+mechanics above act only on the remaining component. Creep and heating
+retain their original forcing and time constants.
+
 Each slow effect accepts one named tuple or a tuple of modes. A creep mode
 `(; time_constant_s, fraction)` adds a lagged fraction (scalar or per actuator)
 of the signed static stroke before spatial influence multiplication. A thermal
@@ -95,7 +102,7 @@ Both use independent exact first-order holds and start at zero.
 """
 function prepare_dm_response(dm::DeformableMirror; sample_period_s::Real, shaping=(1.0,),
         stroke=nothing, natural_frequency_hz=nothing, damping_ratio=nothing,
-        creep=(), thermal=())
+        settling_modes=(), creep=(), thermal=())
     input = command_storage(dm)
     T = eltype(input)
     execution_style(input) isa ScalarCPUStyle && T in (Float32, Float64) ||
@@ -116,7 +123,7 @@ function prepare_dm_response(dm::DeformableMirror; sample_period_s::Real, shapin
     history = _DriveHistory(FixedSizeMatrixDefault(zeros(T, n, length(weights))), 1)
     drive = FixedSizeVectorDefault(zeros(T, n))
     target = FixedSizeVectorDefault(zeros(T, n))
-    mechanics = _prepare_mechanics(target, dt, natural_frequency_hz, damping_ratio)
+    mechanics = _prepare_settling(target, dt, natural_frequency_hz, damping_ratio, settling_modes)
     memory = _prepare_dm_memory(creep, thermal, dt, n, size(surface_opd(dm)))
     response = _DMResponse(dm, dt, FixedSizeVectorDefault(weights), curve,
         history, drive, target, mechanics, memory)
@@ -207,10 +214,6 @@ function reset_response!(r::_DMResponse; equilibrate::Bool=false)
     end
     _advance_memory!(r.memory, r.drive, r.target, true)
     r.history.cursor = 1
-    if !isnothing(r.mechanics)
-        reset_response!(r.mechanics)
-        copyto!(r.mechanics.state.position, r.target)
-        copyto!(r.mechanics.output, r.target)
-    end
+    _reset_mechanics!(r.mechanics, r.target)
     return update_surface!(r)
 end
