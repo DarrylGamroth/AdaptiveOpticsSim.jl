@@ -230,13 +230,15 @@ until integrated sensor signals converge.
 
 #### Molecular gas damping
 
-Choose the model according to the geometry and available data.
+Choose the model according to the geometry and available data. The Knudsen
+number Kn compares the molecular mean free path with the flow length.
 
 | Choice | Use when | Input damping ratio |
 |---|---|---|
 | Omit `gas` and `gas_geometry` | A measured response covers the operating point, including ambient air | Total measured loss |
-| `model=:kinetic` | Molecules can escape freely from exposed surfaces | Vacuum loss |
-| `model=:squeeze_film` | Molecules also spend time in vented gaps | Vacuum loss |
+| `model=:kinetic` | Kn > 10 and molecules can escape freely from exposed surfaces | Vacuum loss |
+| `model=:squeeze_film` | Kn > 10 and molecules also spend time in vented gaps | Vacuum loss |
+| [`model=:reynolds`](#reynolds-film-damping) | Kn ≤ 10 in thin, edge-vented rectangular gaps | Vacuum loss |
 
 The following numbers illustrate helium and an equivalent moving patch.
 Replace them with properties of the gas and the mechanical mode. The
@@ -300,6 +302,72 @@ mass, mode coupling, continuum flow and pressure-dependent heat transfer.
 Use measured total damping outside these limits. The published transducer
 comparison checks the gas equations. Each mirror still needs its own
 calibration and independent optical tests.
+
+#### Reynolds film damping
+
+For transitional, slip and continuum flow, including atmospheric air, use
+`:reynolds` when squeeze-film drag dominates. This option describes a thin,
+uniform rectangular gap open to ambient pressure on all four edges. The
+example uses a piston at one atmosphere and room-temperature gas properties.
+Supply measured properties of your gas, mirror and operating point.
+
+```julia
+air = (mole_fraction=1.0, molar_mass_kg_mol=0.02897,
+    collision_diameter_m=3.8e-10, dynamic_viscosity_pa_s=1.81e-5)
+gas = (model=:reynolds, components=air, pressure_pa=101325, temperature_k=293.15)
+gap = (length_m=500e-6, width_m=500e-6, gap_m=13e-6)
+geometry = (motion=:piston, effective_mass_kg=1e-7, gaps=gap)
+load = O.gas_damping(gas, geometry; natural_frequency_hz=250)
+response = O.prepare_dm_response(dm; sample_period_s=50e-6,
+    natural_frequency_hz=250, damping_ratio=0.02, gas, gas_geometry=geometry)
+```
+
+Use `motion=:piston` for uniform displacement. For `:tilt`, displacement
+varies linearly along `length_m` from −1 to +1 times the displacement at
+the positive edge. A rigid plate of rotational inertia I about its central
+axis parallel to the width needs `effective_mass_kg` equal to I/(length_m/2)².
+The motion specifies the gas load. The mirror influence functions and
+settling vectors still determine the optical shape. Supply separate
+geometry for each resonance. A tuple of gaps adds independent film losses
+with the same generalized displacement. Splitting a continuous gap would
+introduce artificial vents.
+
+Use absolute pressure in Pa and pure component **dynamic viscosity at the
+specified temperature** in Pa s. Recompute viscosity when changing
+temperature. The solver applies [Wilke mixing](https://doi.org/10.1063/1.1747673)
+and divides each component's viscosity contribution by
+1 + 6.8636 Kn^0.9906 using that species' hard-sphere mean free path in
+the mixture and the local gap height. This extends the single-gas
+Li–Hughes correction in [Minikes et al., Eq. 23](https://doi.org/10.1088/0960-1317/15/9/019)
+to mixtures as an approximation. Check mixed gases against measurements.
+
+For dimensionless motion s and gap height h the low-frequency pressure
+solution satisfies −Δu = s with u = 0 on the perimeter. Each film contributes
+12μₑff ∫s u dA / h³ to `squeeze_kg_s`. AOS evaluates a sine expansion along
+the shorter side and integrates across the other side analytically.
+`kinetic_kg_s` is zero because the model omits exposed drag. The result
+enters the existing oscillator during preparation, preserving static gain
+and the physical tick rate.
+
+**Limits**
+
+- Use dilute gases, small displacement relative to the gap, negligible
+  gas inertia and effectively isothermal motion. Sealed, perforated,
+  strongly curved and interconnected gaps need separate modeling.
+- The gap must be at most one tenth of the shorter side. At positive
+  pressure every species and gap must satisfy Kn ≤ 10. The reported
+  `min_knudsen` is the smallest of these values. At zero pressure the
+  result is zero gas drag. The solver does not switch models across Kn = 10.
+- With λ₁ the smallest driven eigenvalue of −Δ, the slowest pressure time
+  is τ = 12μₑff/(p h² λ₁). Preparation requires 2πfτ ≤ 0.2. This limits
+  the quasi-static approximation error in the viscous term to 4% at the
+  specified resonance within this pressure equation. The sum of cτ/m
+  over gaps must also be ≤ 0.01 to bound the omitted gas stiffness at
+  resonance. Check the entire excitation bandwidth separately.
+- These numerical bounds do not cover rarefaction or geometry error.
+  The measured transition-region response can deviate substantially from
+  the model. Prefer a measured total damping ratio at a known operating
+  point, especially when other loss mechanisms matter.
 
 #### Creep and heating
 

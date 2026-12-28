@@ -249,5 +249,6 @@ end
 end
 
 include("test_gas_damping.jl")
+include("test_reynolds_film.jl")
 
 end

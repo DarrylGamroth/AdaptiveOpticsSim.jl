@@ -158,3 +158,25 @@ end
     gas["model"] = "unknown"
     @test_throws AlgorithmGraphError load_algorithm_graph(graph; bindings)
 end
+
+@testset "Reynolds film geometry is literal in a temporal mirror graph" begin
+    graph = temporal_mirror_file()
+    node = only(graph["nodes"])
+    gas = Dict("model"=>"reynolds", "pressure_pa"=>101325, "temperature_k"=>293.15,
+        "components"=>Dict("molar_mass_kg_mol"=>0.02897, "collision_diameter_m"=>3.8e-10,
+            "mole_fraction"=>1, "dynamic_viscosity_pa_s"=>1.81e-5))
+    geometry = Dict("effective_mass_kg"=>1e-7, "motion"=>"tilt",
+        "gaps"=>Dict("length_m"=>5e-4, "width_m"=>5e-4, "gap_m"=>13e-6))
+    node["config"]["temporal_response"] = Dict("frame_period_s"=>0.001, "ticks_per_frame"=>2,
+        "natural_frequency_hz"=>250, "damping_ratio"=>0.02, "gas"=>gas, "gas_geometry"=>geometry)
+    bindings = (pdm_command=Float32[1, 1], actuator_coordinates=zeros(Float32, 2, 2),
+        influence_functions=Float32[1 0; 0 2; 1 -1; 0 0])
+    definition = load_algorithm_graph(graph; bindings)
+    geometry["motion"] = "bend"
+    @test_throws AlgorithmGraphError load_algorithm_graph(graph; bindings)
+    prepared = prepare_algorithm_graph(definition)
+    step_graph!(prepared)
+    value = response_step_reference(0.001, 250, 0.02 + 0.07352321091)
+    @test graph_output(prepared, :surface_opd) ≈ [value 0; 2value 0] rtol=1e-6
+    @test mirror_step_bytes(prepared) == 0
+end

@@ -113,17 +113,17 @@ function _mirror_roles!(roles, value::AbstractString)
     push!(roles, _file_identifier(value, "temporal mirror binding"))
 end
 function _mirror_roles!(roles, values::Union{Tuple,NamedTuple})
-    for value in values
-        _mirror_roles!(roles, value)
+    for (key, value) in pairs(values)
+        # Model and motion names are literals, including on settling modes.
+        key in (:gas, :gas_geometry) || _mirror_roles!(roles, value)
     end
 end
 _mirror_roles!(roles, value) = nothing
 function _mirror_roles(config)
     roles = Symbol[]
-    # The gas model name is a literal, never a calibration role.
     spec = config.temporal_response
     spec isa NamedTuple || throw(_file_error("temporal mirror", "expected a table"))
-    _mirror_roles!(roles, Base.structdiff(spec, NamedTuple{(:gas,)}))
+    _mirror_roles!(roles, spec)
     return Tuple(unique!(roles))
 end
 function graph_node_bindings(::_MirrorFileFactory, config::NamedTuple)
@@ -178,6 +178,16 @@ function _mirror_time(term, fields, label)
     return _file_real(term.time_constant_s, label)
 end
 
+function _mirror_geometry(spec, label)
+    geometry = get(spec, :gas_geometry, nothing)
+    isnothing(geometry) && return nothing
+    geometry isa NamedTuple || throw(_file_error(label, "expected gas geometry table"))
+    haskey(geometry, :motion) || return geometry
+    geometry.motion in ("piston", "tilt") ||
+        throw(_file_error(label, "expected piston or tilt motion"))
+    return merge(geometry, (; motion=Symbol(geometry.motion)))
+end
+
 function _mirror_options(spec, config, bindings, n)
     label = "temporal mirror response"
     number(key) = haskey(spec, key) ? _file_real(getproperty(spec, key), label) : nothing
@@ -185,11 +195,11 @@ function _mirror_options(spec, config, bindings, n)
     stroke = haskey(spec, :stroke) ? _mirror_stroke(spec.stroke, config, bindings, n) : nothing
     gas = get(spec, :gas, nothing)
     if haskey(spec, :gas)
-        gas isa NamedTuple && get(gas, :model, nothing) in ("kinetic", "squeeze_film") ||
-            throw(_file_error(label, "expected a kinetic or squeeze_film gas model"))
+        gas isa NamedTuple && get(gas, :model, nothing) in ("kinetic", "squeeze_film", "reynolds") ||
+            throw(_file_error(label, "expected kinetic, squeeze_film or reynolds gas model"))
         gas = merge(gas, (; model=Symbol(gas.model)))
     end
-    gas_geometry = get(spec, :gas_geometry, nothing)
+    gas_geometry = _mirror_geometry(spec, label)
     settling_modes = map(_mirror_terms(get(spec, :settling_modes, ()))) do term
         fields = (:shape, :natural_frequency_hz, :damping_ratio)
         term isa NamedTuple || throw(_file_error(label, "expected a settling mode table"))
@@ -198,7 +208,7 @@ function _mirror_options(spec, config, bindings, n)
         shape = _mirror_vector(term.shape, config, bindings, n, "settling mode shape")
         (; shape, natural_frequency_hz=_file_real(term.natural_frequency_hz, label),
             damping_ratio=_file_real(term.damping_ratio, label),
-            gas_geometry=get(term, :gas_geometry, nothing))
+            gas_geometry=_mirror_geometry(term, label))
     end
     creep = map(_mirror_terms(get(spec, :creep, ()))) do term
         t = _mirror_time(term, (:time_constant_s, :fraction), "mirror creep")
