@@ -248,4 +248,6 @@ end
     @test_throws AOS.DimensionMismatchError prepare(merge(spec, (; shape=[1])))
 end
 
+include("test_gas_damping.jl")
+
 end

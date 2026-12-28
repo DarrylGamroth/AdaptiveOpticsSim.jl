@@ -32,8 +32,11 @@ function _settling_shape!(shapes, k, shape)
     return nothing
 end
 
-function _prepare_settling(target, dt, frequency, damping, specs)
+function _prepare_settling(target, dt, frequency, damping, specs, gas, geometry)
     modes = _dm_terms(specs)
+    if !isnothing(frequency) || !isnothing(damping) || !isnothing(geometry) || isempty(modes)
+        damping = _loaded_damping(frequency, damping, gas, geometry)
+    end
     isempty(modes) && return _prepare_mechanics(target, dt, frequency, damping)
     n, m = length(target), length(modes)
     m <= n || throw(InvalidConfiguration("too many independent settling modes"))
@@ -41,12 +44,15 @@ function _prepare_settling(target, dt, frequency, damping, specs)
     plans = Vector{SecondOrderResponsePlan{Float64}}(undef, m)
     for (k, mode) in enumerate(modes)
         fields = (:shape, :natural_frequency_hz, :damping_ratio)
-        mode isa NamedTuple && length(mode) == 3 && all(f -> haskey(mode, f), fields) &&
+        mode isa NamedTuple && all(f -> haskey(mode, f), fields) &&
+            all(f -> f in fields || f === :gas_geometry, keys(mode)) &&
             mode.natural_frequency_hz isa Real && mode.damping_ratio isa Real ||
             throw(InvalidConfiguration("expected shape, natural_frequency_hz and damping_ratio"))
         _settling_shape!(shapes, k, mode.shape)
+        ratio = _loaded_damping(mode.natural_frequency_hz, mode.damping_ratio, gas,
+            get(mode, :gas_geometry, nothing))
         plans[k] = SecondOrderResponsePlan(; natural_frequency_hz=mode.natural_frequency_hz,
-            damping_ratio=mode.damping_ratio, sample_period_s=dt, T=Float64)
+            damping_ratio=ratio, sample_period_s=dt, T=Float64)
     end
     residual = FixedSizeVectorDefault(zeros(n))
     complement = _prepare_mechanics(residual, dt, frequency, damping)
