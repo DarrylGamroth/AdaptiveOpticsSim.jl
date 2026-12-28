@@ -144,6 +144,56 @@ fields, FFT handles and scratch are allocated only when you call
 For standalone GPU calls, make the plan's device current before invoking
 `Optics.propagate!`. A prepared graph activates its own device and stream.
 
+### Temporal deformable mirrors
+
+Use `Optics.prepare_dm_response` for a single-writer CPU mirror. Give it an
+explicit drive period in seconds. Use the returned optic for `set_command!`,
+`advance_response!`, `surface_opd`, `update_surface!` and `apply_surface!`.
+Each step holds the requested command for one drive tick. For example, a
+500 Hz command stream and a 4 kHz drive allow eight ticks per command.
+These coefficients are illustrative.
+
+```julia
+import AdaptiveOpticsSim.Optics as O
+
+tel = O.Telescope(; resolution=64, diameter=2.0)
+dm = O.DeformableMirror(tel; n_act=5, actuator_model=O.ClippedActuators(-1.0, 1.0))
+# Dimensionless drive to metres OPD for unit-peak influence functions.
+stroke = (commands=[-1.0, 0.0, 1.0], coefficients=[-1.9e-6; 0.0; 2e-6;;])
+response = O.prepare_dm_response(dm; sample_period_s=1/4000,
+    shaping=(2, 3, 4, 3, 2, 1), stroke, natural_frequency_hz=900, damping_ratio=0.05)
+O.set_command!(response, fill(0.1, 25))
+first_tick = copy(O.advance_response!(response))
+end_of_frame = copy(O.advance_response!(response, 7))
+O.reset_response!(response; equilibrate=true)
+```
+
+The mirror applies its existing static actuator stages to the requested
+command. A causal finite impulse response filter combines these drives
+with nonnegative weights normalized to sum to one, newest sample first.
+The optional piecewise linear stroke curve saturates at its endpoints.
+Give one response column per actuator for spatial gain variation, or one
+shared column. Its output must match the input units of the influence
+functions. Omit the curve for identity conversion. Choose actuator limits
+in drive units before shaping. A curve's saturated output bounds its
+static target. Mechanical overshoot can exceed that target.
+
+With both resonance parameters set, the exact second-order model described by `SecondOrderResponsePlan`
+runs independently at every actuator with a shared natural frequency and
+damping ratio. Omit both parameters for instantaneous motion. The single
+resonance and single-valued stroke curve cannot reproduce distinct modal
+resonances or hysteresis loops. Fit the response and shaping weights to
+the mirror and sample rate in use.
+
+Preparation and `reset_response!(response)` start at rest with zero drive
+history. Both preserve the requested command. Equilibration starts with
+that command held indefinitely. Each advance returns a borrowed OPD in
+metres at the **end** of the last tick. Copy samples to retain them.
+Repeated surface reads and renders do not consume commands or clock time.
+The response shares the original mirror's buffers. Directly updating the
+underlying static mirror bypasses the response. Graph execution and
+calibration do not automatically advance this clock.
+
 ### Spectral synthesis
 
 `prepare_spectral_synthesis(envelopes, basis, coefficients, visibility,
