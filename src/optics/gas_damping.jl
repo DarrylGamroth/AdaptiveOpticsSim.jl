@@ -36,6 +36,15 @@ function _inverse_path(i, components, number_density)
     return number_density * rate
 end
 
+function _gas_components(records, reynolds)
+    fields = (:mole_fraction, :molar_mass_kg_mol, :collision_diameter_m)
+    components = _gas_records(records,
+        reynolds ? (fields..., :dynamic_viscosity_pa_s) : fields)
+    abs(sum(c -> c.mole_fraction, components) - 1) <= 1e-8 ||
+        throw(InvalidConfiguration("gas mole fractions must sum to one"))
+    return components
+end
+
 """
     gas_damping(gas, geometry; natural_frequency_hz)
 
@@ -72,11 +81,7 @@ function gas_damping(gas, geometry; natural_frequency_hz)
     pressure = _gas_quantity(gas.pressure_pa, :pressure_pa; allow_zero=true)
     temperature = _gas_quantity(gas.temperature_k, :temperature_k)
     frequency = _gas_quantity(natural_frequency_hz, :natural_frequency_hz)
-    fields = (:mole_fraction, :molar_mass_kg_mol, :collision_diameter_m)
-    components = _gas_records(gas.components,
-        reynolds ? (fields..., :dynamic_viscosity_pa_s) : fields)
-    abs(sum(c -> c.mole_fraction, components) - 1) <= 1e-8 ||
-        throw(InvalidConfiguration("gas mole fractions must sum to one"))
+    components = _gas_components(gas.components, reynolds)
     if reynolds
         return _reynolds_damping(geometry, pressure, temperature, frequency, components,
             gas.model === :reynolds_edge)

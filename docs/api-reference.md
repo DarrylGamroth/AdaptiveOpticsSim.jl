@@ -400,6 +400,48 @@ continuum flow.
   the model. Prefer a measured total damping ratio at a known operating
   point, especially when other loss mechanisms matter.
 
+##### One continuum operating point from a slip-flow measurement
+
+Use `Optics.continuum_damping` when you have a vacuum measurement and
+one lower-pressure measurement of the same mode in the same gas at the
+same temperature. Prefer a direct measurement at the operating pressure.
+For a lightly damped mode the total damping ratio is approximately 1/(2Q).
+
+The example reuses the air component and piston geometry above. The
+reference ratio is illustrative. Supply absolute pressures in Pa.
+
+```julia
+estimate = O.continuum_damping(geometry; natural_frequency_hz=250,
+    vacuum_damping_ratio=0.02, temperature_k=293.15, components=air,
+    reference_pressure_pa=10000, reference_damping_ratio=0.55, pressure_pa=101325)
+response = O.prepare_dm_response(dm; sample_period_s=50e-6,
+    natural_frequency_hz=250, damping_ratio=estimate.damping_ratio)
+```
+
+Each gap and species must be in slip flow at the reference (0.01 ≤ Kn < 0.1)
+and continuum flow at the target (Kn < 0.01). Both Reynolds models must
+pass their usual checks. Pick the nearest eligible reference by pressure
+before evaluating the target. For each pressure let A and E be total
+ratios from `:reynolds` and `:reynolds_edge`, including vacuum loss once.
+With measured reference ratio R, the calculation is
+
+```text
+w = clamp((R − Aref) / (Eref − Aref), 0, 1)
+ζ = Atarget + w (Etarget − Atarget)
+```
+
+The estimate assumes the same `edge_weight` w at both pressures. This is
+an empirical interpolation between predictions. Check that the model
+separation at the reference exceeds measurement uncertainty. If `clipped`
+is true, the nearest prediction was used. Inspect `reference_residual`
+(prediction minus measurement) and validate on separate data.
+
+Use the result only for that mode and operating point. Pass its **total**
+ratio without `gas` or `gas_geometry`, including for YAML. For multiple
+modes repeat the calculation for each affected resonance. Keep the
+reference measurements with the calibration. For transitional or
+molecular flow, use the corresponding gas model or a measured total.
+
 #### Creep and heating
 
 Configure `creep` or `thermal` independently. Each option accepts a named

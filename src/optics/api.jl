@@ -73,7 +73,7 @@ export ModalControllableOptic, tip_tilt_mirror, focus_stage
 export set_command!
 export prepare_second_order_response, advance_response!, reset_response!
 public SecondOrderResponsePlan, PreparedSecondOrderResponse
-public gas_damping
+public gas_damping, continuum_damping
 public prepare_dm_response
 
 export DMAdditive, DMReplace

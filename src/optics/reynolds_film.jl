@@ -12,7 +12,7 @@ end
 # perimeter use Li–Hughes (Minikes et al., Eq. 23, doi:10.1088/0960-1317/15/9/019).
 # For a resistive perimeter use Veijola's channel law with its end correction.
 # Approximate mixtures by adding pressure drops at common volume flux.
-function _film_transport(components, density, gap, resistive)
+function _film_transport(components, density, gap, resistive, kn_range)
     height = gap.gap_m
     viscosity = resistance_a = resistance_b = 0.0
     minimum_kn = Inf
@@ -20,6 +20,8 @@ function _film_transport(components, density, gap, resistive)
         kn = inv(height * _inverse_path(i, components, density))
         0 < kn <= 10 || throw(InvalidConfiguration(
             "Reynolds gaps require Kn ≤ 10 for each species and gap"))
+        first(kn_range) <= kn < last(kn_range) || throw(InvalidConfiguration(
+            "each gap and gas species needs $(first(kn_range)) ≤ Kn < $(last(kn_range))"))
         minimum_kn = min(minimum_kn, kn)
         denominator = 0.0
         for j in components
@@ -83,7 +85,8 @@ function _film_shape(a, b, tilt, ra, rb)
     return short^2 / 2 * (tilt_short ? (1 + r)^2 : 1) * series
 end
 
-function _reynolds_damping(geometry, pressure, temperature, frequency, components, resistive)
+function _reynolds_damping(geometry, pressure, temperature, frequency, components, resistive;
+        kn_range=(0.0, Inf))
     _gas_fields(geometry, (:effective_mass_kg, :motion, :gaps))
     mass = _gas_quantity(geometry.effective_mass_kg, :effective_mass_kg)
     geometry.motion in (:piston, :tilt) ||
@@ -98,7 +101,8 @@ function _reynolds_damping(geometry, pressure, temperature, frequency, component
         h <= 0.1 * min(a, b) || throw(InvalidConfiguration(
             "Reynolds gap must be at most one tenth of the shorter side"))
         iszero(pressure) && continue
-        viscosity, kn, ra, rb = _film_transport(components, density, gap, resistive)
+        viscosity, kn, ra, rb =
+            _film_transport(components, density, gap, resistive, kn_range)
         min_knudsen = min(min_knudsen, kn)
         # Slowest pressure mode driven by this shape. Each mode's viscous
         # term differs from its static value by a factor 1/(1 + (ωτ)²).
@@ -121,4 +125,61 @@ function _reynolds_damping(geometry, pressure, temperature, frequency, component
     isfinite(damping) && (iszero(pressure) || damping > 0) ||
         throw(InvalidConfiguration("Reynolds damping exceeds Float64 range"))
     return (; kinetic_kg_s=0.0, squeeze_kg_s=squeeze, damping_ratio=damping, min_knudsen)
+end
+
+"""
+    continuum_damping(geometry; natural_frequency_hz, vacuum_damping_ratio,
+        temperature_k, components, pressure_pa, reference_pressure_pa,
+        reference_damping_ratio)
+
+Estimate the **total** damping ratio at one continuum operating point from
+one measured total ratio in slip flow. Use the same mode, rectangular gap
+geometry, gas and temperature for both pressures. See [`gas_damping`](@ref)
+for the Reynolds geometry and gas component fields. Supply absolute pressures
+in Pa. Every species and gap must have 0.01 ≤ Kn < 0.1 at the reference and
+Kn < 0.01 at the target.
+
+Return `damping_ratio`, `edge_weight` (0 for ambient edges, 1 for resistive
+edges), `clipped` and `reference_residual` (predicted minus measured ratio).
+The weight is assumed constant between the two operating points. Clipping
+means the measurement falls outside the prediction interval. Check the
+residual and validate the estimate on the device. For a known target response
+use that measurement directly.
+
+Pass the total ratio to [`prepare_dm_response`](@ref) without gas loading.
+"""
+function continuum_damping(geometry; natural_frequency_hz, vacuum_damping_ratio,
+        temperature_k, components, pressure_pa, reference_pressure_pa,
+        reference_damping_ratio)
+    frequency = _gas_quantity(natural_frequency_hz, :natural_frequency_hz)
+    vacuum = _gas_quantity(vacuum_damping_ratio, :vacuum_damping_ratio)
+    reference = _gas_quantity(reference_damping_ratio, :reference_damping_ratio)
+    reference > vacuum || throw(InvalidConfiguration(
+        "measured slip-flow damping must exceed vacuum damping"))
+    temperature = _gas_quantity(temperature_k, :temperature_k)
+    species = _gas_components(components, true)
+    pressure = _gas_quantity(pressure_pa, :pressure_pa)
+    lower = _gas_quantity(reference_pressure_pa, :reference_pressure_pa)
+    lower < pressure || throw(InvalidConfiguration(
+        "reference pressure must be lower than the continuum pressure"))
+
+    function totals(p, kn_range)
+        return map((false, true)) do resistive
+            load = _reynolds_damping(geometry, p, temperature, frequency, species,
+                resistive; kn_range)
+            total = vacuum + load.damping_ratio
+            isfinite(total) || throw(InvalidConfiguration("total damping exceeds Float64 range"))
+            return total
+        end
+    end
+    ambient, edge = totals(lower, (0.01, 0.1))
+    isapprox(ambient, edge) && throw(InvalidConfiguration(
+        "slip-flow predictions are indistinguishable"))
+    # Project onto the interval before dividing, independent of endpoint order.
+    bounded = clamp(reference, minmax(ambient, edge)...)
+    weight = (bounded - ambient) / (edge - ambient)
+    a, b = totals(pressure, (0.0, 0.01))
+    estimate = a + weight * (b - a)
+    return (; damping_ratio=estimate, edge_weight=weight, clipped=bounded != reference,
+        reference_residual=bounded - reference)
 end
