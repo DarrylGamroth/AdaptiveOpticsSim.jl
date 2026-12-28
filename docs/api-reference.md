@@ -178,12 +178,10 @@ functions. Omit the curve for identity conversion. Choose actuator limits
 in drive units before shaping. A curve's saturated output bounds its
 static target. Mechanical overshoot can exceed that target.
 
-With both resonance parameters set, the exact second-order model described by `SecondOrderResponsePlan`
-runs independently at every actuator with a shared natural frequency and
-damping ratio. Omit both parameters for instantaneous motion. The single
-resonance and single-valued stroke curve cannot reproduce distinct modal
-resonances or hysteresis loops. Fit the response and shaping weights to
-the mirror and sample rate in use.
+The shared `natural_frequency_hz` and `damping_ratio` select the exact
+held-input dynamics of `SecondOrderResponsePlan`. Omit both for instantaneous
+motion. Selected spatial directions can override the shared response.
+A single-valued stroke curve cannot reproduce hysteresis.
 
 Preparation and `reset_response!(response)` start at rest with zero drive
 history. Both preserve the requested command. Equilibration starts with
@@ -193,6 +191,43 @@ Repeated surface reads and renders do not consume commands or clock time.
 The response shares the original mirror's buffers. Directly updating the
 underlying static mirror bypasses the response. A static graph node or
 calibration probe does not advance this clock.
+
+#### Spatial settling modes
+
+Use measured mode shapes in the same order as the static influence
+coefficients. In the example above, a common stroke and a linear gradient
+along the first grid axis may settle at different rates. These illustrative
+parameters apply to a 5 × 5 grid.
+
+```julia
+common = (shape=ones(25), natural_frequency_hz=400, damping_ratio=0.7)
+gradient = (shape=repeat(-2:2, 5), natural_frequency_hz=900, damping_ratio=0.15)
+response = O.prepare_dm_response(dm; sample_period_s=1/20000, stroke,
+    settling_modes=(common, gradient), natural_frequency_hz=600, damping_ratio=1)
+O.set_command!(response, 0.1 .* (common.shape .+ gradient.shape))
+first_surface = copy(O.advance_response!(response))
+```
+
+Each shape is normalized at preparation. Use finite, nonzero, mutually
+orthogonal directions. Preparation removes small numerical overlap up to
+a normalized inner product of 10⁻⁶ and rejects larger overlaps. Arbitrary
+pupil Zernike images generally need conversion to actuator coordinates and
+a new fit. Supply a named tuple for one mode or a tuple for several.
+
+For a static stroke target u and normalized columns Q, the mode inputs
+are Qᵀu. Each scalar follows its own second-order dynamics. The remainder
+u − Q(Qᵀu) follows the shared dynamics. Add the resulting remainder to the
+reconstructed modal strokes before applying creep and spatial influences.
+Heating still uses shaped drive. Mode projection and state use Float64.
+Storage and work scale with the actuator count times the number of modes.
+There is no dense actuator transition matrix.
+
+Fit the response at the intended bias, temperature, gas and pressure. Lower
+gas damping may increase ringing. AOS does not infer coefficients from
+ambient conditions. A single damped resonance per orthogonal direction
+cannot represent arbitrary cross-mode coupling or several resonances
+along one direction. Check held-out patterns and refine the tick interval
+until integrated sensor signals converge.
 
 #### Creep and heating
 
@@ -262,6 +297,8 @@ config:
     shaping: [1, 2, 1]
     natural_frequency_hz: 900
     damping_ratio: 0.3
+    settling_modes:
+      - {shape: focus, natural_frequency_hz: 400, damping_ratio: 0.7}
     stroke:
       commands: [-1, 0, 1]
       coefficients: [-0.9, 0, 1]
@@ -272,9 +309,11 @@ config:
       opd_per_power: heating
 bindings:
   heating: focus_map
+  focus: focus_coefficients
 ```
 
-Supply `focus_map` as a real CPU matrix with the surface dimensions in
+Supply `focus_coefficients` as a physical actuator vector and
+`focus_map` as a real CPU matrix with the surface dimensions in
 the graph's construction bindings. A string names a node binding role.
 Use a role instead of inline stroke coefficients for a knots × actuators
 matrix, or instead of a scalar fraction or power weight for a vector.
@@ -288,6 +327,14 @@ and publishes the end-of-frame surface. Read that output for repeated
 optical samples. A second step would advance time. `reset_graph!` clears
 the history and surface. The resolved node carries an
 `AlgorithmGraphs.TemporalMirrorConfig` so schedulers can check the period.
+
+For exposure scheduling, `AlgorithmGraphs.mirror_tick_node(node)` returns
+a new definition for a single drive interval. Prepare that definition in
+a separate graph. Latch the demand at each model frame boundary and step
+once **at the end** of each completed tick. Between ticks hold the latest
+surface. At a shared boundary finish the old tick before latching the new
+demand. Integrate the resulting photon rates over the exposure. The
+ordinary frame graph keeps its original steps.
 
 ### Spectral synthesis
 

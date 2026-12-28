@@ -190,4 +190,62 @@ end
         creep=(time_constant_s=1, fraction=[0.2]))
 end
 
+function test_spatial_settling(T)
+    # Independent symmetric and antisymmetric coordinates. The second mode
+    # rings for many periods. Its shape sign and norm are arbitrary.
+    a = (shape=T[2, 2], natural_frequency_hz=400, damping_ratio=1)
+    b = (shape=T[-3, 3], natural_frequency_hz=3200, damping_ratio=0.01)
+    dt = 10e-6
+    r = O.prepare_dm_response(test_mirror(T); sample_period_s=dt, settling_modes=(a, b))
+    fill!(a.shape, NaN)
+    O.set_command!(r, T[3, 1])
+    fast(t) = begin
+        x = 2π*3200*t
+        d = sqrt(1-0.01^2)
+        1 - exp(-0.01*x)*(cos(d*x) + 0.01/d*sin(d*x))
+    end
+    slow(t) = 1 - (1 + 2π*400*t) * exp(-2π*400*t)
+    y(t) = [2slow(t) + fast(t), 2slow(t) - fast(t)]
+    tol = T === Float32 ? 1e-6 : 1e-11
+    for i in 1:200
+        @test O.advance_response!(r)[1:2] ≈ y(i*dt) atol=tol
+    end
+    O.set_command!(r, T[-3, -1])
+    @test O.advance_response!(r, 23)[1:2] ≈ y(223dt) - 2y(23dt) atol=tol
+    @test (@allocated O.advance_response!(r)) == 0
+    O.reset_response!(r)
+    @test iszero(O.surface_opd(r))
+    @test O.advance_response!(r)[1:2] ≈ -y(dt) atol=tol
+    O.reset_response!(r; equilibrate=true)
+    @test O.advance_response!(r, 20)[1:2] ≈ [-3, -1] atol=tol
+
+    # One calibrated component replaces the common response. The rest
+    # follows the original dynamics or passes through immediately.
+    for common in ((;), (; natural_frequency_hz=400, damping_ratio=1))
+        partial = O.prepare_dm_response(test_mirror(T); sample_period_s=dt,
+            settling_modes=b, common...)
+        O.set_command!(partial, T[3, 1])
+        base = isempty(common) ? 2 : 2slow(20dt)
+        expected = [base + fast(20dt), base - fast(20dt)]
+        @test O.advance_response!(partial, 20)[1:2] ≈ expected atol=tol
+        O.reset_response!(partial; equilibrate=true)
+        @test O.advance_response!(partial, 20)[1:2] ≈ [3, 1] atol=tol
+    end
+end
+
+@testset "Spatially dependent mirror settling" begin
+    test_spatial_settling(Float32)
+    test_spatial_settling(Float64)
+    spec = (shape=[1, 1], natural_frequency_hz=10, damping_ratio=1)
+    prepare(modes) = O.prepare_dm_response(test_mirror(Float64);
+        sample_period_s=1e-4, settling_modes=modes)
+    for modes in ((spec, spec), (spec, merge(spec, (; shape=[1, 0]))),
+            merge(spec, (; shape=zeros(2))), merge(spec, (; shape=[1, Inf])),
+            merge(spec, (; damping_ratio=0)), merge(spec, (; natural_frequency_hz=NaN)),
+            (; shape=ones(2)))
+        @test_throws AOS.InvalidConfiguration prepare(modes)
+    end
+    @test_throws AOS.DimensionMismatchError prepare(merge(spec, (; shape=[1])))
+end
+
 end

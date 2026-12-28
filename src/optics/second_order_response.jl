@@ -38,14 +38,16 @@ function SecondOrderResponsePlan(; natural_frequency_hz::Real,
     all(isfinite, (frequency, damping, dt)) || throw(InvalidConfiguration(
         "second-order response parameters must be representable in Float64"))
     omega = 2π * frequency
-    # Augmented state [position, velocity, held input]; this also handles
-    # critical damping without a branch or subtraction of nearly equal roots.
-    generator = [0.0 dt 0.0; -dt*omega^2 -2dt*damping*omega dt*omega^2; 0.0 0.0 0.0]
-    all(isfinite, generator) || throw(InvalidConfiguration(
+    # Balance the augmented state as [position, velocity / omega, held input].
+    # At high frequencies the unscaled omega² terms otherwise lose precision
+    # in the exponential. Preserve the finite physical generator requirement.
+    phase = dt * omega
+    generator = [0.0 phase 0.0; -phase -2phase*damping phase; 0.0 0.0 0.0]
+    isfinite(dt * omega^2) && all(isfinite, generator) || throw(InvalidConfiguration(
         "second-order response generator exceeds Float64 range"))
     transition = exp(generator)
-    coefficients = T.((transition[1,1], transition[1,2], transition[2,1],
-        transition[2,2], transition[1,3], transition[2,3]))
+    coefficients = T.((transition[1,1], transition[1,2] / omega, transition[2,1] * omega,
+        transition[2,2], transition[1,3], transition[2,3] * omega))
     all(isfinite, coefficients) || throw(InvalidConfiguration(
         "second-order response coefficients exceed the execution precision"))
     a, b, c, d, _, _ = coefficients

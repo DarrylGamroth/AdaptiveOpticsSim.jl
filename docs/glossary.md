@@ -50,7 +50,10 @@ A **temporal DM response** advances a commanded mirror by explicit physical
 time steps. **Command shaping** distributes a command change over successive
 steps. A **stroke curve** converts the shaped drive to a static influence
 coefficient. The mechanical response evolves towards that coefficient.
-Surface reads never advance time.
+Surface reads never advance time. A **settling mode** is an independent
+direction in static actuator coefficient space with its own natural
+frequency and damping ratio. Its spatial OPD follows from the mirror's
+influence functions.
 
 **Mirror creep** is a delayed, signed change in the realized influence
 coefficients caused by past stroke targets. **Thermal deformation** is an

@@ -80,6 +80,28 @@ end
     step_graph!(g)
     @test graph_output(g, :surface_opd) ≈ expected
     @test mirror_step_bytes(g) == 0
+
+    # Select the first physical actuator, which maps to grid location 8.
+    # Check one-tick scheduling against the full frame and static optics.
+    node["bindings"] = Dict("pattern" => "shape")
+    mode = Dict("shape" => "pattern", "natural_frequency_hz" => 100, "damping_ratio" => 1)
+    config["temporal_response"] = Dict("frame_period_s" => 0.001,
+        "ticks_per_frame" => 4, "settling_modes" => [mode])
+    shaped = (; indices, pdm_command=Float32[3, -1], shape=[1.0, 0.0])
+    definition = load_algorithm_graph(graph; bindings=shaped)
+    full = prepare_algorithm_graph(definition)
+    tick = AlgorithmGraphs.mirror_tick_node(only(definition.nodes))
+    sampled = prepare_algorithm_graph(algorithm_graph((tick,); inputs=definition.inputs,
+        outputs=definition.outputs, parameters=definition.parameters))
+    for k in 1:4
+        graph_input(static, :pdm_command)[1] = 3 * response_step_reference(k * 0.00025, 100, 1)
+        step_graph!(static)
+        step_graph!(sampled)
+        @test graph_output(sampled, :surface_opd) ≈ graph_output(static, :surface_opd)
+    end
+    step_graph!(full)
+    @test graph_output(sampled, :surface_opd) == graph_output(full, :surface_opd)
+    @test mirror_step_bytes(sampled) == 0
 end
 
 @testset "coordinate Gaussian mirror history across command reversal" begin

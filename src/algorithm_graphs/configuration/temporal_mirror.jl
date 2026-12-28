@@ -15,6 +15,20 @@ end
 
 struct _TemporalMirrorNode{N} end
 
+"""
+    mirror_tick_node(node)
+
+Return a temporal mirror node definition for one drive tick per graph step.
+Preserve the original tick duration, calibration, name and ports. A scheduler
+must hold the input through the original number of ticks and publish only
+completed ticks. This creates no shared runtime state.
+"""
+function mirror_tick_node(node::AlgorithmNodeDefinition{Name,_TemporalMirrorNode{N}}) where {Name,N}
+    c = node.config
+    tick = TemporalMirrorConfig(c.spatial, c.frame_period_s / c.ticks_per_frame, 1, c.options)
+    return algorithm_node(Name, _TemporalMirrorNode{N}, tick; props=node.props)
+end
+
 struct _TemporalMirrorOwner{S,R}
     spatial::S
     response::R
@@ -43,13 +57,16 @@ _mirror_options(::_DeformableMirrorSurfaceOwner, options) = options
 function _mirror_options(owner::_GridGaussianMirrorOwner, options)
     indices = owner.command_indices
     stroke = _grid_stroke(options.stroke, indices)
+    settling_modes = map(options.settling_modes) do term
+        merge(term, (; shape=_grid_parameter(term.shape, indices)))
+    end
     creep = map(options.creep) do term
         merge(term, (; fraction=_grid_parameter(term.fraction, indices)))
     end
     thermal = map(options.thermal) do term
         merge(term, (; power_weights=_grid_parameter(term.power_weights, indices)))
     end
-    return merge(options, (; stroke, creep, thermal))
+    return merge(options, (; stroke, settling_modes, creep, thermal))
 end
 
 function prepare_graph_node(::Type{_TemporalMirrorNode{N}}, config::TemporalMirrorConfig,
@@ -163,6 +180,15 @@ function _mirror_options(spec, config, bindings, n)
     number(key) = haskey(spec, key) ? _file_real(getproperty(spec, key), label) : nothing
     shaping = _file_real_tuple(get(spec, :shaping, (1.0,)), label)
     stroke = haskey(spec, :stroke) ? _mirror_stroke(spec.stroke, config, bindings, n) : nothing
+    settling_modes = map(_mirror_terms(get(spec, :settling_modes, ()))) do term
+        fields = (:shape, :natural_frequency_hz, :damping_ratio)
+        term isa NamedTuple || throw(_file_error(label, "expected a settling mode table"))
+        _require_named_fields(term, fields, fields, label)
+        term.shape isa AbstractString || throw(_file_error(label, "expected a shape binding"))
+        shape = _mirror_vector(term.shape, config, bindings, n, "settling mode shape")
+        (; shape, natural_frequency_hz=_file_real(term.natural_frequency_hz, label),
+            damping_ratio=_file_real(term.damping_ratio, label))
+    end
     creep = map(_mirror_terms(get(spec, :creep, ()))) do term
         t = _mirror_time(term, (:time_constant_s, :fraction), "mirror creep")
         fraction = _mirror_vector(term.fraction, config, bindings, n, "creep fraction")
@@ -178,7 +204,7 @@ function _mirror_options(spec, config, bindings, n)
         (; time_constant_s=t, power_weights,
             opd_per_power=FixedSizeMatrixDefault(Matrix{Float64}(opd)))
     end
-    return (; shaping, stroke, creep, thermal, natural_frequency_hz=number(:natural_frequency_hz),
+    return (; shaping, stroke, settling_modes, creep, thermal, natural_frequency_hz=number(:natural_frequency_hz),
         damping_ratio=number(:damping_ratio))
 end
 
@@ -187,7 +213,7 @@ function _mirror_file_node(factory, name, config, props, bindings)
     spec = config.temporal_response
     label = "node '$name' temporal_response"
     spec isa NamedTuple || throw(_file_error(label, "expected a table"))
-    fields = (:frame_period_s, :ticks_per_frame, :shaping, :stroke, :creep, :thermal,
+    fields = (:frame_period_s, :ticks_per_frame, :shaping, :stroke, :settling_modes, :creep, :thermal,
         :natural_frequency_hz, :damping_ratio)
     _require_named_fields(spec, fields, (:frame_period_s,), label)
     period = Float64(_file_real(spec.frame_period_s, label))

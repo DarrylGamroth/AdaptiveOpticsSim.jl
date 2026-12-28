@@ -70,7 +70,7 @@ public graph_node_capture_capability
 public GraphNodeCaptureSafe, GraphNodeCaptureUnsupported
 public ModalOPDExpansionNode, ModalOPDExpansionNodeConfig
 public SecondOrderResponseNode, SecondOrderResponseNodeConfig
-public TemporalMirrorConfig
+public TemporalMirrorConfig, mirror_tick_node
 public MultiLayerAtmosphereOPDNode, MultiLayerAtmosphereOPDNodeConfig
 public SpatialAOResidualNode, SpatialAOResidualNodeConfig
 public DeformableMirrorSurfaceNode, DeformableMirrorSurfaceNodeConfig
