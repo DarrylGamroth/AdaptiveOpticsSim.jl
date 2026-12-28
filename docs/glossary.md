@@ -52,6 +52,11 @@ steps. A **stroke curve** converts the shaped drive to a static influence
 coefficient. The mechanical response evolves towards that coefficient.
 Surface reads never advance time.
 
+**Mirror creep** is a delayed, signed change in the realized influence
+coefficients caused by past stroke targets. **Thermal deformation** is an
+additive OPD pattern weighted by filtered actuator power. Its spatial shape
+can differ from the commanded surface.
+
 An **empirical influence template** is a sampled, signed response shared by
 multiple actuator sites. Translation to each site gives a column of B.
 **Actuator mixing** C maps realized commands to those sites. For a unit-center

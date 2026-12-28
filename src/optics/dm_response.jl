@@ -39,7 +39,7 @@ mutable struct _DriveHistory{T}
     cursor::Int
 end
 
-struct _DMResponse{D,T,C,M} <: AbstractControllableOptic
+struct _DMResponse{D,T,C,M,H} <: AbstractControllableOptic
     mirror::D
     sample_period_s::Float64
     weights::FixedSizeVectorDefault{Float64}
@@ -48,6 +48,7 @@ struct _DMResponse{D,T,C,M} <: AbstractControllableOptic
     drive::FixedSizeVectorDefault{T}
     target::FixedSizeVectorDefault{T}
     mechanics::M
+    memory::H
 end
 
 command_storage(r::_DMResponse) = command_storage(r.mirror)
@@ -65,7 +66,8 @@ end
 
 """
     prepare_dm_response(dm; sample_period_s, shaping=(1.0,), stroke=nothing,
-                        natural_frequency_hz=nothing, damping_ratio=nothing)
+                        natural_frequency_hz=nothing, damping_ratio=nothing,
+                        creep=(), thermal=())
 
 Bind a single-writer temporal response to a Float32 or Float64 CPU mirror.
 Preparation clears the surface and starts at rest, preserving the requested
@@ -82,9 +84,18 @@ static stages for x and the units expected by the influence columns for Y.
 Set both resonance parameters to use the exact held-input second-order
 response in each actuator. Omitting both gives instantaneous mechanics.
 The clock period is in seconds, independent of optical sampling.
+
+Each slow effect accepts one named tuple or a tuple of modes. A creep mode
+`(; time_constant_s, fraction)` adds a lagged fraction (scalar or per actuator)
+of the signed static stroke before spatial influence multiplication. A thermal
+mode `(; time_constant_s, power_weights, opd_per_power)` filters the sum of
+weighted squared shaped drives, then adds the scaled full-grid OPD pattern
+in metres. Specify weights per actuator and the map in metres per power unit.
+Both use independent exact first-order holds and start at zero.
 """
 function prepare_dm_response(dm::DeformableMirror; sample_period_s::Real, shaping=(1.0,),
-        stroke=nothing, natural_frequency_hz=nothing, damping_ratio=nothing)
+        stroke=nothing, natural_frequency_hz=nothing, damping_ratio=nothing,
+        creep=(), thermal=())
     input = command_storage(dm)
     T = eltype(input)
     execution_style(input) isa ScalarCPUStyle && T in (Float32, Float64) ||
@@ -106,8 +117,9 @@ function prepare_dm_response(dm::DeformableMirror; sample_period_s::Real, shapin
     drive = FixedSizeVectorDefault(zeros(T, n))
     target = FixedSizeVectorDefault(zeros(T, n))
     mechanics = _prepare_mechanics(target, dt, natural_frequency_hz, damping_ratio)
+    memory = _prepare_dm_memory(creep, thermal, dt, n, size(surface_opd(dm)))
     response = _DMResponse(dm, dt, FixedSizeVectorDefault(weights), curve,
-        history, drive, target, mechanics)
+        history, drive, target, mechanics, memory)
     return reset_response!(response)
 end
 
@@ -159,6 +171,7 @@ function advance_response!(r::_DMResponse, steps::Integer=1)
         _shape_drive!(r, input)
         _stroke_targets!(r)
         isnothing(r.mechanics) || advance_response!(r.mechanics)
+        _advance_memory!(r.memory, r.drive, r.target, false)
     end
     update_surface!(r)
     return surface_opd(r)
@@ -166,8 +179,9 @@ end
 
 function update_surface!(r::_DMResponse)
     position = isnothing(r.mechanics) ? r.target : r.mechanics.output
-    copyto!(r.mirror.state.actuator_coefs, position)
-    _render_dm_surface!(r.mirror)
+    _realize_stroke!(r.mirror.state.actuator_coefs, r.memory, position)
+    opd = _render_dm_surface!(r.mirror)
+    _add_thermal!(opd, r.memory)
     return r
 end
 
@@ -176,7 +190,7 @@ end
 
 Reset a prepared DM to rest with zero history, stroke and velocity. With
 `equilibrate=true`, initialize at the current command held indefinitely,
-including its shaped drive history and static stroke. Both forms preserve
+including drive history, static stroke, creep and power. Both forms preserve
 the command, render the surface, and return the response.
 """
 function reset_response!(r::_DMResponse; equilibrate::Bool=false)
@@ -191,6 +205,7 @@ function reset_response!(r::_DMResponse; equilibrate::Bool=false)
         fill!(r.drive, 0)
         fill!(r.target, 0)
     end
+    _advance_memory!(r.memory, r.drive, r.target, true)
     r.history.cursor = 1
     if !isnothing(r.mechanics)
         reset_response!(r.mechanics)

@@ -194,6 +194,59 @@ The response shares the original mirror's buffers. Directly updating the
 underlying static mirror bypasses the response. Graph execution and
 calibration do not automatically advance this clock.
 
+#### Creep and heating
+
+Configure `creep` or `thermal` independently. Each option accepts a named
+tuple for one time constant, or a tuple of named tuples for independent
+contributions with different time constants and spatial weights. All arrays
+are copied during preparation. The following example adds two signed
+creep components and a power-dependent focus term to the mirror above.
+The focus pattern is illustrative. Supply measured OPD on the actual
+mirror grid, including any required mask.
+
+```julia
+# With drive proportional to current, equal weights yield mean square drive.
+weights = fill(1 / 25, 25)
+pupil_axis = range(-1.0, 1.0; length=64)
+focus = [x^2 + y^2 - 1 for x in pupil_axis, y in pupil_axis]
+thermal = (time_constant_s=30.0, power_weights=weights, opd_per_power=2e-6 .* focus)
+creep = ((time_constant_s=60.0, fraction=0.05),
+         (time_constant_s=600.0, fraction=0.10))
+response = O.prepare_dm_response(dm; sample_period_s=1/4000, stroke,
+    shaping=(2, 3, 4, 3, 2, 1), natural_frequency_hz=900, damping_ratio=0.05,
+    creep, thermal)
+O.set_command!(response, fill(0.1, 25))
+O.reset_response!(response; equilibrate=true)
+warm = copy(O.surface_opd(response))
+O.set_command!(response, zeros(25))
+after_release = copy(O.advance_response!(response, 4000))
+```
+
+For each interval Δt in seconds, both effects use the exact first-order
+held-input update `x ← x + (1 − exp(−Δt/τ))(target − x)`. The time constant τ
+is positive. The state and rates use Float64 even for Float32 mirrors.
+
+- Each creep target is the signed static stroke multiplied by `fraction`,
+  a scalar or one value per actuator. Add these delayed contributions to
+  the mechanical position before applying the spatial influence model.
+  For a constant command, the settled stroke is the static stroke times
+  one plus the sum of fractions. Calibrate the immediate stroke separately
+  to avoid counting creep twice.
+- Each thermal target is `sum(power_weights .* drive.^2)`, using the
+  shaped drive **before** stroke conversion. The weights include any
+  conversion to electrical power. They are nonnegative and are used as
+  supplied. For drive proportional to current, a weight can include coil
+  resistance and the squared current scale. Each filtered power multiplies
+  its `opd_per_power` map in metres OPD per unit power after the mechanical
+  surface is formed. Provide absolute drives including bias when modeling
+  heating. A signed offset around an unknown operating current is insufficient.
+
+The two effects use parallel histories. Equal and opposite drives produce
+the same heating. Creep follows the sign of the static stroke. Cold reset
+sets both memories to zero. Equilibrium reset includes all steady terms.
+The model represents a calibrated response at the chosen clock. It does
+not infer mirror constants or the thermal pattern from actuator geometry.
+
 ### Spectral synthesis
 
 `prepare_spectral_synthesis(envelopes, basis, coefficients, visibility,
