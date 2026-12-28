@@ -71,6 +71,11 @@ pressure would reach ambient. **Piston** here denotes uniform normal motion.
 For centered **tilt**, the mechanical coordinate is the normal displacement
 of the positive length edge. The opposite edge moves by the negative amount.
 
+A **continuum damping estimate** gives the total damping ratio for one
+mechanical mode at one operating pressure. Its **edge weight** interpolates
+between two gas film predictions using a measured slip-flow reference.
+The weight describes model agreement and has no geometric units.
+
 **Mirror creep** is a delayed, signed change in the realized influence
 coefficients caused by past stroke targets. **Thermal deformation** is an
 additive OPD pattern weighted by filtered actuator power. Its spatial shape

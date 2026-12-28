@@ -182,6 +182,31 @@ end
         # At atmospheric pressure the edge model overpredicts damping
         # for the wide gap. Do not switch the ambient model automatically.
         @test abs(last(measurements)[2] / edge_q - 1) < 0.21
+
+        # Use the nearest lower pressure in slip flow, chosen by pressure
+        # alone. Only score the 760 Torr measurement after predicting.
+        function estimate_atmosphere(point)
+            return O.continuum_damping(geometry; natural_frequency_hz=f,
+                temperature_k=293.15, components=room_air, pressure_pa=101325,
+                vacuum_damping_ratio=0.5/vacuum_q, reference_pressure_pa=point[1]*101325/760,
+                reference_damping_ratio=0.5/point[2])
+        end
+        estimate = estimate_atmosphere(measurements[end-1])
+        observed_q = last(measurements)[2]
+        error = abs(2 * observed_q * estimate.damping_ratio - 1)
+        @test error < 0.03
+        @test error <= abs(observed_q / edge_q - 1) + 1e-14
+        if gap_m == 28e-6
+            @test !estimate.clipped
+            @test 0 < estimate.edge_weight < 1
+            # Sensitivity to the other eligible slip-flow reference.
+            earlier = estimate_atmosphere(measurements[end-2])
+            @test abs(2 * observed_q * earlier.damping_ratio - 1) < 0.065
+        else
+            @test estimate.clipped
+            @test estimate.edge_weight == 1
+            @test estimate.reference_residual < 0
+        end
     end
 end
 
@@ -216,4 +241,56 @@ end
         test_film_surface(T, film_gas, 0.07352321091, 0.6681229475)
         test_film_surface(T, gas, 0.006167512311, 0.05100239334)
     end
+end
+
+@testset "Continuum prediction and total mirror loss" begin
+    inputs = (; natural_frequency_hz=250, temperature_k=293.15, components=room_air,
+        vacuum_damping_ratio=0.02, pressure_pa=101325, reference_pressure_pa=10000,
+        reference_damping_ratio=0.55)
+    estimate = O.continuum_damping(piston; inputs...)
+    # Independent square piston double sums at the two operating points.
+    function endpoints(p)
+        a, h = 5e-4, 13e-6
+        kn = 1.380649e-23 * 293.15 / (sqrt(2) * π * (3.8e-10)^2 * p * h)
+        modes = channel_modes(a, h, kn, false)
+        shape = sum(u * v / (i + j) for (i, u) in modes for (j, v) in modes)
+        scale = 12 * 1.81e-5 * a^2 / (h^3 * 4π * 250 * 1e-7)
+        return (0.02 + scale * pressure_integral(a, a, false) / (1 + 6.8636 * kn^0.9906),
+            0.02 + scale * shape / (1 + 9.638 * kn^1.159))
+    end
+    low, high = endpoints(10000)
+    a, b = endpoints(101325)
+    w = (0.55 - low) / (high - low)
+    expected = (1 - w) * a + w * b
+    @test estimate.edge_weight ≈ w rtol=5e-8
+    @test estimate.damping_ratio ≈ expected rtol=5e-8
+    @test !estimate.clipped && iszero(estimate.reference_residual)
+    for (measured, bound, target) in ((0.45, low, a), (0.7, high, b))
+        clipped = O.continuum_damping(piston; inputs..., reference_damping_ratio=measured)
+        @test clipped.clipped
+        @test clipped.reference_residual ≈ bound - measured rtol=5e-8
+        @test clipped.damping_ratio ≈ target rtol=5e-8
+    end
+    for bad in ((; pressure_pa=15000), (; pressure_pa=10000), (; reference_pressure_pa=300),
+            (; reference_pressure_pa=80000), (; reference_damping_ratio=0.02),
+            (; reference_damping_ratio=NaN), (; vacuum_damping_ratio=false),
+            (; components=air))
+        @test_throws AOS.InvalidConfiguration O.continuum_damping(piston; merge(inputs, bad)...)
+    end
+    # Min Kn passes, but the narrower film lies outside slip at the reference.
+    gaps = (square_gap, merge(square_gap, (; gap_m=5e-6)))
+    @test_throws AOS.InvalidConfiguration O.continuum_damping(merge(piston, (; gaps)); inputs...)
+    mixed = (merge(room_air, (; mole_fraction=0.99)),
+        merge(helium, (; mole_fraction=0.01, dynamic_viscosity_pa_s=1.96e-5)))
+    # At 10 kPa both species are in slip. At 8 kPa their Kn are 0.060 and 0.114.
+    @test O.continuum_damping(piston; inputs..., components=mixed).damping_ratio > 0
+    @test_throws AOS.InvalidConfiguration O.continuum_damping(piston; inputs...,
+        components=mixed, reference_pressure_pa=8000)
+
+    r = O.prepare_dm_response(test_mirror(Float64); sample_period_s=0.001,
+        natural_frequency_hz=250, damping_ratio=estimate.damping_ratio)
+    O.set_command!(r, [1.0, -1.0])
+    q = sqrt(1 - expected^2)
+    step = 1 - exp(-expected*π/2) * (cos(q*π/2) + expected/q * sin(q*π/2))
+    @test O.advance_response!(r)[1:2] ≈ [step, -step] rtol=1e-7
 end
