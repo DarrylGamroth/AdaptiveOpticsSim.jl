@@ -191,8 +191,8 @@ that command held indefinitely. Each advance returns a borrowed OPD in
 metres at the **end** of the last tick. Copy samples to retain them.
 Repeated surface reads and renders do not consume commands or clock time.
 The response shares the original mirror's buffers. Directly updating the
-underlying static mirror bypasses the response. Graph execution and
-calibration do not automatically advance this clock.
+underlying static mirror bypasses the response. A static graph node or
+calibration probe does not advance this clock.
 
 #### Creep and heating
 
@@ -246,6 +246,48 @@ the same heating. Creep follows the sign of the static stroke. Cold reset
 sets both memories to zero. Equilibrium reset includes all steady terms.
 The model represents a calibrated response at the chosen clock. It does
 not infer mirror constants or the thermal pattern from actuator geometry.
+
+#### Temporal mirror graph configuration
+
+The Float32 measured, Gaussian and grid Gaussian mirror file nodes accept
+an optional `temporal_response` under `config` on CPU. For example, add
+these fields to an existing node, retaining its spatial configuration,
+command input and surface output. These numbers illustrate the syntax.
+
+```yaml
+config:
+  temporal_response:
+    frame_period_s: 0.001
+    ticks_per_frame: 4
+    shaping: [1, 2, 1]
+    natural_frequency_hz: 900
+    damping_ratio: 0.3
+    stroke:
+      commands: [-1, 0, 1]
+      coefficients: [-0.9, 0, 1]
+    creep: {time_constant_s: 60, fraction: 0.02}
+    thermal:
+      time_constant_s: 30
+      power_weights: 1.0
+      opd_per_power: heating
+bindings:
+  heating: focus_map
+```
+
+Supply `focus_map` as a real CPU matrix with the surface dimensions in
+the graph's construction bindings. A string names a node binding role.
+Use a role instead of inline stroke coefficients for a knots × actuators
+matrix, or instead of a scalar fraction or power weight for a vector.
+Arrays follow physical command order, excluding unused grid positions.
+Creep and thermal terms can also be lists. Omit any unmeasured effect.
+Use both resonance fields together.
+
+Each `step_graph!` samples the current command once, advances
+`ticks_per_frame` equal intervals (default one) spanning `frame_period_s`,
+and publishes the end-of-frame surface. Read that output for repeated
+optical samples. A second step would advance time. `reset_graph!` clears
+the history and surface. The resolved node carries an
+`AlgorithmGraphs.TemporalMirrorConfig` so schedulers can check the period.
 
 ### Spectral synthesis
 

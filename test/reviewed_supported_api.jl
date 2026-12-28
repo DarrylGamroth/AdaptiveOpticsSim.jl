@@ -405,6 +405,7 @@ const REVIEWED_SUPPORTED_API = (
             :GridGaussianMirrorNode,
             :GridGaussianMirrorNodeConfig, :ModalOPDExpansionNode,
             :ModalOPDExpansionNodeConfig, :SecondOrderResponseNode, :SecondOrderResponseNodeConfig,
+            :TemporalMirrorConfig,
             :MultiLayerAtmosphereOPDNode,
             :MultiLayerAtmosphereOPDNodeConfig, :SpatialAOResidualNode,
             :SpatialAOResidualNodeConfig, :PupilOPDCompositionNode,
