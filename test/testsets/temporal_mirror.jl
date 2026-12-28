@@ -172,6 +172,13 @@ end
     bindings = (pdm_command=Float32[1, 1], actuator_coordinates=zeros(Float32, 2, 2),
         influence_functions=Float32[1 0; 0 2; 1 -1; 0 0])
     definition = load_algorithm_graph(graph; bindings)
+    gas["model"] = "reynolds_edge"
+    gas["pressure_pa"] = 300
+    edge = prepare_algorithm_graph(load_algorithm_graph(graph; bindings))
+    step_graph!(edge)
+    position = response_step_reference(0.001, 250, 0.02 + 0.006167512311)
+    @test graph_output(edge, :surface_opd) ≈ [position 0; 2position 0] rtol=1e-6
+    @test mirror_step_bytes(edge) == 0
     geometry["motion"] = "bend"
     @test_throws AlgorithmGraphError load_algorithm_graph(graph; bindings)
     prepared = prepare_algorithm_graph(definition)

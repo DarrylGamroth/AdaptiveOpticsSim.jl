@@ -242,7 +242,8 @@ For advanced controllable-optic and DM modeling, see:
 - [Temporal mirror response](docs/api-reference.md#temporal-deformable-mirrors)
   for CPU command shaping, nonlinear stroke, [spatial settling modes](docs/api-reference.md#spatial-settling-modes),
   [molecular gas damping](docs/api-reference.md#molecular-gas-damping),
-  [Reynolds film damping](docs/api-reference.md#reynolds-film-damping), creep and heating
+  [Reynolds film damping](docs/api-reference.md#reynolds-film-damping) with optional
+  edge resistance, creep and heating
   with [optional graph configuration](docs/api-reference.md#temporal-mirror-graph-configuration)
 - `Optics.prepare_empirical_influences` for a registered CPU template with
   sparse mixing in physical command order

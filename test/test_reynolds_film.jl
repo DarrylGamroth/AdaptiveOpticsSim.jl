@@ -47,6 +47,70 @@ end
     end
 end
 
+# Independent double expansion in both dimensions. Bisect the even or odd
+# Robin boundary equation and project the physical motion by direct integrals.
+function channel_modes(side, height, kn, tilt)
+    aspect = side / height
+    inv_d = 2 * kn / sqrt(π)
+    extension = (8 / (3π)) * (1 + 2.471 * inv_d^0.659) /
+        (1 + sqrt(inv_d) / (2 * aspect^0.238))
+    edge = height * extension / 2
+    return map((tilt ? 2 : 1):2:512) do n
+        lo, hi = (n - 1) * π / 2, n * π / 2
+        for _ in 1:55
+            x = (lo + hi) / 2
+            k = 2 * x / side
+            bc = tilt ? sin(x) + edge * k * cos(x) : cos(x) - edge * k * sin(x)
+            if isodd((n - 1) ÷ 2) == (bc < 0)
+                lo = x
+            else
+                hi = x
+            end
+        end
+        x = (lo + hi) / 2
+        norm = 1/2 + (tilt ? -1 : 1) * sin(2x) / (4x)
+        projection = tilt ? (sin(x) / x - cos(x)) / x : sin(x) / x
+        ((2x / side)^2, projection^2 / norm)
+    end
+end
+
+@testset "Channel viscosity and finite edge pressure" begin
+    for tilt in (false, true), (a, b) in ((5e-4, 5e-4), (2e-4, 7e-4), (7e-4, 2e-4))
+        h = 13e-6
+        gap = (length_m=a, width_m=b, gap_m=h)
+        geometry = merge(piston, (; motion=tilt ? :tilt : :piston, gaps=gap))
+        for pressure_pa in (50, 300, 10000, 101325)
+            gas = merge(film_gas, (; model=:reynolds_edge, pressure_pa))
+            kn = 1.380649e-23 * 293.15 / (sqrt(2) * π * (3.8e-10)^2 * pressure_pa * h)
+            xs = channel_modes(a, h, kn, tilt)
+            ys = channel_modes(b, h, kn, false)
+            shape = sum(u * v / (i + j) for (i, u) in xs for (j, v) in ys)
+            viscosity = 1.81e-5 / (1 + 9.638 * kn^1.159)
+            reference = 12 * viscosity * a * b * shape / h^3
+            load = drag(gas, geometry; f=250)
+            @test load.min_knudsen ≈ kn
+            @test load.squeeze_kg_s ≈ reference rtol=5e-8
+            @test load.damping_ratio ≈ reference / (4π * 250 * 1e-7) rtol=5e-8
+        end
+    end
+
+    gas = merge(film_gas, (; model=:reynolds_edge, pressure_pa=300))
+    @test iszero(drag(merge(gas, (; pressure_pa=0)), piston).damping_ratio)
+    @test_throws AOS.InvalidConfiguration drag(merge(gas, (; pressure_pa=1)), piston)
+    # The slowest Robin mode puts the cutoff at 8968 Hz. Using a zero
+    # perimeter pressure in the guard would incorrectly allow 10460 Hz.
+    @test drag(gas, piston; f=8900).damping_ratio > 0
+    @test_throws AOS.InvalidConfiguration drag(gas, piston; f=9000)
+    @test_throws AOS.InvalidConfiguration drag(gas, merge(piston, (; effective_mass_kg=5e-9)))
+    components = (merge(room_air, (; mole_fraction=0.7)),
+        merge(helium, (; mole_fraction=0.3, dynamic_viscosity_pa_s=1.96e-5)))
+    mixed = merge(gas, (; components))
+    @test drag(mixed, piston) == drag(merge(mixed, (; components=reverse(components))), piston)
+    split = map(x -> merge(room_air, (; mole_fraction=x)), (0.3, 0.7))
+    @test drag(merge(gas, (; components=split)), piston).damping_ratio ≈
+        drag(gas, piston).damping_ratio
+end
+
 @testset "Reynolds flow and relaxation limits" begin
     @test iszero(drag(merge(film_gas, (; pressure_pa=0)), piston).damping_ratio)
     for bad in ((; components=air), (; pressure_pa=1),
@@ -87,26 +151,45 @@ end
         geometry = (motion=:tilt, effective_mass_kg=mass, gaps=(length_m=a, width_m=a, gap_m))
         previous = Inf
         errors = Float64[]
+        ambient = Float64[]
+        channel = Float64[]
+        edge_q = Inf
         for (torr, observed) in measurements
             gas = merge(film_gas, (; pressure_pa=torr * 101325 / 760))
             predicted = inv(inv(vacuum_q) + 2 * drag(gas, geometry; f).damping_ratio)
             @test predicted < previous
             previous = predicted
             push!(errors, abs(predicted / observed - 1))
+            edge = drag(merge(gas, (; model=:reynolds_edge)), geometry; f)
+            previous_q = edge_q
+            edge_q = inv(inv(vacuum_q) + 2 * edge.damping_ratio)
+            @test edge_q < previous_q
+            if 0.1 <= edge.min_knudsen <= 10
+                # Relative error in total damping ζ = 1/(2Q).
+                push!(ambient, abs(observed / predicted - 1))
+                push!(channel, abs(observed / edge_q - 1))
+            end
         end
         # Regression envelopes on these specific devices, not accuracy
         # promises for unknown mirrors. The 28 µm transitional Q is high.
         @test maximum(errors) < worst
         @test sum(errors) / length(errors) < average
         @test last(errors) < 0.16
+        @test length(channel) == 10
+        @test sum(channel) < sum(ambient) / 2
+        @test sum(channel) / length(channel) < 0.075
+        @test maximum(channel) < 0.12
+        # At atmospheric pressure the edge model overpredicts damping
+        # for the wide gap. Do not switch the ambient model automatically.
+        @test abs(last(measurements)[2] / edge_q - 1) < 0.21
     end
 end
 
-function test_film_surface(T)
+function test_film_surface(T, gas, tilt_loss, piston_loss)
     dt = 2e-5
     mode = (shape=T[1, 0], natural_frequency_hz=250, damping_ratio=0.02,
         gas_geometry=merge(piston, (; motion=:tilt)))
-    r = O.prepare_dm_response(test_mirror(T); sample_period_s=dt, gas=film_gas,
+    r = O.prepare_dm_response(test_mirror(T); sample_period_s=dt, gas,
         gas_geometry=piston, settling_modes=mode, natural_frequency_hz=250, damping_ratio=0.02)
     O.set_command!(r, T[1, -1])
     function step(t, damping)
@@ -114,10 +197,10 @@ function test_film_surface(T)
         q = sqrt(1 - damping^2)
         return 1 - exp(-damping*x) * (cos(q*x) + damping/q * sin(q*x))
     end
-    # Independently integrated pressure series for the two shapes at 1 atm.
+    # Independently integrated pressure series for the two shapes.
     for k in 1:80
         fill!(O.surface_opd(r), T(NaN))
-        expected = [step(k*dt, 0.02+0.07352321091), -step(k*dt, 0.02+0.6681229475)]
+        expected = [step(k*dt, 0.02+tilt_loss), -step(k*dt, 0.02+piston_loss)]
         @test O.advance_response!(r)[1:2] ≈ expected atol=(T === Float32 ? 2e-6 : 2e-8)
     end
     @test (@allocated O.advance_response!(r)) == 0
@@ -128,6 +211,9 @@ function test_film_surface(T)
 end
 
 @testset "Reynolds-loaded shared and modal surface" begin
-    test_film_surface(Float32)
-    test_film_surface(Float64)
+    gas = merge(film_gas, (; model=:reynolds_edge, pressure_pa=300))
+    for T in (Float32, Float64)
+        test_film_surface(T, film_gas, 0.07352321091, 0.6681229475)
+        test_film_surface(T, gas, 0.006167512311, 0.05100239334)
+    end
 end

@@ -52,11 +52,13 @@ and `characteristic_length_m`. Optional `tangential_area_m2` counts all
 sliding surfaces. The squeeze model also requires `gaps` with `area_m2`,
 `gap_m` and `escape_length_m` (mean thermal speed times escape time).
 
-For transitional through continuum flow choose `model=:reynolds` and add
+Choose `model=:reynolds` for ambient pressure at the edges or
+`:reynolds_edge` for finite exit resistance with a paired channel viscosity
+law, particularly in transitional flow. For either model add
 `dynamic_viscosity_pa_s` at the specified temperature to each component.
 Supply `effective_mass_kg`, `motion=:piston` or `:tilt`, and rectangular
 `gaps` with `length_m`, `width_m`, `gap_m`. Tilt varies linearly along
-the length. This model returns only the edge-vented squeeze contribution.
+the length. Both models return only the edge-vented squeeze contribution.
 
 Throw `InvalidConfiguration` for incompatible inputs or regimes. Molecular
 models require Kn > 10. Reynolds loading requires Kn ≤ 10 per gap and species
@@ -64,18 +66,21 @@ at positive pressure. See the API guide for frequency and geometry limits.
 """
 function gas_damping(gas, geometry; natural_frequency_hz)
     _gas_fields(gas, (:model, :pressure_pa, :temperature_k, :components))
-    gas.model in (:kinetic, :squeeze_film, :reynolds) ||
-        throw(InvalidConfiguration("expected :kinetic, :squeeze_film or :reynolds gas model"))
+    reynolds = gas.model in (:reynolds, :reynolds_edge)
+    reynolds || gas.model in (:kinetic, :squeeze_film) || throw(InvalidConfiguration(
+        "expected :kinetic, :squeeze_film, :reynolds or :reynolds_edge gas model"))
     pressure = _gas_quantity(gas.pressure_pa, :pressure_pa; allow_zero=true)
     temperature = _gas_quantity(gas.temperature_k, :temperature_k)
     frequency = _gas_quantity(natural_frequency_hz, :natural_frequency_hz)
     fields = (:mole_fraction, :molar_mass_kg_mol, :collision_diameter_m)
-    reynolds = gas.model === :reynolds
     components = _gas_records(gas.components,
         reynolds ? (fields..., :dynamic_viscosity_pa_s) : fields)
     abs(sum(c -> c.mole_fraction, components) - 1) <= 1e-8 ||
         throw(InvalidConfiguration("gas mole fractions must sum to one"))
-    reynolds && return _reynolds_damping(geometry, pressure, temperature, frequency, components)
+    if reynolds
+        return _reynolds_damping(geometry, pressure, temperature, frequency, components,
+            gas.model === :reynolds_edge)
+    end
 
     _gas_fields(geometry, (:effective_mass_kg, :normal_area_m2, :characteristic_length_m),
         (:tangential_area_m2, :gaps))
