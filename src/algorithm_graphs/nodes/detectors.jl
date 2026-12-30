@@ -326,12 +326,11 @@ end
 """Graph adapter for a complete CMOS acquisition with the configured shutter model."""
 struct CMOSAcquisitionNode{T<:AbstractFloat} end
 
-@inline function _graph_adc_output_type(bits::Union{Nothing,Int})
-    bits === nothing && return nothing
-    bits <= 8 && return UInt8
-    bits <= 16 && return UInt16
-    bits <= 32 && return UInt32
-    return UInt64
+function _graph_adc_bits(::Type{T}, bits) where {T}
+    bits === nothing || bits <= precision(T) || throw(AlgorithmGraphError(
+        "A $T frame port cannot represent every $bits-bit ADC code exactly",
+    ))
+    return bits
 end
 
 """Construction values for one complete-frame global-shutter CMOS acquisition."""
@@ -594,9 +593,8 @@ function prepare_graph_node(
         binning=config.binning,
         gain=config.gain,
         dark_current=config.dark_current_e_per_pixel_s,
-        bits=config.bits,
+        bits=_graph_adc_bits(T, config.bits),
         full_well=config.full_well_e,
-        output_type=_graph_adc_output_type(config.bits),
         noise=config.noise,
         sensor=sensor,
         response_model=NullFrameResponse(),
@@ -810,6 +808,8 @@ end
 Declare one complete-frame linear-mode EMCCD acquisition. The node consumes a
 cell-integrated four-pupil photon-rate frame and writes a detector frame. Its
 RNG is explicit persistent state and is restored by `reset_graph!`.
+When `bits` is set, the readout rounds to unsigned ADC codes before copying
+them to the graph port of type `T`.
 
 Frame-transfer timing and readout readiness are outside the complete-frame
 graph contract; this node performs one complete sequential acquisition per
@@ -908,7 +908,7 @@ function prepare_graph_node(
         noise=config.noise,
         gain=config.gain,
         dark_current=config.dark_current_e_per_pixel_s,
-        bits=config.bits,
+        bits=_graph_adc_bits(T, config.bits),
         full_well=config.full_well_e,
         sensor=sensor,
         response_model=NullFrameResponse(),

@@ -206,8 +206,17 @@ acquire_wfs_observation!(
 frame = observation_storage(observation)
 ~~~
 
-Detector quantization (`bits` and `full_well`) is separate from the Julia output
-element type. Use `output_type=nothing` for floating-point internal readout.
+Set `bits` and `full_well` to digitize a frame. With the default
+`output_type=nothing`, `capture!` rounds to nearest with ties to even and
+returns the smallest unsigned integer type that holds codes from 0 through
+`2^bits - 1`. A 14-bit frame uses `UInt16` and saturates at 16383. Omit `bits`
+for an unscaled floating frame, or request an explicit floating
+`output_type` to keep fractional samples on the ADC scale.
+
+The detector computes in its working precision. Wide integer readouts retain
+the exact upper rail, but adjacent codes can be indistinguishable. Floating
+stacks carrying integer codes must represent the full range. Use an integer
+destination for wider `capture_stack!` results.
 
 For staged WFS models, keep optical formation, detector acquisition, and any
 external measurement estimation separate:

@@ -217,15 +217,25 @@ end
 apply_sensor_readout_noise!(::AbstractFrameSensor, det::Detector,
     rng::AbstractRNG) = det.products.frame
 
-function apply_quantization!(det::Detector, frame=det.products.frame)
-    bits = det.params.bits
-    isnothing(bits) && return frame
-    upper = exp2(eltype(frame)(bits)) - one(eltype(frame))
-    full_well = something(det.params.full_well)
+@inline function _adc_parameters(::Type{T}, params) where {T}
+    bits = params.bits
+    bits === nothing && return nothing
+    upper = T(_adc_max_code(bits))
+    full_well = something(params.full_well)
+    return (; full_well, upper, scale=upper / full_well)
+end
+
+@inline function _adc_value(value, adc)
     # Multiplication by the rounded conversion gain can miss the top code.
-    gain = upper / full_well
-    frame .= ifelse.(frame .>= full_well, upper, frame .* gain)
-    return clamp_array!(frame, zero(eltype(frame)), upper)
+    return ifelse(value >= adc.full_well, adc.upper,
+        clamp(value * adc.scale, zero(value), adc.upper))
+end
+
+function apply_quantization!(det::Detector, frame=det.products.frame)
+    adc = _adc_parameters(eltype(frame), det.params)
+    adc === nothing && return frame
+    frame .= _adc_value.(frame, Ref(adc))
+    return frame
 end
 
 subtract_background_map!(::NoBackground, det::Detector) = det.products.frame
@@ -593,14 +603,20 @@ function _finalize_temporal!(det, rng, duration,
     return finalize_electronics!(det, rng, duration)
 end
 
-function _write_output!(::DetectorDirectStrategy, det::Detector, output::AbstractMatrix,
-    source::AbstractMatrix)
-    if eltype(output) <: Integer
-        write_integer_output!(output, source)
-    else
-        copyto!(output, source)
-    end
-    return output
+# A wide ADC endpoint can round up to 2^bits in the floating frame. Clamp
+# the final integer store to the code width, even in a wider container.
+@inline function _integer_output_limit(::Type{U}, bits) where {U<:Integer}
+    bits === nothing && return typemax(U)
+    return U(min(typemax(U), _adc_max_code(bits)))
+end
+
+_write_output!(::DetectorDirectStrategy, det::Detector, output::AbstractMatrix,
+    source::AbstractMatrix) = copyto!(output, source)
+
+function _write_output!(::DetectorDirectStrategy, det::Detector,
+    output::AbstractMatrix{U}, source::AbstractMatrix) where {U<:Integer}
+    upper = _integer_output_limit(U, det.params.bits)
+    return _write_integer_output!(execution_style(output), output, source, upper)
 end
 
 function _write_output!(::DetectorHostMirrorStrategy, det::Detector,
@@ -612,11 +628,7 @@ function _write_output!(::DetectorHostMirrorStrategy, det::Detector,
     output_host = det.workspace.output_buffer_host
     output_host === nothing && throw(InvalidConfiguration(
         "Detector host-mirror output requires a host output buffer"))
-    if eltype(output_host) <: Integer
-        _write_integer_output!(ScalarCPUStyle(), output_host, source_host)
-    else
-        copyto!(output_host, source_host)
-    end
+    _write_output!(DetectorDirectStrategy(), det, output_host, source_host)
     copyto!(output, output_host)
     return output
 end

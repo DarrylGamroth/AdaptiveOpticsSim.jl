@@ -994,19 +994,18 @@ function write_integer_output!(output::AbstractMatrix, input::AbstractMatrix)
 end
 
 function _write_integer_output!(::ScalarCPUStyle, output::AbstractMatrix,
-    input::AbstractMatrix)
+    input::AbstractMatrix, upper=typemax(eltype(output)))
     output_type = eltype(output)
     lower = typemin(output_type)
-    upper = typemax(output_type)
     @. output = _rounded_integer(input, lower, upper)
     return output
 end
 
 function _write_integer_output!(style::AcceleratorStyle, output::AbstractMatrix,
-    input::AbstractMatrix)
+    input::AbstractMatrix, upper=typemax(eltype(output)))
     output_type = eltype(output)
     n, m = size(output)
     launch_kernel!(style, integer_output_kernel!, output, input, typemin(output_type),
-        typemax(output_type), n, m; ndrange=(n, m))
+        upper, n, m; ndrange=(n, m))
     return output
 end
