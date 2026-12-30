@@ -289,3 +289,19 @@
     AdaptiveOpticsSim.bin2d!(manual_out, manual_mid, 2)
     @test frame_fused == manual_out
 end
+
+@testset "Non-native ADC readout across frame sensors" begin
+    rate = Float32[0 0.4 0.6 7.25; 150.5 15999 16000 17000]
+    for sensor in (CCDSensor(), CMOSSensor(), EMCCDSensor(), InGaAsSensor(),
+            HgCdTeSensor(), HgCdTeAvalancheArraySensor())
+        det = Detector(; T=Float32, sensor, bits=14, full_well=16000,
+            response_model=NullFrameResponse(), noise=NoiseNone())
+        output = capture!(det, rate)
+        @test eltype(output) === UInt16
+        @test output == UInt16[0 0 1 7; 154 16382 16383 16383]
+        @test detector_export_metadata(det).output_type === UInt16
+    end
+    floating = Detector(; T=Float32, bits=14, full_well=16383,
+        output_type=Float32, noise=NoiseNone())
+    @test capture!(floating, rate) == min.(rate, 16383f0)
+end

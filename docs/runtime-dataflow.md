@@ -930,12 +930,22 @@ name:
 ```
 
 The supported selectors are `ccd`, `cmos`, `emccd`, `ingaas` and
-`hgcdte_linear_avalanche_array`. They select
-the existing Float32 complete-frame acquisitions; UInt16 camera output remains a separate
-ADC/formatting step. `shutter` defaults to `global`. Other shutter modes and
-unsupported detector names are rejected, rather than approximated silently.
-Rolling exposure and frame-transfer timing require explicit acquisition
-composition; this selector does not implement those temporal models.
+`hgcdte_linear_avalanche_array`. They select Float32 complete-frame
+acquisitions. `shutter` defaults to `global`. Other shutter modes and
+unsupported detector names are rejected. Rolling exposure and frame-transfer
+timing require explicit acquisition composition.
+
+For CMOS, EMCCD, InGaAs and HgCdTe avalanche nodes, setting `bits` and
+`full_well_e` digitizes the detector readout before publication. The
+scientific `frame` port keeps its floating element type and carries the
+integer codes exactly. Preparation rejects widths above 24 bits for
+Float32 or 53 bits for Float64.
+
+For a raw 14-bit camera stream, connect `frame` to the `detector_frame`
+input of `detector_frame_layout_f32`. Use equal input and output sizes,
+`origin: [0, 0]`, `scale: 1`, `bias: 0`, `range: [0, 16383]`,
+`rounding: nearest_even` and `output_element_type: uint16`. Give the
+output its own UInt16 schema. This preserves the codes and pixel order.
 
 The declarative subset does not expose every native Julia graph feature:
 

@@ -1669,7 +1669,7 @@ end
 
             frame = T[-1, 0.25, 0.75, 1.25, 2, 3000]
             integer_output, output = zeros(UInt16, length(frame)), similar(frame)
-            adc = (scale=T(0.5), upper=T(4095))
+            adc = (full_well=T(8190), upper=T(4095), scale=T(0.5))
             Backends.launch_kernel!(KA_CPU_STYLE, Detectors._write_detector_frame_kernel!,
                 output, frame, integer_output, T(4), adc; ndrange=length(frame))
             @test frame == T[0, 0.5, 1.5, 2.5, 4, 4095]

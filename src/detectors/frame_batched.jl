@@ -1,3 +1,11 @@
+_require_stack_adc_precision(cube, output, bits) = nothing
+function _require_stack_adc_precision(cube::AbstractArray{T}, ::AbstractMatrix{<:Integer},
+    bits::Int) where {T<:AbstractFloat}
+    bits <= precision(T) || throw(InvalidConfiguration(
+        "A $T stack cannot represent every $bits-bit ADC code exactly"))
+    return nothing
+end
+
 function _require_batched_detector_compat(det::Detector, cube::AbstractArray, scratch::AbstractArray)
     style = execution_style(cube)
     size(cube) == size(scratch) ||
@@ -17,6 +25,7 @@ function _require_batched_detector_compat(det::Detector, cube::AbstractArray, sc
         throw(InvalidConfiguration("batched detector capture currently requires global-shutter timing semantics"))
     is_null_persistence(persistence_model(det.params.sensor)) ||
         throw(InvalidConfiguration("batched detector capture currently requires null detector persistence"))
+    _require_stack_adc_precision(cube, det.products.output_buffer, det.params.bits)
     _require_batched_sensor_compat(det.params.sensor)
     return nothing
 end
@@ -422,6 +431,14 @@ _batched_sensor_readout_noise!(::AbstractFrameSensor, det::Detector,
 
 _batched_quantization!(det::Detector, cube::AbstractArray) = apply_quantization!(det, cube)
 
+# Fixed stacks publish into the caller's floating cube without a separate store.
+_publish_stack_codes!(cube, output, bits) = cube
+function _publish_stack_codes!(cube, ::AbstractMatrix{U}, bits::Int) where {U<:Integer}
+    upper = _integer_output_limit(U, bits)
+    cube .= _rounded_integer.(cube, typemin(U), upper)
+    return cube
+end
+
 capture_stack_poisson_noise!(det::Detector, cube::AbstractArray, rng::AbstractRNG) = cube
 
 function capture_stack_poisson_noise!(det::Detector{NoisePhoton}, cube::AbstractArray, rng::AbstractRNG)
@@ -604,6 +621,7 @@ function _apply_batched_detector_pipeline!(det::Detector, cube::AbstractArray{T,
     _batched_apply_readout_correction!(det, det.params.correction_model, cube, scratch)
     _batched_quantization!(det, cube)
     _batched_background_map!(det.background_map, cube, scratch)
+    _publish_stack_codes!(cube, det.products.output_buffer, det.params.bits)
     synchronize_backend!(execution_style(cube))
     advance_thermal!(det, exposure_duration)
     det.state.integrated_time = zero(det.state.integrated_time)
@@ -612,6 +630,7 @@ function _apply_batched_detector_pipeline!(det::Detector, cube::AbstractArray{T,
 end
 
 function _require_generalized_batched_detector_compat(det::Detector, out_cube::AbstractArray, in_cube::AbstractArray)
+    _require_stack_adc_precision(out_cube, det.products.output_buffer, det.params.bits)
     ndims(in_cube) == 3 || throw(DimensionMismatchError("generalized batched detector input must be 3D"))
     ndims(out_cube) == 3 || throw(DimensionMismatchError("generalized batched detector output must be 3D"))
     size(in_cube, 1) == size(out_cube, 1) ||

@@ -1907,8 +1907,11 @@ end
     Detector(; exposure_duration=1.0, qe=1.0, noise, ...)
 
 Construct a frame detector. Exposure duration is in seconds. Quantum efficiency
-converts incident photons to expected photoelectrons. For digitized output configure
-`full_well`, `bits` and the destination `output_type`.
+converts incident photons to expected photoelectrons. Set `bits` (1–64) and
+`full_well` for digitized output. By default, readout rounds to nearest with
+ties to even and uses the smallest unsigned integer type that holds every code.
+An explicit floating `output_type` retains the scaled, unrounded samples.
+Omit `bits` to disable ADC conversion.
 """
 mutable struct Detector{
     N<:AbstractNoiseModel,

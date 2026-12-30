@@ -55,6 +55,7 @@ end
 
 include("backend_optional_common.jl")
 include("default_streams.jl")
+include("detector_adc.jl")
 include("layered_fresnel.jl")
 include("optical_train_graph.jl")
 include("shack_hartmann_fourier.jl")
@@ -515,7 +516,12 @@ function _compare_captured_detector_replay!(definition, target)
         step_graph!(captured_graph)
         stream_frame = Array(graph_output(stream_graph, Val(:frame)))
         captured_frame = Array(graph_output(captured_graph, Val(:frame)))
-        @test captured_frame ≈ stream_frame rtol = 2.0f-5 atol = 1.0f-6
+        if det.params.bits === nothing
+            @test captured_frame ≈ stream_frame rtol = 2.0f-5 atol = 1.0f-6
+        else
+            @test all(isinteger, stream_frame)
+            @test captured_frame == stream_frame
+        end
         if frame_index == 1
             first_frame = captured_frame
         else
@@ -685,6 +691,8 @@ function run_captured_detector_replay_smoke(
     BackendArray = Backends.gpu_backend_array_type(B)
     target = compute_device(BackendArray(zeros(Float32, 1)))
 
+    check_detector_adc(BackendArray, StreamGraphExecution())
+    check_detector_adc(BackendArray, CapturedGraphExecution())
     ccd_rate = BackendArray(fill(1_000.0f0, 8, 8))
     ccd_definition = algorithm_graph(
         (
@@ -1819,6 +1827,7 @@ function run_gpu_detector_target(::Type{B}) where {B<:Backends.AbstractGPUBacken
         test_uniform_conversion(BackendArray)
         test_detector_stream(backend_selector(B), BackendArray)
         test_detector_stage_storage(backend_selector(B), BackendArray)
+        check_adc_readout(BackendArray, backend_selector(B))
         run_constant_poisson_frame_checks(BackendArray)
         run_optional_cmos_family_checks(B, BackendArray)
         run_optional_shared_detector_ipc_checks(B, BackendArray)

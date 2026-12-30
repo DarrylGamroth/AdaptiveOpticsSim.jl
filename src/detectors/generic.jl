@@ -763,12 +763,14 @@ resolve_charge_coupling_model(::AbstractFrameSensor, model::AbstractChargeCoupli
 
 function resolve_output_type(bits::Union{Nothing,Int}, output_type::Union{Nothing,DataType})
     output_type !== nothing && return output_type
-    bits === 8 && return UInt8
-    bits === 16 && return UInt16
-    bits === 32 && return UInt32
-    bits === 64 && return UInt64
-    return nothing
+    bits === nothing && return nothing
+    bits <= 8 && return UInt8
+    bits <= 16 && return UInt16
+    bits <= 32 && return UInt32
+    return UInt64
 end
+
+@inline _adc_max_code(bits::Int) = typemax(UInt64) >> (64 - bits)
 
 @inline function detector_readout_products_type(sensor::AbstractFrameSensor, frame::A, ::Type{T}) where {T<:AbstractFloat,A<:AbstractMatrix{T}}
     supports_multi_read_readout_products(sensor) || return NoFrameReadoutProducts
@@ -825,6 +827,11 @@ function _build_detector(noise::AbstractNoiseModel; exposure_duration::Real, qe:
     full_well === nothing || full_well > 0 ||
         throw(InvalidConfiguration("Detector full_well must be > 0"))
     full_well_t = full_well === nothing ? nothing : T(full_well)
+    if bits !== nothing
+        scale = T(_adc_max_code(bits)) / full_well_t
+        isfinite(scale) && scale > zero(T) || throw(InvalidConfiguration(
+            "Detector ADC scale must be finite and positive at detector precision"))
+    end
     qe_model = validate_quantum_efficiency_model(resolve_quantum_efficiency_model(qe, T))
     qe_scalar = reference_qe(qe_model, T)
     flux_model = background_model(background_flux; T=T, backend=selector)

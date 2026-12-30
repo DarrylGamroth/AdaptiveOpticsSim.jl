@@ -2143,6 +2143,10 @@ end
     )
 end
 
+include(joinpath(@__DIR__, "..", "detector_adc.jl"))
+check_adc_readout(Array, Backends.CPUBackend())
+check_detector_adc(Array, StreamGraphExecution())
+
 @testset "complete-frame EMCCD detector-acquisition graph node" begin
     photon_rate = fill(1_000.0f0, 4, 4)
     node = emccd_acquisition_node(
@@ -2186,6 +2190,8 @@ end
     step_graph!(graph)
     first_frame = copy(frame)
     @test all(isfinite, frame)
+    @test eltype(owner.prepared.detector.products.output_buffer) == UInt16
+    @test all(isinteger, frame)
     @test sum(frame) > 0
     @test warmed_graph_step_allocation_bytes(graph) == 0
     @test @inferred(step_graph!(graph)) === graph

@@ -43,7 +43,7 @@ end
         # Keep the gain and ADC multiplications in the same order as capture!.
         value = frame[index] * gain
         if adc !== nothing
-            value = clamp(value * adc.scale, zero(value), adc.upper)
+            value = _adc_value(value, adc)
         end
         frame[index] = value
         if integer_output === nothing
@@ -126,7 +126,7 @@ end
     bits::Int,
     ::Type{F},
 ) where {T<:Integer,F<:AbstractFloat} =
-    0 < bits <= precision(F) && typemax(T) >= (UInt64(1) << bits) - 1
+    0 < bits <= precision(F) && typemax(T) >= _adc_max_code(bits)
 @inline _supports_enqueued_detector_output(output, bits, frame_type) = false
 
 @inline function _supports_enqueued_detector_acquisition(
@@ -431,10 +431,7 @@ end
         copyto_backend_async!(output, frame)
         return output
     end
-    adc = if params.bits !== nothing
-        upper = exp2(T(params.bits)) - one(T)
-        (; scale=upper / something(params.full_well), upper)
-    end
+    adc = _adc_parameters(T, params)
     launch_kernel_async!(style, _write_detector_frame_kernel!, output, frame,
         detector.products.output_buffer, gain, adc; ndrange=length(frame))
     return output
